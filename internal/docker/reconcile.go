@@ -178,16 +178,21 @@ func (r *Runtime) StopAll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// eventsSleep waits between event stream reconnects; a variable so unit
+// tests can record waits without waiting.
+var eventsSleep = sleepOrDone
+
 // Events streams die and oom events of labeled containers, reconnecting
-// with backoff. The first subscription is established before Events returns,
-// so the caller can rely on the subscription being open when it arrives.
+// with backoff. The first subscription is established before Events returns:
+// the moby client blocks until the daemon accepts the stream, so the caller
+// can rely on the subscription being open when it arrives.
 func (r *Runtime) Events(ctx context.Context) <-chan Event {
 	// out carries container lifecycle events to the caller.
 	out := make(chan Event, 64)
 	// res holds the first subscription, established before return.
 	// subscribed reports whether the first subscription opened.
 	res, subscribed := r.subscribeEvents(ctx)
-	go r.pumpEvents(ctx, res, subscribed, out)
+	go r.pumpEvents(ctx, r.subscribeEvents, res, subscribed, out)
 	return out
 }
 
@@ -211,20 +216,21 @@ func (r *Runtime) subscribeEvents(ctx context.Context) (client.EventsResult, boo
 
 // pumpEvents forwards event streams into out, reconnecting with backoff.
 // The backoff grows after each stream error and resets on each message.
-func (r *Runtime) pumpEvents(ctx context.Context, res client.EventsResult, subscribed bool, out chan<- Event) {
+// subscribe opens each stream; eventsSleep spaces the reconnects.
+func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context) (client.EventsResult, bool), res client.EventsResult, subscribed bool, out chan<- Event) {
 	defer close(out)
 	// backoff spaces event stream reconnects between 1 s and 30 s.
 	backoff := time.Second
 	for {
 		if !subscribed {
 			// proceed reports whether the reconnect wait survived ctx cancellation.
-			if proceed := sleepOrDone(ctx, backoff); !proceed {
+			if proceed := eventsSleep(ctx, backoff); !proceed {
 				return
 			}
 			// backoff doubles toward the 30 s cap for the next attempt.
 			backoff = nextBackoff(backoff)
 			// res, subscribed hold the new subscription attempt.
-			res, subscribed = r.subscribeEvents(ctx)
+			res, subscribed = subscribe(ctx)
 			continue
 		}
 		select {
