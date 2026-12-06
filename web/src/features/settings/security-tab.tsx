@@ -1,6 +1,7 @@
 import { useForm } from "@tanstack/react-form";
 import { useState } from "react";
 import { toast } from "sonner";
+import { ApiError } from "@/api/errors";
 import {
   type SettingsPatchClientAuthMode,
   useChangePassword,
@@ -95,6 +96,10 @@ function PasswordForm() {
         toast.success("Password changed. Other sessions are logged out.");
         formApi.reset();
       } catch (error) {
+        if (error instanceof ApiError && error.status === 403) {
+          setServerErrors({ currentPassword: "Wrong password. Enter your current password." });
+          return;
+        }
         reportSubmitError(error, "Password change", setServerErrors);
       }
     },

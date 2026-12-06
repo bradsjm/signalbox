@@ -13,9 +13,17 @@ import { routeTree } from "./routeTree.gen";
 const queryClient = new QueryClient({
   /** Cache whose error handler sends a query that fails with 401 to the login page. */
   queryCache: new QueryCache({
-    /** Redirects to `/login` with the current path when the session is gone. */
+    /**
+     * Redirects to `/login` with the current path when the session is gone. Later 401s from
+     * queries that were already in flight are ignored once the app is on `/login`, so the
+     * `redirect` parameter never points at the login page itself.
+     */
     onError: (error) => {
-      if (error instanceof ApiError && error.status === 401) {
+      if (
+        error instanceof ApiError &&
+        error.status === 401 &&
+        router.state.location.pathname !== "/login"
+      ) {
         void router.navigate({ to: "/login", search: { redirect: router.state.location.href } });
       }
     },
