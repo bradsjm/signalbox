@@ -234,6 +234,13 @@ func (r *Runtime) client() (*client.Client, bool) {
 	return r.cli, true
 }
 
+// SetPreStartHook installs a test hook that copies fixture content into a
+// container between create and start. Call it before Connect and Start;
+// production code leaves the hook unset.
+func (r *Runtime) SetPreStartHook(hook func(ctx context.Context, cli *client.Client, containerID string) error) {
+	r.preStartHook = hook
+}
+
 // track records a container for StopAll and returns its untrack function.
 func (r *Runtime) track(id string, stop func(ctx context.Context) error) func() {
 	// mu guards the tracked map write.

@@ -1072,6 +1072,11 @@ func (m *Manager) refreshCapabilitiesFor(id string, sess *mcp.ClientSession) {
 		}
 		return
 	}
+	// Sort the lists so the content hash ignores upstream list order.
+	sort.Slice(tools, func(i, j int) bool { return toolName(tools[i]) < toolName(tools[j]) })
+	sort.Slice(prompts, func(i, j int) bool { return promptName(prompts[i]) < promptName(prompts[j]) })
+	sort.Slice(resources, func(i, j int) bool { return resourceURI(resources[i]) < resourceURI(resources[j]) })
+	sort.Slice(templates, func(i, j int) bool { return templateURI(templates[i]) < templateURI(templates[j]) })
 	// toolsJSON and friends hold the encoded capability columns.
 	toolsJSON, promptsJSON, resourcesJSON, templatesJSON, hash, err := policy.MarshalLists(tools, prompts, resources, templates)
 	if err != nil {
@@ -1123,6 +1128,38 @@ func (m *Manager) refreshCapabilitiesFor(id string, sess *mcp.ClientSession) {
 	if cb != nil {
 		cb(id)
 	}
+}
+
+// toolName returns the tool name, empty for a nil entry.
+func toolName(tool *mcp.Tool) string {
+	if tool == nil {
+		return ""
+	}
+	return tool.Name
+}
+
+// promptName returns the prompt name, empty for a nil entry.
+func promptName(prompt *mcp.Prompt) string {
+	if prompt == nil {
+		return ""
+	}
+	return prompt.Name
+}
+
+// resourceURI returns the resource URI, empty for a nil entry.
+func resourceURI(resource *mcp.Resource) string {
+	if resource == nil {
+		return ""
+	}
+	return resource.URI
+}
+
+// templateURI returns the template string, empty for a nil entry.
+func templateURI(template *mcp.ResourceTemplate) string {
+	if template == nil {
+		return ""
+	}
+	return template.URITemplate
 }
 
 // fetchAllTools returns every tool across list pages.

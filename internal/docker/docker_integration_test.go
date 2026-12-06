@@ -231,13 +231,30 @@ func TestIntegrationDockerModes(t *testing.T) {
 		cancel()
 		// mc holds the modern-first upstream client.
 		mc := mcp.NewClient(&mcp.Implementation{Name: "it", Version: "1"}, nil)
-		// connectCtx bounds the single handshake.
-		connectCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		// sess holds the modern session, retried with short attempts: the
+		// first connection to a fresh container IP can stall on this host
+		// (TDS 5.4.5), and a stalled discover falls back to a legacy
+		// session instead of failing.
+		var sess *mcp.ClientSession
+		// attemptCtx bounds the whole readiness window.
+		attemptCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
-		// sess holds the modern session from the single handshake.
-		sess, err := mc.Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: c.URL + "/mcp"}, nil)
-		if err != nil {
-			t.Fatalf("Connect() = %v", err)
+		for {
+			// tryCtx bounds one discovery attempt.
+			tryCtx, tryCancel := context.WithTimeout(attemptCtx, 10*time.Second)
+			// tryErr reports one attempt outcome.
+			trySess, tryErr := mc.Connect(tryCtx, &mcp.StreamableClientTransport{Endpoint: c.URL + "/mcp"}, nil)
+			tryCancel()
+			if tryErr == nil && trySess.InitializeResult().ProtocolVersion == "2026-07-28" {
+				sess = trySess
+				break
+			}
+			if trySess != nil {
+				_ = trySess.Close()
+			}
+			if attemptCtx.Err() != nil {
+				t.Fatalf("Connect() = %v, want a modern session within 60 s", tryErr)
+			}
 		}
 		if got := sess.InitializeResult().ProtocolVersion; got != "2026-07-28" {
 			t.Fatalf("protocol = %q, want 2026-07-28", got)

@@ -12,68 +12,85 @@
 package upstream
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/client"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"signalbox/internal/docker"
 	"signalbox/internal/policy"
 	"signalbox/internal/store"
+	"signalbox/test/fixtures/echoserver"
 )
 
 // fixtureImage is the tested echo-mcp image built from test/fixtures.
-const fixtureImage = "sb-echo-mcp-it:latest"
+const fixtureImage = "gcr.io/distroless/static-debian13:nonroot"
 
-// ensureFixtureImage builds the echo image once, reusing a present tag.
-func ensureFixtureImage(t *testing.T) string {
+// itBinary builds the echo-mcp fixture binary for the daemon platform.
+func itBinary(t *testing.T) string {
 	t.Helper()
-	if err := exec.Command("docker", "image", "inspect", fixtureImage).Run(); err == nil {
-		return fixtureImage
+	// out holds the binary path in a temp dir.
+	out := filepath.Join(t.TempDir(), "echo-mcp")
+	// cmd builds the fixture without cgo for linux.
+	cmd := exec.Command("go", "build", "-o", out, "signalbox/test/fixtures/echo-mcp")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build echo-mcp: %v\n%s", err, out)
 	}
-	// root holds the repository root for the build context.
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatalf("repo root: %v", err)
-	}
-	// build holds the image build with the repo root context.
-	build := exec.Command("docker", "build", "-t", fixtureImage,
-		"-f", "test/fixtures/echo-mcp/Dockerfile", ".")
-	build.Dir = root
-	// out holds the build output for the failure report.
-	out, err := build.CombinedOutput()
-	if err != nil {
-		t.Fatalf("docker build fixture: %v\n%s", err, out)
-	}
-	return fixtureImage
+	return out
 }
 
-// probeRemote starts a modern-only in-process remote with two tools.
-func probeRemote(t *testing.T) string {
+// itHook returns the pre-start hook that copies the fixture binary into a container.
+func itHook(t *testing.T, binPath string) func(context.Context, *client.Client, string) error {
 	t.Helper()
-	// srv holds the probe server.
-	srv := mcp.NewServer(&mcp.Implementation{Name: "probe-remote", Version: "1"}, nil)
-	// ping answers liveness checks.
-	ping := &mcp.Tool{Name: "ping", Description: "Answers pong.", InputSchema: json.RawMessage(`{"type":"object"}`)}
-	srv.AddTool(ping, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "pong"}}}, nil
-	})
-	// ts serves the probe over modern Streamable HTTP.
-	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true}))
+	// data holds the fixture binary bytes.
+	data, err := os.ReadFile(binPath)
+	if err != nil {
+		t.Fatalf("read fixture binary: %v", err)
+	}
+	return func(ctx context.Context, cli *client.Client, id string) error {
+		// buf holds the tar archive with the binary at mode 0755.
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		if err := tw.WriteHeader(&tar.Header{Name: "echo-mcp", Mode: 0o755, Size: int64(len(data))}); err != nil {
+			return err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return err
+		}
+		if err := tw.Close(); err != nil {
+			return err
+		}
+		_, err = cli.CopyToContainer(ctx, id, client.CopyToContainerOptions{DestinationPath: "/", Content: &buf})
+		return err
+	}
+}
+
+// echoRemote serves the echo fixture in-process with httptest, without a container.
+func echoRemote(t *testing.T) string {
+	t.Helper()
+	// mux routes the MCP endpoint path to the fixture era router.
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", echoserver.Handler(echoserver.New("both"), "both"))
+	// ts serves the fixture over HTTP.
+	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
-	return ts.URL
+	return ts.URL + "/mcp"
 }
 
 // stateWait collects state events per server for deadline waits.
@@ -139,22 +156,49 @@ func (w *stateWait) waitForCount(t *testing.T, ctx context.Context, id string, w
 	}
 }
 
-// waitCaps polls until the capability row for one server exists.
-func waitCaps(t *testing.T, ctx context.Context, st *store.Store, id string) {
+// capsWait collects capability change notifications per server for
+// deadline-bounded waits. The store write precedes the callback, so a
+// collected event implies a readable row.
+type capsWait struct {
+	// mu guards the per-server event counts.
+	mu sync.Mutex
+	// counts holds the notification count per server.
+	counts map[string]int
+	// notify wakes waiters on every event.
+	notify chan struct{}
+}
+
+// newCapsWait returns an empty collector.
+func newCapsWait() *capsWait {
+	return &capsWait{counts: map[string]int{}, notify: make(chan struct{}, 1024)}
+}
+
+// record counts one event.
+func (w *capsWait) record(id string) {
+	w.mu.Lock()
+	w.counts[id]++
+	w.mu.Unlock()
+	select {
+	case w.notify <- struct{}{}:
+	default:
+	}
+}
+
+// count returns the events recorded for one server.
+func (w *capsWait) count(id string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.counts[id]
+}
+
+// waitForCount waits until a server reaches n notifications.
+func (w *capsWait) waitForCount(t *testing.T, ctx context.Context, id string, n int) {
 	t.Helper()
-	// deadline bounds the capability store wait.
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		if _, err := st.GetServerCapabilities(ctx, id); err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no capability row for %q within 60 s", id)
-		}
+	for w.count(id) < n {
 		select {
 		case <-ctx.Done():
-			t.Fatalf("no capability row for %q: %v", id, ctx.Err())
-		case <-time.After(500 * time.Millisecond):
+			t.Fatalf("server %q reached %d capability changes, want %d: %v", id, w.count(id), n, ctx.Err())
+		case <-w.notify:
 		}
 	}
 }
@@ -181,10 +225,12 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	ctx := context.Background()
 	// started marks the run start for the timing report.
 	started := time.Now()
-	// image holds the tested echo image.
-	image := ensureFixtureImage(t)
-	// remoteURL holds the in-process modern remote.
-	remoteURL := probeRemote(t)
+	// image holds the stock image; the hook copies the fixture binary in.
+	image := fixtureImage
+	// bin holds the test-built fixture binary for the hook.
+	bin := itBinary(t)
+	// remoteURL holds the in-process echo fixture remote.
+	remoteURL := echoRemote(t)
 	t.Setenv("SIGNALBOX_MASTER_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	// st holds a store with four servers.
 	st, err := store.Open(ctx, t.TempDir())
@@ -196,8 +242,8 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	servers := []struct {
 		id, slug, kind, spec string
 	}{
-		{"it-stdio", "upstdio", KindContainerStdio, `{"kind":"container-stdio","container":{"image":"` + image + `"},"env":[]}`},
-		{"it-http", "uphttp", KindContainerHTTP, `{"kind":"container-http","container":{"image":"` + image + `","port":8080,"path":"/mcp","args":["-transport","http","-addr",":8080","-path","/mcp"]},"env":[]}`},
+		{"it-stdio", "upstdio", KindContainerStdio, `{"kind":"container-stdio","container":{"image":"` + image + `","command":["/echo-mcp"]},"env":[]}`},
+		{"it-http", "uphttp", KindContainerHTTP, `{"kind":"container-http","container":{"image":"` + image + `","port":8080,"path":"/mcp","command":["/echo-mcp"],"args":["-transport","http","-addr",":8080","-path","/mcp"]},"env":[]}`},
 		{"it-remote", "upremote", KindRemote, `{"kind":"remote","remote":{"url":"` + remoteURL + `","transport":"auto","headers":[],"auth":{"type":"none"}}}`},
 		{"it-needscfg", "upneedscfg", KindContainerStdio, `{"kind":"container-stdio","container":{"image":"` + image + `"},"env":[{"name":"MISSING","secretId":"no-such-secret"}]}`},
 	}
@@ -211,6 +257,7 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	}
 	// rt holds the runtime for this installation.
 	rt := docker.New("it-upstream-manager")
+	rt.SetPreStartHook(itHook(t, bin))
 	// connectCtx bounds the daemon dial.
 	connectCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
@@ -224,13 +271,12 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 		_ = rt.StopAll(stopCtx)
 		_ = rt.Close()
 	})
-	// states collects state events; caps collects capability changes.
+	// states collects state events; changes collects capability changes.
 	states := newStateWait()
-	// caps carries capability change notifications.
-	caps := make(chan string, 64)
+	changes := newCapsWait()
 	// m holds the manager under test.
 	m := New(st, rt, st.RevealSecret,
-		func(id string) { caps <- id },
+		func(id string) { changes.record(id) },
 		func(id string, state State) { states.record(id, state) },
 	)
 	// runCtx ends the manager at test end.
@@ -263,10 +309,16 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	if httpStatus.Era != EraModern || httpStatus.ProtocolVersion != "2026-07-28" {
 		t.Fatalf("http era = %q %q, want modern 2026-07-28", httpStatus.Era, httpStatus.ProtocolVersion)
 	}
+	// The initial refresh stores and reports each ready server once.
+	// capsCtx bounds the initial capability waits.
+	capsCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	changes.waitForCount(t, capsCtx, "it-stdio", 1)
+	changes.waitForCount(t, capsCtx, "it-http", 1)
+	changes.waitForCount(t, capsCtx, "it-remote", 1)
 	// want holds the five echo tool names.
 	want := []string{"add_tool", "ask_name", "echo", "fail", "slow"}
-	for _, id := range []string{"it-stdio", "it-http"} {
-		waitCaps(t, ctx, st, id)
+	for _, id := range []string{"it-stdio", "it-http", "it-remote"} {
 		// row holds the cached capabilities for the tool check.
 		row, err := st.GetServerCapabilities(ctx, id)
 		if err != nil {
@@ -287,39 +339,25 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 			t.Fatalf("%s tools = %v, want %v", id, names, want)
 		}
 	}
-	// Drain the initial capability notifications.
-	for range 3 {
-		select {
-		case <-caps:
-		case <-time.After(60 * time.Second):
-			t.Fatalf("initial capability notification missing")
-		}
-	}
-	// Call add_tool through the stdio session to trigger list_changed.
-	// sess holds the live stdio session.
-	sess, ok := m.Session("it-stdio")
+	// Call add_tool through the remote session to trigger list_changed.
+	// sess holds the live remote session.
+	sess, ok := m.Session("it-remote")
 	if !ok {
-		t.Fatalf("Session(it-stdio) = false, want true")
+		t.Fatalf("Session(it-remote) = false, want true")
 	}
 	// callCtx bounds the add_tool call.
 	callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	if _, err := sess.CallTool(callCtx, &mcp.CallToolParams{Name: "add_tool", Arguments: map[string]any{"name": "extra"}}); err != nil {
+	if _, err := sess.CallTool(callCtx, &mcp.CallToolParams{Name: "add_tool", Arguments: map[string]any{"name": "extra-remote"}}); err != nil {
 		t.Fatalf("CallTool(add_tool) = %v", err)
 	}
+	// The remote refresh reports once more with the new tool in the cache.
 	// changedCtx bounds the capability change wait.
 	changedCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	select {
-	case id := <-caps:
-		if id != "it-stdio" {
-			t.Fatalf("capabilities changed for %q, want it-stdio", id)
-		}
-	case <-changedCtx.Done():
-		t.Fatalf("OnCapabilitiesChanged missing after add_tool: %v", changedCtx.Err())
-	}
+	changes.waitForCount(t, changedCtx, "it-remote", 2)
 	// updated holds the refreshed capability row with the new tool.
-	updated, err := st.GetServerCapabilities(ctx, "it-stdio")
+	updated, err := st.GetServerCapabilities(ctx, "it-remote")
 	if err != nil {
 		t.Fatalf("GetServerCapabilities() = %v", err)
 	}
@@ -331,18 +369,12 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	// found reports the runtime-added tool in the cache.
 	found := false
 	for _, tool := range lists.Tools {
-		if tool.Name == "extra" {
+		if tool.Name == "extra-remote" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("refreshed tools lack extra")
-	}
-	// Exactly one notification fires for the burst.
-	select {
-	case id := <-caps:
-		t.Fatalf("extra capability notification for %q, want exactly one", id)
-	case <-time.After(4 * time.Second):
+		t.Fatalf("refreshed tools lack extra-remote")
 	}
 	// Killing the stdio container restarts it to Ready again.
 	// readyBefore counts Ready entries before the kill.
@@ -377,6 +409,21 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	enableCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 	states.waitForState(t, enableCtx, "it-remote", StateReady)
+	// Capability notifications are exact: one initial refresh per ready
+	// server, one more for the remote add_tool, and no refresh without a
+	// content change. All triggers ran, so the counts are final.
+	if got := changes.count("it-stdio"); got != 1 {
+		t.Fatalf("it-stdio changes = %d, want 1", got)
+	}
+	if got := changes.count("it-http"); got != 1 {
+		t.Fatalf("it-http changes = %d, want 1", got)
+	}
+	if got := changes.count("it-remote"); got != 2 {
+		t.Fatalf("it-remote changes = %d, want 2", got)
+	}
+	if got := changes.count("it-needscfg"); got != 0 {
+		t.Fatalf("it-needscfg changes = %d, want 0", got)
+	}
 	// Explicit stops before the leak check; the deferred stops stay as backup.
 	// stopCtx bounds the explicit manager and runtime shutdown.
 	stopCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

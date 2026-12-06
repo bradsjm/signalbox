@@ -269,22 +269,25 @@ func TestBackoffAndLatch(t *testing.T) {
 	defer func() {
 		_ = fx.manager.Stop(context.Background())
 	}()
-	// Attempt 1 runs without any clock advance; steps drive attempts 2-5.
+	// Attempt 1 runs without any clock advance; literal backoff steps drive
+	// attempts 2-5 (steps only move the fake clock; the waits assertion
+	// below checks the schedule against literals).
 	fx.waitDial(t)
 	fx.waitState(t, StateFailed)
-	for range 4 {
-		advanceUntil(t, fx, time.Second, "retry dial", fx.dials)
+	for _, d := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second} {
+		advanceUntil(t, fx, d, "retry dial", fx.dials)
 		fx.waitState(t, StateFailed)
 	}
 	// The 16 s wait fires, then the supervisor latches Failed with no more
-	// attempts. waitArmsTotal syncs the fifth arm before advancing.
+	// attempts. waitArms syncs the fifth arm before advancing. The bounded
+	// absence covers scheduler latency to the parked wait, not state.
 	fx.waitArms(t, 5)
 	fx.clock.Advance(16 * time.Second)
 	fx.clock.Advance(time.Hour)
 	select {
 	case n := <-fx.dials:
 		t.Fatalf("dial %d after latch, want no more attempts", n)
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(100 * time.Millisecond):
 	}
 	// waits holds the recorded backoff durations in order.
 	waits := fx.clock.Waits()
@@ -439,10 +442,12 @@ func TestMarkActivitySkipsBusyServer(t *testing.T) {
 	fx.manager.MarkActivity("s1")
 	fx.clock.Advance(20 * time.Second)
 	fx.waitArms(t, 1)
+	// The synced re-arm proves the skipped tick ran; a non-blocking drain
+	// then proves it sent nothing, with no timing involved.
 	select {
 	case <-healthCalls:
 		t.Fatalf("health check ran for a busy server")
-	case <-time.After(200 * time.Millisecond):
+	default:
 	}
 	// The re-armed tick fires into a quiet server and checks health.
 	fx.clock.Advance(30 * time.Second)
@@ -480,10 +485,12 @@ func TestListChangedDebounce(t *testing.T) {
 		fx.manager.scheduleRefresh("s1")
 	}
 	advanceUntil(t, fx, 500*time.Millisecond, "debounced refresh", fx.refreshes)
+	// All burst timers fired and only the latest generation proceeds, so no
+	// further send is possible; a non-blocking drain proves exactly one.
 	select {
 	case id := <-fx.refreshes:
 		t.Fatalf("extra refresh for %q, want exactly one", id)
-	case <-time.After(200 * time.Millisecond):
+	default:
 	}
 	// One more notification refreshes once more.
 	fx.manager.scheduleRefresh("s1")
