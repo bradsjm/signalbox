@@ -19,8 +19,11 @@ const CALLS = 20;
 /** Limit in milliseconds for the 95th percentile of the call-to-label delay. */
 const P95_LIMIT_MS = 1000;
 
+/** Name of the client that this spec creates for its calls. */
+const A5_CLIENT = "e2e-a5";
+
 /** One client as the API lists it. */
-type ApiClient = { id: string; name: string };
+type ApiClient = { id: string; name: string; profileId: string };
 
 /** One server as the API lists it. */
 type ApiServer = { id: string; slug: string };
@@ -37,22 +40,23 @@ test("a finished call shows on its edge within one second and on the Activity pa
   const servers = (await (await page.request.get("/api/v1/servers")).json()) as ApiServer[];
   const clients = (await (await page.request.get("/api/v1/clients")).json()) as ApiClient[];
   const server = servers.find((candidate) => candidate.slug === SERVERS.remote.slug);
-  const client = clients.find((candidate) => candidate.name === LIMITED.client);
+  const limited = clients.find((candidate) => candidate.name === LIMITED.client);
   expect(server).toBeDefined();
-  expect(client).toBeDefined();
+  expect(limited).toBeDefined();
 
-  // The A6 spec showed the token once and did not keep it; rotating gives this spec a new one.
-  const rotated = await page.request.post(`/api/v1/clients/${client?.id}/rotate`);
-  expect(rotated.ok()).toBe(true);
-  const { token } = (await rotated.json()) as { token: string };
+  // A client of its own, with the profile that reaches the remote echo server, so the edge count
+  // starts at 0 and no call of an earlier spec can leave the 5-minute window during the loop.
+  const created = await page.request.post("/api/v1/clients", {
+    data: { name: A5_CLIENT, description: "", profileId: limited?.profileId },
+  });
+  expect(created.ok()).toBe(true);
+  const { id: clientId, token } = (await created.json()) as { id: string; token: string };
 
   await page.goto("/");
-  const label = page.getByTestId(`edge-label-${client?.id}-${server?.id}`);
-  await expect(label).toBeVisible();
+  const label = page.getByTestId(`edge-label-${clientId}-${server?.id}`);
+  await expect(label).toHaveText(labelText(0));
   await expect(page.getByTestId("live-chip")).toHaveAttribute("data-status", "live");
-  const shown = (await label.textContent()) ?? "";
-  let calls = Number.parseInt(shown, 10);
-  expect(Number.isNaN(calls)).toBe(false);
+  let calls = 0;
 
   const session = new McpSession(new URL("/mcp", page.url()).toString(), token);
   expect((await session.initialize()).error).toBeUndefined();
@@ -71,7 +75,7 @@ test("a finished call shows on its edge within one second and on the Activity pa
         document.querySelector(`[data-testid="${testId}"]`)?.textContent === text
           ? Date.now()
           : false,
-      [`edge-label-${client?.id}-${server?.id}`, labelText(calls)] as const,
+      [`edge-label-${clientId}-${server?.id}`, labelText(calls)] as const,
       { timeout: 10_000 },
     );
     delays.push(Math.max(0, ((await seen.jsonValue()) as number) - repliedAt));
@@ -83,13 +87,21 @@ test("a finished call shows on its edge within one second and on the Activity pa
   expect(p95).toBeLessThan(P95_LIMIT_MS);
 
   // The Activity page lists a call that finishes while it is open, with no reload.
-  await page.goto(`/activity?client=${client?.id}`);
+  // The gateway stores finished calls a moment after the reply, so the page loads them from the
+  // log only when all of them are stored.
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`/api/v1/calls?clientId=${clientId}&limit=50`);
+      return ((await response.json()) as { items: unknown[] }).items.length;
+    })
+    .toBe(CALLS);
+  await page.goto(`/activity?client=${clientId}`);
   const rows = page.locator('[data-testid^="feed-row-"]');
-  await expect(rows.first()).toBeVisible();
-  const before = await rows.count();
+  await expect(rows).toHaveCount(CALLS);
+  await expect(page.getByTestId("live-chip")).toHaveAttribute("data-status", "live");
   const reply = await session.callTool(toolName, { text: "a5-activity" });
   expect(reply.error).toBeUndefined();
-  await expect(rows).toHaveCount(before + 1);
+  await expect(rows).toHaveCount(CALLS + 1);
 
   // The System events tab lists the lifecycle events of the servers.
   await page.goto("/activity?tab=events&type=lifecycle");

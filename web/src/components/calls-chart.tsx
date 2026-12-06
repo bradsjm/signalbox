@@ -27,9 +27,9 @@ const WINDOWS = [
 /** Statistics window of the call charts. */
 export type StatsWindow = (typeof WINDOWS)[number]["value"];
 
-/** Series of the call chart: successful calls and errors share the stacked bars. */
+/** Series of the call chart: successful calls and errors share the stacked bars, so the bar height is the total. */
 const CALLS_CONFIG = {
-  ok: { label: "Calls", color: "var(--primary)" },
+  ok: { label: "Successful", color: "var(--primary)" },
   errors: { label: "Errors", color: "var(--destructive)" },
 } satisfies ChartConfig;
 
@@ -90,6 +90,7 @@ export function CallsChart({ stats }: CallsChartProps) {
     () =>
       (stats?.buckets ?? []).map((bucket) => ({
         start: bucket.start,
+        calls: bucket.calls,
         ok: bucket.calls - bucket.errors,
         errors: bucket.errors,
         p95Ms: Math.round(bucket.p95Ms),
@@ -98,7 +99,10 @@ export function CallsChart({ stats }: CallsChartProps) {
   );
   /** Formats a bucket start for an axis tick. */
   const tick = (iso: string) => tickLabel(iso, span);
-  /** Formats a bucket start for the tooltip heading. */
+  /** Formats the tooltip heading of the call chart: the bucket start and the total calls of the bucket. */
+  const callsHeading = (iso: unknown, items: readonly { payload?: { calls?: number } }[]) =>
+    `${new Date(String(iso)).toLocaleString("en-GB")}, ${items[0]?.payload?.calls ?? 0} calls`;
+  /** Formats the tooltip heading of the p95 chart: the bucket start. */
   const heading = (iso: unknown) => new Date(String(iso)).toLocaleString("en-GB");
   if (!stats) {
     return <div className="h-48 animate-pulse rounded-md bg-muted" />;
@@ -115,7 +119,7 @@ export function CallsChart({ stats }: CallsChartProps) {
             <CartesianGrid vertical={false} />
             <XAxis dataKey="start" tickFormatter={tick} tickLine={false} minTickGap={24} />
             <YAxis allowDecimals={false} width={32} />
-            <ChartTooltip content={<ChartTooltipContent labelFormatter={heading} />} />
+            <ChartTooltip content={<ChartTooltipContent labelFormatter={callsHeading} />} />
             <ChartLegend content={<ChartLegendContent />} />
             <Bar dataKey="ok" stackId="calls" fill="var(--color-ok)" isAnimationActive={false} />
             <Bar

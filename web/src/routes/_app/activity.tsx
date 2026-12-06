@@ -155,6 +155,8 @@ function ActivityPage() {
             {rangeSelect}
           </div>
           <CallsFeed
+            // A filter change mounts a new feed, which starts at the top and unfrozen.
+            key={`${search.client}|${search.server}|${search.outcome}|${search.range}`}
             filters={{
               clientId: search.client,
               serverId: search.server,
@@ -184,7 +186,11 @@ function ActivityPage() {
             </Select>
             {rangeSelect}
           </div>
-          <EventsFeed type={search.type} range={search.range} />
+          <EventsFeed
+            key={`${search.type}|${search.range}`}
+            type={search.type}
+            range={search.range}
+          />
         </TabsContent>
       </Tabs>
     </div>

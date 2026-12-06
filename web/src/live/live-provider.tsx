@@ -57,6 +57,9 @@ export function LiveProvider() {
           invalidatePrefix(queryClient, "/servers");
           invalidatePrefix(queryClient, "/calls");
           invalidatePrefix(queryClient, "/activity");
+          // The Activity feeds skip the per-delta refresh to keep their rows still, but after a
+          // reconnect they may have missed items, so they load again.
+          invalidatePrefix(queryClient, "feed-");
         }
       },
       onDelta: (delta) => {

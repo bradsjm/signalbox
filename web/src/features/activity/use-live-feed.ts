@@ -34,40 +34,84 @@ type LiveFeed<T> = {
   flush: () => void;
 };
 
-/**
- * Splits the live items of a feed into those that join the list and the count of those that wait.
- * Unfrozen, every matching item joins. Frozen, the items up to the anchor (the newest item that
- * was accepted when the freeze began) join, and the newer matching items wait, except those that
- * the loaded list holds already. A frozen feed without an anchor, or with an anchor that the cap
- * dropped, holds every live item.
- */
-export function splitLive<T>(
+/** Live items that joined the feed or wait for it, and the point of the live list that the feed has handled. */
+export type FeedState<T> = {
+  /** Matching live items that joined the feed, newest first, without repeated IDs. */
+  joined: T[];
+  /** Matching live items that arrived while the feed was frozen, newest first; they join on the next unfrozen render. */
+  waiting: T[];
+  /** ID of the newest live item that the feed has handled, or undefined when there was none. */
+  cursor: string | undefined;
+};
+
+/** Returns the live items that are newer than the cursor; all of them when the cursor is unknown or dropped by the cap. */
+function newerThan<T>(live: T[], cursor: string | undefined, getId: (item: T) => string): T[] {
+  /** Position of the cursor item in the live list. */
+  const at = cursor === undefined ? -1 : live.findIndex((item) => getId(item) === cursor);
+  return at === -1 ? live : live.slice(0, at);
+}
+
+/** Returns the first state of a feed: the matching live items that exist at the mount. */
+export function initialFeed<T>(
   live: T[],
-  anchor: string | undefined,
+  matches: (item: T) => boolean,
+  getId: (item: T) => string,
+): FeedState<T> {
+  return {
+    joined: live.filter(matches),
+    waiting: [],
+    cursor: live[0] ? getId(live[0]) : undefined,
+  };
+}
+
+/**
+ * Takes the live items that arrived after the cursor into the state, so the cap of the live list
+ * cannot remove them later. Frozen, the matching ones go to `waiting`, and the result counts the
+ * waiting items that the loaded list does not hold. Unfrozen, the waiting and the new matching
+ * items join `joined`. The cursor moves to the newest live item. The same state object comes back
+ * when nothing changes.
+ */
+export function absorb<T>(
+  state: FeedState<T>,
+  live: T[],
   frozen: boolean,
   loaded: T[],
   matches: (item: T) => boolean,
   getId: (item: T) => string,
-): { accepted: T[]; pending: number } {
-  if (!frozen) {
-    return { accepted: live.filter(matches), pending: 0 };
+): { state: FeedState<T>; pending: number } {
+  /** Live items that the feed has not handled yet. */
+  const newer = newerThan(live, state.cursor, getId);
+  /** IDs that the feed holds already. */
+  const known = new Set([...state.joined, ...state.waiting].map(getId));
+  /** New matching items without repeated IDs. */
+  const added = newer.filter((item) => matches(item) && !known.has(getId(item)));
+  /** Cursor after this step. */
+  const cursor = newer[0] ? getId(newer[0]) : state.cursor;
+  if (frozen) {
+    /** State with the new items in `waiting`; the old state when nothing changed. */
+    const next =
+      newer.length === 0 ? state : { ...state, waiting: [...added, ...state.waiting], cursor };
+    /** IDs of the loaded items, which show the waiting items already. */
+    const loadedIds = new Set(loaded.map(getId));
+    return {
+      state: next,
+      pending: next.waiting.filter((item) => !loadedIds.has(getId(item))).length,
+    };
   }
-  /** Position of the anchor, or -1 when there is none or the cap dropped it. */
-  const at = anchor === undefined ? -1 : live.findIndex((item) => getId(item) === anchor);
-  /** IDs of the loaded items, which show whatever the freeze holds. */
-  const loadedIds = new Set(loaded.map(getId));
+  if (newer.length === 0 && state.waiting.length === 0) {
+    return { state, pending: 0 };
+  }
   return {
-    accepted: (at === -1 ? [] : live.slice(at)).filter(matches),
-    pending: (at === -1 ? live : live.slice(0, at)).filter(
-      (item) => matches(item) && !loadedIds.has(getId(item)),
-    ).length,
+    state: { joined: [...added, ...state.waiting, ...state.joined], waiting: [], cursor },
+    pending: 0,
   };
 }
 
 /**
  * Merges a REST list with live items. While the stream is on and the table is at the top, each
- * matching live item joins the list at once. Otherwise the list is frozen: items that arrive
- * later are only counted, so the rows under the pointer do not move. `flush` releases them.
+ * matching live item joins the list at once and stays in it. Otherwise the list is frozen: items
+ * that arrive later are only counted, so the rows under the pointer do not move. `flush`
+ * releases them. Mount the feed with a `key` of its filters, so a filter change starts a new feed.
  */
 export function useLiveFeed<T>({
   loaded,
@@ -77,67 +121,49 @@ export function useLiveFeed<T>({
   getTime,
 }: LiveFeedOptions<T>): LiveFeed<T> {
   /** True while the stream is on. */
-  const [stream, setStreamState] = useState(true);
+  const [stream, setStream] = useState(true);
   /** True while the table is scrolled to the top. */
   const [atTop, setAtTop] = useState(true);
-  /** Freeze marker: the newest live item that was accepted when the feed froze, or undefined when it held none. Undefined as a whole means not frozen. */
-  const [held, setHeld] = useState<{ anchor: string | undefined }>();
   /** Scroll region of the table. */
   const scroller = useRef<HTMLElement | null>(null);
   /** IDs of the live items that existed when the feed mounted. */
   const [mountIds] = useState(() => new Set(live.map(getId)));
+  /** Joined live items and the cursor. */
+  const [state, setState] = useState(() => initialFeed(live, matches, getId));
 
-  /** Newest live item, the anchor of a new freeze. */
-  const newest = live[0] ? getId(live[0]) : undefined;
-  /** Freezes the feed at the current newest live item, unless it is frozen already. */
-  const hold = () => setHeld((current) => current ?? { anchor: newest });
-
-  /** Live items that join the list, and the count of matching items that wait. */
-  const { accepted, pending } = useMemo(
-    () => splitLive(live, held?.anchor, held !== undefined, loaded, matches, getId),
-    [held, live, loaded, matches, getId],
-  );
+  /** The state after the newest live items, and the count of those that wait. */
+  const next = absorb(state, live, !stream || !atTop, loaded, matches, getId);
+  if (next.state !== state) {
+    // Derived state: React renders again at once with the new state, before it paints.
+    setState(next.state);
+  }
 
   /** Merged list without repeated IDs, newest start time first. */
   const rows = useMemo(() => {
     /** IDs that the list already holds. */
     const seen = new Set<string>();
-    return [...accepted, ...loaded]
+    return [...next.state.joined, ...loaded]
       .filter((item) => !seen.has(getId(item)) && seen.add(getId(item)))
       .sort((a, b) => Date.parse(getTime(b)) - Date.parse(getTime(a)));
-  }, [accepted, loaded, getId, getTime]);
+  }, [next.state.joined, loaded, getId, getTime]);
 
-  /** IDs of the accepted live items that are new since the mount. */
+  /** IDs of the joined live items that are new since the mount. */
   const freshIds = useMemo(
-    () => new Set(accepted.map(getId).filter((id) => !mountIds.has(id))),
-    [accepted, getId, mountIds],
+    () => new Set(next.state.joined.map(getId).filter((id) => !mountIds.has(id))),
+    [next.state.joined, getId, mountIds],
   );
 
   return {
     rows,
     freshIds,
-    pending,
+    pending: next.pending,
     stream,
     scroller,
-    setStream: (on) => {
-      setStreamState(on);
-      if (!on) {
-        hold();
-      } else if (atTop) {
-        setHeld(undefined);
-      }
-    },
-    onScrollTop: (top) => {
-      setAtTop(top);
-      if (!top) {
-        hold();
-      } else if (stream) {
-        setHeld(undefined);
-      }
-    },
+    setStream,
+    onScrollTop: setAtTop,
     flush: () => {
       scroller.current?.scrollTo({ top: 0 });
-      setHeld(stream ? undefined : { anchor: newest });
+      setState(absorb(state, live, false, loaded, matches, getId).state);
     },
   };
 }
