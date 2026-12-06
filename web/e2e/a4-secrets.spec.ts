@@ -12,9 +12,8 @@ test.describe.configure({ mode: "serial" });
 test("a created secret value appears in no API response and no screen", async ({ page }) => {
   await login(page);
 
-  const bodies = recordApiBodies(page);
-
   await page.goto("/settings?section=secrets");
+  const bodies = recordApiBodies(page);
   await page.getByRole("button", { name: "New secret" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill(SECRET_NAME);

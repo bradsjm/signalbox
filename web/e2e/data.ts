@@ -1,6 +1,6 @@
 // Fixture data shared by the end-to-end specs. The specs run in one order against one
 // gateway (see playwright.config.ts), so later specs reuse what earlier specs created.
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Response } from "@playwright/test";
 
 /** Admin password that the setup spec sets and every later spec logs in with. */
 export const ADMIN_PASSWORD = "e2e-admin-password-1";
@@ -22,13 +22,15 @@ export const PYPI_PACKAGE = { name: "mcp-server-time", version: "2026.12.5" };
 
 /**
  * Records the body of every non-streaming `/api/` response that the page receives from now on.
- * The returned function waits for all bodies and returns them; a body that cannot be read fails
- * the caller, so an unread response never counts as free of a secret.
+ * The returned function stops the recording, then waits for all bodies and returns them; a body
+ * that cannot be read fails the caller, so an unread response never counts as free of a secret.
+ * Start the recording after a navigation, so no response of the previous document is read.
  */
 export function recordApiBodies(page: Page): () => Promise<string[]> {
   /** Pending body reads, one per recorded response. */
   const bodies: Promise<string>[] = [];
-  page.on("response", (response) => {
+  /** Response listener that starts one body read per API response. */
+  const onResponse = (response: Response) => {
     /** Path of the response URL. */
     const path = new URL(response.url()).pathname;
     /** True for an SSE response, whose body never ends while the page is open. */
@@ -36,8 +38,12 @@ export function recordApiBodies(page: Page): () => Promise<string[]> {
     if (path.startsWith("/api/") && !stream) {
       bodies.push(response.text());
     }
-  });
-  return () => Promise.all(bodies);
+  };
+  page.on("response", onResponse);
+  return () => {
+    page.off("response", onResponse);
+    return Promise.all(bodies);
+  };
 }
 
 /** URL of the remote echo server that `scripts/e2e.sh` starts on the host. */

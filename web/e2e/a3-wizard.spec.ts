@@ -94,9 +94,10 @@ test("container HTTP server", async ({ page }) => {
 
 test("remote server with a bearer token from a secret", async ({ page }) => {
   await login(page);
-  // A4: responses about a server that references the secret must not contain its value.
-  const bodies = recordApiBodies(page);
   const dialog = await startWizard(page, /^Remote server/);
+  // A4: responses about a server that references the secret must not contain its value.
+  // Recording starts after the wizard's page navigation; later page changes are client-side.
+  const bodies = recordApiBodies(page);
   await dialog.getByLabel("URL", { exact: true }).fill(REMOTE_URL);
   await dialog.getByRole("combobox", { name: "Authentication" }).click();
   await page.getByRole("option", { name: "Bearer token from a secret" }).click();
