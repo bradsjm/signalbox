@@ -10,6 +10,13 @@ import { type LiveEvents, streamSSE } from "./sse";
 /** Milliseconds between invalidations of the call and activity queries. */
 const INVALIDATE_MS = 5000;
 
+/**
+ * Milliseconds after a snapshot before the Activity feeds load again. It is longer than the 1 s
+ * batch interval in which the gateway stores finished calls, so calls that finished just before
+ * the stream opened are stored by then.
+ */
+const FEED_REFETCH_MS = 1500;
+
 /** Connection that the mounted provider runs, or undefined when none runs. */
 let current: LiveConnection | undefined;
 
@@ -47,6 +54,8 @@ export function LiveProvider() {
       () => invalidatePrefix(queryClient, "/activity"),
       INVALIDATE_MS,
     );
+    /** Timer of the delayed feed reload after a snapshot, if one is pending. */
+    let feedTimer: ReturnType<typeof setTimeout> | undefined;
     /** Connection that this effect owns. */
     const connection = startLiveConnection({
       stream: (opts) => streamSSE<LiveEvents>("/live", opts),
@@ -57,10 +66,12 @@ export function LiveProvider() {
           invalidatePrefix(queryClient, "/servers");
           invalidatePrefix(queryClient, "/calls");
           invalidatePrefix(queryClient, "/activity");
-          // The Activity feeds skip the per-delta refresh to keep their rows still, but after a
-          // reconnect they may have missed items, so they load again.
-          invalidatePrefix(queryClient, "feed-");
         }
+        // The Activity feeds skip the per-delta refresh to keep their rows still. A snapshot carries
+        // no calls, so items that finished before this stream opened (on page load or during a
+        // reconnect gap) reach the feeds only through one reload after the gateway stored them.
+        clearTimeout(feedTimer);
+        feedTimer = setTimeout(() => invalidatePrefix(queryClient, "feed-"), FEED_REFETCH_MS);
       },
       onDelta: (delta) => {
         setLive(applyDelta(getLive(), delta, Date.now()));
@@ -79,6 +90,7 @@ export function LiveProvider() {
     current = connection;
     return () => {
       connection.stop();
+      clearTimeout(feedTimer);
       calls.cancel();
       activity.cancel();
       current = undefined;
