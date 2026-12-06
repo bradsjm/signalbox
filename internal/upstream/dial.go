@@ -87,6 +87,7 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 	// spec holds the container spec for this revision.
 	spec := mapToContainer(row.slug, revisionName(row.revision), row.spec, env)
 	spec.Test = row.probe != nil
+	// err reports the image pull failure.
 	if err := m.pullImage(ctx, row, spec.Image); err != nil {
 		return dialResult{}, err
 	}
@@ -214,6 +215,7 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 	// spec holds the container spec for this revision.
 	spec := mapToContainer(row.slug, revisionName(row.revision), row.spec, env)
 	spec.Test = row.probe != nil
+	// err reports the image pull failure.
 	if err := m.pullImage(ctx, row, spec.Image); err != nil {
 		return dialResult{}, err
 	}

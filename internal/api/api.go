@@ -53,6 +53,8 @@ type Deps struct {
 	Live LiveSource
 	// Docker is the container runtime, nil when Docker mode is none.
 	Docker *docker.Runtime
+	// Done closes at shutdown and ends the open SSE streams; nil never ends them.
+	Done <-chan struct{}
 	// KeepAlive replaces the 15 s keep-alive ticker of SSE streams in tests;
 	// nil gives every stream its own real ticker.
 	KeepAlive <-chan time.Time

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"reflect"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -141,19 +140,29 @@ func (s *service) registerStreams(api huma.API) {
 		OperationID: "test-server", Method: http.MethodPost, Path: "/servers/test",
 		Summary: "Test a server definition without storing it", Tags: []string{"servers"}, Security: authed,
 	}, testEvents, s.streamTest)
-	// registry holds the schema components of the document.
-	registry := api.OpenAPI().Components.Schemas
-	// variants holds one reference per test event payload.
-	variants := make([]*huma.Schema, 0, len(testEvents))
-	// payload holds one event payload sample for its reference; the fixed
-	// order keeps the generated document stable.
-	for _, payload := range []any{TestStepEvent{}, TestPullProgressEvent{}, TestResultEvent{}, TestErrorEvent{}} {
-		variants = append(variants, registry.Schema(reflect.TypeOf(payload), true, ""))
-	}
-	registry.Map()["TestStreamEvent"] = &huma.Schema{OneOf: variants}
-	// The document drops unreferenced components, so the test response
-	// names TestStreamEvent as its item type.
-	api.OpenAPI().Paths["/servers/test"].Post.Responses["200"].Content["text/event-stream"].Schema.Items = &huma.Schema{Ref: "#/components/schemas/TestStreamEvent"}
+	// body holds the SSE array schema that Huma generated for the test response.
+	body := api.OpenAPI().Paths["/servers/test"].Post.Responses["200"].Content["text/event-stream"].Schema
+	// The items schema is a oneOf of event wrappers (event name const plus
+	// data reference). Moving it into a named component keeps that mapping
+	// and gives the web client one TestStreamEvent type; the document drops
+	// unreferenced components, so the response items point at it.
+	api.OpenAPI().Components.Schemas.Map()["TestStreamEvent"] = body.Items
+	body.Items = &huma.Schema{Ref: "#/components/schemas/TestStreamEvent"}
+}
+
+// untilShutdown returns a context that also ends when Deps.Done closes, so
+// a stream handler stops at shutdown and releases whatever it owns.
+func (s *service) untilShutdown(ctx context.Context) (context.Context, context.CancelFunc) {
+	// derived ends with ctx, with the returned cancel, or at shutdown.
+	derived, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-s.Done:
+			cancel()
+		case <-derived.Done():
+		}
+	}()
+	return derived, cancel
 }
 
 // keepAlive returns the keep-alive tick channel and its stop function.
@@ -170,6 +179,9 @@ func (s *service) keepAlive() (<-chan time.Time, func()) {
 // the client leaves or the telemetry subscription closes. The subscription
 // opens before the snapshot is read, so no delta falls between them.
 func (s *service) streamLive(ctx context.Context, _ *struct{}, send sse.Sender) {
+	// ctx now also ends at shutdown; stopCtx releases it.
+	ctx, stopCtx := s.untilShutdown(ctx)
+	defer stopCtx()
 	// deltas receives the live deltas; cancel removes the subscription.
 	deltas, cancel := s.Live.Subscribe()
 	defer cancel()
@@ -211,7 +223,7 @@ func (s *service) requireLogs(api huma.API) func(huma.Context, func(huma.Context
 	return func(ctx huma.Context, next func(huma.Context)) {
 		// id holds the server ID of the path.
 		id := ctx.Param("id")
-		// row holds the stored server for the kind check.
+		// row holds the stored server for the kind check; err is sql.ErrNoRows for an unknown ID.
 		row, err := s.Store.GetServer(ctx.Context(), id)
 		if errors.Is(err, sql.ErrNoRows) {
 			_ = huma.WriteErr(api, ctx, http.StatusNotFound, "server not found")
@@ -238,6 +250,9 @@ func (s *service) requireLogs(api huma.API) func(huma.Context, func(huma.Context
 // can appear twice but never goes missing. The stream ends when the client
 // leaves or the server runs in a new container, so the browser reconnects.
 func (s *service) streamLogs(ctx context.Context, in *IDInput, send sse.Sender) {
+	// ctx now also ends at shutdown; stopCtx releases it.
+	ctx, stopCtx := s.untilShutdown(ctx)
+	defer stopCtx()
 	// ring holds the log buffer of the current container.
 	ring := s.Upstream.Logs(in.ID)
 	if ring == nil {
@@ -284,6 +299,9 @@ func (s *service) streamLogs(ctx context.Context, in *IDInput, send sse.Sender) 
 // and the result or the failure. The probe always tears its connection and
 // container down, also when the client leaves and ctx ends.
 func (s *service) streamTest(ctx context.Context, in *TestServerInput, send sse.Sender) {
+	// ctx now also ends at shutdown; stopCtx releases it.
+	ctx, stopCtx := s.untilShutdown(ctx)
+	defer stopCtx()
 	// res holds the test result; err holds the failure.
 	res, err := s.Upstream.Probe(ctx, in.Body.Slug, in.Body.Spec, time.Duration(callTimeout(in.Body.CallTimeoutMs))*time.Millisecond, upstream.ProbeHooks{
 		Step: func(name, status string) {

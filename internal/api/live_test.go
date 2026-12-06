@@ -107,6 +107,18 @@ func TestLive_SnapshotThenDeltaFromRealTelemetry(t *testing.T) {
 	}
 }
 
+func TestLive_EndsAtServerShutdown(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	// conn is the open live stream.
+	conn := e.openSSE(http.MethodGet, "/api/v1/live", nil, cookie)
+	if ev := conn.mustNext(); ev.name != "snapshot" {
+		t.Fatalf("first event = %q, want snapshot", ev.name)
+	}
+	close(e.shutdown)
+	conn.expectEnd()
+}
+
 func TestLive_SkipsStaleDeltasAndEndsWhenSubscriptionCloses(t *testing.T) {
 	// feed carries deltas to the stream; its snapshot has Seq 5.
 	feed := &fakeLive{snap: telemetry.LiveSnapshot{Seq: 5}, deltas: make(chan telemetry.LiveDelta, 4)}

@@ -214,17 +214,17 @@ func decodeCursor(cursor string) (int64, string, error) {
 	if cursor == "" {
 		return -1, "", nil
 	}
-	// raw holds the decoded token text.
+	// raw holds the decoded token text; err reports a malformed encoding.
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
 		return 0, "", err
 	}
-	// msText and id hold the two parts of the token.
+	// msText and id hold the two parts of the token; ok is false without a separator.
 	msText, id, ok := strings.Cut(string(raw), ":")
 	if !ok {
 		return 0, "", fmt.Errorf("cursor has no separator")
 	}
-	// ms holds the sort time of the last row.
+	// ms holds the sort time of the last row; err reports a non-numeric time.
 	ms, err := strconv.ParseInt(msText, 10, 64)
 	if err != nil || ms < 0 {
 		return 0, "", fmt.Errorf("cursor has a bad time")
@@ -256,14 +256,14 @@ func callOf(row db.CallRecord) CallRecord {
 
 // listCalls returns one page of call records under the filters.
 func (s *service) listCalls(ctx context.Context, in *ListCallsInput) (*CallPageOutput, error) {
-	// afterStarted and afterID hold the cursor position.
+	// afterStarted and afterID hold the cursor position; err reports an invalid cursor.
 	afterStarted, afterID, err := decodeCursor(in.Cursor)
 	if err != nil {
 		return nil, fieldError("query.cursor", "invalid cursor")
 	}
 	// fromMs and toMs hold the time range.
 	fromMs, toMs := rangeMs(in.From, in.To)
-	// rows holds one row more than the page, to detect a next page.
+	// rows holds one row more than the page, to detect a next page; err reports the query failure.
 	rows, err := s.Store.ListCallRecords(ctx, db.ListCallRecordsParams{
 		ClientID: in.ClientID, ServerID: in.ServerID, Outcome: in.Outcome, Kind: in.Kind,
 		FromMs: fromMs, ToMs: toMs, AfterStarted: afterStarted, AfterID: afterID, RowLimit: int64(in.Limit) + 1,
@@ -286,7 +286,7 @@ func (s *service) listCalls(ctx context.Context, in *ListCallsInput) (*CallPageO
 
 // getCall returns one call record.
 func (s *service) getCall(ctx context.Context, in *IDInput) (*CallOutput, error) {
-	// row holds the stored call.
+	// row holds the stored call; err is sql.ErrNoRows for an unknown ID.
 	row, err := s.Store.GetCallRecord(ctx, in.ID)
 	if err != nil {
 		return nil, notFound(err, "call")
@@ -306,7 +306,7 @@ func (s *service) callStats(ctx context.Context, in *CallStatsInput) (*CallStats
 	end := (time.Now().UnixMilli()/width.Milliseconds() + 1) * width.Milliseconds()
 	// start is the start of the first bucket.
 	start := end - window.Milliseconds()
-	// rows holds the start, duration, and outcome of every call in the window.
+	// rows holds the start, duration, and outcome of every call in the window; err reports the query failure.
 	rows, err := s.Store.ListCallStatRows(ctx, db.ListCallStatRowsParams{
 		FromMs: start, ToMs: end, ClientID: in.ClientID, ServerID: in.ServerID,
 	})
@@ -346,14 +346,14 @@ func (s *service) callStats(ctx context.Context, in *CallStatsInput) (*CallStats
 
 // listActivity returns one page of activity events under the filters.
 func (s *service) listActivity(ctx context.Context, in *ListActivityInput) (*ActivityPageOutput, error) {
-	// afterTs and afterID hold the cursor position.
+	// afterTs and afterID hold the cursor position; err reports an invalid cursor.
 	afterTs, afterID, err := decodeCursor(in.Cursor)
 	if err != nil {
 		return nil, fieldError("query.cursor", "invalid cursor")
 	}
 	// fromMs and toMs hold the time range.
 	fromMs, toMs := rangeMs(in.From, in.To)
-	// rows holds one row more than the page, to detect a next page.
+	// rows holds one row more than the page, to detect a next page; err reports the query failure.
 	rows, err := s.Store.ListActivityEvents(ctx, db.ListActivityEventsParams{
 		TypePrefix: in.Type, Actor: in.Actor, FromMs: fromMs, ToMs: toMs,
 		AfterTs: afterTs, AfterID: afterID, RowLimit: int64(in.Limit) + 1,

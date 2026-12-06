@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -92,18 +93,20 @@ func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPConta
 		},
 	})
 	if createErr != nil {
+		// A cancelled create can still have made the container on the daemon.
+		r.discardContainer(ctx, cli, name, netName)
 		return nil, fmt.Errorf("docker: create %q: %w", name, createErr)
 	}
 	if r.preStartHook != nil {
 		// hookErr reports the test hook failure before start.
 		if hookErr := r.preStartHook(ctx, cli, created.ID); hookErr != nil {
-			_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
+			r.discardContainer(ctx, cli, created.ID, netName)
 			return nil, hookErr
 		}
 	}
 	// startErr reports the daemon start failure.
 	if _, startErr := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); startErr != nil {
-		_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
+		r.discardContainer(ctx, cli, created.ID, netName)
 		return nil, fmt.Errorf("docker: start %q: %w", name, startErr)
 	}
 	// logs holds stdout and stderr lines from the log stream.
@@ -119,7 +122,7 @@ func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPConta
 	baseURL, urlErr := r.httpURL(ctx, created.ID, name, netName, spec.HTTPPort)
 	if urlErr != nil {
 		logsCancel()
-		_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
+		r.discardContainer(ctx, cli, created.ID, netName)
 		return nil, urlErr
 	}
 	// c holds the running HTTP container handle.
@@ -333,6 +336,26 @@ func (r *Runtime) followLogs(ctx context.Context, id string, logs *LogRing, done
 	// errW forwards stderr lines into the ring buffer.
 	errW := &logLineWriter{logs: logs}
 	_, _ = stdcopy.StdCopy(outW, errW, body)
+}
+
+// discardTimeout bounds the cleanup of one container that failed to start.
+const discardTimeout = 10 * time.Second
+
+// discardContainer force-removes a container that failed to start and, for
+// an HTTP container, removes its network when nothing else uses it. It runs
+// on a context detached from ctx, because the failure is often the
+// cancellation of ctx itself and a cancelled context would leave the
+// container behind. A cleanup failure is dropped: the periodic sweep retries.
+func (r *Runtime) discardContainer(ctx context.Context, cli *client.Client, idOrName, netName string) {
+	// cleanCtx outlives a cancelled ctx and is bounded by discardTimeout.
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), discardTimeout)
+	defer cancel()
+	_, _ = cli.ContainerRemove(cleanCtx, idOrName, client.ContainerRemoveOptions{Force: true})
+	if netName != "" {
+		// ownID holds the gateway container ID, empty outside a container.
+		ownID, _ := r.ownContainerID(cleanCtx)
+		_, _ = removeNetworkIfOnlySelf(cleanCtx, cli, netName, ownID)
+	}
 }
 
 // stopHTTP stops a container, disconnects the gateway, and removes the

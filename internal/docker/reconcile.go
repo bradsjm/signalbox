@@ -62,27 +62,6 @@ type SweepResult struct {
 	Networks int
 }
 
-// CountContainers returns the number of containers with the install label,
-// running or not.
-func (r *Runtime) CountContainers(ctx context.Context) (int, error) {
-	// cli holds the connected engine client.
-	// cliOK reports whether the runtime is connected.
-	cli, cliOK := r.client()
-	if !cliOK {
-		return 0, fmt.Errorf("docker: not connected")
-	}
-	// found holds every container with the install label.
-	// listErr reports the daemon container list failure.
-	found, listErr := cli.ContainerList(ctx, client.ContainerListOptions{
-		All:     true,
-		Filters: make(client.Filters).Add("label", LabelInstall+"="+r.installID),
-	})
-	if listErr != nil {
-		return 0, fmt.Errorf("docker: count containers: %w", listErr)
-	}
-	return len(found.Items), nil
-}
-
 // Sweep removes exited and dead labeled containers, test containers older
 // than 10 min, and empty managed sb-net-* networks of this installation.
 // live reports containers the caller still wants. The result counts what

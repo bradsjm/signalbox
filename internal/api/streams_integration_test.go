@@ -100,7 +100,7 @@ func TestIntegrationServerTest_ContainerStdioLeavesNoContainer(t *testing.T) {
 	e := newEnvOpts(t, envOpts{rt: rt})
 	cookie := e.login()
 
-	conn := e.openSSE(http.MethodPost, "/api/v1/servers/test", map[string]any{"slug": "itprobe", "callTimeoutMs": 20000, "spec": stdioSpec()}, cookie)
+	conn := e.openSSEWithin(3*time.Minute, http.MethodPost, "/api/v1/servers/test", map[string]any{"slug": "itprobe", "callTimeoutMs": 20000, "spec": stdioSpec()}, cookie)
 	// steps holds the step events in arrival order.
 	var steps []stepOf
 	// last holds the event that ended the step sequence.
@@ -150,12 +150,41 @@ func TestIntegrationServerTest_ContainerStdioLeavesNoContainer(t *testing.T) {
 	}
 	conn.expectEnd()
 
-	// countCtx bounds the daemon list.
-	countCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if n, err := rt.CountContainers(countCtx); err != nil || n != 0 {
-		t.Fatalf("containers with the install label after the test = %d, %v; want 0", n, err)
+	if left := testContainers(t, "it-api-test"); len(left) != 0 {
+		t.Fatalf("test containers left after the stream ended: %v", left)
 	}
+}
+
+// testContainers lists the names of containers that carry the test role
+// label and the install label, running or not.
+func testContainers(t *testing.T, installID string) []string {
+	t.Helper()
+	// cli holds an engine client from the environment.
+	cli, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Fatalf("client.New() = %v", err)
+	}
+	defer cli.Close()
+	// listCtx bounds the daemon list.
+	listCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// found holds the labeled containers.
+	found, err := cli.ContainerList(listCtx, client.ContainerListOptions{
+		All: true,
+		Filters: make(client.Filters).
+			Add("label", docker.LabelInstall+"="+installID).
+			Add("label", docker.LabelRole+"="+docker.LabelValueTest),
+	})
+	if err != nil {
+		t.Fatalf("ContainerList() = %v", err)
+	}
+	// names holds the container names.
+	var names []string
+	// item holds one listed container.
+	for _, item := range found.Items {
+		names = append(names, item.Names...)
+	}
+	return names
 }
 
 func TestIntegrationServerLogs_ReplaysContainerStderr(t *testing.T) {
@@ -176,7 +205,7 @@ func TestIntegrationServerLogs_ReplaysContainerStderr(t *testing.T) {
 	r.decode(t, &created)
 	e.waitCaps(created.ID)
 
-	conn := e.openSSE(http.MethodGet, "/api/v1/servers/"+created.ID+"/logs", nil, cookie)
+	conn := e.openSSEWithin(time.Minute, http.MethodGet, "/api/v1/servers/"+created.ID+"/logs", nil, cookie)
 	if conn.status != http.StatusOK {
 		t.Fatalf("GET logs = %d, want 200", conn.status)
 	}

@@ -148,7 +148,7 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 		}
 		return &ProbeError{Step: run.failedStep, Reason: compactError(err), StderrTail: run.stderr}
 	}
-	// res holds the established connection.
+	// res holds the established connection; err holds the dial failure.
 	res, err := m.dialServer(ctx, serverRow{slug: slug, enabled: true, spec: spec, probe: run}, nil)
 	if err != nil {
 		return ProbeResult{}, fail(err)
@@ -168,7 +168,7 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 	// out holds the result under construction.
 	out := ProbeResult{Era: res.era, ProtocolVersion: res.protocolVersion, ServerInfo: json.RawMessage(res.serverInfo), Tools: []ProbeTool{}}
 	if wantTools {
-		// tools holds every listed tool.
+		// tools holds every listed tool; err reports the list failure.
 		tools, err := fetchAllTools(callCtx, res.session)
 		if err != nil {
 			run.end(stepList, err)
@@ -180,7 +180,7 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 		}
 	}
 	if wantPrompts {
-		// prompts holds every listed prompt.
+		// prompts holds every listed prompt; err reports the list failure.
 		prompts, err := fetchAllPrompts(callCtx, res.session)
 		if err != nil {
 			run.end(stepList, err)
@@ -189,7 +189,7 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 		out.Prompts = len(prompts)
 	}
 	if wantResources {
-		// resources holds every listed resource.
+		// resources holds every listed resource; err reports the list failure.
 		resources, err := fetchAllResources(callCtx, res.session)
 		if err != nil {
 			run.end(stepList, err)

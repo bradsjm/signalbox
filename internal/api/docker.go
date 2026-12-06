@@ -23,8 +23,6 @@ type DockerStatus struct {
 	APIVersion string `json:"apiVersion"`
 	// LastError is the most recent connection failure, empty when none.
 	LastError string `json:"lastError"`
-	// Containers counts the containers that carry the install label.
-	Containers int `json:"containers"`
 }
 
 // DockerStatusOutput wraps the runtime status.
@@ -61,7 +59,7 @@ func (s *service) registerDocker(api huma.API) {
 }
 
 // dockerStatus returns the runtime status; without a runtime the mode is none.
-func (s *service) dockerStatus(ctx context.Context, _ *struct{}) (*DockerStatusOutput, error) {
+func (s *service) dockerStatus(_ context.Context, _ *struct{}) (*DockerStatusOutput, error) {
 	if s.Docker == nil {
 		return &DockerStatusOutput{Body: DockerStatus{Mode: string(docker.ModeNone)}}, nil
 	}
@@ -75,13 +73,6 @@ func (s *service) dockerStatus(ctx context.Context, _ *struct{}) (*DockerStatusO
 	if st.LastErr != nil {
 		out.LastError = st.LastErr.Error()
 	}
-	if st.Connected {
-		// count holds the labeled containers; a failed count shows as zero.
-		count, err := s.Docker.CountContainers(ctx)
-		if err == nil {
-			out.Containers = count
-		}
-	}
 	return &DockerStatusOutput{Body: out}, nil
 }
 
@@ -93,7 +84,7 @@ func (s *service) pruneOrphans(ctx context.Context, _ *struct{}) (*PruneOutput, 
 	if !s.Docker.Status().Connected {
 		return nil, huma.Error409Conflict("docker is not connected")
 	}
-	// res counts what the sweep removed, also when it failed in part.
+	// res counts what the sweep removed, also when it failed in part; err reports the failures.
 	res, err := s.Docker.Sweep(ctx, s.Upstream.OwnsContainer)
 	if err != nil {
 		return nil, huma.Error502BadGateway("sweep removed " + strconv.Itoa(res.Containers) + " containers and " + strconv.Itoa(res.Networks) + " networks, then failed: " + err.Error())

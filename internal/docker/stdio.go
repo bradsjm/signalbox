@@ -74,12 +74,14 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 		Name: name, Config: cfg, HostConfig: hostCfg,
 	})
 	if createErr != nil {
+		// A cancelled create can still have made the container on the daemon.
+		r.discardContainer(ctx, cli, name, "")
 		return nil, fmt.Errorf("docker: create %q: %w", name, createErr)
 	}
 	if r.preStartHook != nil {
 		// hookErr reports the test hook failure before attach.
 		if hookErr := r.preStartHook(ctx, cli, created.ID); hookErr != nil {
-			_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
+			r.discardContainer(ctx, cli, created.ID, "")
 			return nil, hookErr
 		}
 	}
@@ -89,13 +91,13 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 		Stream: true, Stdin: true, Stdout: true, Stderr: true,
 	})
 	if attachErr != nil {
-		_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
+		r.discardContainer(ctx, cli, created.ID, "")
 		return nil, fmt.Errorf("docker: attach %q: %w", name, attachErr)
 	}
 	// startErr reports the daemon start failure.
 	if _, startErr := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); startErr != nil {
 		att.HijackedResponse.Close()
-		_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
+		r.discardContainer(ctx, cli, created.ID, "")
 		return nil, fmt.Errorf("docker: start %q: %w", name, startErr)
 	}
 	// logs holds demultiplexed stderr lines.

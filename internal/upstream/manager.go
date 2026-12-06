@@ -455,7 +455,7 @@ func (m *Manager) Session(serverID string) (*mcp.ClientSession, bool) {
 func (m *Manager) Logs(serverID string) *docker.LogRing {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// sup holds the supervisor for the ring lookup.
+	// sup holds the supervisor for the ring lookup; ok is false for an unknown server.
 	if sup, ok := m.sups[serverID]; ok {
 		return sup.logs
 	}

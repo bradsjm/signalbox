@@ -1,11 +1,15 @@
 //go:build integration
 
 // Contract: the runtime drives a real daemon through the full stdio and
-// HTTP lifecycles against the echo-mcp fixture, and reconciliation removes
-// only this installation's objects.
+// HTTP lifecycles against the echo-mcp fixture, reconciliation removes
+// only this installation's objects, and a start that fails because its
+// context was cancelled (a wizard test client that left) still removes the
+// container it created.
 // Defect: a broken attach flow, URL rule, or label filter would strand or
-// misroute server containers while unit tests still pass. No stronger test
-// covers this: unit tests never touch the daemon.
+// misroute server containers while unit tests still pass; failure cleanup
+// that reuses the cancelled start context leaves an untracked test
+// container behind. No stronger test covers this: unit tests never touch
+// the daemon, so the cancelled-context removal is unreachable there.
 // Requires SIGNALBOX_IT=1 with DOCKER_HOST pointed at a daemon or proxy.
 package docker
 
@@ -383,4 +387,64 @@ func TestIntegrationDockerModes(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestIntegrationCancelledStartLeavesNoContainer cancels the start context
+// after create and requires that the failure cleanup still removes the
+// container, which the cancelled context alone could not do.
+func TestIntegrationCancelledStartLeavesNoContainer(t *testing.T) {
+	if os.Getenv("SIGNALBOX_IT") != "1" {
+		t.Skip("set SIGNALBOX_IT=1 to run daemon integration tests")
+	}
+	// cases holds one start path per container kind.
+	cases := []struct {
+		name  string
+		start func(ctx context.Context, r *Runtime, spec ContainerSpec) error
+		port  int
+	}{
+		{"stdio", func(ctx context.Context, r *Runtime, spec ContainerSpec) error {
+			_, err := r.StartStdio(ctx, spec)
+			return err
+		}, 0},
+		{"http", func(ctx context.Context, r *Runtime, spec ContainerSpec) error {
+			_, err := r.StartHTTP(ctx, spec)
+			return err
+		}, 8080},
+	}
+	// c holds one start path.
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// r holds the runtime under test.
+			r := itRuntime(t, context.Background(), "it-cancel-"+c.name)
+			// A container that an earlier failed run left behind must not count as a leak of this run.
+			if err := r.RemoveOrphans(context.Background()); err != nil {
+				t.Fatalf("RemoveOrphans() = %v", err)
+			}
+			// ctx is cancelled by the hook, like a client that leaves mid-test.
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r.preStartHook = func(hookCtx context.Context, _ *client.Client, _ string) error {
+				cancel()
+				return hookCtx.Err()
+			}
+			// spec is a test-labeled container, as the wizard test starts it.
+			spec := itSpec("cancel"+c.name, []string{"/echo-mcp"}, c.port)
+			spec.Test = true
+			if err := c.start(ctx, r, spec); err == nil {
+				t.Fatal("start with a cancelled context = nil, want an error")
+			}
+			// cli holds the engine client for the list.
+			cli, _ := r.client()
+			// found holds the containers that remain with the install label.
+			found, err := cli.ContainerList(context.Background(), client.ContainerListOptions{
+				All: true, Filters: make(client.Filters).Add("label", LabelInstall+"="+r.installID),
+			})
+			if err != nil {
+				t.Fatalf("ContainerList() = %v", err)
+			}
+			if len(found.Items) != 0 {
+				t.Fatalf("containers left after a cancelled start: %d, want 0", len(found.Items))
+			}
+		})
+	}
 }

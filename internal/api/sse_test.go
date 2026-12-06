@@ -51,9 +51,18 @@ type sseConn struct {
 	cancel context.CancelFunc
 }
 
-// openSSE sends the request and returns once the response headers arrive.
-// The connection closes at test end or when the deadline passes.
+// sseDeadline bounds a stream of a unit test.
+const sseDeadline = 5 * time.Second
+
+// openSSE opens a stream with the unit test deadline.
 func (e *env) openSSE(method, path string, body any, cookie string) *sseConn {
+	e.t.Helper()
+	return e.openSSEWithin(sseDeadline, method, path, body, cookie)
+}
+
+// openSSEWithin sends the request and returns once the response headers
+// arrive. The connection closes at test end or when the deadline passes.
+func (e *env) openSSEWithin(deadline time.Duration, method, path string, body any, cookie string) *sseConn {
 	e.t.Helper()
 	// reader holds the request body.
 	var reader io.Reader
@@ -65,7 +74,7 @@ func (e *env) openSSE(method, path string, body any, cookie string) *sseConn {
 		reader = bytes.NewReader(raw)
 	}
 	// ctx bounds every wait on the stream.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	// req holds the request.
 	req, err := http.NewRequestWithContext(ctx, method, e.srv.URL+path, reader)
 	if err != nil {
@@ -129,6 +138,19 @@ func (c *sseConn) mustNext() sseEvent {
 		c.t.Fatalf("read SSE event = %v", err)
 	}
 	return ev
+}
+
+// drainToEnd reads and drops events until the server ends the stream, and
+// fails when the deadline passes first.
+func (c *sseConn) drainToEnd() {
+	c.t.Helper()
+	for {
+		if _, err := c.next(); err == io.EOF {
+			return
+		} else if err != nil {
+			c.t.Fatalf("stream never ended: %v", err)
+		}
+	}
 }
 
 // expectEnd fails unless the server ends the stream.

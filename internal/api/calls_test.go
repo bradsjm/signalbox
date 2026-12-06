@@ -310,13 +310,12 @@ func TestDocker_ModeNoneReportsDisconnectedAndPruneConflicts(t *testing.T) {
 	r := e.do(http.MethodGet, "/api/v1/docker", nil, cookie)
 	// st holds the decoded status.
 	var st struct {
-		Mode       string `json:"mode"`
-		Connected  bool   `json:"connected"`
-		Containers int    `json:"containers"`
+		Mode      string `json:"mode"`
+		Connected bool   `json:"connected"`
 	}
 	r.decode(t, &st)
-	if r.status != http.StatusOK || st.Mode != "none" || st.Connected || st.Containers != 0 {
-		t.Fatalf("GET /docker = %d %+v, want mode none, disconnected, 0 containers", r.status, st)
+	if r.status != http.StatusOK || st.Mode != "none" || st.Connected {
+		t.Fatalf("GET /docker = %d %+v, want mode none, disconnected", r.status, st)
 	}
 	if r := e.do(http.MethodPost, "/api/v1/docker/prune-orphans", nil, cookie); r.status != http.StatusConflict {
 		t.Fatalf("POST prune-orphans = %d, want 409", r.status)
@@ -348,5 +347,64 @@ func TestOpenAPI_RegistersStreamPayloadComponents(t *testing.T) {
 		if _, ok := doc.Components.Schemas[name]; !ok {
 			t.Errorf("components.schemas lacks %s", name)
 		}
+	}
+}
+
+func TestOpenAPI_TestStreamItemsMapEventNamesToPayloads(t *testing.T) {
+	raw, err := OpenAPIJSON()
+	if err != nil {
+		t.Fatalf("OpenAPIJSON() = %v", err)
+	}
+	// ref is a JSON schema reference.
+	type ref struct {
+		Ref string `json:"$ref"`
+	}
+	// doc holds the parts of the document under test.
+	var doc struct {
+		Paths map[string]struct {
+			Post struct {
+				Responses map[string]struct {
+					Content map[string]struct {
+						Schema struct {
+							Items ref `json:"items"`
+						} `json:"schema"`
+					} `json:"content"`
+				} `json:"responses"`
+			} `json:"post"`
+		} `json:"paths"`
+		Components struct {
+			Schemas map[string]struct {
+				OneOf []struct {
+					Properties struct {
+						Event struct {
+							Const string `json:"const"`
+						} `json:"event"`
+						Data ref `json:"data"`
+					} `json:"properties"`
+				} `json:"oneOf"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode document = %v", err)
+	}
+	if got := doc.Paths["/servers/test"].Post.Responses["200"].Content["text/event-stream"].Schema.Items.Ref; got != "#/components/schemas/TestStreamEvent" {
+		t.Fatalf("/servers/test items = %q, want a reference to TestStreamEvent", got)
+	}
+	// got maps each event name to its data reference.
+	got := map[string]string{}
+	// member holds one oneOf member of the component.
+	for _, member := range doc.Components.Schemas["TestStreamEvent"].OneOf {
+		got[member.Properties.Event.Const] = member.Properties.Data.Ref
+	}
+	// want holds the literal event name to payload mapping of the wire format.
+	want := map[string]string{
+		"step":          "#/components/schemas/TestStepEvent",
+		"pull_progress": "#/components/schemas/TestPullProgressEvent",
+		"result":        "#/components/schemas/TestResultEvent",
+		"error":         "#/components/schemas/TestErrorEvent",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("TestStreamEvent members = %v, want %v", got, want)
 	}
 }

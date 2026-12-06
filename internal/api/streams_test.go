@@ -1,7 +1,7 @@
 // Contract: POST /api/v1/servers/test validates the spec like create (422
 // with the body.spec location before any stream), streams typed step and
 // result or error events for a remote upstream without storing a server, and
-// closes the upstream session when the client leaves mid-test. GET
+// closes the upstream session when the client leaves mid-test or the server shuts down. GET
 // /servers/{id}/logs rejects unknown and remote servers before streaming
 // and requires a session.
 // Defect: a test that validates differently from create, reports a failed
@@ -174,7 +174,25 @@ func TestServerTest_InvalidSpecIs422BeforeStreaming(t *testing.T) {
 	}
 }
 
-func TestServerTest_ClientDisconnectClosesUpstreamSession(t *testing.T) {
+func TestServerTest_ClientDisconnectAndShutdownCloseUpstreamSession(t *testing.T) {
+	// ends holds the two ways a running test stream ends early.
+	ends := map[string]func(e *env, conn *sseConn){
+		"client disconnect": func(_ *env, conn *sseConn) { conn.cancel() },
+		"server shutdown": func(e *env, conn *sseConn) {
+			close(e.shutdown)
+			conn.drainToEnd()
+		},
+	}
+	// name and end hold one way of ending.
+	for name, end := range ends {
+		t.Run(name, func(t *testing.T) { sessionClosesWhenStreamEnds(t, end) })
+	}
+}
+
+// sessionClosesWhenStreamEnds runs a test against an upstream whose tools/list
+// hangs, ends the stream with end, and requires the upstream session close.
+func sessionClosesWhenStreamEnds(t *testing.T, end func(e *env, conn *sseConn)) {
+	t.Helper()
 	e := newEnv(t)
 	cookie := e.login()
 	// listing signals that the probe reached tools/list; closed signals the
@@ -220,7 +238,7 @@ func TestServerTest_ClientDisconnectClosesUpstreamSession(t *testing.T) {
 	case <-deadline.Done():
 		t.Fatal("the probe never reached tools/list")
 	}
-	conn.cancel()
+	end(e, conn)
 	select {
 	case <-closed:
 	case <-deadline.Done():

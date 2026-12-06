@@ -73,6 +73,8 @@ type env struct {
 	deltaTick chan time.Time
 	// keepAlive drives the SSE keep-alive comments, replacing the 15 s ticker.
 	keepAlive chan time.Time
+	// shutdown ends the SSE streams when a test closes it.
+	shutdown chan struct{}
 }
 
 // envOpts selects the collaborators that differ between tests.
@@ -105,7 +107,7 @@ func newEnvOpts(t *testing.T, opts envOpts) *env {
 	// e holds the harness under construction.
 	e := &env{
 		t: t, ctx: context.Background(), dir: t.TempDir(), capsCh: make(chan string, 64),
-		deltaTick: make(chan time.Time), keepAlive: make(chan time.Time),
+		deltaTick: make(chan time.Time), keepAlive: make(chan time.Time), shutdown: make(chan struct{}),
 	}
 	// st holds the real store.
 	st, err := store.Open(e.ctx, e.dir)
@@ -176,7 +178,7 @@ func newEnvOpts(t *testing.T, opts envOpts) *env {
 			Mount(mux, Deps{
 				Store: st, Policy: cache, Gateway: e.gw, Upstream: e.mgr,
 				PublicURL: "http://127.0.0.1:8080", OnSetup: func() { e.setupDone.Store(true) },
-				Live: live, Docker: opts.rt, KeepAlive: e.keepAlive,
+				Live: live, Docker: opts.rt, KeepAlive: e.keepAlive, Done: e.shutdown,
 			})
 		},
 		SetupDone: e.setupDone.Load,
@@ -202,8 +204,11 @@ func (e *env) do(method, path string, body any, cookie string, headers ...string
 	} else {
 		reader = bytes.NewReader(nil)
 	}
+	// ctx bounds the request, so an SSE route that loses its auth check fails fast instead of hanging.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	// req holds the request.
-	req, err := http.NewRequest(method, e.srv.URL+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, e.srv.URL+path, reader)
 	if err != nil {
 		e.t.Fatalf("NewRequest = %v", err)
 	}
