@@ -1,0 +1,274 @@
+// Contract: client, profile, and settings changes through the admin API take
+// effect on /mcp at once: a created token authenticates, a rotated or
+// deleted token stops working and its open session ends, a profile edit or
+// profile move ends the sessions of the affected clients and re-syncs the
+// exposed tools, a separator change renames exposed tools, the preview
+// returns the literal exposed names without saving, and the built-in
+// client and profile cannot be deleted.
+// Defect: a missing Cache.Reload keeps a revoked token valid, a missing
+// DisconnectClient keeps a stale session open, a missing SyncAll leaves old
+// tool names, and a delete without the in-use check strands clients.
+// No stronger existing test covers this: gateway tests change the store
+// directly and never go through the admin API calls that must reload,
+// disconnect, and sync.
+package api
+
+import (
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// echoTools returns the six fixture tool names behind a slug and separator.
+func echoTools(slug, sep string) []string {
+	// out holds the prefixed names in sorted order.
+	out := []string{}
+	// n holds one upstream tool name.
+	for _, n := range []string{"add_tool", "ask_name", "echo", "fail", "progress", "slow"} {
+		out = append(out, slug+sep+n)
+	}
+	return out
+}
+
+// newClient creates a client through the API and returns its ID and token.
+func newClient(t *testing.T, e *env, cookie, name, profileID string) (id, token string) {
+	t.Helper()
+	// r holds the create response.
+	r := e.do(http.MethodPost, "/api/v1/clients", map[string]string{"name": name, "profileId": profileID}, cookie)
+	if r.status != http.StatusCreated {
+		t.Fatalf("create client status = %d: %s", r.status, r.body)
+	}
+	// c holds the created client with its token.
+	var c struct {
+		ID    string `json:"id"`
+		Token string `json:"token"`
+	}
+	r.decode(t, &c)
+	return c.ID, c.Token
+}
+
+func TestClients_TokenLifecycle(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	e.addRemote(cookie, "aaa")
+	id, token := newClient(t, e, cookie, "cursor", "default")
+	if !strings.HasPrefix(token, "sb_") || len(token) != 46 {
+		t.Fatalf("token = %q, want sb_ plus 43 base64url characters", token)
+	}
+	// got holds the client read back.
+	var got map[string]any
+	e.do(http.MethodGet, "/api/v1/clients/"+id, nil, cookie).decode(t, &got)
+	if _, has := got["token"]; has || got["tokenPrefix"] != token[:8] {
+		t.Fatalf("client = %v, want tokenPrefix %q and no token field", got, token[:8])
+	}
+	e.do(http.MethodGet, "/api/v1/clients", nil, cookie)
+	// Only the create response may carry the token.
+	if n := e.occurrences(token); n != 1 {
+		t.Fatalf("token appears in %d responses, want 1 (the create response)", n)
+	}
+	// old is a legacy session that authenticates with the first token.
+	old, err := e.dial(token, true)
+	if err != nil {
+		t.Fatalf("dial with the created token = %v", err)
+	}
+	t.Cleanup(func() { _ = old.Close() })
+	if names := toolNames(t, old); !reflect.DeepEqual(names, echoTools("aaa", "__")) {
+		t.Fatalf("tools = %v, want the aaa tools", names)
+	}
+	// rotated holds the rotate response.
+	var rotated struct {
+		Token string `json:"token"`
+	}
+	r := e.do(http.MethodPost, "/api/v1/clients/"+id+"/rotate", nil, cookie)
+	if r.status != http.StatusOK {
+		t.Fatalf("rotate status = %d: %s", r.status, r.body)
+	}
+	r.decode(t, &rotated)
+	if rotated.Token == token || !strings.HasPrefix(rotated.Token, "sb_") {
+		t.Fatalf("rotated token = %q, want a new sb_ token", rotated.Token)
+	}
+	// bearer holds the Authorization header of the old token.
+	if r := e.do(http.MethodPost, "/mcp", nil, "", "Authorization", "Bearer "+token); r.status != http.StatusUnauthorized {
+		t.Fatalf("/mcp with the old token = %d, want 401", r.status)
+	}
+	if _, err := old.ListTools(e.ctx, nil); err == nil {
+		t.Fatalf("old legacy session still works after rotate")
+	}
+	// fresh is a session with the new token.
+	fresh, err := e.dial(rotated.Token, true)
+	if err != nil {
+		t.Fatalf("dial with the rotated token = %v", err)
+	}
+	t.Cleanup(func() { _ = fresh.Close() })
+	if names := toolNames(t, fresh); len(names) != 6 {
+		t.Fatalf("tools with the rotated token = %v, want 6", names)
+	}
+	if r := e.do(http.MethodDelete, "/api/v1/clients/anonymous", nil, cookie); r.status != http.StatusConflict {
+		t.Fatalf("delete anonymous = %d, want 409", r.status)
+	}
+	if r := e.do(http.MethodPost, "/api/v1/clients/anonymous/rotate", nil, cookie); r.status != http.StatusConflict {
+		t.Fatalf("rotate anonymous = %d, want 409", r.status)
+	}
+	if r := e.do(http.MethodDelete, "/api/v1/clients/"+id, nil, cookie); r.status != http.StatusNoContent {
+		t.Fatalf("delete client = %d, want 204", r.status)
+	}
+	if r := e.do(http.MethodPost, "/mcp", nil, "", "Authorization", "Bearer "+rotated.Token); r.status != http.StatusUnauthorized {
+		t.Fatalf("/mcp with a deleted client's token = %d, want 401", r.status)
+	}
+	if _, err := fresh.ListTools(e.ctx, nil); err == nil {
+		t.Fatalf("session of a deleted client still works")
+	}
+	if r := e.do(http.MethodPost, "/api/v1/clients", map[string]string{"name": "x", "profileId": "missing"}, cookie); r.status != http.StatusUnprocessableEntity ||
+		!reflect.DeepEqual(r.locations(t), []string{"body.profileId"}) {
+		t.Fatalf("unknown profile = %d %s, want 422 at body.profileId", r.status, r.body)
+	}
+}
+
+func TestProfiles_PreviewMoveDelete(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	aaa := e.addRemote(cookie, "aaa")
+	bbb := e.addRemote(cookie, "bbb")
+	// preview returns the exposed names of a candidate rule set.
+	preview := func(rules []map[string]string) resp {
+		return e.do(http.MethodPost, "/api/v1/profiles/default/preview", map[string]any{"rules": rules}, cookie)
+	}
+	// tools decodes the preview names.
+	tools := func(r resp) []string {
+		var out struct {
+			Tools []string `json:"tools"`
+		}
+		r.decode(t, &out)
+		return out.Tools
+	}
+	if got := tools(preview([]map[string]string{{"kind": "server", "serverId": bbb}})); !reflect.DeepEqual(got, echoTools("bbb", "__")) {
+		t.Fatalf("preview server rule = %v, want the bbb tools", got)
+	}
+	if got := tools(preview([]map[string]string{{"kind": "tool", "serverId": aaa, "toolName": "echo"}})); !reflect.DeepEqual(got, []string{"aaa__echo"}) {
+		t.Fatalf("preview tool rule = %v, want [aaa__echo]", got)
+	}
+	if got := tools(preview([]map[string]string{})); len(got) != 0 {
+		t.Fatalf("preview of no rules = %v, want empty (deny by default)", got)
+	}
+	// disabling echo removes it from a server rule preview.
+	if r := e.do(http.MethodPut, "/api/v1/servers/"+aaa+"/tools/echo/settings", map[string]bool{"enabled": false}, cookie); r.status != http.StatusNoContent {
+		t.Fatalf("tool settings status = %d: %s", r.status, r.body)
+	}
+	if r := e.do(http.MethodPut, "/api/v1/servers/"+aaa+"/tools/nope/settings", map[string]bool{"enabled": false}, cookie); r.status != http.StatusNotFound {
+		t.Fatalf("unknown tool settings = %d, want 404", r.status)
+	}
+	if got := tools(preview([]map[string]string{{"kind": "server", "serverId": aaa}})); !reflect.DeepEqual(got, []string{"aaa__add_tool", "aaa__ask_name", "aaa__fail", "aaa__progress", "aaa__slow"}) {
+		t.Fatalf("preview after disabling echo = %v", got)
+	}
+	if r := preview([]map[string]string{{"kind": "server", "serverId": "missing"}}); r.status != http.StatusUnprocessableEntity ||
+		!reflect.DeepEqual(r.locations(t), []string{"body.rules[0].serverId"}) {
+		t.Fatalf("preview unknown server = %d %s, want 422 at body.rules[0].serverId", r.status, r.body)
+	}
+	if r := preview([]map[string]string{{"kind": "tool", "serverId": aaa}}); r.status != http.StatusUnprocessableEntity ||
+		!reflect.DeepEqual(r.locations(t), []string{"body.rules[0].toolName"}) {
+		t.Fatalf("preview tool rule without name = %d %s, want 422 at body.rules[0].toolName", r.status, r.body)
+	}
+	// profile is the custom profile with a rule for aaa.
+	var profile struct {
+		ID string `json:"id"`
+	}
+	r := e.do(http.MethodPost, "/api/v1/profiles", map[string]any{
+		"name": "Team", "description": "d", "rules": []map[string]string{{"kind": "server", "serverId": aaa}},
+	}, cookie)
+	if r.status != http.StatusCreated {
+		t.Fatalf("create profile status = %d: %s", r.status, r.body)
+	}
+	r.decode(t, &profile)
+	_, token := newClient(t, e, cookie, "team-agent", profile.ID)
+	// cs is an open legacy session on the profile.
+	cs, err := e.dial(token, true)
+	if err != nil {
+		t.Fatalf("dial = %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	if names := toolNames(t, cs); len(names) != 5 || names[0] != "aaa__add_tool" {
+		t.Fatalf("tools on the profile = %v, want the five enabled aaa tools", names)
+	}
+	// Editing the rules ends the session and the reconnect sees the new set.
+	r = e.do(http.MethodPut, "/api/v1/profiles/"+profile.ID, map[string]any{
+		"name": "Team", "rules": []map[string]string{{"kind": "server", "serverId": bbb}},
+	}, cookie)
+	if r.status != http.StatusOK {
+		t.Fatalf("update profile status = %d: %s", r.status, r.body)
+	}
+	if _, err := cs.ListTools(e.ctx, nil); err == nil {
+		t.Fatalf("session survived a profile edit")
+	}
+	cs2, err := e.dial(token, true)
+	if err != nil {
+		t.Fatalf("redial = %v", err)
+	}
+	t.Cleanup(func() { _ = cs2.Close() })
+	if names := toolNames(t, cs2); !reflect.DeepEqual(names, echoTools("bbb", "__")) {
+		t.Fatalf("tools after the profile edit = %v, want the bbb tools", names)
+	}
+	if r := e.do(http.MethodDelete, "/api/v1/profiles/default", nil, cookie); r.status != http.StatusConflict {
+		t.Fatalf("delete default = %d, want 409", r.status)
+	}
+	if r := e.do(http.MethodDelete, "/api/v1/profiles/"+profile.ID, nil, cookie); r.status != http.StatusConflict {
+		t.Fatalf("delete profile in use = %d, want 409", r.status)
+	}
+	// Moving the client to default ends the session again; the profile is then free.
+	var clients []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	e.do(http.MethodGet, "/api/v1/clients", nil, cookie).decode(t, &clients)
+	// teamID holds the ID of the team client.
+	teamID := ""
+	for _, c := range clients {
+		if c.Name == "team-agent" {
+			teamID = c.ID
+		}
+	}
+	if r := e.do(http.MethodPut, "/api/v1/clients/"+teamID, map[string]string{"name": "team-agent", "profileId": "default"}, cookie); r.status != http.StatusOK {
+		t.Fatalf("move client status = %d: %s", r.status, r.body)
+	}
+	if _, err := cs2.ListTools(e.ctx, nil); err == nil {
+		t.Fatalf("session survived a profile move")
+	}
+	if r := e.do(http.MethodDelete, "/api/v1/profiles/"+profile.ID, nil, cookie); r.status != http.StatusNoContent {
+		t.Fatalf("delete free profile = %d, want 204", r.status)
+	}
+}
+
+func TestSettings_SeparatorChangeRenamesTools(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	e.addRemote(cookie, "aaa")
+	_, token := newClient(t, e, cookie, "c", "default")
+	if r := e.do(http.MethodPatch, "/api/v1/settings", map[string]string{"toolSeparator": "::"}, cookie); r.status != http.StatusUnprocessableEntity ||
+		!reflect.DeepEqual(r.locations(t), []string{"body.toolSeparator"}) {
+		t.Fatalf("invalid separator = %d %s, want 422 at body.toolSeparator", r.status, r.body)
+	}
+	if r := e.do(http.MethodPatch, "/api/v1/settings", map[string]any{
+		"toolSeparator": "-", "payloadCapture": true, "extraAllowedHosts": []string{"box.lan"},
+	}, cookie); r.status != http.StatusOK {
+		t.Fatalf("patch settings = %d: %s", r.status, r.body)
+	}
+	// st holds the settings read back.
+	var st struct {
+		ToolSeparator     string   `json:"toolSeparator"`
+		ClientAuthMode    string   `json:"clientAuthMode"`
+		PayloadCapture    bool     `json:"payloadCapture"`
+		ExtraAllowedHosts []string `json:"extraAllowedHosts"`
+	}
+	e.do(http.MethodGet, "/api/v1/settings", nil, cookie).decode(t, &st)
+	if st.ToolSeparator != "-" || st.ClientAuthMode != "token" || !st.PayloadCapture || !reflect.DeepEqual(st.ExtraAllowedHosts, []string{"box.lan"}) {
+		t.Fatalf("settings = %+v, want separator - token auth capture on box.lan", st)
+	}
+	cs, err := e.dial(token, false)
+	if err != nil {
+		t.Fatalf("dial = %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	if names := toolNames(t, cs); !reflect.DeepEqual(names, echoTools("aaa", "-")) {
+		t.Fatalf("tools after the separator change = %v, want aaa-* names", names)
+	}
+}

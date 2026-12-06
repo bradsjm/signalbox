@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 )
 
 const countAdminUsers = `-- name: CountAdminUsers :one
@@ -14,10 +15,107 @@ const countAdminUsers = `-- name: CountAdminUsers :one
 SELECT COUNT(*) FROM admin_users
 `
 
-// Admin user queries for first-run setup detection.
+// Admin user and session queries for first-run setup and admin login.
 func (q *Queries) CountAdminUsers(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, countAdminUsers)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const getAdminUser = `-- name: GetAdminUser :one
+SELECT id, password_hash, created_at, updated_at FROM admin_users ORDER BY created_at LIMIT 1
+`
+
+func (q *Queries) GetAdminUser(ctx context.Context) (AdminUser, error) {
+	row := q.db.QueryRowContext(ctx, getAdminUser)
+	var i AdminUser
+	err := row.Scan(
+		&i.ID,
+		&i.PasswordHash,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getValidAdminSession = `-- name: GetValidAdminSession :one
+SELECT id, admin_user_id, created_at, expires_at, revoked_at
+FROM admin_sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
+`
+
+type GetValidAdminSessionParams struct {
+	ID        string
+	ExpiresAt int64
+}
+
+func (q *Queries) GetValidAdminSession(ctx context.Context, arg GetValidAdminSessionParams) (AdminSession, error) {
+	row := q.db.QueryRowContext(ctx, getValidAdminSession, arg.ID, arg.ExpiresAt)
+	var i AdminSession
+	err := row.Scan(
+		&i.ID,
+		&i.AdminUserID,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+	)
+	return i, err
+}
+
+const insertAdminSession = `-- name: InsertAdminSession :exec
+INSERT INTO admin_sessions (id, admin_user_id, created_at, expires_at, revoked_at)
+VALUES (?, ?, ?, ?, NULL)
+`
+
+type InsertAdminSessionParams struct {
+	ID          string
+	AdminUserID string
+	CreatedAt   int64
+	ExpiresAt   int64
+}
+
+func (q *Queries) InsertAdminSession(ctx context.Context, arg InsertAdminSessionParams) error {
+	_, err := q.db.ExecContext(ctx, insertAdminSession,
+		arg.ID,
+		arg.AdminUserID,
+		arg.CreatedAt,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
+const insertAdminUser = `-- name: InsertAdminUser :exec
+INSERT INTO admin_users (id, password_hash, created_at, updated_at)
+VALUES (?, ?, ?, ?)
+`
+
+type InsertAdminUserParams struct {
+	ID           string
+	PasswordHash []byte
+	CreatedAt    int64
+	UpdatedAt    int64
+}
+
+func (q *Queries) InsertAdminUser(ctx context.Context, arg InsertAdminUserParams) error {
+	_, err := q.db.ExecContext(ctx, insertAdminUser,
+		arg.ID,
+		arg.PasswordHash,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
+const revokeAdminSession = `-- name: RevokeAdminSession :exec
+UPDATE admin_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL
+`
+
+type RevokeAdminSessionParams struct {
+	RevokedAt sql.NullInt64
+	ID        string
+}
+
+func (q *Queries) RevokeAdminSession(ctx context.Context, arg RevokeAdminSessionParams) error {
+	_, err := q.db.ExecContext(ctx, revokeAdminSession, arg.RevokedAt, arg.ID)
+	return err
 }

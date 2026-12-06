@@ -275,6 +275,19 @@ func (s *Store) ReplaceProfileRules(ctx context.Context, profileID string, rules
 			_ = tx.Rollback()
 		}
 	}()
+	if err := replaceRules(ctx, q, profileID, rules); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit replace rules: %w", err)
+	}
+	done = true
+	return nil
+}
+
+// replaceRules deletes the rules of one profile and inserts the new set
+// through q, which the caller runs inside a write transaction.
+func replaceRules(ctx context.Context, q *db.Queries, profileID string, rules []ProfileRuleInput) error {
 	if err := q.DeleteProfileRules(ctx, profileID); err != nil {
 		return fmt.Errorf("delete profile rules: %w", err)
 	}
@@ -297,10 +310,6 @@ func (s *Store) ReplaceProfileRules(ctx context.Context, profileID string, rules
 			return fmt.Errorf("create profile rule: %w", err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit replace rules: %w", err)
-	}
-	done = true
 	return nil
 }
 

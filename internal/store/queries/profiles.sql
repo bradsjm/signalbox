@@ -1,14 +1,17 @@
 -- Profiles and profile rules for the policy package.
 
 -- name: ListProfiles :many
-SELECT id, name, built_in, created_at, updated_at FROM profiles ORDER BY name;
+SELECT id, name, built_in, created_at, updated_at, description FROM profiles ORDER BY name;
 
 -- name: GetProfileByID :one
-SELECT id, name, built_in, created_at, updated_at FROM profiles WHERE id = ?;
+SELECT id, name, built_in, created_at, updated_at, description FROM profiles WHERE id = ?;
 
 -- name: CreateProfile :exec
-INSERT INTO profiles (id, name, built_in, created_at, updated_at)
-VALUES (?, ?, 0, ?, ?);
+INSERT INTO profiles (id, name, description, built_in, created_at, updated_at)
+VALUES (?, ?, ?, 0, ?, ?);
+
+-- name: UpdateProfile :execrows
+UPDATE profiles SET name = ?, description = ?, updated_at = ? WHERE id = ?;
 
 -- name: DeleteProfile :execrows
 DELETE FROM profiles WHERE id = ? AND built_in = 0;

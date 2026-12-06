@@ -1,8 +1,12 @@
--- Minimal client rows for the policy token cache.
+-- Client rows for the policy token cache and the admin API.
 
 -- name: ListClients :many
 SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at
 FROM clients ORDER BY name;
+
+-- name: GetClientByID :one
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at
+FROM clients WHERE id = ?;
 
 -- name: GetClientByTokenHash :one
 SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at
@@ -11,3 +15,12 @@ FROM clients WHERE token_hash = ?;
 -- name: CreateClient :exec
 INSERT INTO clients (id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?);
+
+-- name: UpdateClient :execrows
+UPDATE clients SET name = ?, description = ?, profile_id = ?, updated_at = ? WHERE id = ?;
+
+-- name: UpdateClientToken :execrows
+UPDATE clients SET token_hash = ?, token_prefix = ?, updated_at = ? WHERE id = ?;
+
+-- name: DeleteClient :execrows
+DELETE FROM clients WHERE id = ? AND id != 'anonymous';

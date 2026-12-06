@@ -126,7 +126,7 @@ func field(path string, sentinel error) *PathError {
 // ServerSpec defines one upstream server. Kind selects which source field is set.
 type ServerSpec struct {
 	// Kind selects the runtime: container-stdio, container-http, package, or remote.
-	Kind string `json:"kind"`
+	Kind string `json:"kind" enum:"container-stdio,container-http,package,remote"`
 	// Container holds the user image for container-stdio and container-http.
 	Container *ContainerSource `json:"container,omitempty"`
 	// Package holds the npm or PyPI package for package servers.
@@ -156,7 +156,7 @@ type ContainerSource struct {
 // PackageSource is an npm or PyPI package that a runner image starts.
 type PackageSource struct {
 	// Ecosystem is npm or pypi.
-	Ecosystem string `json:"ecosystem"`
+	Ecosystem string `json:"ecosystem" enum:"npm,pypi"`
 	// Name is the package name.
 	Name string `json:"name"`
 	// Version is the package version, or empty for latest.
@@ -168,9 +168,9 @@ type PackageSource struct {
 // RemoteSource is a remote MCP server. M2 adds OAuth to RemoteAuth.
 type RemoteSource struct {
 	// URL is the remote MCP endpoint URL.
-	URL string `json:"url"`
+	URL string `json:"url" format:"uri"`
 	// Transport is auto, streamable-http, or sse.
-	Transport string `json:"transport"`
+	Transport string `json:"transport" enum:"auto,streamable-http,sse"`
 	// Headers holds extra HTTP headers.
 	Headers []HeaderVar `json:"headers"`
 	// Auth selects how the gateway authenticates to the remote server.
@@ -180,7 +180,7 @@ type RemoteSource struct {
 // EnvVar is an environment variable with a literal value or a secret reference.
 type EnvVar struct {
 	// Name is the variable name.
-	Name string `json:"name"`
+	Name string `json:"name" pattern:"^[A-Za-z_][A-Za-z0-9_]*$"`
 	// Literal is the literal value, exclusive with SecretID.
 	Literal string `json:"literal,omitempty"`
 	// SecretID references a secret in the vault, exclusive with Literal.
@@ -190,7 +190,7 @@ type EnvVar struct {
 // HeaderVar is an HTTP header with a literal value or a secret reference.
 type HeaderVar struct {
 	// Name is the header name.
-	Name string `json:"name"`
+	Name string `json:"name" pattern:"^[A-Za-z0-9-]+$"`
 	// Literal is the literal value, exclusive with SecretID.
 	Literal string `json:"literal,omitempty"`
 	// SecretID references a secret in the vault, exclusive with Literal.
@@ -200,7 +200,7 @@ type HeaderVar struct {
 // RemoteAuth selects how the gateway authenticates to a remote server.
 type RemoteAuth struct {
 	// Type is none or bearer.
-	Type string `json:"type"`
+	Type string `json:"type" enum:"none,bearer"`
 	// SecretID references the bearer token secret.
 	SecretID string `json:"secretId,omitempty"`
 }
@@ -212,7 +212,7 @@ type ContainerRuntime struct {
 	// MemoryMiB is the memory limit between 128 and 16384.
 	MemoryMiB int `json:"memoryMiB"`
 	// Network is network or none.
-	Network string `json:"network"`
+	Network string `json:"network" enum:"network,none"`
 	// Mounts holds extra filesystem mounts.
 	Mounts []Mount `json:"mounts"`
 	// ReadOnlyRootFS mounts the root filesystem read-only with a tmpfs /tmp.
@@ -226,7 +226,7 @@ type ContainerRuntime struct {
 // Mount is a bind mount or a named volume. ReadOnly is true by default in the UI.
 type Mount struct {
 	// Type is bind or volume.
-	Type string `json:"type"`
+	Type string `json:"type" enum:"bind,volume"`
 	// Source is the host path or volume name.
 	Source string `json:"source"`
 	// Target is the container path.

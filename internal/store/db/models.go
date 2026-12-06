@@ -63,11 +63,12 @@ type Client struct {
 }
 
 type Profile struct {
-	ID        string
-	Name      string
-	BuiltIn   int64
-	CreatedAt int64
-	UpdatedAt int64
+	ID          string
+	Name        string
+	BuiltIn     int64
+	CreatedAt   int64
+	UpdatedAt   int64
+	Description string
 }
 
 type ProfileRule struct {

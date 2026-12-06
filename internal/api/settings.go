@@ -1,0 +1,175 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"signalbox/internal/store"
+)
+
+// Settings holds the admin-editable gateway settings.
+type Settings struct {
+	// ClientAuthMode is token (bearer tokens required) or none (anonymous access).
+	ClientAuthMode string `json:"clientAuthMode" enum:"token,none"`
+	// ToolSeparator joins the server slug and the upstream tool name.
+	ToolSeparator string `json:"toolSeparator" enum:"__,-"`
+	// PublicURL is the public base URL used for cookies and snippets.
+	PublicURL string `json:"publicURL"`
+	// ExtraAllowedHosts lists extra host names that the Host check accepts.
+	ExtraAllowedHosts []string `json:"extraAllowedHosts"`
+	// PayloadCapture selects whether call payloads are stored; the setting is stored only.
+	PayloadCapture bool `json:"payloadCapture"`
+}
+
+// SettingsOutput wraps the settings.
+type SettingsOutput struct {
+	// Body holds the current settings.
+	Body Settings
+}
+
+// SettingsPatch changes the settings that it names.
+type SettingsPatch struct {
+	// ClientAuthMode is token or none.
+	ClientAuthMode *string `json:"clientAuthMode,omitempty" enum:"token,none"`
+	// ToolSeparator is "__" or "-"; a change re-syncs every profile.
+	ToolSeparator *string `json:"toolSeparator,omitempty" enum:"__,-"`
+	// PublicURL is an absolute http or https URL.
+	PublicURL *string `json:"publicURL,omitempty" format:"uri" pattern:"^https?://"`
+	// ExtraAllowedHosts replaces the extra allowed host names.
+	ExtraAllowedHosts *[]string `json:"extraAllowedHosts,omitempty"`
+	// PayloadCapture turns payload capture on or off.
+	PayloadCapture *bool `json:"payloadCapture,omitempty"`
+}
+
+// PatchSettingsInput is the settings update request.
+type PatchSettingsInput struct {
+	// Body holds the settings to change.
+	Body SettingsPatch
+}
+
+// registerSettings registers the /settings operations.
+func (s *service) registerSettings(api huma.API) {
+	huma.Register(api, huma.Operation{
+		OperationID: "get-settings", Method: http.MethodGet, Path: "/settings",
+		Summary: "Get the gateway settings", Tags: []string{"settings"}, Security: authed,
+	}, s.getSettings)
+	huma.Register(api, huma.Operation{
+		OperationID: "update-settings", Method: http.MethodPatch, Path: "/settings",
+		Summary: "Change gateway settings", Tags: []string{"settings"}, Security: authed,
+	}, s.patchSettings)
+}
+
+// setting returns the stored value of key, or def when the key is absent.
+func (s *service) setting(ctx context.Context, key, def string) (string, error) {
+	// raw holds the stored value.
+	raw, err := s.Store.GetSetting(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return def, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
+// loadSettings reads every setting with its default.
+func (s *service) loadSettings(ctx context.Context) (Settings, error) {
+	// out holds the settings under construction.
+	out := Settings{ExtraAllowedHosts: []string{}}
+	// err reports the first failed read.
+	var err error
+	if out.ClientAuthMode, err = s.setting(ctx, store.SettingClientAuthMode, "token"); err != nil {
+		return out, err
+	}
+	if out.ToolSeparator, err = s.setting(ctx, store.SettingToolSeparator, "__"); err != nil {
+		return out, err
+	}
+	out.PublicURL = s.publicURL(ctx)
+	// hosts holds the stored JSON array of extra host names.
+	hosts, err := s.setting(ctx, store.SettingExtraAllowedHosts, "")
+	if err != nil {
+		return out, err
+	}
+	if hosts != "" {
+		if err := json.Unmarshal([]byte(hosts), &out.ExtraAllowedHosts); err != nil || out.ExtraAllowedHosts == nil {
+			out.ExtraAllowedHosts = []string{}
+		}
+	}
+	// capture holds the stored payload capture flag.
+	capture, err := s.setting(ctx, store.SettingPayloadCapture, "false")
+	if err != nil {
+		return out, err
+	}
+	out.PayloadCapture = capture == "true"
+	return out, nil
+}
+
+// getSettings returns the current settings.
+func (s *service) getSettings(ctx context.Context, _ *struct{}) (*SettingsOutput, error) {
+	// cur holds the settings read from the store.
+	cur, err := s.loadSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &SettingsOutput{Body: cur}, nil
+}
+
+// patchSettings stores the named settings. A separator change re-syncs every
+// profile, because exposed tool names embed the separator.
+func (s *service) patchSettings(ctx context.Context, in *PatchSettingsInput) (*SettingsOutput, error) {
+	// p holds the requested changes.
+	p := in.Body
+	if p.PublicURL != nil && !validPublicURL(*p.PublicURL) {
+		return nil, fieldError("body.publicURL", "must be an absolute http or https URL")
+	}
+	// before holds the separator before the change, to detect a real change.
+	before, err := s.setting(ctx, store.SettingToolSeparator, "__")
+	if err != nil {
+		return nil, err
+	}
+	if p.ClientAuthMode != nil {
+		if err := s.Store.SetSetting(ctx, store.SettingClientAuthMode, *p.ClientAuthMode); err != nil {
+			return nil, err
+		}
+	}
+	if p.ToolSeparator != nil {
+		if err := s.Store.SetSetting(ctx, store.SettingToolSeparator, *p.ToolSeparator); err != nil {
+			return nil, err
+		}
+	}
+	if p.PublicURL != nil {
+		if err := s.Store.SetSetting(ctx, store.SettingPublicURL, *p.PublicURL); err != nil {
+			return nil, err
+		}
+	}
+	if p.ExtraAllowedHosts != nil {
+		// raw holds the JSON array form that the Host check reads.
+		raw, err := json.Marshal(*p.ExtraAllowedHosts)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.Store.SetSetting(ctx, store.SettingExtraAllowedHosts, string(raw)); err != nil {
+			return nil, err
+		}
+	}
+	if p.PayloadCapture != nil {
+		// flag holds the stored text form of the payload capture flag.
+		flag := "false"
+		if *p.PayloadCapture {
+			flag = "true"
+		}
+		if err := s.Store.SetSetting(ctx, store.SettingPayloadCapture, flag); err != nil {
+			return nil, err
+		}
+	}
+	if p.ToolSeparator != nil && *p.ToolSeparator != before {
+		s.syncAll(ctx)
+	}
+	s.audit(ctx, "settings.updated", "settings", "", "Settings changed")
+	return s.getSettings(ctx, nil)
+}

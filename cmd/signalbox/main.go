@@ -2,12 +2,14 @@
 //
 //	signalbox serve        run the gateway (default with no arguments)
 //	signalbox healthcheck  exit 0 when the local /healthz endpoint answers 200
+//	signalbox openapi      write the OpenAPI 3.1 document to stdout
 package main
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,6 +26,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"signalbox/internal/api"
 	"signalbox/internal/docker"
 	"signalbox/internal/gateway"
 	"signalbox/internal/httpserver"
@@ -125,7 +128,7 @@ func main() {
 	}
 }
 
-// run dispatches the serve and healthcheck subcommands.
+// run dispatches the serve, healthcheck, and openapi subcommands.
 func run(args []string) error {
 	// name holds the requested subcommand, defaulting to serve.
 	name := "serve"
@@ -137,9 +140,28 @@ func run(args []string) error {
 		return runServe()
 	case "healthcheck":
 		return runHealthcheck()
+	case "openapi":
+		return runOpenAPI()
 	default:
-		return fmt.Errorf("unknown subcommand %q: want serve or healthcheck", name)
+		return fmt.Errorf("unknown subcommand %q: want serve, healthcheck, or openapi", name)
 	}
+}
+
+// runOpenAPI writes the OpenAPI 3.1 document to stdout. It opens neither the
+// store nor Docker, because registration needs no dependency.
+func runOpenAPI() error {
+	return writeOpenAPI(os.Stdout)
+}
+
+// writeOpenAPI writes the OpenAPI 3.1 document and a newline to w.
+func writeOpenAPI(w io.Writer) error {
+	// doc holds the marshalled OpenAPI document.
+	doc, err := api.OpenAPIJSON()
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(doc, '\n'))
+	return err
 }
 
 // runHealthcheck exits 0 when the local /healthz endpoint answers 200.
@@ -324,6 +346,17 @@ func runServe() error {
 	if st.KeyMismatch() {
 		slog.Warn("master key does not match stored secrets; secret values stay unreadable")
 	}
+	// password holds the optional first-run admin password from the environment.
+	if password := os.Getenv("SIGNALBOX_ADMIN_PASSWORD"); password != "" {
+		// created reports whether the environment password created the admin.
+		created, bootErr := api.BootstrapAdmin(ctx, st, password)
+		if bootErr != nil {
+			return fmt.Errorf("create admin from SIGNALBOX_ADMIN_PASSWORD: %w", bootErr)
+		}
+		if created {
+			slog.Info("admin user created from SIGNALBOX_ADMIN_PASSWORD")
+		}
+	}
 	// setupDone stays true once an admin user exists and never resets.
 	var setupDone atomic.Bool
 	// hasAdmin reports whether first-run setup already completed.
@@ -339,18 +372,30 @@ func runServe() error {
 		httpserver.Deps{
 			Mount: func(mux *http.ServeMux) {
 				mux.Handle("/mcp", gw.Handler())
+				api.Mount(mux, api.Deps{
+					Store: st, Policy: policyCache, Gateway: gw, Upstream: upstreamMgr,
+					PublicURL: cfg.publicURL, OnSetup: func() { setupDone.Store(true) },
+				})
 			},
 			SetupDone: setupDone.Load,
 			ExtraAllowedHosts: func(ctx context.Context) []string {
+				// hosts holds the allowed host names from settings.
+				var hosts []string
 				// raw holds the stored extra hosts JSON value.
 				raw, err := st.GetSetting(ctx, store.SettingExtraAllowedHosts)
-				if err != nil {
-					if !errors.Is(err, sql.ErrNoRows) {
-						slog.Warn("read extra allowed hosts", "error", err)
-					}
-					return nil
+				if err == nil {
+					hosts = httpserver.ParseExtraHosts(raw)
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					slog.Warn("read extra allowed hosts", "error", err)
 				}
-				return httpserver.ParseExtraHosts(raw)
+				// stored holds the public URL that setup or the settings page saved,
+				// whose host the Host check accepts like the environment URL.
+				if stored, perr := st.GetSetting(ctx, store.SettingPublicURL); perr == nil {
+					if u, uerr := url.Parse(stored); uerr == nil && u.Hostname() != "" {
+						hosts = append(hosts, u.Hostname())
+					}
+				}
+				return hosts
 			},
 			Ping: st.Ping,
 		},

@@ -11,21 +11,23 @@ import (
 )
 
 const createProfile = `-- name: CreateProfile :exec
-INSERT INTO profiles (id, name, built_in, created_at, updated_at)
-VALUES (?, ?, 0, ?, ?)
+INSERT INTO profiles (id, name, description, built_in, created_at, updated_at)
+VALUES (?, ?, ?, 0, ?, ?)
 `
 
 type CreateProfileParams struct {
-	ID        string
-	Name      string
-	CreatedAt int64
-	UpdatedAt int64
+	ID          string
+	Name        string
+	Description string
+	CreatedAt   int64
+	UpdatedAt   int64
 }
 
 func (q *Queries) CreateProfile(ctx context.Context, arg CreateProfileParams) error {
 	_, err := q.db.ExecContext(ctx, createProfile,
 		arg.ID,
 		arg.Name,
+		arg.Description,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -78,7 +80,7 @@ func (q *Queries) DeleteProfileRules(ctx context.Context, profileID string) erro
 }
 
 const getProfileByID = `-- name: GetProfileByID :one
-SELECT id, name, built_in, created_at, updated_at FROM profiles WHERE id = ?
+SELECT id, name, built_in, created_at, updated_at, description FROM profiles WHERE id = ?
 `
 
 func (q *Queries) GetProfileByID(ctx context.Context, id string) (Profile, error) {
@@ -90,6 +92,7 @@ func (q *Queries) GetProfileByID(ctx context.Context, id string) (Profile, error
 		&i.BuiltIn,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -129,7 +132,7 @@ func (q *Queries) ListProfileRules(ctx context.Context, profileID string) ([]Pro
 
 const listProfiles = `-- name: ListProfiles :many
 
-SELECT id, name, built_in, created_at, updated_at FROM profiles ORDER BY name
+SELECT id, name, built_in, created_at, updated_at, description FROM profiles ORDER BY name
 `
 
 // Profiles and profile rules for the policy package.
@@ -148,6 +151,7 @@ func (q *Queries) ListProfiles(ctx context.Context) ([]Profile, error) {
 			&i.BuiltIn,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Description,
 		); err != nil {
 			return nil, err
 		}
@@ -160,4 +164,28 @@ func (q *Queries) ListProfiles(ctx context.Context) ([]Profile, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateProfile = `-- name: UpdateProfile :execrows
+UPDATE profiles SET name = ?, description = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdateProfileParams struct {
+	Name        string
+	Description string
+	UpdatedAt   int64
+	ID          string
+}
+
+func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateProfile,
+		arg.Name,
+		arg.Description,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

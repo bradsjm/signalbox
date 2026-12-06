@@ -1,0 +1,221 @@
+// Admin user, session, activity event, client, and profile writes for the
+// admin API. sqlc generates the query layer in db; this file adds the
+// first-admin guard, the built-in client guard, and the profile plus rules
+// transactions.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+
+	"signalbox/internal/store/db"
+)
+
+// Setting keys written by the admin API.
+const (
+	// SettingPublicURL holds the public base URL chosen at setup.
+	SettingPublicURL = "public_url"
+	// SettingPayloadCapture holds "true" when call payload capture is on.
+	SettingPayloadCapture = "payload_capture"
+)
+
+// ErrAdminExists reports that first-run setup already created an admin user.
+var ErrAdminExists = errors.New("store: admin user already exists")
+
+// ErrBuiltInClient reports an attempt to delete the built-in anonymous client.
+var ErrBuiltInClient = errors.New("store: built-in client cannot be deleted")
+
+// CreateFirstAdmin inserts the admin user only while no admin exists, in one
+// write transaction, so two concurrent setups cannot both succeed. It
+// reports ErrAdminExists when an admin is already present.
+func (s *Store) CreateFirstAdmin(ctx context.Context, passwordHash []byte) error {
+	// tx holds the write transaction for the count and the insert.
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin create admin: %w", err)
+	}
+	// done rolls the transaction back unless the commit clears it.
+	done := false
+	defer func() {
+		if !done {
+			_ = tx.Rollback()
+		}
+	}()
+	// q runs the generated queries inside the transaction.
+	q := s.writes.WithTx(tx)
+	// count holds the number of existing admin users.
+	count, err := q.CountAdminUsers(ctx)
+	if err != nil {
+		return fmt.Errorf("count admin users: %w", err)
+	}
+	if count > 0 {
+		return ErrAdminExists
+	}
+	// now holds the creation time in Unix milliseconds.
+	now := nowMillis()
+	if err := q.InsertAdminUser(ctx, db.InsertAdminUserParams{
+		ID: ulid.Make().String(), PasswordHash: passwordHash, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		return fmt.Errorf("insert admin user: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit create admin: %w", err)
+	}
+	done = true
+	return nil
+}
+
+// GetAdminUser returns the admin user, or sql.ErrNoRows before setup.
+func (s *Store) GetAdminUser(ctx context.Context) (db.AdminUser, error) {
+	return s.reads.GetAdminUser(ctx)
+}
+
+// CreateAdminSession stores one session under the SHA-256 hex of its cookie
+// value, so the database never holds a usable session ID.
+func (s *Store) CreateAdminSession(ctx context.Context, idHash, adminUserID string, expires time.Time) error {
+	return s.writes.InsertAdminSession(ctx, db.InsertAdminSessionParams{
+		ID: idHash, AdminUserID: adminUserID, CreatedAt: nowMillis(), ExpiresAt: expires.UnixMilli(),
+	})
+}
+
+// GetAdminSession returns one session that is neither revoked nor expired,
+// or sql.ErrNoRows.
+func (s *Store) GetAdminSession(ctx context.Context, idHash string) (db.AdminSession, error) {
+	return s.reads.GetValidAdminSession(ctx, db.GetValidAdminSessionParams{ID: idHash, ExpiresAt: nowMillis()})
+}
+
+// RevokeAdminSession marks one session revoked.
+func (s *Store) RevokeAdminSession(ctx context.Context, idHash string) error {
+	return s.writes.RevokeAdminSession(ctx, db.RevokeAdminSessionParams{
+		RevokedAt: sql.NullInt64{Int64: nowMillis(), Valid: true}, ID: idHash,
+	})
+}
+
+// ActivityEvent is one admin or system event for the activity log.
+type ActivityEvent struct {
+	// Actor is admin, system, or client.
+	Actor string
+	// Type is the dotted event type, for example server.created.
+	Type string
+	// SubjectType names the kind of the subject, for example server.
+	SubjectType string
+	// SubjectID is the ID of the subject row.
+	SubjectID string
+	// Summary is a short sentence without secret values.
+	Summary string
+}
+
+// InsertActivityEvent stores one activity event with the current time.
+func (s *Store) InsertActivityEvent(ctx context.Context, ev ActivityEvent) error {
+	return s.writes.InsertActivityEvent(ctx, db.InsertActivityEventParams{
+		ID: ulid.Make().String(), Ts: nowMillis(), Actor: ev.Actor, Type: ev.Type,
+		SubjectType: ev.SubjectType, SubjectID: ev.SubjectID, Summary: ev.Summary,
+	})
+}
+
+// GetClient returns one client row by ID.
+func (s *Store) GetClient(ctx context.Context, id string) (db.Client, error) {
+	return s.reads.GetClientByID(ctx, id)
+}
+
+// UpdateClient writes the editable client fields.
+func (s *Store) UpdateClient(ctx context.Context, id, name, description, profileID string) error {
+	// rows holds the affected row count; zero means the client is missing.
+	rows, err := s.writes.UpdateClient(ctx, db.UpdateClientParams{
+		Name: name, Description: description, ProfileID: profileID, UpdatedAt: nowMillis(), ID: id,
+	})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// SetClientToken replaces the token hash and prefix of one client, which
+// revokes the previous token.
+func (s *Store) SetClientToken(ctx context.Context, id string, tokenHash []byte, tokenPrefix string) error {
+	// rows holds the affected row count; zero means the client is missing.
+	rows, err := s.writes.UpdateClientToken(ctx, db.UpdateClientTokenParams{
+		TokenHash: tokenHash, TokenPrefix: tokenPrefix, UpdatedAt: nowMillis(), ID: id,
+	})
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// DeleteClient removes one client. The built-in anonymous client cannot be
+// deleted and reports ErrBuiltInClient.
+func (s *Store) DeleteClient(ctx context.Context, id string) error {
+	if id == "anonymous" {
+		return fmt.Errorf("%w: %q", ErrBuiltInClient, id)
+	}
+
+	// rows holds the affected row count; zero means the client is missing.
+	rows, err := s.writes.DeleteClient(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// SaveProfile creates or updates one profile and replaces its rules in one
+// transaction, so a failed rule insert leaves no half-written profile. An
+// update of an unknown ID reports sql.ErrNoRows.
+func (s *Store) SaveProfile(ctx context.Context, id, name, description string, create bool, rules []ProfileRuleInput) error {
+	// tx holds the write transaction for the profile row and its rules.
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin save profile: %w", err)
+	}
+	// done rolls the transaction back unless the commit clears it.
+	done := false
+	defer func() {
+		if !done {
+			_ = tx.Rollback()
+		}
+	}()
+	// q runs the generated queries inside the transaction.
+	q := s.writes.WithTx(tx)
+	// now holds the write time in Unix milliseconds.
+	now := nowMillis()
+	if create {
+		if err := q.CreateProfile(ctx, db.CreateProfileParams{
+			ID: id, Name: name, Description: description, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			return fmt.Errorf("create profile: %w", err)
+		}
+	} else {
+		// affected holds the updated row count; zero means the profile is missing.
+		affected, err := q.UpdateProfile(ctx, db.UpdateProfileParams{
+			Name: name, Description: description, UpdatedAt: now, ID: id,
+		})
+		if err != nil {
+			return fmt.Errorf("update profile: %w", err)
+		}
+		if affected == 0 {
+			return sql.ErrNoRows
+		}
+	}
+	if err := replaceRules(ctx, q, id, rules); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit save profile: %w", err)
+	}
+	done = true
+	return nil
+}

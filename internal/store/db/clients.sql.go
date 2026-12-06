@@ -39,6 +39,41 @@ func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) erro
 	return err
 }
 
+const deleteClient = `-- name: DeleteClient :execrows
+DELETE FROM clients WHERE id = ? AND id != 'anonymous'
+`
+
+func (q *Queries) DeleteClient(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteClient, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const getClientByID = `-- name: GetClientByID :one
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at
+FROM clients WHERE id = ?
+`
+
+func (q *Queries) GetClientByID(ctx context.Context, id string) (Client, error) {
+	row := q.db.QueryRowContext(ctx, getClientByID, id)
+	var i Client
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.ProfileID,
+		&i.TokenHash,
+		&i.TokenPrefix,
+		&i.LastSeenAt,
+		&i.RevokedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getClientByTokenHash = `-- name: GetClientByTokenHash :one
 SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at
 FROM clients WHERE token_hash = ?
@@ -68,7 +103,7 @@ SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at
 FROM clients ORDER BY name
 `
 
-// Minimal client rows for the policy token cache.
+// Client rows for the policy token cache and the admin API.
 func (q *Queries) ListClients(ctx context.Context) ([]Client, error) {
 	rows, err := q.db.QueryContext(ctx, listClients)
 	if err != nil {
@@ -101,4 +136,54 @@ func (q *Queries) ListClients(ctx context.Context) ([]Client, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateClient = `-- name: UpdateClient :execrows
+UPDATE clients SET name = ?, description = ?, profile_id = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdateClientParams struct {
+	Name        string
+	Description string
+	ProfileID   string
+	UpdatedAt   int64
+	ID          string
+}
+
+func (q *Queries) UpdateClient(ctx context.Context, arg UpdateClientParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateClient,
+		arg.Name,
+		arg.Description,
+		arg.ProfileID,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateClientToken = `-- name: UpdateClientToken :execrows
+UPDATE clients SET token_hash = ?, token_prefix = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdateClientTokenParams struct {
+	TokenHash   []byte
+	TokenPrefix string
+	UpdatedAt   int64
+	ID          string
+}
+
+func (q *Queries) UpdateClientToken(ctx context.Context, arg UpdateClientTokenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateClientToken,
+		arg.TokenHash,
+		arg.TokenPrefix,
+		arg.UpdatedAt,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
