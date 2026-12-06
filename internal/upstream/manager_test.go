@@ -10,6 +10,7 @@ package upstream
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -107,6 +108,10 @@ type stateEvent struct {
 
 // testFixture wires a manager over a real store with scripted dials.
 type testFixture struct {
+	// armsWaited counts consumed timer arm signals for waitArmsTotal.
+	armsWaited int
+	// store holds the fixture server rows for enable and Apply tests.
+	store *store.Store
 	// manager is the unit under test.
 	manager *Manager
 	// clock is the injected fake clock.
@@ -143,6 +148,7 @@ func newTestFixture(t *testing.T) *testFixture {
 	}
 	// fx holds the fixture under construction.
 	fx := &testFixture{
+		store:     st,
 		clock:     newFakeClock(),
 		states:    make(chan stateEvent, 128),
 		caps:      make(chan string, 16),
@@ -195,14 +201,17 @@ func (fx *testFixture) waitState(t *testing.T, want State) {
 	}
 }
 
-// waitArms waits for n timer arms.
-func (fx *testFixture) waitArms(t *testing.T, n int) {
+// armsWaited counts consumed timer arm signals.
+// waitArmsTotal waits until n total After calls happened since the test
+// began, so entry, health, TTL, and backoff arms stay unambiguous.
+func (fx *testFixture) waitArmsTotal(t *testing.T, n int) {
 	t.Helper()
-	for range n {
+	for fx.armsWaited < n {
 		select {
 		case <-fx.clock.signals:
+			fx.armsWaited++
 		case <-time.After(5 * time.Second):
-			t.Fatalf("missing timer arm")
+			t.Fatalf("only %d timer arms, want %d", fx.armsWaited, n)
 		}
 	}
 }
@@ -279,9 +288,9 @@ func TestBackoffAndLatch(t *testing.T) {
 		fx.waitState(t, StateFailed)
 	}
 	// The 16 s wait fires, then the supervisor latches Failed with no more
-	// attempts. waitArms syncs the fifth arm before advancing. The bounded
+	// attempts. waitArmsTotal syncs the fifth arm before advancing. The bounded
 	// absence covers scheduler latency to the parked wait, not state.
-	fx.waitArms(t, 5)
+	fx.waitArmsTotal(t, 5)
 	fx.clock.Advance(16 * time.Second)
 	fx.clock.Advance(time.Hour)
 	select {
@@ -335,13 +344,19 @@ func TestReadyResetAfterFiveMinutes(t *testing.T) {
 	}()
 	fx.waitDial(t)
 	fx.waitState(t, StateReady)
-	// Six stable minutes pass, then the connection drops. The reset clears
-	// the counter, so the next dial failure backs off 1 s, not 2 s: one
-	// 1 s step drives dial 3.
+	// Sync the entry health and TTL arms, then advance six stable minutes:
+	// both timers fire, the nil session skips the check, and the re-arms
+	// prove the skip ran while keeping the backoff arm below unambiguous.
+	fx.waitArmsTotal(t, 2)
 	fx.clock.Advance(6 * time.Minute)
+	fx.waitArmsTotal(t, 4)
+	// The connection drops; the 5 min reset clears the counter, so the
+	// next dial failure backs off 1 s, not 2 s.
 	close(done)
 	fx.waitDial(t)
 	fx.waitState(t, StateFailed)
+	// Sync the backoff arm, then advance exactly 1 s to drive dial 3.
+	fx.waitArmsTotal(t, 5)
 	fx.clock.Advance(time.Second)
 	fx.waitDial(t)
 }
@@ -393,16 +408,34 @@ func TestHealthTransitions(t *testing.T) {
 	if got, _ := fx.manager.Status("s1"); got.State != StateReady || !got.Healthy {
 		t.Fatalf("Status() = %+v, want Ready and healthy", got)
 	}
-	// Three consecutive failures move the server to Failed and restart it.
+	// Three consecutive failures move the server to Failed; the restart
+	// backs off instead of retrying at once.
 	advanceUntil(t, fx, 30*time.Second, "health check", healthCalls)
 	advanceUntil(t, fx, 30*time.Second, "health check", healthCalls)
 	advanceUntil(t, fx, 30*time.Second, "health check", healthCalls)
 	fx.waitState(t, StateFailed)
-	// The restart succeeds with a healthy Ready.
-	fx.waitDial(t)
+	// Retry steps until the backoff timer fires: orphaned health and TTL
+	// timers have no waiter, so only the backoff arm restarts the server.
+	advanceUntil(t, fx, time.Hour, "restart dial", fx.dials)
 	fx.waitState(t, StateReady)
 	if got, _ := fx.manager.Status("s1"); got.State != StateReady || !got.Healthy {
 		t.Fatalf("Status() = %+v, want Ready and healthy", got)
+	}
+	// The recorded waits prove a 1 s backoff preceded the restart.
+	found := false
+	for _, d := range fx.clock.Waits() {
+		if d == time.Second {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("waits = %v, want a 1 s backoff", fx.clock.Waits())
+	}
+	// No timer remains due, so no further dial is possible.
+	select {
+	case n := <-fx.dials:
+		t.Fatalf("dial %d after backoff restart, want no more attempts", n)
+	default:
 	}
 }
 
@@ -434,14 +467,16 @@ func TestMarkActivitySkipsBusyServer(t *testing.T) {
 	}()
 	fx.waitDial(t)
 	fx.waitState(t, StateReady)
-	// Sync the entry health arm, then advance twenty idle seconds, land
-	// activity, and advance twenty more: the server stayed busy, so the
-	// 30 s tick skips the check and re-arms.
-	fx.waitArms(t, 1)
+	// Drain the Ready-entry refresh so only the TTL refresh remains.
+	<-fx.refreshes
+	// Sync the entry health and TTL arms, then advance twenty idle
+	// seconds, land activity, and advance twenty more: the server stayed
+	// busy, so the 30 s tick skips the check and re-arms.
+	fx.waitArmsTotal(t, 2)
 	fx.clock.Advance(20 * time.Second)
 	fx.manager.MarkActivity("s1")
 	fx.clock.Advance(20 * time.Second)
-	fx.waitArms(t, 1)
+	fx.waitArmsTotal(t, 3)
 	// The synced re-arm proves the skipped tick ran; a non-blocking drain
 	// then proves it sent nothing, with no timing involved.
 	select {
@@ -449,13 +484,16 @@ func TestMarkActivitySkipsBusyServer(t *testing.T) {
 		t.Fatalf("health check ran for a busy server")
 	default:
 	}
-	// The re-armed tick fires into a quiet server and checks health.
+	// The re-armed tick fires into a quiet server and checks health; the
+	// TTL timer fires on the same advance and refreshes without a
+	// list-changed declaration.
 	fx.clock.Advance(30 * time.Second)
 	select {
 	case <-healthCalls:
 	case <-time.After(5 * time.Second):
 		t.Fatalf("no health check for an idle server within 5 s")
 	}
+	advanceUntil(t, fx, time.Second, "TTL refresh", fx.refreshes)
 }
 
 func TestListChangedDebounce(t *testing.T) {
@@ -495,6 +533,324 @@ func TestListChangedDebounce(t *testing.T) {
 	// One more notification refreshes once more.
 	fx.manager.scheduleRefresh("s1")
 	advanceUntil(t, fx, 500*time.Millisecond, "debounced refresh", fx.refreshes)
+}
+
+func TestStaleDieEventIgnored(t *testing.T) {
+	// fx holds the manager with container-named connections.
+	fx := newTestFixture(t)
+	// done drops the first connection; done2 stays open after the restart.
+	done := make(chan struct{})
+	done2 := make(chan struct{})
+	// stopStarted closes when the first teardown begins stopping.
+	stopStarted := make(chan struct{})
+	// allowStop gates the first teardown so the test can race a die event.
+	allowStop := make(chan struct{})
+	// releaseStop frees a blocked teardown if the test fails early.
+	defer func() {
+		select {
+		case <-allowStop:
+		default:
+			close(allowStop)
+		}
+	}()
+	// n counts dial attempts; the first names its container c-old.
+	n := 0
+	fx.manager.dialFn = func(context.Context, serverRow, *supervisor) (dialResult, error) {
+		n++
+		fx.dials <- n
+		// attempt holds this dial number for the cleanup below.
+		attempt := n
+		// name and finished hold the container name and done channel.
+		name, finished := "c-old", done
+		if n > 1 {
+			name, finished = "c-new", done2
+		}
+		return dialResult{containerName: name, done: finished, cleanup: func(context.Context) {
+			if attempt == 1 {
+				close(stopStarted)
+				<-allowStop
+			}
+		}}, nil
+	}
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	<-fx.refreshes
+	// The old container name resolves while the server is Ready.
+	if sup := fx.manager.supForContainer("c-old"); sup == nil {
+		t.Fatalf("supForContainer(c-old) = nil, want the supervisor")
+	}
+	// Drop the connection. The test holds the teardown inside its stop so
+	// a die event racing the stop finds no owner: the name clears before
+	// the container stops.
+	close(done)
+	select {
+	case <-stopStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("teardown never started within 5 s")
+	}
+	if sup := fx.manager.supForContainer("c-old"); sup != nil {
+		t.Fatalf("supForContainer(c-old) found a supervisor during its stop, want nil")
+	}
+	close(allowStop)
+	// The restart proceeds with a fresh container instead of aborting,
+	// and no stale eviction tears down the new Ready.
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	<-fx.refreshes
+	if sup := fx.manager.supForContainer("c-new"); sup == nil {
+		t.Fatalf("supForContainer(c-new) = nil, want the supervisor")
+	}
+	if sup := fx.manager.supForContainer("c-old"); sup != nil {
+		t.Fatalf("supForContainer(c-old) found a supervisor, want nil")
+	}
+	// Advance past health and TTL ticks. No timer can dial: health skips
+	// the nil session and TTL only refreshes, so a non-blocking drain
+	// proves no spurious restart without waiting.
+	fx.clock.Advance(5 * time.Minute)
+	select {
+	case n := <-fx.dials:
+		t.Fatalf("dial %d after stable Ready, want no more attempts", n)
+	default:
+	}
+	if got, _ := fx.manager.Status("s1"); got.State != StateReady {
+		t.Fatalf("Status() = %q, want Ready", got.State)
+	}
+}
+
+func TestLatchResetOnReenable(t *testing.T) {
+	// fx holds the manager with always-failing dials.
+	fx := newTestFixture(t)
+	fx.failDialer(100, nil)
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	// Latch the supervisor with five consecutive failures.
+	fx.waitDial(t)
+	fx.waitState(t, StateFailed)
+	for _, d := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second} {
+		advanceUntil(t, fx, d, "retry dial", fx.dials)
+		fx.waitState(t, StateFailed)
+	}
+	// Disable parks it; the latch clears on entering Disabled.
+	if err := fx.store.SetServerEnabled(ctx, "s1", false); err != nil {
+		t.Fatalf("SetServerEnabled() = %v", err)
+	}
+	fx.manager.Apply("s1")
+	fx.waitState(t, StateDisabled)
+	// The Ready fetch context is cancelled on the way out.
+	fx.manager.mu.Lock()
+	// readyNil reports the cleared Ready context.
+	readyNil := fx.manager.sups["s1"].readyCtx == nil
+	fx.manager.mu.Unlock()
+	if !readyNil {
+		t.Fatalf("sup.readyCtx still set after Disabled")
+	}
+	// Re-enable restarts through Starting instead of parking in Failed.
+	if err := fx.store.SetServerEnabled(ctx, "s1", true); err != nil {
+		t.Fatalf("SetServerEnabled() = %v", err)
+	}
+	fx.manager.Apply("s1")
+	fx.waitState(t, StateStarting)
+	fx.waitDial(t)
+}
+
+func TestRemoteUnauthorizedNeedsAuth(t *testing.T) {
+	// fx holds a manager for the dial constructor.
+	fx := newTestFixture(t)
+	// ts answers every request with HTTP 401.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+	// row holds a remote server pointing at the 401 endpoint.
+	row := serverRow{id: "s9", slug: "remote", spec: ServerSpec{
+		Kind:   KindRemote,
+		Remote: &RemoteSource{URL: ts.URL, Transport: TransportAuto, Auth: RemoteAuth{Type: AuthTypeNone}},
+	}}
+	// runCtx bounds manager-owned contexts for the direct dial.
+	runCtx, stopManager := context.WithCancel(context.Background())
+	defer stopManager()
+	fx.manager.runCtx = runCtx
+	// ctx bounds the dial.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// err holds the dial outcome.
+	_, err := fx.manager.dialRemote(ctx, row, &supervisor{})
+	// unauth reports the NeedsAuth classification.
+	var unauth *errUnauthorized
+	if !errors.As(err, &unauth) {
+		t.Fatalf("dialRemote() = %v, want *errUnauthorized", err)
+	}
+}
+
+func TestHeaderTransportRecords401(t *testing.T) {
+	// codes holds the statuses to replay with the expected flag.
+	codes := []struct {
+		// code is the upstream status.
+		code int
+		// want reports the expected unauthorized flag.
+		want bool
+	}{
+		{http.StatusUnauthorized, true},
+		{http.StatusOK, false},
+		{http.StatusInternalServerError, false},
+	}
+	for _, tc := range codes {
+		// rt holds the transport with a stub base.
+		rt := &headerTransport{}
+		rt.base = roundTripperFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: tc.code, Header: make(http.Header)}, nil
+		})
+		// req holds the request to send.
+		req, _ := http.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", nil)
+		if _, err := rt.RoundTrip(req); err != nil {
+			t.Fatalf("RoundTrip() = %v, want nil", err)
+		}
+		if got := rt.unauthorized(); got != tc.want {
+			t.Fatalf("unauthorized() = %v for status %d, want %v", got, tc.code, tc.want)
+		}
+	}
+}
+
+func TestRefreshRetryBackoff(t *testing.T) {
+	// fx holds the manager with a stable connection.
+	fx := newTestFixture(t)
+	// done stays open for the test.
+	done := make(chan struct{})
+	// dummy stands in for the live session.
+	dummy := &mcp.ClientSession{}
+	fx.manager.dialFn = func(context.Context, serverRow, *supervisor) (dialResult, error) {
+		fx.dials <- 1
+		return dialResult{session: dummy, done: done, cleanup: func(context.Context) {}}, nil
+	}
+	// healthFn succeeds spuriously; the dummy session never reaches it.
+	fx.manager.healthFn = func(context.Context, *mcp.ClientSession, bool) error { return nil }
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	// calls carries fetch attempt numbers.
+	calls := make(chan int, 16)
+	// n counts fetch attempts; the first two fail.
+	n := 0
+	fetch := func(context.Context) error {
+		n++
+		calls <- n
+		if n < 3 {
+			return errTestBoom
+		}
+		return nil
+	}
+	// sup holds the supervisor that owns the retry loop.
+	fx.manager.mu.Lock()
+	sup := fx.manager.sups["s1"]
+	fx.manager.mu.Unlock()
+	// finished closes when the retry loop returns.
+	finished := make(chan struct{})
+	go func() {
+		fx.manager.refreshWithRetry(sup, dummy, fetch)
+		close(finished)
+	}()
+	// Two failures back off 1 s and 2 s; the third attempt succeeds.
+	advanceUntil(t, fx, time.Second, "refresh attempt", calls)
+	advanceUntil(t, fx, 2*time.Second, "refresh attempt", calls)
+	advanceUntil(t, fx, 4*time.Second, "refresh attempt", calls)
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("refresh loop did not return after success")
+	}
+	if n != 3 {
+		t.Fatalf("fetch calls = %d, want 3", n)
+	}
+	// A session change stops the loop: a new loop with failing fetches
+	// returns after the backoff instead of retrying forever.
+	// n2 counts the second loop attempts.
+	n2 := 0
+	fetch2 := func(context.Context) error {
+		n2++
+		calls <- 100 + n2
+		return errTestBoom
+	}
+	// finished2 closes when the second loop returns.
+	finished2 := make(chan struct{})
+	go func() {
+		fx.manager.refreshWithRetry(sup, dummy, fetch2)
+		close(finished2)
+	}()
+	advanceUntil(t, fx, time.Second, "refresh attempt", calls)
+	// Replace the session. The two entry arms, the two phase-1 backoff
+	// arms, and this loop's backoff arm are the only timers so far; once
+	// all five arrived, advancing fires the backoff and the session
+	// mismatch ends the loop.
+	fx.manager.mu.Lock()
+	sup.session = &mcp.ClientSession{}
+	fx.manager.mu.Unlock()
+	fx.waitArmsTotal(t, 5)
+	fx.clock.Advance(time.Hour)
+	select {
+	case <-finished2:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("refresh loop did not stop after the session changed")
+	}
+	if n2 != 1 {
+		t.Fatalf("second loop fetch calls = %d, want 1", n2)
+	}
+}
+
+func TestLatchResetOnSpecChange(t *testing.T) {
+	// fx holds the manager with always-failing dials.
+	fx := newTestFixture(t)
+	fx.failDialer(100, nil)
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	// Latch the supervisor with five consecutive failures.
+	fx.waitDial(t)
+	fx.waitState(t, StateFailed)
+	for _, d := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second} {
+		advanceUntil(t, fx, d, "retry dial", fx.dials)
+		fx.waitState(t, StateFailed)
+	}
+	// A spec change clears the latch on Apply and restarts immediately.
+	if err := fx.store.UpdateServer(ctx, "s1", store.UpdateServerParams{
+		DisplayName: "Echo", Kind: KindContainerStdio, Enabled: true,
+		Spec:          `{"kind":"container-stdio","container":{"image":"y"},"env":[]}`,
+		CallTimeoutMs: 120000,
+	}); err != nil {
+		t.Fatalf("UpdateServer() = %v", err)
+	}
+	fx.manager.Apply("s1")
+	fx.waitState(t, StateStarting)
+	fx.waitDial(t)
 }
 
 func TestClientDeclaresNoRoots(t *testing.T) {

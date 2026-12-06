@@ -10,6 +10,7 @@ package upstream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -196,6 +197,31 @@ func TestResolveHeaders(t *testing.T) {
 	var ncfg *errNeedsConfig
 	if !errors.As(err, &ncfg) {
 		t.Fatalf("resolveHeaders() = %v, want *errNeedsConfig", err)
+	}
+}
+
+// TestStderrTail keeps the last 50 lines capped at 4096 bytes.
+func TestStderrTail(t *testing.T) {
+	// lines holds 60 numbered lines; only the last 50 survive.
+	var lines []string
+	for i := range 60 {
+		lines = append(lines, fmt.Sprintf("line %d", i))
+	}
+	// want holds lines 10 through 59 joined.
+	var want []string
+	for i := 10; i < 60; i++ {
+		want = append(want, fmt.Sprintf("line %d", i))
+	}
+	if got := stderrTail(lines); got != strings.Join(want, "\n") {
+		t.Fatalf("stderrTail() has %d lines, want the last 50", len(strings.Split(got, "\n")))
+	}
+	// big holds one 5000-byte line; the tail keeps the last 4096 bytes.
+	big := strings.Repeat("x", 5000)
+	if got := stderrTail([]string{big}); len(got) != 4096 {
+		t.Fatalf("len(stderrTail(big)) = %d, want 4096", len(got))
+	}
+	if got := stderrTail(nil); got != "no stderr" {
+		t.Fatalf("stderrTail(nil) = %q, want no stderr", got)
 	}
 }
 

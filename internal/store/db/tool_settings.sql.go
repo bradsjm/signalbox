@@ -9,15 +9,6 @@ import (
 	"context"
 )
 
-const deleteToolSettingsForServer = `-- name: DeleteToolSettingsForServer :exec
-DELETE FROM tool_settings WHERE server_id = ?
-`
-
-func (q *Queries) DeleteToolSettingsForServer(ctx context.Context, serverID string) error {
-	_, err := q.db.ExecContext(ctx, deleteToolSettingsForServer, serverID)
-	return err
-}
-
 const listAllToolSettings = `-- name: ListAllToolSettings :many
 SELECT server_id, tool_name, enabled FROM tool_settings ORDER BY server_id, tool_name
 `

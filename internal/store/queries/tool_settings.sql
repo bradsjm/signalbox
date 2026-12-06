@@ -11,5 +11,3 @@ SELECT server_id, tool_name, enabled FROM tool_settings WHERE server_id = ? ORDE
 -- name: ListAllToolSettings :many
 SELECT server_id, tool_name, enabled FROM tool_settings ORDER BY server_id, tool_name;
 
--- name: DeleteToolSettingsForServer :exec
-DELETE FROM tool_settings WHERE server_id = ?;

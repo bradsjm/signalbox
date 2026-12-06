@@ -6,7 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
+	"sync/atomic"
 
 	"signalbox/internal/docker"
 )
@@ -157,6 +157,16 @@ func resolveHeaders(ctx context.Context, remote *RemoteSource, resolve SecretRes
 	return header, bearer, nil
 }
 
+// errUnauthorized reports an HTTP 401 from a remote server: the server
+// waits in NeedsAuth instead of failing with backoff.
+type errUnauthorized struct {
+	// url is the remote endpoint that refused credentials.
+	url string
+}
+
+// Error returns the unauthorized server message.
+func (e *errUnauthorized) Error() string { return "upstream: unauthorized at " + e.url }
+
 // headerTransport adds fixed headers and an optional bearer token to every
 // upstream request.
 type headerTransport struct {
@@ -166,6 +176,8 @@ type headerTransport struct {
 	header http.Header
 	// bearer holds the optional bearer token value.
 	bearer string
+	// saw401 records whether any request received HTTP 401.
+	saw401 atomic.Bool
 }
 
 // RoundTrip clones the request, adds the headers, and sends it.
@@ -184,13 +196,15 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return base.RoundTrip(out)
+	// resp holds the upstream response for the 401 check.
+	resp, err := base.RoundTrip(out)
+	if err == nil && resp != nil && resp.StatusCode == http.StatusUnauthorized {
+		t.saw401.Store(true)
+	}
+	return resp, err
 }
 
-// isUnauthorized reports an HTTP 401 inside a connect error message.
-func isUnauthorized(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(err.Error(), "401")
+// unauthorized reports whether any request received HTTP 401.
+func (t *headerTransport) unauthorized() bool {
+	return t.saw401.Load()
 }

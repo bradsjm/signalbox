@@ -18,7 +18,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"signalbox/internal/docker"
-	"signalbox/internal/policy"
 	"signalbox/internal/store"
 	"signalbox/internal/store/db"
 )
@@ -136,6 +135,8 @@ type dialResult struct {
 	protocolVersion string
 	// serverInfo is the upstream server info JSON.
 	serverInfo string
+	// listChanged reports declared list-changed notifications.
+	listChanged bool
 	// containerName identifies the container for docker event restarts.
 	containerName string
 	// done closes when the connection is lost.
@@ -171,6 +172,13 @@ type supervisor struct {
 	session *mcp.ClientSession
 	// modern selects server/discover health checks over ping.
 	modern bool
+	// listChanged reports whether the upstream declares list-changed
+	// notifications; without them the gateway refreshes every 60 s.
+	listChanged bool
+	// readyCtx ends with the current Ready service for fetch cancellation.
+	readyCtx context.Context
+	// readyCancel ends the current Ready service.
+	readyCancel context.CancelFunc
 	// containerName identifies the container for docker event restarts.
 	containerName string
 	// cleanup closes the session and stops the container.
@@ -307,11 +315,22 @@ func (m *Manager) Apply(serverID string) {
 		m.mu.Unlock()
 		return
 	}
+	// changed reports a spec revision change under the manager lock.
+	changed := false
+	if sup, ok := m.sups[serverID]; ok && sup.revision != row.revision {
+		changed = true
+	}
 	m.mu.Unlock()
 	m.ensureSup(row.id, row.slug)
 	m.mu.Lock()
 	// sup holds the supervisor to wake for the reload.
 	if sup, ok := m.sups[serverID]; ok {
+		if changed {
+			// A new spec restarts the failure history with the container.
+			sup.failures = 0
+			sup.healthFails = 0
+			sup.evicted = false
+		}
 		m.pokeLocked(sup)
 	}
 	m.mu.Unlock()
@@ -394,6 +413,7 @@ func (m *Manager) dispatch() {
 		select {
 		case <-m.runCtx.Done():
 			return
+		// update holds one queued state notification in send order.
 		case u := <-m.emitCh:
 			if m.onState != nil {
 				m.onState(u.id, u.st)
@@ -575,19 +595,16 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 	m.mu.Lock()
 	m.setStateLocked(sup, StateStarting, false, "", "", "")
 	sup.revision = row.revision
+	// A stale eviction or wake from the torn-down cycle must not abort the
+	// new dial or restart it right away.
+	sup.evicted = false
+	m.drainWakeLocked(sup)
 	m.mu.Unlock()
-	// dialCtx bounds the handshake: 120 s for package, 20 s otherwise.
-	timeout := defaultHandshakeTimeout
-	if row.spec.Kind == KindPackage {
-		timeout = packageHandshakeTimeout
-	}
-	// dialCtx bounds one connection attempt.
-	dialCtx, cancel := context.WithTimeout(m.runCtx, timeout)
-	// cancel releases the handshake timeout resources.
-	defer cancel()
 	// res holds the established connection; derr holds the dial failure;
-	// aborted reports disable or Stop during the dial.
-	res, derr, aborted := m.dialWatch(dialCtx, cancel, row, sup)
+	// aborted reports disable or Stop during the dial. Image pulls and
+	// container operations run on the manager context; only the MCP
+	// handshake carries a timeout (120 s for package, 20 s otherwise).
+	res, derr, aborted := m.dialWatch(m.runCtx, row, sup)
 	if aborted {
 		return m.runCtx.Err() != nil
 	}
@@ -602,7 +619,9 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 			m.mu.Unlock()
 			return !m.waitWake(sup)
 		}
-		if row.spec.Kind == KindRemote && isUnauthorized(err) {
+		// unauth reports an HTTP 401 from a remote server.
+		var unauth *errUnauthorized
+		if errors.As(err, &unauth) {
 			m.mu.Lock()
 			m.setStateLocked(sup, StateNeedsAuth, false, compactError(err), "", "")
 			m.mu.Unlock()
@@ -617,13 +636,21 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 	sup.containerName = res.containerName
 	sup.cleanup = res.cleanup
 	sup.serverInfo = res.serverInfo
+	sup.listChanged = res.listChanged
 	sup.lastCapsHash = m.storedCapsHashLocked(sup.id)
 	sup.lastActivity = m.now()
 	sup.readySince = m.now()
 	sup.healthFails = 0
+	// readyCtx bounds capability fetches to this Ready service.
+	readyCtx, readyCancel := context.WithCancel(m.runCtx)
+	if sup.readyCancel != nil {
+		sup.readyCancel()
+	}
+	sup.readyCtx = readyCtx
+	sup.readyCancel = readyCancel
 	m.setStateLocked(sup, StateReady, true, "", res.era, res.protocolVersion)
 	m.mu.Unlock()
-	m.refreshCapabilities(sup)
+	m.refreshCapabilities(sup, true)
 	return m.runReady(row, sup, res)
 }
 
@@ -632,6 +659,11 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shutdown bool) {
 	// healthWait re-arms the idle health check each loop pass.
 	healthWait := m.after(healthInterval)
+	// refreshTick re-arms the TTL refresh for upstreams without
+	// list-changed notifications.
+	refreshTick := m.after(ttlRefreshInterval)
+	// cancelReady ends the Ready-scoped fetch context on every exit below.
+	defer m.cancelReady(sup)
 	for {
 		m.mu.Lock()
 		// sess holds the live session for the health check.
@@ -651,6 +683,9 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			m.mu.Unlock()
 			return true
 		case <-res.done:
+			m.mu.Lock()
+			m.forgetContainerLocked(sup)
+			m.mu.Unlock()
 			m.teardownRes(res)
 			m.mu.Lock()
 			m.clearSessionLocked(sup, res)
@@ -681,6 +716,9 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			if !gone && !evicted && !changed {
 				continue
 			}
+			m.mu.Lock()
+			m.forgetContainerLocked(sup)
+			m.mu.Unlock()
 			m.teardownRes(res)
 			m.mu.Lock()
 			m.clearSessionLocked(sup, res)
@@ -711,17 +749,34 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			// fails holds the consecutive health failures.
 			fails := sup.healthFails
 			if fails >= 3 {
+				m.forgetContainerLocked(sup)
 				m.mu.Unlock()
 				m.teardownRes(res)
 				m.mu.Lock()
 				m.clearSessionLocked(sup, res)
 				m.noteReadyExitLocked(sup)
-				m.setStateLocked(sup, StateFailed, false, sup.status.Reason, "", "")
+				m.setStateLocked(sup, StateFailed, false, "3 consecutive failed health checks", "", "")
 				m.mu.Unlock()
+				// Back off before the restart like any other Failed exit.
+				if !m.sleepOrWake(sup, backoffFor(m.failureCount(sup))) {
+					return true
+				}
 				return false
 			}
 			m.setStateLocked(sup, StateReady, false, sup.status.Reason, sup.status.Era, sup.status.ProtocolVersion)
 			m.mu.Unlock()
+		case <-refreshTick:
+			refreshTick = m.after(ttlRefreshInterval)
+			m.mu.Lock()
+			// refreshSess holds the live session for the TTL refresh.
+			refreshSess := sup.session
+			// refreshNeeded reports a missing list-changed declaration.
+			refreshNeeded := !sup.listChanged
+			m.mu.Unlock()
+			if !refreshNeeded || refreshSess == nil {
+				continue
+			}
+			m.refreshFor(row.id, refreshSess, false)
 		}
 	}
 }
@@ -791,7 +846,8 @@ func (m *Manager) failureCount(sup *supervisor) int {
 	return sup.failures
 }
 
-// parkDisabled moves a supervisor through Stopping to Disabled and waits.
+// parkDisabled moves a supervisor through Stopping to Disabled, clearing
+// failure counters so a re-enable starts fresh, and waits.
 func (m *Manager) parkDisabled(sup *supervisor) {
 	m.mu.Lock()
 	// stopping reports whether a teardown runs below.
@@ -799,6 +855,7 @@ func (m *Manager) parkDisabled(sup *supervisor) {
 	if stopping {
 		m.setStateLocked(sup, StateStopping, false, "", "", "")
 	}
+	m.forgetContainerLocked(sup)
 	// cleanup holds the connection teardown.
 	cleanup := sup.cleanup
 	m.mu.Unlock()
@@ -813,7 +870,8 @@ func (m *Manager) parkDisabled(sup *supervisor) {
 	m.mu.Lock()
 	sup.session = nil
 	sup.cleanup = nil
-	sup.containerName = ""
+	sup.failures = 0
+	sup.healthFails = 0
 	m.setStateLocked(sup, StateDisabled, false, "", "", "")
 	m.mu.Unlock()
 	m.waitWake(sup)
@@ -825,6 +883,7 @@ func (m *Manager) shutdownSup(sup *supervisor) {
 	// cleanup holds the connection teardown.
 	cleanup := sup.cleanup
 	m.setStateLocked(sup, StateStopping, false, "", "", "")
+	m.forgetContainerLocked(sup)
 	m.mu.Unlock()
 	if cleanup != nil {
 		// ctx bounds the container stop.
@@ -858,6 +917,26 @@ func (m *Manager) clearSessionLocked(sup *supervisor, res dialResult) {
 		sup.cleanup = nil
 		sup.containerName = ""
 	}
+}
+
+// forgetContainerLocked clears the container name before its stop so a
+// docker die or oom event for the dying container cannot match this
+// supervisor afterwards. The caller holds m.mu.
+func (m *Manager) forgetContainerLocked(sup *supervisor) {
+	sup.containerName = ""
+}
+
+// supForContainer returns the supervisor that owns a container name.
+func (m *Manager) supForContainer(name string) *supervisor {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup holds one supervisor for the ownership check.
+	for _, sup := range m.sups {
+		if sup.containerName != "" && sup.containerName == name {
+			return sup
+		}
+	}
+	return nil
 }
 
 // storedCapsHashLocked returns the last stored capability hash for change
@@ -926,17 +1005,23 @@ type dialRes struct {
 // that disable moves from any state to Stopping without waiting out the
 // handshake. An abandoned success is torn down immediately to avoid leaks;
 // the Docker StopAll sweep is the second guard on shutdown.
-func (m *Manager) dialWatch(dialCtx context.Context, cancel context.CancelFunc, row serverRow, sup *supervisor) (dialResult, error, bool) {
+func (m *Manager) dialWatch(parentCtx context.Context, row serverRow, sup *supervisor) (dialResult, error, bool) {
 	// dial holds the connection function, overridden by unit tests.
 	dial := m.dialFn
 	if dial == nil {
 		dial = m.dialServer
 	}
+	// opCtx bounds image pulls and container operations; the dial
+	// functions bound each handshake separately. Cancel on abort only:
+	// the deferred cancel releases the context after a completed dial,
+	// whose session no longer depends on it.
+	opCtx, cancel := context.WithCancel(parentCtx)
+	defer cancel()
 	// ch carries the completed dial.
 	ch := make(chan dialRes, 1)
 	go func() {
 		// res holds the established connection; err holds the dial failure.
-		res, err := dial(dialCtx, row, sup)
+		res, err := dial(opCtx, row, sup)
 		ch <- dialRes{res: res, err: err}
 	}()
 	select {
@@ -951,6 +1036,8 @@ func (m *Manager) dialWatch(dialCtx context.Context, cancel context.CancelFunc, 
 		case <-m.after(10 * time.Second):
 		}
 		return dialResult{}, m.runCtx.Err(), true
+	// A disable, Apply, or Retry during the dial aborts it; the loop
+	// re-evaluates and restarts as needed.
 	case <-sup.wake:
 		cancel()
 		// out holds the abandoned dial for immediate teardown on success.
@@ -962,6 +1049,7 @@ func (m *Manager) dialWatch(dialCtx context.Context, cancel context.CancelFunc, 
 		case <-m.after(10 * time.Second):
 		}
 		return dialResult{}, nil, true
+	// out holds the completed dial on the fast path.
 	case out := <-ch:
 		return out.res, out.err, false
 	}
@@ -973,6 +1061,10 @@ func (m *Manager) setConnState(sup *supervisor, st State) {
 	defer m.mu.Unlock()
 	m.setStateLocked(sup, st, false, "", "", "")
 }
+
+// ttlRefreshInterval spaces capability refreshes for upstreams that did
+// not declare list-changed notifications (TDS 5.3.5, minimum 60 s).
+const ttlRefreshInterval = 60 * time.Second
 
 // scheduleRefresh debounces list-changed bursts into one capability refresh
 // 500 ms after the last notification of a server.
@@ -1008,22 +1100,22 @@ func (m *Manager) scheduleRefresh(id string) {
 		if !fresh {
 			return
 		}
-		m.refreshFor(id, sess)
+		m.refreshFor(id, sess, false)
 	}()
 }
 
-// refreshCapabilities fetches and stores one server capability list at Ready
-// entry, firing OnCapabilitiesChanged only when the hash changed.
-func (m *Manager) refreshCapabilities(sup *supervisor) {
+// refreshCapabilities fetches and stores one server capability list: with
+// retry at Ready entry, with a single attempt on demand.
+func (m *Manager) refreshCapabilities(sup *supervisor, retry bool) {
 	m.mu.Lock()
 	// sess holds the live session for the fetch.
 	sess := sup.session
 	m.mu.Unlock()
-	m.refreshFor(sup.id, sess)
+	m.refreshFor(sup.id, sess, retry)
 }
 
 // refreshFor stores capability lists through the test seam when set.
-func (m *Manager) refreshFor(id string, sess *mcp.ClientSession) {
+func (m *Manager) refreshFor(id string, sess *mcp.ClientSession, retry bool) {
 	if m.refreshFn != nil {
 		m.refreshFn(id, sess)
 		return
@@ -1031,46 +1123,111 @@ func (m *Manager) refreshFor(id string, sess *mcp.ClientSession) {
 	if sess == nil {
 		return
 	}
-	m.refreshCapabilitiesFor(id, sess)
+	if retry {
+		m.mu.Lock()
+		// sup holds the supervisor that owns the retry loop.
+		sup, ok := m.sups[id]
+		m.mu.Unlock()
+		if !ok {
+			return
+		}
+		// fetch runs one attempt with the given attempt context.
+		fetch := func(ctx context.Context) error {
+			return m.fetchAndStore(ctx, id, sess)
+		}
+		go m.refreshWithRetry(sup, sess, fetch)
+		return
+	}
+	// ctx bounds one on-demand fetch to the current Ready service.
+	ctx := m.refreshCtx(id)
+	if err := m.fetchAndStore(ctx, id, sess); err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("upstream refresh capabilities", "server", id, "error", err)
+		}
+	}
 }
 
-// refreshCapabilitiesFor fetches all list pages and stores them with a
-// content hash, era, protocol version, and server info.
-func (m *Manager) refreshCapabilitiesFor(id string, sess *mcp.ClientSession) {
-	// ctx bounds the full list fetch.
-	ctx, cancel := context.WithTimeout(m.runCtx, 60*time.Second)
-	defer cancel()
+// refreshCtx returns the Ready-scoped context for on-demand fetches,
+// falling back to the manager context outside Ready.
+func (m *Manager) refreshCtx(id string) context.Context {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup holds the supervisor that may own a Ready context.
+	if sup, ok := m.sups[id]; ok && sup.readyCtx != nil {
+		return sup.readyCtx
+	}
+	return m.runCtx
+}
+
+// refreshWithRetry fetches capability lists until success or the session
+// changes, backing off between attempts while staying Ready.
+func (m *Manager) refreshWithRetry(sup *supervisor, sess *mcp.ClientSession, fetch func(context.Context) error) {
+	// id holds the server ID for fetch and backoff.
+	id := sup.id
+	for n := 1; ; n++ {
+		m.mu.Lock()
+		// live reports the session still serving this supervisor.
+		live := sup.session == sess && sup.status.State == StateReady
+		// fetchCtx carries the Ready lifetime for fetch cancellation.
+		fetchCtx := sup.readyCtx
+		m.mu.Unlock()
+		if !live {
+			return
+		}
+		if fetchCtx == nil {
+			fetchCtx = m.runCtx
+		}
+		// ctx bounds one fetch attempt.
+		ctx, cancel := context.WithTimeout(fetchCtx, 60*time.Second)
+		err := fetch(ctx)
+		cancel()
+		if err == nil {
+			return
+		}
+		if fetchCtx.Err() == nil {
+			slog.Warn("upstream refresh capabilities", "server", id, "error", err)
+		}
+		if !m.sleepOrWake(sup, backoffFor(n)) {
+			return
+		}
+	}
+}
+
+// cancelReady ends the Ready-scoped fetch context of one supervisor.
+func (m *Manager) cancelReady(sup *supervisor) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if sup.readyCancel != nil {
+		sup.readyCancel()
+		sup.readyCancel = nil
+	}
+	sup.readyCtx = nil
+}
+
+// fetchAndStore fetches all list pages and stores them with a content
+// hash, era, protocol version, and server info. Era and metadata update
+// even when the lists are unchanged; the callback fires only on hash
+// change. The caller logs the returned error.
+func (m *Manager) fetchAndStore(ctx context.Context, id string, sess *mcp.ClientSession) error {
 	// tools holds every tool page.
 	tools, err := fetchAllTools(ctx, sess)
 	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("upstream list tools", "server", id, "error", err)
-		}
-		return
+		return err
 	}
 	// prompts holds every prompt page.
 	prompts, err := fetchAllPrompts(ctx, sess)
 	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("upstream list prompts", "server", id, "error", err)
-		}
-		return
+		return err
 	}
 	// resources holds every resource page.
 	resources, err := fetchAllResources(ctx, sess)
 	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("upstream list resources", "server", id, "error", err)
-		}
-		return
+		return err
 	}
 	// templates holds every template page.
 	templates, err := fetchAllTemplates(ctx, sess)
 	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("upstream list templates", "server", id, "error", err)
-		}
-		return
+		return err
 	}
 	// Sort the lists so the content hash ignores upstream list order.
 	sort.Slice(tools, func(i, j int) bool { return toolName(tools[i]) < toolName(tools[j]) })
@@ -1078,10 +1235,9 @@ func (m *Manager) refreshCapabilitiesFor(id string, sess *mcp.ClientSession) {
 	sort.Slice(resources, func(i, j int) bool { return resourceURI(resources[i]) < resourceURI(resources[j]) })
 	sort.Slice(templates, func(i, j int) bool { return templateURI(templates[i]) < templateURI(templates[j]) })
 	// toolsJSON and friends hold the encoded capability columns.
-	toolsJSON, promptsJSON, resourcesJSON, templatesJSON, hash, err := policy.MarshalLists(tools, prompts, resources, templates)
+	toolsJSON, promptsJSON, resourcesJSON, templatesJSON, hash, err := store.MarshalLists(tools, prompts, resources, templates)
 	if err != nil {
-		slog.Warn("upstream marshal capabilities", "server", id, "error", err)
-		return
+		return err
 	}
 	m.mu.Lock()
 	// sup holds the supervisor for the change check.
@@ -1092,19 +1248,14 @@ func (m *Manager) refreshCapabilitiesFor(id string, sess *mcp.ClientSession) {
 	era := ""
 	// version holds the cached protocol version for the store row.
 	version := ""
+	// info holds the cached server info JSON.
+	info := "{}"
 	if ok {
 		era = sup.status.Era
 		version = sup.status.ProtocolVersion
-	}
-	m.mu.Unlock()
-	if !changed {
-		return
-	}
-	// info holds the cached server info JSON.
-	info := "{}"
-	m.mu.Lock()
-	if sup, ok := m.sups[id]; ok && sup.serverInfo != "" {
-		info = sup.serverInfo
+		if sup.serverInfo != "" {
+			info = sup.serverInfo
+		}
 	}
 	m.mu.Unlock()
 	if err := m.store.UpsertServerCapabilities(ctx, db.UpsertServerCapabilitiesParams{
@@ -1113,21 +1264,20 @@ func (m *Manager) refreshCapabilitiesFor(id string, sess *mcp.ClientSession) {
 		Era: era, ProtocolVersion: version, ServerInfo: info,
 		FetchedAt: m.now().UnixMilli(),
 	}); err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("upstream store capabilities", "server", id, "error", err)
-		}
-		return
+		return err
 	}
 	m.mu.Lock()
+	// sup holds the supervisor for the hash update.
 	if sup, ok := m.sups[id]; ok {
 		sup.lastCapsHash = hash
 	}
 	// cb holds the capability callback fired outside the lock.
 	cb := m.onCaps
 	m.mu.Unlock()
-	if cb != nil {
+	if changed && cb != nil {
 		cb(id)
 	}
+	return nil
 }
 
 // toolName returns the tool name, empty for a nil entry.
@@ -1253,23 +1403,19 @@ func (m *Manager) watchEvents() {
 		select {
 		case <-m.runCtx.Done():
 			return
+		// ev carries one docker container event for this installation.
 		case ev, ok := <-events:
 			if !ok {
 				return
 			}
-			m.mu.Lock()
 			// sup holds the supervisor that owns the event container.
-			var sup *supervisor
-			for _, s := range m.sups {
-				if s.containerName != "" && s.containerName == ev.Container {
-					sup = s
-					break
-				}
+			sup := m.supForContainer(ev.Container)
+			if sup == nil {
+				continue
 			}
-			if sup != nil {
-				sup.evicted = true
-				m.pokeLocked(sup)
-			}
+			m.mu.Lock()
+			sup.evicted = true
+			m.pokeLocked(sup)
 			m.mu.Unlock()
 		}
 	}

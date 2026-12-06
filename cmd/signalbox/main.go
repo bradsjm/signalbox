@@ -194,7 +194,6 @@ func runServe() error {
 	if mode := docker.DetectMode(); mode != docker.ModeNone {
 		slog.Info("docker mode detected", "mode", string(mode))
 		dockerRT = docker.New(st.InstallID())
-		go runDocker(dockerCtx, dockerRT)
 	} else {
 		slog.Info("docker disabled; only remote servers run")
 	}
@@ -214,12 +213,9 @@ func runServe() error {
 			slog.Info("upstream state", "server", serverID, "state", string(state))
 		},
 	)
-	if err := upstreamMgr.Start(ctx); err != nil {
-		return fmt.Errorf("start upstream manager: %w", err)
-	}
-	// teardownDocker stops the manager and containers on every exit path after
-	// the runtime exists. The defer runs before the store closes because it
-	// registers after it.
+	// teardownDocker stops the manager and containers on every exit path.
+	// The defer registers before Start so it also runs when Start fails,
+	// and before the store closes because it registers after it.
 	defer func() {
 		stopDocker()
 		// stopCtx bounds supervisor and container teardown to 15 s.
@@ -242,6 +238,24 @@ func runServe() error {
 		}
 		_ = dockerRT.Close()
 	}()
+	if dockerRT != nil {
+		// bootCtx bounds the first connect and orphan sweep; TDS 5.4.7
+		// removes orphans before servers start. A late daemon keeps
+		// retrying in runDocker while remote servers already work.
+		bootCtx, bootCancel := context.WithTimeout(dockerCtx, 30*time.Second)
+		if cerr := dockerRT.Connect(bootCtx); cerr != nil {
+			slog.Warn("docker connect failed at startup; local servers retry with backoff", "error", cerr)
+		} else if oerr := dockerRT.RemoveOrphans(bootCtx); oerr != nil {
+			slog.Warn("docker remove orphans", "error", oerr)
+		} else {
+			slog.Info("docker orphans removed")
+		}
+		bootCancel()
+		go runDocker(dockerCtx, dockerRT)
+	}
+	if err := upstreamMgr.Start(ctx); err != nil {
+		return fmt.Errorf("start upstream manager: %w", err)
+	}
 	if st.KeyMismatch() {
 		slog.Warn("master key does not match stored secrets; secret values stay unreadable")
 	}
@@ -305,22 +319,21 @@ func runServe() error {
 	return server.Shutdown(shutdownCtx)
 }
 
-// runDocker connects the runtime, removes orphans once connected, and logs status changes.
+// runDocker retries a failed boot connect with backoff, sweeps orphans on a late connect, and logs status changes.
 func runDocker(ctx context.Context, rt *docker.Runtime) {
 	// last holds the previously logged runtime status.
 	last := rt.Status()
 	// timer polls the runtime status for change logging.
 	timer := time.NewTicker(5 * time.Second)
 	defer timer.Stop()
-	// connected reports the Connect outcome.
-	connected := make(chan error, 1)
-	go func() { connected <- rt.Connect(ctx) }()
-	for {
+	if !last.Connected {
+		// connected reports the late-daemon Connect outcome.
+		connected := make(chan error, 1)
+		go func() { connected <- rt.Connect(ctx) }()
 		select {
 		case <-ctx.Done():
 			return
 		case err := <-connected:
-			connected = nil
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
 					slog.Warn("docker connect ended", "error", err)
@@ -331,12 +344,18 @@ func runDocker(ctx context.Context, rt *docker.Runtime) {
 			st := rt.Status()
 			last = st
 			slog.Info("docker connected", "mode", string(st.Mode), "engine", st.EngineVersion, "api", st.APIVersion)
-			// orphansErr reports the startup orphan cleanup failure.
+			// orphansErr reports the late startup orphan cleanup failure.
 			if orphansErr := rt.RemoveOrphans(ctx); orphansErr != nil {
 				slog.Warn("docker remove orphans", "error", orphansErr)
 			} else {
 				slog.Info("docker orphans removed")
 			}
+		}
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
 		case <-timer.C:
 			// cur holds the current status for change detection.
 			cur := rt.Status()

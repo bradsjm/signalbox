@@ -143,7 +143,7 @@ type ServerSpec struct {
 type ContainerSource struct {
 	// Image is the container image reference.
 	Image string `json:"image"`
-	// Command overrides the image entrypoint.
+	// Command is the container executable with its initial arguments, prepended to Args.
 	Command []string `json:"command,omitempty"`
 	// Args holds the container arguments.
 	Args []string `json:"args"`

@@ -47,7 +47,7 @@ func templateDef(name, template string) *mcp.ResourceTemplate {
 func caps(id, slug string, tools ...*mcp.Tool) ServerCaps {
 	return ServerCaps{
 		ServerID: id, Slug: slug, Enabled: true,
-		Cached: &CachedLists{Tools: tools},
+		Cached: &store.CachedLists{Tools: tools},
 	}
 }
 
@@ -167,6 +167,25 @@ func TestBuildProfileViewRules(t *testing.T) {
 		}
 	})
 
+	t.Run("template conflict first slug wins", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// a holds the later slug, b the earlier slug, both listing one template.
+		a := caps("sa", "zzz", toolDef("t"))
+		a.Cached.Templates = []*mcp.ResourceTemplate{templateDef("t", "doc://item/{id}")}
+		b := caps("sb", "aaa", toolDef("t"))
+		b.Cached.Templates = []*mcp.ResourceTemplate{templateDef("t", "doc://item/{id}")}
+		// view holds the routed exposure.
+		view := BuildProfileView(profile, []ServerCaps{a, b}, "__")
+		if len(view.Templates) != 1 || view.Templates[0].ServerID != "sb" {
+			t.Fatalf("templates = %+v, want the aaa server to win", view.Templates)
+		}
+		if len(view.Conflicts) != 1 || view.Conflicts[0].URI != "doc://item/{id}" || view.Conflicts[0].WinnerServerID != "sb" ||
+			stringsJoin(view.Conflicts[0].LoserServerIDs) != "sa" {
+			t.Fatalf("conflicts = %+v, want doc://item/{id} won by sb", view.Conflicts)
+		}
+	})
+
 	t.Run("uri conflict first slug wins", func(t *testing.T) {
 		// profile holds the all-servers rule.
 		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
@@ -264,8 +283,8 @@ func TestBuildProfileViewRevision(t *testing.T) {
 	permutations := [][]ServerCaps{
 		{pg, github},
 		{github, pg},
-		{{ServerID: "s2", Slug: "pg", Enabled: true, Cached: &CachedLists{Tools: []*mcp.Tool{toolDef("q")}}},
-			{ServerID: "s1", Slug: "github", Enabled: true, Cached: &CachedLists{
+		{{ServerID: "s2", Slug: "pg", Enabled: true, Cached: &store.CachedLists{Tools: []*mcp.Tool{toolDef("q")}}},
+			{ServerID: "s1", Slug: "github", Enabled: true, Cached: &store.CachedLists{
 				Tools:     []*mcp.Tool{toolDef("a"), toolDef("b")},
 				Prompts:   []*mcp.Prompt{promptDef("p")},
 				Resources: []*mcp.Resource{resourceDef("r", "doc://r")},
@@ -290,6 +309,14 @@ func TestBuildProfileViewRevision(t *testing.T) {
 	disabled.ToolsEnabled = map[string]bool{"a": false}
 	if got := BuildProfileView(profile, []ServerCaps{disabled, pg}, "__").Revision; got == base {
 		t.Fatalf("disabled tool revision = %q, want a different revision", got)
+	}
+	// redescribed holds the same set with one tool description changed.
+	described := caps("s1", "github", toolDef("b"), toolDef("a"))
+	described.Cached.Tools[1].Description = "changed description"
+	described.Cached.Prompts = []*mcp.Prompt{promptDef("p")}
+	described.Cached.Resources = []*mcp.Resource{resourceDef("r", "doc://r")}
+	if got := BuildProfileView(profile, []ServerCaps{described, pg}, "__").Revision; got == base {
+		t.Fatalf("changed description revision = %q, want a different revision", got)
 	}
 }
 

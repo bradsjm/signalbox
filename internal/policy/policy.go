@@ -65,18 +65,6 @@ type ProfileRule struct {
 	ToolName string
 }
 
-// CachedLists holds one server's cached upstream definitions as go-sdk types.
-type CachedLists struct {
-	// Tools holds the cached tool definitions.
-	Tools []*mcp.Tool
-	// Prompts holds the cached prompt definitions.
-	Prompts []*mcp.Prompt
-	// Resources holds the cached resource definitions.
-	Resources []*mcp.Resource
-	// Templates holds the cached resource templates.
-	Templates []*mcp.ResourceTemplate
-}
-
 // ServerCaps is the per-server input to BuildProfileView.
 type ServerCaps struct {
 	// ServerID is the server row ID.
@@ -89,7 +77,7 @@ type ServerCaps struct {
 	// A missing entry means enabled.
 	ToolsEnabled map[string]bool
 	// Cached holds the cached capability lists; nil contributes nothing.
-	Cached *CachedLists
+	Cached *store.CachedLists
 }
 
 // ExposedTool is one downstream tool name with its upstream origin.
@@ -136,10 +124,10 @@ type ExposedTemplate struct {
 	Template *mcp.ResourceTemplate
 }
 
-// URIConflict records two servers that list the same URI; the first slug in
-// sort order wins and serves the URI.
+// URIConflict records two servers that list the same URI or template; the
+// first slug in sort order wins and serves it.
 type URIConflict struct {
-	// URI is the conflicting resource URI.
+	// URI is the conflicting resource URI or resource template.
 	URI string
 	// WinnerServerID serves the URI.
 	WinnerServerID string
@@ -289,9 +277,11 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 			if !allowed["*"] && !allowed[tool.Name] {
 				continue
 			}
+			// enabled reports the per-tool flag; absent means enabled.
 			if enabled, ok := srv.ToolsEnabled[tool.Name]; ok && !enabled {
 				continue
 			}
+			// reason reports the sync validation failure, empty when valid.
 			if reason := checkTool(tool); reason != "" {
 				view.Skipped = append(view.Skipped, SkippedItem{ServerID: srv.ServerID, Name: tool.Name, Reason: reason})
 				continue
@@ -335,7 +325,8 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 			conflictWinner[resource.URI] = srv.ServerID
 			view.Resources = append(view.Resources, ExposedResource{URI: resource.URI, ServerID: srv.ServerID, Resource: resource})
 		}
-		// template holds one cached template for routing.
+		// template holds one cached template for routing. Like resources,
+		// the first slug in sort order wins a duplicate template.
 		for _, template := range srv.Cached.Templates {
 			if template == nil {
 				continue
@@ -344,6 +335,12 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 				view.Skipped = append(view.Skipped, SkippedItem{ServerID: srv.ServerID, Name: template.Name, Reason: ReasonBadURITemplate})
 				continue
 			}
+			if _, ok := route[template.URITemplate]; ok {
+				conflictLosers[template.URITemplate] = append(conflictLosers[template.URITemplate], srv.ServerID)
+				continue
+			}
+			route[template.URITemplate] = struct{}{}
+			conflictWinner[template.URITemplate] = srv.ServerID
 			view.Templates = append(view.Templates, ExposedTemplate{URITemplate: template.URITemplate, ServerID: srv.ServerID, Template: template})
 		}
 	}
@@ -473,84 +470,36 @@ func validURITemplate(template string) bool {
 	return validURI(replaced.String())
 }
 
-// MarshalLists encodes cached capability lists to the server_capabilities
-// JSON columns and returns the content hash over the encoded bytes.
-func MarshalLists(tools []*mcp.Tool, prompts []*mcp.Prompt, resources []*mcp.Resource, templates []*mcp.ResourceTemplate) (toolsJSON, promptsJSON, resourcesJSON, templatesJSON, hash string, err error) {
-	// encode marshals one list to JSON, using [] for a nil list.
-	encode := func(v any) (string, error) {
-		// raw holds the encoded list bytes.
-		raw, err := json.Marshal(v)
-		if err != nil {
-			return "", err
-		}
-		if string(raw) == "null" {
-			return "[]", nil
-		}
-		return string(raw), nil
-	}
-	// err reports the first list encoding failure.
-	if toolsJSON, err = encode(tools); err != nil {
-		return "", "", "", "", "", err
-	}
-	if promptsJSON, err = encode(prompts); err != nil {
-		return "", "", "", "", "", err
-	}
-	if resourcesJSON, err = encode(resources); err != nil {
-		return "", "", "", "", "", err
-	}
-	if templatesJSON, err = encode(templates); err != nil {
-		return "", "", "", "", "", err
-	}
-	// sum holds the SHA-256 digest over the four encoded lists.
-	sum := sha256.Sum256([]byte(toolsJSON + "\n" + promptsJSON + "\n" + resourcesJSON + "\n" + templatesJSON))
-	return toolsJSON, promptsJSON, resourcesJSON, templatesJSON, hex.EncodeToString(sum[:]), nil
-}
-
-// UnmarshalLists decodes the server_capabilities JSON columns back to go-sdk types.
-func UnmarshalLists(toolsJSON, promptsJSON, resourcesJSON, templatesJSON string) (CachedLists, error) {
-	// out holds the decoded lists.
-	var out CachedLists
-	// decode unmarshals one column, treating empty as an empty list.
-	decode := func(raw string, v any) error {
-		if raw == "" {
-			raw = "[]"
-		}
-		return json.Unmarshal([]byte(raw), v)
-	}
-	if err := decode(toolsJSON, &out.Tools); err != nil {
-		return CachedLists{}, fmt.Errorf("policy: decode tools: %w", err)
-	}
-	if err := decode(promptsJSON, &out.Prompts); err != nil {
-		return CachedLists{}, fmt.Errorf("policy: decode prompts: %w", err)
-	}
-	if err := decode(resourcesJSON, &out.Resources); err != nil {
-		return CachedLists{}, fmt.Errorf("policy: decode resources: %w", err)
-	}
-	if err := decode(templatesJSON, &out.Templates); err != nil {
-		return CachedLists{}, fmt.Errorf("policy: decode templates: %w", err)
-	}
-	return out, nil
-}
-
-// hashExposedSet returns the revision hash over the sorted exposed set.
+// hashExposedSet returns the revision hash over the sorted exposed set,
+// including the marshaled definitions so a description or schema change
+// changes the revision. Definition encoding matches the capability cache.
 func hashExposedSet(view ProfileView) string {
 	// b accumulates the canonical exposed-set encoding.
 	var b strings.Builder
+	// marshal renders one definition for the hash; unmarshalable values
+	// cannot occur for cache-decoded definitions, so errors contribute nothing.
+	marshal := func(v any) string {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return ""
+		}
+		return string(raw)
+	}
 	// t holds one exposed tool for the hash.
 	for _, t := range view.Tools {
-		fmt.Fprintf(&b, "t:%s:%s:%s\n", t.Name, t.ServerID, t.UpstreamName)
+		fmt.Fprintf(&b, "t:%s:%s:%s:%s\n", t.Name, t.ServerID, t.UpstreamName, marshal(t.Tool))
 	}
 	// p holds one exposed prompt for the hash.
 	for _, p := range view.Prompts {
-		fmt.Fprintf(&b, "p:%s:%s:%s\n", p.Name, p.ServerID, p.UpstreamName)
+		fmt.Fprintf(&b, "p:%s:%s:%s:%s\n", p.Name, p.ServerID, p.UpstreamName, marshal(p.Prompt))
 	}
 	// r holds one routed resource for the hash.
 	for _, r := range view.Resources {
-		fmt.Fprintf(&b, "r:%s:%s\n", r.URI, r.ServerID)
+		fmt.Fprintf(&b, "r:%s:%s:%s\n", r.URI, r.ServerID, marshal(r.Resource))
 	}
 	// t holds one routed template for the hash.
 	for _, t := range view.Templates {
-		fmt.Fprintf(&b, "tpl:%s:%s\n", t.URITemplate, t.ServerID)
+		fmt.Fprintf(&b, "tpl:%s:%s:%s\n", t.URITemplate, t.ServerID, marshal(t.Template))
 	}
 	// sum holds the SHA-256 digest of the canonical encoding.
 	sum := sha256.Sum256([]byte(b.String()))

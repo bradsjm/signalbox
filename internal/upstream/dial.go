@@ -77,24 +77,32 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 		return dialResult{}, fmt.Errorf("upstream: start %q: %w", spec.Image, err)
 	}
 	m.setConnState(sup, StateConnecting)
-	// connect runs one handshake over the attach stream.
-	connect := func(ctx context.Context, legacyFirst bool) (*mcp.ClientSession, error) {
+	// hsTimeout bounds one handshake: 120 s for package downloads, 20 s otherwise.
+	hsTimeout := defaultHandshakeTimeout
+	if row.spec.Kind == KindPackage {
+		hsTimeout = packageHandshakeTimeout
+	}
+	// connect runs one handshake over the attach stream with its own timeout.
+	connect := func(transport *mcp.IOTransport, legacyFirst bool) (*mcp.ClientSession, error) {
 		// opts selects the legacy-first handshake for older stdio servers.
 		var opts *mcp.ClientSessionOptions
 		if legacyFirst {
 			opts = &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"}
 		}
-		return m.newUpstreamClient(row.id).Connect(ctx, &mcp.IOTransport{
-			Reader:        sc.Stdout,
-			Writer:        sc.Stdin,
-			MaxLineLength: maxLineLength,
-		}, opts)
+		// hsCtx bounds one handshake attempt.
+		hsCtx, hsCancel := context.WithTimeout(ctx, hsTimeout)
+		defer hsCancel()
+		return m.newUpstreamClient(row.id).Connect(hsCtx, transport, opts)
 	}
 	// sess holds the connected session.
-	sess, err := connect(ctx, true)
+	sess, err := connect(&mcp.IOTransport{
+		Reader:        sc.Stdout,
+		Writer:        sc.Stdin,
+		MaxLineLength: maxLineLength,
+	}, true)
 	if err != nil {
 		// tail holds the last stderr lines for the failure reason.
-		tail := lastLines(sc.Logs.Lines(), 50)
+		tail := stderrTail(sc.Logs.Lines())
 		_ = sc.Stop(context.Background())
 		// retry holds the restarted container for the modern-first attempt.
 		retry, rerr := m.rt.StartStdio(ctx, spec)
@@ -102,18 +110,15 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 			return dialResult{}, fmt.Errorf("upstream: reconnect %q: %v (stderr: %s)", spec.Image, err, tail)
 		}
 		m.setConnState(sup, StateConnecting)
-		// sess holds the modern-first session.
-		sess, merr := func() (*mcp.ClientSession, error) {
-			// Modern first uses default session options.
-			return m.newUpstreamClient(row.id).Connect(ctx, &mcp.IOTransport{
-				Reader:        retry.Stdout,
-				Writer:        retry.Stdin,
-				MaxLineLength: maxLineLength,
-			}, nil)
-		}()
+		// sess holds the modern-first session with a fresh timeout.
+		sess, merr := connect(&mcp.IOTransport{
+			Reader:        retry.Stdout,
+			Writer:        retry.Stdin,
+			MaxLineLength: maxLineLength,
+		}, false)
 		if merr != nil {
 			// tail holds the restarted container stderr for the reason.
-			tail := lastLines(retry.Logs.Lines(), 50)
+			tail := stderrTail(retry.Logs.Lines())
 			_ = retry.Stop(context.Background())
 			return dialResult{}, fmt.Errorf("upstream: connect %q: %v (stderr: %s)", spec.Image, merr, tail)
 		}
@@ -135,13 +140,14 @@ func (m *Manager) stdioResult(row serverRow, sc *docker.StdioContainer, sess *mc
 		}
 	}()
 	// version holds the negotiated protocol version.
-	version, info, modern := sessionFacts(sess)
+	version, info, modern, changed := sessionFacts(sess)
 	return dialResult{
 		session:         sess,
 		modern:          modern,
 		era:             eraOf(version),
 		protocolVersion: version,
 		serverInfo:      info,
+		listChanged:     changed,
 		containerName:   sc.Name,
 		done:            done,
 		cleanup: func(ctx context.Context) {
@@ -180,25 +186,28 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 	}
 	// endpoint holds the MCP endpoint URL for the readiness attempts.
 	endpoint := strings.TrimSuffix(hc.URL, "/") + row.spec.Container.Path
-	// deadline bounds the readiness window.
-	deadline := time.Now().Add(httpReadinessWindow)
+	// readyCtx bounds the readiness window per TDS 5.4.5, independent of
+	// any handshake timeout.
+	readyCtx, readyCancel := context.WithDeadline(ctx, time.Now().Add(httpReadinessWindow))
+	defer readyCancel()
 	// attemptErr holds the last discovery failure for the timeout reason.
 	var attemptErr error
-	for time.Now().Before(deadline) {
+	for {
 		// attemptCtx bounds one discovery attempt.
-		attemptCtx, cancel := context.WithTimeout(ctx, httpAttemptTimeout)
+		attemptCtx, cancel := context.WithTimeout(readyCtx, httpAttemptTimeout)
 		// sess holds the session when one attempt connects.
 		sess, err := m.newUpstreamClient(row.id).Connect(attemptCtx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
 		cancel()
 		if err == nil {
 			// version holds the negotiated protocol version.
-			version, info, modern := sessionFacts(sess)
+			version, info, modern, changed := sessionFacts(sess)
 			return dialResult{
 				session:         sess,
 				modern:          modern,
 				era:             eraOf(version),
 				protocolVersion: version,
 				serverInfo:      info,
+				listChanged:     changed,
 				containerName:   hc.Name,
 				done:            waitChan(sess),
 				cleanup: func(ctx context.Context) {
@@ -212,13 +221,15 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 			cleanup()
 			return dialResult{}, ctx.Err()
 		}
-		// gap waits 500 ms between readiness attempts.
-		gap, gcancel := context.WithTimeout(ctx, httpAttemptInterval)
+		if readyCtx.Err() != nil {
+			cleanup()
+			return dialResult{}, fmt.Errorf("upstream: discover %q: %v", endpoint, attemptErr)
+		}
+		// gap waits 500 ms between readiness attempts, bounded by the window.
+		gap, gcancel := context.WithTimeout(readyCtx, httpAttemptInterval)
 		<-gap.Done()
 		gcancel()
 	}
-	cleanup()
-	return dialResult{}, fmt.Errorf("upstream: discover %q: %v", endpoint, attemptErr)
 }
 
 // dialRemote connects to a remote MCP server with header auth, modern first.
@@ -229,8 +240,10 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	if err != nil {
 		return dialResult{}, err
 	}
+	// ht carries the resolved headers and records HTTP 401 responses.
+	ht := &headerTransport{header: header, bearer: bearer}
 	// httpClient sends every upstream request with the resolved headers.
-	httpClient := &http.Client{Transport: &headerTransport{header: header, bearer: bearer}}
+	httpClient := &http.Client{Transport: ht}
 	// transport holds the client transport for the configured mode.
 	var transport mcp.Transport
 	switch row.spec.Remote.Transport {
@@ -239,19 +252,26 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	default:
 		transport = &mcp.StreamableClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}
 	}
+	// hsCtx bounds the remote handshake.
+	hsCtx, hsCancel := context.WithTimeout(ctx, defaultHandshakeTimeout)
+	defer hsCancel()
 	// sess holds the connected session.
-	sess, err := m.newUpstreamClient(row.id).Connect(ctx, transport, nil)
+	sess, err := m.newUpstreamClient(row.id).Connect(hsCtx, transport, nil)
 	if err != nil {
+		if ht.unauthorized() {
+			return dialResult{}, &errUnauthorized{url: row.spec.Remote.URL}
+		}
 		return dialResult{}, fmt.Errorf("upstream: connect %q: %w", row.spec.Remote.URL, err)
 	}
 	// version holds the negotiated protocol version.
-	version, info, modern := sessionFacts(sess)
+	version, info, modern, changed := sessionFacts(sess)
 	return dialResult{
 		session:         sess,
 		modern:          modern,
 		era:             eraOf(version),
 		protocolVersion: version,
 		serverInfo:      info,
+		listChanged:     changed,
 		done:            waitChan(sess),
 		cleanup: func(context.Context) {
 			_ = sess.Close()
@@ -261,19 +281,30 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 
 // sessionFacts reads the negotiated protocol version and server info from
 // an established session. A modern discover-first session has no initialize
-// result, so it defaults to the modern era.
-func sessionFacts(sess *mcp.ClientSession) (version, info string, modern bool) {
+// result, so it defaults to the modern era without list-changed knowledge.
+func sessionFacts(sess *mcp.ClientSession) (version, info string, modern, changed bool) {
 	// init holds the initialize result for legacy-first sessions.
 	init := sess.InitializeResult()
 	if init == nil {
-		return "2026-07-28", "{}", true
+		return "2026-07-28", "{}", true, false
 	}
 	// raw holds the server info JSON.
 	raw, err := json.Marshal(init.ServerInfo)
 	if err != nil {
 		raw = []byte("{}")
 	}
-	return init.ProtocolVersion, string(raw), eraOf(init.ProtocolVersion) == EraModern
+	return init.ProtocolVersion, string(raw), eraOf(init.ProtocolVersion) == EraModern, capsListChanged(init.Capabilities)
+}
+
+// capsListChanged reports whether the server declares any list-changed
+// notification.
+func capsListChanged(caps *mcp.ServerCapabilities) bool {
+	if caps == nil {
+		return false
+	}
+	return (caps.Tools != nil && caps.Tools.ListChanged) ||
+		(caps.Prompts != nil && caps.Prompts.ListChanged) ||
+		(caps.Resources != nil && caps.Resources.ListChanged)
 }
 
 // eraOf maps a negotiated protocol version to the modern or legacy era.
@@ -300,15 +331,22 @@ func revisionName(revision int64) string {
 	return fmt.Sprintf("%d", revision)
 }
 
-// lastLines returns the last n lines joined for failure reasons.
-func lastLines(lines []string, n int) string {
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+// maxReasonBytes caps one container failure reason.
+const maxReasonBytes = 4096
+
+// stderrTail joins the last 50 stderr lines for failure reasons, capped at
+// maxReasonBytes so one huge line cannot flood status rows and logs.
+func stderrTail(lines []string) string {
+	if len(lines) > 50 {
+		lines = lines[len(lines)-50:]
 	}
 	// tail holds the joined stderr tail.
 	tail := strings.Join(lines, "\n")
 	if tail == "" {
 		return "no stderr"
+	}
+	if len(tail) > maxReasonBytes {
+		tail = tail[len(tail)-maxReasonBytes:]
 	}
 	return tail
 }

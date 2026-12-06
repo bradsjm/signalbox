@@ -33,7 +33,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"signalbox/internal/docker"
-	"signalbox/internal/policy"
 	"signalbox/internal/store"
 	"signalbox/test/fixtures/echoserver"
 )
@@ -325,7 +324,7 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 			t.Fatalf("GetServerCapabilities(%s) = %v", id, err)
 		}
 		// lists holds the decoded cached lists.
-		lists, err := policy.UnmarshalLists(row.Tools, row.Prompts, row.Resources, row.Templates)
+		lists, err := store.UnmarshalLists(row.Tools, row.Prompts, row.Resources, row.Templates)
 		if err != nil {
 			t.Fatalf("UnmarshalLists(%s) = %v", id, err)
 		}
@@ -362,7 +361,7 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 		t.Fatalf("GetServerCapabilities() = %v", err)
 	}
 	// lists holds the decoded refreshed lists.
-	lists, err := policy.UnmarshalLists(updated.Tools, updated.Prompts, updated.Resources, updated.Templates)
+	lists, err := store.UnmarshalLists(updated.Tools, updated.Prompts, updated.Resources, updated.Templates)
 	if err != nil {
 		t.Fatalf("UnmarshalLists() = %v", err)
 	}
@@ -389,6 +388,15 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	defer cancel()
 	states.waitForCount(t, restartCtx, "it-stdio", StateReady, readyBefore+1)
 	t.Logf("restart after kill took effect; total elapsed %s", time.Since(started).Round(time.Millisecond))
+	// The unchanged refresh after the restart still stores era metadata.
+	// row holds the refreshed capability row.
+	row, err := st.GetServerCapabilities(ctx, "it-stdio")
+	if err != nil {
+		t.Fatalf("GetServerCapabilities() = %v", err)
+	}
+	if row.Era != EraLegacy || row.ProtocolVersion != "2025-11-25" {
+		t.Fatalf("capabilities era = %q %q, want legacy 2025-11-25", row.Era, row.ProtocolVersion)
+	}
 	// Disable and re-enable the remote server through Apply.
 	if err := st.SetServerEnabled(ctx, "it-remote", false); err != nil {
 		t.Fatalf("SetServerEnabled() = %v", err)
