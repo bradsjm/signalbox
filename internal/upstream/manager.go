@@ -164,6 +164,8 @@ type supervisor struct {
 	failures int
 	// healthFails counts consecutive failed health checks.
 	healthFails int
+	// restart is true after Restart until the Ready service tears down.
+	restart bool
 	// readySince marks the last Ready entry for the 5 min reset rule.
 	readySince time.Time
 	// lastActivity marks the last downstream call for idle health checks.
@@ -376,6 +378,24 @@ func (m *Manager) Retry(serverID string) {
 	sup.failures = 0
 	sup.healthFails = 0
 	sup.evicted = false
+	m.pokeLocked(sup)
+}
+
+// Restart tears down the live connection or container of one server and
+// starts it again through the normal path, so a running server picks up a
+// changed secret value. It resets the failure counters like Retry.
+func (m *Manager) Restart(serverID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup holds the supervisor to restart.
+	sup, ok := m.sups[serverID]
+	if !ok {
+		return
+	}
+	sup.failures = 0
+	sup.healthFails = 0
+	sup.evicted = false
+	sup.restart = true
 	m.pokeLocked(sup)
 }
 
@@ -635,6 +655,8 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 	// dial right away. Stale wakes drain at the top of the supervise
 	// loop instead, before the row reload.
 	sup.evicted = false
+	// A Restart that arrived before this dial already restarts it.
+	sup.restart = false
 	m.mu.Unlock()
 	// res holds the established connection; derr holds the dial failure;
 	// aborted reports disable or Stop during the dial. Image pulls and
@@ -748,11 +770,14 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			// evicted reports a docker die or oom event.
 			evicted := sup.evicted
 			sup.evicted = false
+			// restart reports a Restart call; it is not a failure.
+			restart := sup.restart
+			sup.restart = false
 			m.mu.Unlock()
 			if nerr != nil && !errors.Is(nerr, sql.ErrNoRows) {
 				continue
 			}
-			if !gone && !evicted && !changed {
+			if !gone && !evicted && !changed && !restart {
 				continue
 			}
 			m.mu.Lock()
@@ -764,6 +789,9 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			m.teardownRes(res)
 			m.mu.Lock()
 			m.clearSessionLocked(sup, res)
+			if restart && !gone {
+				m.setStateLocked(sup, StateStopping, false, "", "", "")
+			}
 			m.mu.Unlock()
 			if evicted {
 				m.mu.Lock()

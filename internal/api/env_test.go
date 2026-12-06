@@ -111,6 +111,11 @@ func newEnv(t *testing.T) *env {
 			e.capsCh <- serverID
 		},
 		func(string, upstream.State, bool) {},
+		upstream.WithProgressHandler(func(serverID string, pctx context.Context, req *mcp.ProgressNotificationClientRequest) {
+			if gwHolder != nil {
+				gwHolder.OnUpstreamProgress(pctx, serverID, req)
+			}
+		}),
 	)
 	e.gw = gateway.New(st, cache, e.mgr, "test")
 	gwHolder = e.gw
@@ -235,7 +240,7 @@ func cheapHash(password string) string {
 func (e *env) admin() {
 	e.t.Helper()
 	if has, _ := e.st.HasAdmin(e.ctx); !has {
-		if err := e.st.CreateFirstAdmin(e.ctx, []byte(cheapHash(testPassword))); err != nil {
+		if err := e.st.CreateFirstAdmin(e.ctx, []byte(cheapHash(testPassword)), ""); err != nil {
 			e.t.Fatalf("CreateFirstAdmin() = %v", err)
 		}
 	}
@@ -364,8 +369,13 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // dial connects one downstream MCP client to /mcp with a bearer token.
 func (e *env) dial(token string, legacy bool) (*mcp.ClientSession, error) {
+	return e.dialWith(token, legacy, nil)
+}
+
+// dialWith connects one downstream MCP client with client options.
+func (e *env) dialWith(token string, legacy bool, clientOpts *mcp.ClientOptions) (*mcp.ClientSession, error) {
 	// c holds the downstream client.
-	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0"}, nil)
+	c := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "1.0"}, clientOpts)
 	// opts selects the legacy protocol version when asked.
 	var opts *mcp.ClientSessionOptions
 	if legacy {

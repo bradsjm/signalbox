@@ -299,7 +299,7 @@ func (s *service) registerServers(api huma.API) {
 	}, s.stopServer)
 	huma.Register(api, huma.Operation{
 		OperationID: "restart-server", Method: http.MethodPost, Path: "/servers/{id}/restart",
-		Summary: "Retry a server that is not running", Tags: []string{"servers"}, Security: authed,
+		Summary: "Restart an enabled server", Tags: []string{"servers"}, Security: authed,
 		Errors: []int{http.StatusNotFound, http.StatusConflict},
 	}, s.restartServer)
 	huma.Register(api, huma.Operation{
@@ -388,7 +388,8 @@ func (s *service) serverByID(ctx context.Context, id string) (Server, error) {
 	if err != nil {
 		return Server{}, notFound(err, "server")
 	}
-	// caps holds the cached capability row, absent before the first fetch.
+	// caps holds the cached capability row, absent before the first fetch;
+	// c holds the fetched row in the init below.
 	var caps *db.ServerCapability
 	if c, err := s.Store.GetServerCapabilities(ctx, id); err == nil {
 		caps = &c
@@ -584,7 +585,7 @@ func (s *service) stopServer(ctx context.Context, in *IDInput) (*ServerOutput, e
 	return s.setEnabled(ctx, in.ID, false, "server.stopped")
 }
 
-// restartServer clears the failure counters of an enabled server and wakes its supervisor.
+// restartServer tears down and restarts an enabled server, so it picks up changed secrets.
 func (s *service) restartServer(ctx context.Context, in *IDInput) (*ServerOutput, error) {
 	// row holds the stored server for the enabled check.
 	row, err := s.Store.GetServer(ctx, in.ID)
@@ -594,7 +595,7 @@ func (s *service) restartServer(ctx context.Context, in *IDInput) (*ServerOutput
 	if row.Enabled == 0 {
 		return nil, huma.Error409Conflict("server is stopped")
 	}
-	s.Upstream.Retry(in.ID)
+	s.Upstream.Restart(in.ID)
 	s.audit(ctx, "server.restarted", "server", in.ID, "Server "+row.Slug+" restarted")
 	return s.getServer(ctx, &IDInput{ID: in.ID})
 }

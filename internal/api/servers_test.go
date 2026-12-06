@@ -226,6 +226,9 @@ func TestServer_CreateUpdateRevisionCapabilities(t *testing.T) {
 	if !flag.Enabled {
 		t.Fatalf("enabled after start = false")
 	}
+	if r := e.do(http.MethodPost, "/api/v1/servers/"+id+"/restart", nil, cookie); r.status != http.StatusOK {
+		t.Fatalf("restart of an enabled server = %d, want 200: %s", r.status, r.body)
+	}
 	if r := e.do(http.MethodDelete, "/api/v1/servers/"+id, nil, cookie); r.status != http.StatusNoContent {
 		t.Fatalf("delete status = %d, want 204", r.status)
 	}

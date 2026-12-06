@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"regexp"
+	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -44,6 +47,30 @@ type SettingsPatch struct {
 	ExtraAllowedHosts *[]string `json:"extraAllowedHosts,omitempty"`
 	// PayloadCapture turns payload capture on or off.
 	PayloadCapture *bool `json:"payloadCapture,omitempty"`
+}
+
+// hostNamePattern matches a bare DNS host name: dot-separated labels of
+// letters, digits, and inner hyphens, with no scheme, port, or path.
+var hostNamePattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$`)
+
+// Resolve rejects extra allowed hosts that are not a bare host name or IP
+// literal, because the Host check compares the host without its port.
+func (p *SettingsPatch) Resolve(_ huma.Context, prefix *huma.PathBuffer) []error {
+	if p.ExtraAllowedHosts == nil {
+		return nil
+	}
+	// errs collects one error for each invalid entry.
+	var errs []error
+	// i and h hold one entry with its index.
+	for i, h := range *p.ExtraAllowedHosts {
+		if net.ParseIP(h) == nil && !hostNamePattern.MatchString(h) {
+			errs = append(errs, &huma.ErrorDetail{
+				Location: prefix.With("extraAllowedHosts[" + strconv.Itoa(i) + "]"),
+				Message:  "must be a host name or IP address without scheme or port", Value: h,
+			})
+		}
+	}
+	return errs
 }
 
 // PatchSettingsInput is the settings update request.

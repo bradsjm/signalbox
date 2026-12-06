@@ -348,7 +348,8 @@ func runServe() error {
 	}
 	// password holds the optional first-run admin password from the environment.
 	if password := os.Getenv("SIGNALBOX_ADMIN_PASSWORD"); password != "" {
-		// created reports whether the environment password created the admin.
+		// created reports whether the environment password created the admin;
+		// bootErr reports the admin creation failure.
 		created, bootErr := api.BootstrapAdmin(ctx, st, password)
 		if bootErr != nil {
 			return fmt.Errorf("create admin from SIGNALBOX_ADMIN_PASSWORD: %w", bootErr)
@@ -389,8 +390,10 @@ func runServe() error {
 					slog.Warn("read extra allowed hosts", "error", err)
 				}
 				// stored holds the public URL that setup or the settings page saved,
-				// whose host the Host check accepts like the environment URL.
+				// whose host the Host check accepts like the environment URL;
+				// perr reports a missing setting.
 				if stored, perr := st.GetSetting(ctx, store.SettingPublicURL); perr == nil {
+					// u holds the parsed stored URL; uerr reports a malformed value.
 					if u, uerr := url.Parse(stored); uerr == nil && u.Hostname() != "" {
 						hosts = append(hosts, u.Hostname())
 					}

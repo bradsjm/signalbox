@@ -31,9 +31,11 @@ var ErrAdminExists = errors.New("store: admin user already exists")
 var ErrBuiltInClient = errors.New("store: built-in client cannot be deleted")
 
 // CreateFirstAdmin inserts the admin user only while no admin exists, in one
-// write transaction, so two concurrent setups cannot both succeed. It
-// reports ErrAdminExists when an admin is already present.
-func (s *Store) CreateFirstAdmin(ctx context.Context, passwordHash []byte) error {
+// write transaction, so two concurrent setups cannot both succeed. A
+// non-empty publicURL is stored in the same transaction, so a failed write
+// leaves no admin without its URL. It reports ErrAdminExists when an admin
+// is already present.
+func (s *Store) CreateFirstAdmin(ctx context.Context, passwordHash []byte, publicURL string) error {
 	// tx holds the write transaction for the count and the insert.
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -62,6 +64,11 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, passwordHash []byte) error
 		ID: ulid.Make().String(), PasswordHash: passwordHash, CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		return fmt.Errorf("insert admin user: %w", err)
+	}
+	if publicURL != "" {
+		if err := q.UpsertSetting(ctx, db.UpsertSettingParams{Key: SettingPublicURL, Value: publicURL}); err != nil {
+			return fmt.Errorf("store public url: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit create admin: %w", err)

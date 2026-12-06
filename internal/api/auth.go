@@ -107,7 +107,7 @@ func BootstrapAdmin(ctx context.Context, st *store.Store, password string) (bool
 	if err != nil {
 		return false, err
 	}
-	if err := st.CreateFirstAdmin(ctx, []byte(hash)); err != nil {
+	if err := st.CreateFirstAdmin(ctx, []byte(hash), ""); err != nil {
 		if errors.Is(err, store.ErrAdminExists) {
 			return false, nil
 		}
@@ -193,15 +193,12 @@ func (s *service) setup(ctx context.Context, in *SetupInput) (*struct{}, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Store.CreateFirstAdmin(ctx, []byte(hash)); err != nil {
+	// The admin and the public URL commit together, so the Host check never
+	// stays open with an admin present, and a repeated setup cannot overwrite the URL.
+	if err := s.Store.CreateFirstAdmin(ctx, []byte(hash), in.Body.PublicURL); err != nil {
 		if errors.Is(err, store.ErrAdminExists) {
 			return nil, huma.Error409Conflict("setup already completed")
 		}
-		return nil, err
-	}
-	// The URL is stored only after the admin insert succeeds, so a repeated
-	// setup call cannot overwrite it.
-	if err := s.Store.SetSetting(ctx, store.SettingPublicURL, in.Body.PublicURL); err != nil {
 		return nil, err
 	}
 	if s.OnSetup != nil {

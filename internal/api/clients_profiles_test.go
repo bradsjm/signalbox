@@ -14,10 +14,17 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"signalbox/internal/store"
+	"signalbox/internal/store/db"
 )
 
 // echoTools returns the six fixture tool names behind a slug and separator.
@@ -235,6 +242,114 @@ func TestProfiles_PreviewMoveDelete(t *testing.T) {
 	}
 	if r := e.do(http.MethodDelete, "/api/v1/profiles/"+profile.ID, nil, cookie); r.status != http.StatusNoContent {
 		t.Fatalf("delete free profile = %d, want 204", r.status)
+	}
+}
+
+func TestClients_RotateCancelsInFlightCall(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	e.addRemote(cookie, "aaa")
+	id, token := newClient(t, e, cookie, "c", "default")
+	// firstProgress proves the call reached the upstream before the rotate.
+	firstProgress := make(chan struct{}, 1)
+	cs, err := e.dialWith(token, false, &mcp.ClientOptions{
+		ProgressNotificationHandler: func(context.Context, *mcp.ProgressNotificationClientRequest) {
+			select {
+			case firstProgress <- struct{}{}:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("dial = %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	// callErr carries the outcome of the long call.
+	callErr := make(chan error, 1)
+	go func() {
+		// params asks for 500 paced notifications, about 5 s if not cancelled.
+		params := &mcp.CallToolParams{Name: "aaa__progress", Arguments: map[string]any{"n": 500}}
+		params.SetProgressToken(int64(7))
+		_, err := cs.CallTool(context.Background(), params)
+		callErr <- err
+	}()
+	select {
+	case <-firstProgress:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("no progress notification from the in-flight call")
+	}
+	if r := e.do(http.MethodPost, "/api/v1/clients/"+id+"/rotate", nil, cookie); r.status != http.StatusOK {
+		t.Fatalf("rotate status = %d: %s", r.status, r.body)
+	}
+	select {
+	case err := <-callErr:
+		if err == nil {
+			t.Fatalf("in-flight call succeeded after rotate, want cancellation")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("in-flight call still running 3 s after rotate")
+	}
+}
+
+func TestSettings_ExtraAllowedHostsValidation(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	// bad holds each invalid entry with its error location.
+	for i, bad := range []string{"box.lan:8080", "https://box.lan"} {
+		// r holds the response for a list with the bad entry second.
+		r := e.do(http.MethodPatch, "/api/v1/settings", map[string]any{"extraAllowedHosts": []string{"ok.lan", bad}}, cookie)
+		if r.status != http.StatusUnprocessableEntity || !reflect.DeepEqual(r.locations(t), []string{"body.extraAllowedHosts[1]"}) {
+			t.Fatalf("case %d %q = %d %s, want 422 at body.extraAllowedHosts[1]", i, bad, r.status, r.body)
+		}
+	}
+	if r := e.do(http.MethodPatch, "/api/v1/settings", map[string]any{"extraAllowedHosts": []string{"box.lan", "192.168.1.5"}}, cookie); r.status != http.StatusOK {
+		t.Fatalf("valid hosts status = %d: %s", r.status, r.body)
+	}
+	// raw holds the stored JSON array that the Host check reads.
+	raw, err := e.st.GetSetting(e.ctx, store.SettingExtraAllowedHosts)
+	if err != nil || raw != `["box.lan","192.168.1.5"]` {
+		t.Fatalf("stored hosts = %q, %v; want the two valid entries only", raw, err)
+	}
+}
+
+func TestProfilePreview_TokenEstimate(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	// srv is an enabled server that cannot connect, so its cache stays as stored below.
+	r := e.do(http.MethodPost, "/api/v1/servers", map[string]any{
+		"slug": "est", "displayName": "Est", "enabled": true, "profileIds": []string{}, "spec": echoSpec("http://127.0.0.1:1/mcp"),
+	}, cookie)
+	if r.status != http.StatusCreated {
+		t.Fatalf("create server status = %d: %s", r.status, r.body)
+	}
+	var srv struct {
+		ID string `json:"id"`
+	}
+	r.decode(t, &srv)
+	// tools holds one tool whose exposed definition JSON is 69 bytes:
+	// {"name":"est__t1","description":"ab","inputSchema":{"type":"object"}}
+	tools, prompts, resources, templates, hash, err := store.MarshalLists(
+		[]*mcp.Tool{{Name: "t1", Description: "ab", InputSchema: map[string]any{"type": "object"}}}, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("MarshalLists() = %v", err)
+	}
+	if err := e.st.UpsertServerCapabilities(e.ctx, db.UpsertServerCapabilitiesParams{
+		ServerID: srv.ID, Tools: tools, Prompts: prompts, Resources: resources, Templates: templates, Hash: hash, ServerInfo: "{}",
+	}); err != nil {
+		t.Fatalf("UpsertServerCapabilities() = %v", err)
+	}
+	r = e.do(http.MethodPost, "/api/v1/profiles/default/preview", map[string]any{"rules": []map[string]string{{"kind": "all"}}}, cookie)
+	if r.status != http.StatusOK {
+		t.Fatalf("preview status = %d: %s", r.status, r.body)
+	}
+	var out struct {
+		Tools         []string `json:"tools"`
+		TokenEstimate int      `json:"tokenEstimate"`
+	}
+	r.decode(t, &out)
+	// 69 bytes / 4 = 17.25, rounded up to 18.
+	if !reflect.DeepEqual(out.Tools, []string{"est__t1"}) || out.TokenEstimate != 18 {
+		t.Fatalf("preview = %+v, want [est__t1] with estimate 18", out)
 	}
 }
 

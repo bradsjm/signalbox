@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -130,6 +131,9 @@ type PreviewOutput struct {
 	Body struct {
 		// Tools holds the exposed tool names sorted by name.
 		Tools []string `json:"tools"`
+		// TokenEstimate is the size of the exposed tool definitions in bytes
+		// divided by 4, rounded up: a rough count of context tokens.
+		TokenEstimate int `json:"tokenEstimate"`
 	}
 }
 
@@ -366,11 +370,30 @@ func (s *service) previewProfile(ctx context.Context, in *PreviewInput) (*Previe
 	// out holds the response.
 	out := &PreviewOutput{}
 	out.Body.Tools = make([]string, 0, len(view.Tools))
+	// size sums the JSON bytes of the definitions that the client receives.
+	size := 0
 	// t holds one exposed tool.
 	for _, t := range view.Tools {
 		out.Body.Tools = append(out.Body.Tools, t.Name)
+		// raw holds the JSON of the name, description, and input schema of the tool.
+		raw, err := json.Marshal(toolDefinition{Name: t.Name, Description: t.Tool.Description, InputSchema: t.Tool.InputSchema})
+		if err != nil {
+			return nil, err
+		}
+		size += len(raw)
 	}
+	out.Body.TokenEstimate = (size + 3) / 4
 	return out, nil
+}
+
+// toolDefinition is the part of a tool that the token estimate counts.
+type toolDefinition struct {
+	// Name is the exposed tool name.
+	Name string `json:"name"`
+	// Description is the upstream description.
+	Description string `json:"description,omitempty"`
+	// InputSchema is the upstream input schema.
+	InputSchema any `json:"inputSchema"`
 }
 
 // serverCaps builds the profile view input from the store: every server with
