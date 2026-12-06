@@ -1458,7 +1458,7 @@ M1 build order. Each slice ends in a working, tested state.
 | Slice | Scope | Verification |
 | --- | --- | --- |
 | 1 Store and shell (done) | `cmd/signalbox` (`serve`, `healthcheck`; `openapi` moves to slice 5 with the `api` package), `store` (migration 1 with the `default` profile and `anonymous` client, vault), `httpserver` (health, Host check) | `go test` for vault round trip, wrong master key, Host check; `signalbox healthcheck` |
-| 2 Docker and fixture | `test/fixtures/echo-mcp`; `docker` package | Unit tests for container policy; integration test that runs `echo-mcp` stdio and HTTP containers and cleans up orphans |
+| 2 Docker and fixture (done) | `test/fixtures/echo-mcp`; `docker` package | Unit tests for container policy; integration test that runs `echo-mcp` stdio and HTTP containers and cleans up orphans |
 | 3 Upstream and policy | `upstream` (four kinds, handshake rules, state machine, health checks, cache); `policy` (`BuildProfileView`, URI conflicts) | Unit tests for the state machine and `BuildProfileView`; integration tests against modern and legacy `echo-mcp` |
 | 4 Gateway and telemetry | `gateway` (profile sync with validation and `recover`, era router, both handlers, auth, `DisconnectClient`, progress token map, error passthrough, `denied`/`unknown`, MRTR codec with name-binding test and fuzz test); `telemetry` | Integration suite for A1, A2, A4, A6, A7, A9; MCP Inspector CLI smoke test |
 | 5 Admin API and contract | `signalbox openapi` subcommand; `api` (setup and login, servers with `Resolve`, `/servers/test` SSE, `/live`, logs); `web/` scaffold with Orval | `go test ./internal/api/...` (422 locations, no secret in any response); CI drift check (`signalbox openapi`, `orval`, `tsc --noEmit`) |
