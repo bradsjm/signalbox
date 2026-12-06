@@ -59,16 +59,50 @@ func countRows(t *testing.T, raw *sql.DB, table string) int {
 	return n
 }
 
-// recv receives from ch or fails the test after a generous guard time.
-func recv[T any](t *testing.T, ch <-chan T) T {
+// guard is the deadline for every channel operation in these tests; a
+// broken implementation fails after it instead of hanging the package.
+const guard = 5 * time.Second
+
+// recvOK receives from ch or fails the test after the guard time. The bool
+// is false when ch is closed.
+func recvOK[T any](t *testing.T, ch <-chan T) (T, bool) {
 	t.Helper()
 	select {
-	case v := <-ch:
-		return v
-	case <-time.After(10 * time.Second):
+	case v, ok := <-ch:
+		return v, ok
+	case <-time.After(guard):
 		t.Fatal("timed out waiting for channel")
 		panic("unreachable")
 	}
+}
+
+// recv receives one value from ch or fails the test after the guard time.
+func recv[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	v, _ := recvOK(t, ch)
+	return v
+}
+
+// send sends v on ch or fails the test after the guard time.
+func send[T any](t *testing.T, ch chan<- T, v T) {
+	t.Helper()
+	select {
+	case ch <- v:
+	case <-time.After(guard):
+		t.Fatal("timed out sending on channel")
+	}
+}
+
+// within runs fn on its own goroutine and fails the test when it does not
+// return within the guard time.
+func within(t *testing.T, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	recv(t, done)
 }
 
 func TestRecorder_BatchesBySizeThenTick(t *testing.T) {
@@ -95,7 +129,7 @@ func TestRecorder_BatchesBySizeThenTick(t *testing.T) {
 	if got := countRows(t, raw, "call_records"); got != 200 {
 		t.Fatalf("rows after size flush = %d, want 200", got)
 	}
-	flush <- time.Time{}
+	send(t, flush, time.Time{})
 	if got := recv(t, flushed); got != 50 {
 		t.Fatalf("second flush rows = %d, want 50 (tick)", got)
 	}
@@ -164,10 +198,19 @@ func TestRecorder_CloseFlushesRemainderOfRunningService(t *testing.T) {
 	if got := countRows(t, raw, "call_records"); got != 5 {
 		t.Fatalf("rows after Close = %d, want 5", got)
 	}
-	// A call after Close is ignored, not queued for a flush that never comes.
-	svc.Record(Call{ClientID: "c1"})
+	// A call after Close is ignored: not queued for a flush that never
+	// comes, not counted as dropped, not added to the live state.
+	svc.Record(Call{ClientID: "late", ServerID: "s1", Kind: "tool", Name: "t", Outcome: "ok"})
+	if got := len(svc.queue); got != 0 {
+		t.Fatalf("queue length after Close = %d, want 0", got)
+	}
 	if got := svc.Dropped(); got != 0 {
 		t.Fatalf("Dropped() = %d, want 0", got)
+	}
+	for _, c := range svc.Snapshot().Clients {
+		if c.ID == "late" {
+			t.Fatal("client recorded after Close is in the live state")
+		}
 	}
 }
 
@@ -199,8 +242,8 @@ func TestPrune_DeletesOnlyRowsPastRetention(t *testing.T) {
 	ctx := context.Background()
 	go svc.Run(ctx)
 	t.Cleanup(func() { _ = svc.Close(ctx) })
-	prune <- time.Time{}
-	prune <- time.Time{}
+	send(t, prune, time.Time{})
+	send(t, prune, time.Time{})
 
 	var ids []string
 	rows, err := raw.Query("SELECT id FROM call_records UNION ALL SELECT id FROM activity_events ORDER BY id")

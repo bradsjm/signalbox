@@ -109,6 +109,8 @@ type stateEvent struct {
 	id string
 	// state is the new state.
 	state State
+	// healthy is the health flag delivered with the state.
+	healthy bool
 }
 
 // testFixture wires a manager over a real store with scripted dials.
@@ -163,7 +165,9 @@ func newTestFixture(t *testing.T) *testFixture {
 	// m holds the manager with test seams.
 	m := New(st, nil, nil,
 		func(id string) { fx.caps <- id },
-		func(id string, state State) { fx.states <- stateEvent{id: id, state: state} },
+		func(id string, state State, healthy bool) {
+			fx.states <- stateEvent{id: id, state: state, healthy: healthy}
+		},
 	)
 	m.now = fx.clock.Now
 	m.after = fx.clock.After
@@ -189,8 +193,8 @@ func (fx *testFixture) waitDial(t *testing.T) int {
 	}
 }
 
-// waitState waits for one state event with the wanted state.
-func (fx *testFixture) waitState(t *testing.T, want State) {
+// waitState waits for one state event with the wanted state and returns it.
+func (fx *testFixture) waitState(t *testing.T, want State) stateEvent {
 	t.Helper()
 	// deadline bounds the wait without sleeping for state.
 	deadline := time.After(5 * time.Second)
@@ -198,7 +202,7 @@ func (fx *testFixture) waitState(t *testing.T, want State) {
 		select {
 		case ev := <-fx.states:
 			if ev.state == want {
-				return
+				return ev
 			}
 		case <-deadline:
 			t.Fatalf("no %q state within 5 s", want)
@@ -403,13 +407,18 @@ func TestHealthTransitions(t *testing.T) {
 	fx.waitState(t, StateReady)
 	// The first failure marks the server unhealthy without leaving Ready.
 	advanceUntil(t, fx, 30*time.Second, "health check", healthCalls)
-	fx.waitState(t, StateReady)
+	// The callback carries the health flag, so consumers need no Status call.
+	if ev := fx.waitState(t, StateReady); ev.healthy {
+		t.Fatalf("onState healthy = true after a failed check, want false")
+	}
 	if got, _ := fx.manager.Status("s1"); got.State != StateReady || got.Healthy {
 		t.Fatalf("Status() = %+v, want Ready and unhealthy", got)
 	}
 	// A passing check heals the server without leaving Ready.
 	advanceUntil(t, fx, 30*time.Second, "health check", healthCalls)
-	fx.waitState(t, StateReady)
+	if ev := fx.waitState(t, StateReady); !ev.healthy {
+		t.Fatalf("onState healthy = false after a passing check, want true")
+	}
 	if got, _ := fx.manager.Status("s1"); got.State != StateReady || !got.Healthy {
 		t.Fatalf("Status() = %+v, want Ready and healthy", got)
 	}

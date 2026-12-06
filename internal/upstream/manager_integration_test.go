@@ -276,7 +276,7 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	// m holds the manager under test.
 	m := New(st, rt, st.RevealSecret,
 		func(id string) { changes.record(id) },
-		func(id string, state State) { states.record(id, state) },
+		func(id string, state State, _ bool) { states.record(id, state) },
 	)
 	// runCtx ends the manager at test end.
 	runCtx, stopManager := context.WithCancel(ctx)

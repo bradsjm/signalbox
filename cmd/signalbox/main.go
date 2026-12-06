@@ -238,8 +238,7 @@ func runServe() error {
 	// once it exists after the manager starts.
 	var gw *gateway.Gateway
 	// upstreamMgr supervises one connection per enabled server.
-	var upstreamMgr *upstream.Manager
-	upstreamMgr = upstream.New(st, dockerRT, st.RevealSecret,
+	upstreamMgr := upstream.New(st, dockerRT, st.RevealSecret,
 		func(serverID string) {
 			slog.Info("upstream capabilities changed", "server", serverID)
 			if gw != nil {
@@ -252,11 +251,9 @@ func runServe() error {
 				}
 			}
 		},
-		func(serverID string, state upstream.State) {
+		func(serverID string, state upstream.State, healthy bool) {
 			slog.Info("upstream state", "server", serverID, "state", string(state))
-			// status holds the health flag; the dispatcher runs after upstreamMgr is set.
-			status, _ := upstreamMgr.Status(serverID)
-			tel.ServerState(serverID, string(state), status.Healthy)
+			tel.ServerState(serverID, string(state), healthy)
 		},
 		upstream.WithProgressHandler(func(serverID string, pctx context.Context, req *mcp.ProgressNotificationClientRequest) {
 			if gw != nil {

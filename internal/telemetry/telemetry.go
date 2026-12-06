@@ -92,7 +92,7 @@ func WithTickers(t Tickers) Option {
 
 // Service is the recorder, live state, and retention job.
 type Service struct {
-	// live is the in-memory live state; its methods ClientSeen, ServerState,
+	// live is the in-memory live state; its methods ServerState,
 	// Snapshot, and Subscribe are promoted to Service.
 	*live
 	// store owns the database pools.

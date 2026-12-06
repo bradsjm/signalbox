@@ -131,7 +131,7 @@ func newTestEnvOnStore(t *testing.T, ctx context.Context, st *store.Store, nUp i
 			}
 			env.capsCh <- serverID
 		},
-		func(serverID string, state upstream.State) {
+		func(serverID string, state upstream.State, _ bool) {
 			env.stateCh <- stateChange{id: serverID, state: state}
 		},
 		upstream.WithProgressHandler(func(serverID string, pctx context.Context, req *mcp.ProgressNotificationClientRequest) {

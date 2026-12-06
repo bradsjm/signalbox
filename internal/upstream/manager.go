@@ -85,6 +85,8 @@ type stateUpdate struct {
 	id string
 	// st is the new state.
 	st State
+	// healthy is the health flag at the time of the change.
+	healthy bool
 }
 
 // Status is a point-in-time snapshot of one supervised server.
@@ -209,8 +211,9 @@ type Manager struct {
 	resolve SecretResolver
 	// onCaps fires when a server capability hash changes.
 	onCaps func(serverID string)
-	// onState fires on every supervisor state change.
-	onState func(serverID string, st State)
+	// onState fires on every supervisor state or health change. It runs on
+	// the dispatcher goroutine and must not call back into the manager.
+	onState func(serverID string, st State, healthy bool)
 	// sups holds one supervisor per known server.
 	sups map[string]*supervisor
 	// emitCh carries state notifications to the dispatcher in order.
@@ -250,7 +253,7 @@ func WithProgressHandler(fn func(serverID string, ctx context.Context, req *mcp.
 
 // New creates an upstream manager. rt may be nil when Docker mode is none;
 // container kinds then fail with a clear reason.
-func New(st *store.Store, rt *docker.Runtime, resolve SecretResolver, onCaps func(string), onState func(string, State), opts ...Option) *Manager {
+func New(st *store.Store, rt *docker.Runtime, resolve SecretResolver, onCaps func(string), onState func(string, State, bool), opts ...Option) *Manager {
 	// m holds the manager under construction for option application.
 	m := &Manager{
 		store:   st,
@@ -440,7 +443,7 @@ func (m *Manager) dispatch() {
 		// update holds one queued state notification in send order.
 		case u := <-m.emitCh:
 			if m.onState != nil {
-				m.onState(u.id, u.st)
+				m.onState(u.id, u.st, u.healthy)
 			}
 		}
 	}
@@ -532,10 +535,12 @@ func (m *Manager) setStateLocked(sup *supervisor, st State, healthy bool, reason
 	sup.status.ProtocolVersion = version
 	sup.status.ChangedAt = m.now()
 	// Queue the notification for the dispatcher, which preserves per-server
-	// order. The dispatcher never takes the manager lock, so the blocking
-	// send below cannot deadlock; it drops only on manager shutdown.
+	// order. The dispatcher never takes the manager lock, and the onState
+	// callback must not either (it receives the health flag instead of
+	// calling Status), so the blocking send below cannot deadlock; it drops
+	// only on manager shutdown.
 	select {
-	case m.emitCh <- stateUpdate{id: sup.id, st: st}:
+	case m.emitCh <- stateUpdate{id: sup.id, st: st, healthy: healthy}:
 	case <-m.runCtx.Done():
 	}
 }

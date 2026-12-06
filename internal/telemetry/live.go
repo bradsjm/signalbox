@@ -143,8 +143,9 @@ type CallSummary struct {
 // carry absolute values, so applying a delta twice is harmless. Tool edges
 // appear only in snapshots. Subscribers must not modify the slices.
 type LiveDelta struct {
-	// Seq increases by one for every non-empty delta. A gap means this
-	// subscriber missed a delta and must resync from Snapshot.
+	// Seq increases by one for every non-empty delta. A subscriber never
+	// sees a gap: one that falls behind is closed and must reconnect with
+	// a fresh Snapshot, whose Seq orders it against later deltas.
 	Seq uint64 `json:"seq"`
 	// At is the time the delta was built.
 	At time.Time `json:"at"`
@@ -379,8 +380,9 @@ func presence(now, lastSeen time.Time) string {
 }
 
 // recordCall updates the clients, edges, and tool edges from one finished call.
-// Calls without a server (denied, unknown) update the client only, so
-// arbitrary tool names from a client cannot grow the edge maps.
+// Calls without a server ID (unknown names; denied calls carry the owner
+// server ID) update the client only, so arbitrary tool names from a client
+// cannot grow the edge maps.
 func (l *live) recordCall(c Call) {
 	// now is the finish time used for slots and presence.
 	now := l.now()
@@ -420,16 +422,6 @@ func (l *live) recordCall(c Call) {
 	} else {
 		l.truncated = true
 	}
-}
-
-// ClientSeen records that a client sent a request now. Record calls it for
-// every finished call; list requests may call it directly.
-func (l *live) ClientSeen(clientID, agentName, agentVersion, era string) {
-	// now is the request time.
-	now := l.now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.seenLocked(clientID, agentName, agentVersion, era, now)
 }
 
 // seenLocked updates one client; the caller holds l.mu.
@@ -559,8 +551,9 @@ func (l *live) edgesLocked(now time.Time, changedOnly bool) []EdgeLive {
 }
 
 // emitDelta sends one delta to every subscriber when anything changed.
-// The send never blocks: a subscriber with a full buffer misses the delta
-// and sees a Seq gap on the next one.
+// The send never blocks: a subscriber with a full buffer is removed and its
+// channel closed, so its consumer reconnects and starts from a fresh Snapshot
+// instead of holding stale state.
 func (l *live) emitDelta() {
 	// now is the delta time.
 	now := l.now()
@@ -599,28 +592,33 @@ func (l *live) emitDelta() {
 		select {
 		case sub.ch <- d:
 		default:
+			l.removeLocked(sub)
 		}
 	}
 }
 
+// removeLocked unsubscribes sub and closes its channel once; the caller holds l.mu.
+func (l *live) removeLocked(sub *subscriber) {
+	if _, ok := l.subs[sub]; ok {
+		delete(l.subs, sub)
+		close(sub.ch)
+	}
+}
+
 // Subscribe returns a channel of live deltas and a cancel function that
-// removes the subscription and closes the channel. A subscriber that detects
-// a Seq gap must call Snapshot and continue from its Seq.
+// removes the subscription and closes the channel. The channel also closes
+// when the subscriber falls behind; the consumer then resubscribes and calls
+// Snapshot, ignoring deltas whose Seq is not above the snapshot's.
 func (l *live) Subscribe() (<-chan LiveDelta, func()) {
 	// sub holds the new subscriber.
 	sub := &subscriber{ch: make(chan LiveDelta, subscriberBuffer)}
 	l.mu.Lock()
 	l.subs[sub] = struct{}{}
 	l.mu.Unlock()
-	// once makes cancel idempotent.
-	var once sync.Once
 	return sub.ch, func() {
-		once.Do(func() {
-			l.mu.Lock()
-			defer l.mu.Unlock()
-			delete(l.subs, sub)
-			close(sub.ch)
-		})
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.removeLocked(sub)
 	}
 }
 

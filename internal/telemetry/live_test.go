@@ -8,7 +8,9 @@
 // being cleared or a window off by one slot, cancelled or input_required
 // counted as errors, a p95 that includes durations older than 64 calls, an
 // unsorted or uncut tool edge list, wrong presence boundaries, a slow
-// subscriber that blocks the producer, deltas without a Seq gap signal.
+// subscriber that blocks the producer, a subscriber that misses a delta but
+// stays open (its state goes stale), a hung channel operation (every one is
+// guarded by a deadline).
 //
 // No stronger test covers this: the recorder tests only check call_records,
 // and no other package computes live state.
@@ -166,7 +168,7 @@ func TestLive_PresenceBoundaries(t *testing.T) {
 	clock := &fakeClock{}
 	clock.Set(t0)
 	l := newLive(clock.Now)
-	l.ClientSeen("c1", "agent", "2.0", "legacy")
+	l.recordCall(Call{ClientID: "c1", AgentName: "agent", AgentVersion: "2.0", Era: "legacy", Outcome: "ok"})
 	for _, tc := range []struct {
 		after time.Duration
 		want  string
@@ -209,57 +211,47 @@ func TestLive_SlowSubscriberNeverBlocksProducer(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close(ctx) })
 
 	fast, cancelFast := svc.Subscribe()
-	slow, cancelSlow := svc.Subscribe()
-	defer cancelSlow()
+	// slow never reads; no deferred cancel, because a broken producer
+	// holds the live lock and cancel would hang the test cleanup.
+	slow, _ := svc.Subscribe()
 
-	// 20 windows exceed the slow subscriber buffer; it never reads.
+	// 20 windows exceed the slow subscriber buffer of 8. Every step has a
+	// deadline, so a producer blocked by the slow subscriber fails the test.
 	const windows = 20
-	type result struct {
-		seq  uint64
-		call CallSummary
-		edge EdgeLive
-	}
-	results := make(chan result, windows)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 0; i < windows; i++ {
+	for i := 0; i < windows; i++ {
+		within(t, func() {
 			svc.Record(okCall("c1", "s1", fmt.Sprintf("tool-%d", i), time.Duration(i)*time.Millisecond))
-			delta <- time.Time{}
-			// A producer blocked in Record or on the tick fails the 10 s guard on done below.
-			d := <-fast
-			if len(d.Calls) != 1 || len(d.Edges) != 1 {
-				t.Errorf("window %d: %d calls, %d edges, want 1 and 1", i, len(d.Calls), len(d.Edges))
-				return
-			}
-			results <- result{d.Seq, d.Calls[0], d.Edges[0]}
+		})
+		send(t, delta, time.Time{})
+		d := recv(t, fast)
+		if len(d.Calls) != 1 || len(d.Edges) != 1 {
+			t.Fatalf("window %d: %d calls, %d edges, want 1 and 1", i, len(d.Calls), len(d.Edges))
 		}
-	}()
-	recv(t, done)
-	close(results)
-	i := 0
-	for r := range results {
-		if r.seq != uint64(i+1) || r.call.Name != fmt.Sprintf("tool-%d", i) ||
-			r.call.DurationMs != int64(i) || r.edge.Calls60s != i+1 {
-			t.Fatalf("window %d: seq %d call %+v edge calls %d", i, r.seq, r.call, r.edge.Calls60s)
+		if d.Seq != uint64(i+1) || d.Calls[0].Name != fmt.Sprintf("tool-%d", i) ||
+			d.Calls[0].DurationMs != int64(i) || d.Edges[0].Calls60s != i+1 {
+			t.Fatalf("window %d: seq %d call %+v edge calls %d", i, d.Seq, d.Calls[0], d.Edges[0].Calls60s)
 		}
-		i++
 	}
 
-	// The slow subscriber kept the first 8 deltas and missed the rest; the
-	// gap in Seq plus Snapshot().Seq lets it resync.
-	var last uint64
-	for n := 0; n < 8; n++ {
-		last = (<-slow).Seq
+	// The slow subscriber kept the 8 buffered deltas, then was closed on the
+	// first overflow so its consumer reconnects with a fresh snapshot.
+	for n := 1; n <= 8; n++ {
+		d, ok := recvOK(t, slow)
+		if !ok || d.Seq != uint64(n) {
+			t.Fatalf("slow delta %d: seq %d open %v, want seq %d open", n, d.Seq, ok, n)
+		}
 	}
-	if last != 8 {
-		t.Fatalf("slow subscriber last Seq = %d, want 8", last)
+	if _, ok := recvOK(t, slow); ok {
+		t.Fatal("slow channel still open after overflow")
 	}
 	if got := svc.Snapshot().Seq; got != windows {
 		t.Fatalf("Snapshot().Seq = %d, want %d", got, windows)
 	}
+
+	// The fast subscriber stays subscribed until it cancels; cancel twice is safe.
 	cancelFast()
-	if _, ok := <-fast; ok {
+	cancelFast()
+	if _, ok := recvOK(t, fast); ok {
 		t.Fatal("fast channel still open after cancel")
 	}
 }
