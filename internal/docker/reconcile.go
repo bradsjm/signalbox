@@ -122,21 +122,9 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) error 
 		if !strings.HasPrefix(item.Name, "sb-net-") {
 			continue
 		}
-		// insp holds the network details for the membership check.
-		// inspectErr reports the daemon network inspect failure.
-		insp, inspectErr := cli.NetworkInspect(ctx, item.ID, client.NetworkInspectOptions{})
-		if inspectErr != nil {
-			if !errdefs.IsNotFound(inspectErr) {
-				errs = append(errs, fmt.Errorf("docker: inspect network %q: %w", item.Name, inspectErr))
-			}
-			continue
-		}
-		if !networkOnlySelf(insp.Network.Containers, ownID) {
-			continue
-		}
-		// removeErr reports the empty network removal failure.
-		if _, removeErr := cli.NetworkRemove(ctx, item.ID, client.NetworkRemoveOptions{}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
-			errs = append(errs, fmt.Errorf("docker: sweep network %q: %w", item.Name, removeErr))
+		// netErr reports the inspect, disconnect, or remove failure for this network.
+		if netErr := removeNetworkIfOnlySelf(ctx, cli, item.ID, ownID); netErr != nil {
+			errs = append(errs, fmt.Errorf("docker: sweep network %q: %w", item.Name, netErr))
 		}
 	}
 	return errors.Join(errs...)

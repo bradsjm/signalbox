@@ -56,6 +56,13 @@ func TestValidate(t *testing.T) {
 		{name: "socket mount var run", mutate: func(s *ContainerSpec) {
 			s.Mounts = []Mount{{Type: "bind", Source: "/var/run/docker.sock", Target: "/sock"}}
 		}, want: ErrSocketMount},
+		// buildCreate turns any non-volume type into a bind, so other type strings must not skip the check.
+		{name: "socket mount with tmpfs type", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "tmpfs", Source: "/var/run/docker.sock", Target: "/sock"}}
+		}, want: ErrSocketMount},
+		{name: "socket mount with empty type", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Source: "/var/run/docker.sock", Target: "/sock"}}
+		}, want: ErrSocketMount},
 		{name: "socket mount dotdot", mutate: func(s *ContainerSpec) {
 			s.Mounts = []Mount{{Type: "bind", Source: "/var/run/../run/docker.sock", Target: "/sock"}}
 		}, want: ErrSocketMount},

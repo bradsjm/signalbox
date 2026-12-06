@@ -124,8 +124,8 @@ func isSocketMount(source string) bool {
 func Validate(spec ContainerSpec) error {
 	// m holds one mount entry for the socket and policy checks.
 	for _, m := range spec.Mounts {
-		// bind reports whether the mount resolves to a host path.
-		if bind := strings.ToLower(m.Type); bind != "" && bind != "bind" {
+		// Only named volumes skip the socket check, because buildCreate turns every other type into a bind mount.
+		if strings.EqualFold(m.Type, "volume") {
 			continue
 		}
 		if isSocketMount(m.Source) {
