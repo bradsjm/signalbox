@@ -104,7 +104,7 @@
   --ring: light-dark(var(--color-blue-600), var(--color-blue-500));
   --link: light-dark(var(--color-blue-600), var(--color-blue-500));
   --destructive: light-dark(var(--color-red-600), var(--color-red-500));
-  --success: light-dark(var(--color-emerald-600), var(--color-emerald-500));
+  --success: light-dark(var(--color-emerald-800), var(--color-emerald-500));
   --warning: light-dark(var(--color-amber-600), var(--color-amber-500));
   --gateway: light-dark(var(--color-violet-600), var(--color-violet-500));
 }

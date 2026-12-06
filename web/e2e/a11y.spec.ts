@@ -1,0 +1,164 @@
+// Contract (TDS 6.7): the main screens have no WCAG 2.2 AA axe violations in the light and the dark
+// color scheme: login, Dashboard, Servers, every server tab, every wizard step, Clients, every
+// client tab, Profiles, the profile editor, and every Settings tab.
+// Defect it catches: a missing label, heading, landmark, or accessible name, a low-contrast token,
+// or a keyboard trap that axe detects on a real, populated page.
+// Why no stronger test covers it: Vitest runs in Node without a browser; axe needs real layout,
+// styles, and the data that the earlier specs created.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { chooseSource, LIMITED, login, SERVERS } from "./data";
+
+/** Axe rule tags: WCAG 2.0, 2.1, and 2.2 levels A and AA. */
+const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+
+/** Color schemes that every screen is checked in. */
+const SCHEMES = ["light", "dark"] as const;
+
+/** Server detail tabs. */
+const SERVER_TABS = ["overview", "tools", "prompts", "resources", "logs", "settings"];
+
+/** Client detail tabs. */
+const CLIENT_TABS = ["overview", "connect", "access"];
+
+/** Settings tabs. */
+const SETTINGS_SECTIONS = ["general", "security", "docker", "secrets", "data", "about"];
+
+/** Waits until no loading skeleton remains, then fails the test when axe finds violations. */
+async function audit(page: Page, screen: string): Promise<void> {
+  await expect(page.locator('[data-slot="skeleton"]')).toHaveCount(0);
+  const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+  const found = results.violations.map((violation) => ({
+    screen,
+    rule: violation.id,
+    targets: violation.nodes.map(
+      (node) => `${node.target.join(" ")} ${node.any[0]?.message ?? ""}`,
+    ),
+  }));
+  expect.soft(found).toEqual([]);
+}
+
+/** Opens a page and waits for its level 1 heading. */
+async function open(page: Page, path: string, heading: string | RegExp): Promise<void> {
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+}
+
+for (const scheme of SCHEMES) {
+  test.describe(`color scheme ${scheme}`, () => {
+    test.beforeEach(async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      // Animations off, so axe never samples a half-faded dialog or menu.
+      await page.addInitScript(() => {
+        document.addEventListener("DOMContentLoaded", () => {
+          const style = document.createElement("style");
+          style.textContent =
+            "*,*::before,*::after{animation:none!important;transition:none!important}";
+          document.head.append(style);
+        });
+      });
+    });
+
+    test("login", async ({ page }) => {
+      await page.goto("/login");
+      await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+      await audit(page, "login");
+    });
+
+    test("Dashboard, Servers, Clients, and Profiles lists", async ({ page }) => {
+      await login(page);
+      await open(page, "/", "Dashboard");
+      await audit(page, "dashboard");
+      await open(page, "/servers", "Servers");
+      await expect(
+        page.getByRole("link", { name: SERVERS.remote.displayName, exact: true }),
+      ).toBeVisible();
+      await audit(page, "servers");
+      await open(page, "/clients", "Clients");
+      await expect(page.getByRole("link", { name: LIMITED.client, exact: true })).toBeVisible();
+      await audit(page, "clients");
+      await open(page, "/profiles", "Profiles");
+      await expect(page.getByRole("link", { name: LIMITED.profile, exact: true })).toBeVisible();
+      await audit(page, "profiles");
+    });
+
+    test("server detail tabs", async ({ page }) => {
+      await login(page);
+      const servers = (await (await page.request.get("/api/v1/servers")).json()) as {
+        id: string;
+        slug: string;
+      }[];
+      const server = servers.find((candidate) => candidate.slug === SERVERS.stdio.slug);
+      for (const tab of SERVER_TABS) {
+        await open(page, `/servers/${server?.id}?tab=${tab}`, SERVERS.stdio.displayName);
+        await expect(page.getByRole("tabpanel").first()).toBeVisible();
+        await audit(page, `server ${tab}`);
+      }
+    });
+
+    test("wizard steps", async ({ page }) => {
+      await login(page);
+      await open(page, "/servers", "Servers");
+      await page.getByRole("button", { name: "Add server" }).click();
+      const dialog = page.getByRole("dialog", { name: "Add server" });
+      await expect(dialog).toBeVisible();
+      await audit(page, "wizard source");
+
+      await chooseSource(dialog, /^Docker image \(HTTP\)/);
+      await dialog.getByRole("button", { name: "Next" }).click();
+      await expect(dialog.getByLabel("Image", { exact: true })).toBeVisible();
+      await audit(page, "wizard configuration container");
+      await dialog.getByRole("button", { name: "Back" }).click();
+
+      await chooseSource(dialog, /^Remote server/);
+      await dialog.getByRole("button", { name: "Next" }).click();
+      await dialog.getByLabel("URL", { exact: true }).fill("http://127.0.0.1:18199/mcp");
+      await audit(page, "wizard configuration remote");
+      await dialog.getByRole("button", { name: "Next" }).click();
+      await dialog.getByLabel("Slug", { exact: true }).fill("e2e-axe");
+      await audit(page, "wizard identity");
+      await dialog.getByRole("button", { name: "Next" }).click();
+      await expect(
+        dialog.getByRole("list", { name: "Discovered tools" }).getByText("echo", { exact: true }),
+      ).toBeVisible();
+      await audit(page, "wizard test");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(dialog).toBeHidden();
+    });
+
+    test("client detail tabs", async ({ page }) => {
+      await login(page);
+      const clients = (await (await page.request.get("/api/v1/clients")).json()) as {
+        id: string;
+        name: string;
+      }[];
+      const client = clients.find((candidate) => candidate.name === LIMITED.client);
+      for (const tab of CLIENT_TABS) {
+        await open(page, `/clients/${client?.id}?tab=${tab}`, LIMITED.client);
+        await expect(page.getByRole("tabpanel").first()).toBeVisible();
+        await audit(page, `client ${tab}`);
+      }
+    });
+
+    test("profile editor", async ({ page }) => {
+      await login(page);
+      const profiles = (await (await page.request.get("/api/v1/profiles")).json()) as {
+        id: string;
+        name: string;
+      }[];
+      const profile = profiles.find((candidate) => candidate.name === LIMITED.profile);
+      await open(page, `/profiles/${profile?.id}`, LIMITED.profile);
+      await expect(page.getByRole("tree", { name: "Servers and tools" })).toBeVisible();
+      await audit(page, "profile editor");
+    });
+
+    test("settings tabs", async ({ page }) => {
+      await login(page);
+      for (const section of SETTINGS_SECTIONS) {
+        await open(page, `/settings?section=${section}`, "Settings");
+        await expect(page.getByRole("tabpanel").first()).toBeVisible();
+        await audit(page, `settings ${section}`);
+      }
+    });
+  });
+}

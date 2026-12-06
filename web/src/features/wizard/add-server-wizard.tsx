@@ -347,7 +347,15 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                             {card.icon}
                             {card.title}
                           </span>
-                          <span className="text-sm text-muted-foreground">{card.description}</span>
+                          {/* The selected card tints its background, so its text uses the full foreground color to keep the WCAG AA contrast (axe rule color-contrast). */}
+                          <span
+                            className={cn(
+                              "text-sm",
+                              selected ? "text-foreground" : "text-muted-foreground",
+                            )}
+                          >
+                            {card.description}
+                          </span>
                           {disabled ? (
                             <span className="text-xs text-muted-foreground">
                               Requires Docker access
