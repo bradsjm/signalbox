@@ -163,6 +163,39 @@ describe("streamSSE", () => {
     expect((error as ApiError).problem?.errors?.[0]?.location).toBe("body.spec.container");
   });
 
+  it("cancels the body when the callback throws, so the connection closes", async () => {
+    /** Set when the stream's cancel callback runs. */
+    let cancelled = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(encoder.encode('event: step\ndata: {"n":1}\n\n'));
+              },
+              cancel() {
+                cancelled = true;
+              },
+            }),
+          ),
+      ),
+    );
+    /** Error that the stream call rejected with. */
+    const error = await streamSSE<{ step: { n: number } }>("/live", {
+      signal: new AbortController().signal,
+      onEvent: () => {
+        throw new Error("callback failed");
+      },
+    }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(cancelled).toBe(true);
+  });
+
   it("sends a POST with the JSON body, content type, and same-origin credentials", async () => {
     /** Fake fetch that records its arguments. */
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => streamResponse([]));

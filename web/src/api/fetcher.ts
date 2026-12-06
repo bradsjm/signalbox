@@ -1,4 +1,7 @@
-import { readApiError } from "./errors";
+import { type ApiError, readApiError } from "./errors";
+
+/** Error type of every generated hook: `apiFetch` throws `ApiError`, never the raw problem body. */
+export type ErrorType<_Body> = ApiError;
 
 /** Orval mutator that sends a request to `/api/v1` and returns the parsed body. */
 export async function apiFetch<T>(url: string, options: RequestInit): Promise<T> {

@@ -13,15 +13,16 @@ import (
 // returning HTML.
 func uiHandler(ui fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// p holds the request path without query.
+		p := r.URL.Path
+		// Unknown API and MCP paths stay 404 for every method, as before the UI existed.
+		if p == "/api" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/mcp/") {
+			http.NotFound(w, r)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		// p holds the request path without query.
-		p := r.URL.Path
-		if p == "/api" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/mcp/") {
-			http.NotFound(w, r)
 			return
 		}
 		// name holds the cleaned path relative to the root of ui.

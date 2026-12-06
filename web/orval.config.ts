@@ -4,6 +4,7 @@ import { defineConfig } from "orval";
 const input = {
   /** Path of the OpenAPI 3.1 document that `gen:openapi` writes. */
   target: "./openapi.json",
+  /** Operation filter for hook generation. */
   filters: {
     /** Excluded operations get no hooks, because `fetch` cannot read their event streams. */
     mode: "exclude" as const,
@@ -18,7 +19,9 @@ const input = {
 export default defineConfig({
   /** Typed TanStack Query hooks that call the API through `apiFetch`. */
   signalbox: {
+    /** Shared OpenAPI input. */
     input,
+    /** Output options for the query client. */
     output: {
       /** Generated client file path. */
       target: "./src/api/gen/signalbox.ts",
@@ -26,9 +29,11 @@ export default defineConfig({
       client: "react-query",
       /** Selects the native `fetch` HTTP client. */
       httpClient: "fetch",
+      /** Overrides of the generated request code. */
       override: {
         /** Routes every request through the shared fetcher. */
         mutator: { path: "./src/api/fetcher.ts", name: "apiFetch" },
+        /** Options of the fetch client output. */
         fetch: {
           /** Types hook data as the parsed body, not as an HTTP response wrapper. */
           includeHttpResponseReturnType: false,
@@ -38,7 +43,9 @@ export default defineConfig({
   },
   /** Zod schemas for form validation. */
   signalboxZod: {
+    /** Shared OpenAPI input. */
     input,
+    /** Output options for the Zod schemas. */
     output: {
       /** Generated schemas file path. */
       target: "./src/api/gen/signalbox.zod.ts",

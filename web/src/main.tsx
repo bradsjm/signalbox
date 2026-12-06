@@ -11,7 +11,9 @@ import { routeTree } from "./routeTree.gen";
 
 /** Query client whose queries do not retry client errors and retry other failures twice. */
 const queryClient = new QueryClient({
+  /** Defaults for every query and mutation. */
   defaultOptions: {
+    /** Defaults for every query. */
     queries: {
       /** Retries only failures that are not an API error with a status below 500. */
       retry: (failureCount, error) =>
@@ -22,8 +24,11 @@ const queryClient = new QueryClient({
 
 /** Router for the app; routes read the query client from their context. */
 const router = createRouter({
+  /** Route tree that the router plugin generates from `src/routes`. */
   routeTree,
+  /** Context that every route loader can read. */
   context: { queryClient },
+  /** Preloads a route when the pointer rests on a link to it. */
   defaultPreload: "intent",
 });
 

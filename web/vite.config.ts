@@ -12,16 +12,19 @@ export default defineConfig({
     /** Tailwind optimization is off because it would rewrite `light-dark()` for old browsers; Vite minifies instead. */
     tailwindcss({ optimize: false }),
   ],
+  /** Module resolution options. */
   resolve: {
     /** Alias maps the `@` import prefix to the `src` directory. */
     alias: { "@": new URL("./src", import.meta.url).pathname },
   },
+  /** Production build options. */
   build: {
     /** Output directory that `web/embed.go` embeds into the Go binary. */
     outDir: "dist/app",
     /** Keeps `light-dark()` in the built CSS, which every supported browser understands. */
     cssTarget: "esnext",
   },
+  /** Dev server options. */
   server: {
     /** Proxy sends API and MCP requests from the dev server to the local gateway. */
     proxy: {
@@ -29,9 +32,11 @@ export default defineConfig({
       "/mcp": "http://localhost:8080",
     },
   },
+  /** Vitest options. */
   test: {
     /** Tests run in Node because they cover plain logic and use a fake `fetch`. */
     environment: "node",
+    /** Test files that Vitest runs. */
     include: ["src/**/*.test.ts"],
   },
 });

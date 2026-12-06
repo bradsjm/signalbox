@@ -63,6 +63,8 @@ func TestUIHandler(t *testing.T) {
 		{"unknown api path is not found", "GET", "/api/nope", 404, "", ""},
 		{"api root is not found", "GET", "/api", 404, "", ""},
 		{"unknown mcp path is not found", "GET", "/mcp/x", 404, "", ""},
+		{"post to an unknown api path is not found", "POST", "/api/nope", 404, "", ""},
+		{"delete on an unknown mcp path is not found", "DELETE", "/mcp/x", 404, "", ""},
 		{"head root", "HEAD", "/", 200, "", "no-cache"},
 		{"mounted mcp route wins over the UI", "POST", "/mcp", 204, "", ""},
 		{"mounted api route wins over the UI", "GET", "/api/v1/x", 204, "", ""},

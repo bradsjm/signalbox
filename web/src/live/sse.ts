@@ -177,14 +177,20 @@ export async function streamSSE<E extends Record<string, unknown>>(
   const decoder = new TextDecoder();
   /** Parser that turns text into messages. */
   const parser = new SSEParser();
-  for (;;) {
-    /** Next byte chunk, or the end of the stream. */
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
+  try {
+    for (;;) {
+      /** Next byte chunk, or the end of the stream. */
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      deliver(parser.push(decoder.decode(value, { stream: true })));
     }
-    deliver(parser.push(decoder.decode(value, { stream: true })));
+    deliver(parser.push(decoder.decode()));
+    parser.end();
+  } catch (error) {
+    // A parse or callback error must also close the connection, so the server drops its subscriber.
+    await reader.cancel().catch(() => {});
+    throw error;
   }
-  deliver(parser.push(decoder.decode()));
-  parser.end();
 }
