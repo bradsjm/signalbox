@@ -222,6 +222,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "serverInfo": {
+            "$ref": "#/components/schemas/ServerInfoSummary"
+          },
           "templates": {
             "format": "int64",
             "type": "integer"
@@ -232,6 +235,7 @@
           }
         },
         "required": [
+          "serverInfo",
           "tools",
           "prompts",
           "resources",
@@ -1089,9 +1093,37 @@
         ],
         "type": "object"
       },
+      "PromptArgumentInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "required"
+        ],
+        "type": "object"
+      },
       "PromptInfo": {
         "additionalProperties": false,
         "properties": {
+          "arguments": {
+            "items": {
+              "$ref": "#/components/schemas/PromptArgumentInfo"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "description": {
             "type": "string"
           },
@@ -1103,7 +1135,8 @@
           }
         },
         "required": [
-          "name"
+          "name",
+          "arguments"
         ],
         "type": "object"
       },
@@ -1400,6 +1433,25 @@
         ],
         "type": "object"
       },
+      "ServerInfoSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version"
+        ],
+        "type": "object"
+      },
       "ServerLive": {
         "additionalProperties": false,
         "properties": {
@@ -1463,6 +1515,13 @@
       "ServerStatus": {
         "additionalProperties": false,
         "properties": {
+          "changedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
           "era": {
             "type": "string"
           },
@@ -1484,7 +1543,9 @@
           "healthy",
           "reason",
           "era",
-          "protocolVersion"
+          "protocolVersion",
+          "changedAt",
+          "containerName"
         ],
         "type": "object"
       },
@@ -2037,8 +2098,22 @@
           "enabled": {
             "type": "boolean"
           },
+          "idempotent": {
+            "type": "boolean"
+          },
+          "inputSchema": {
+            "additionalProperties": {},
+            "type": "object"
+          },
           "name": {
             "type": "string"
+          },
+          "openWorld": {
+            "type": "boolean"
+          },
+          "outputSchema": {
+            "additionalProperties": {},
+            "type": "object"
           },
           "readOnly": {
             "type": "boolean"
@@ -2051,7 +2126,10 @@
           "name",
           "enabled",
           "readOnly",
-          "destructive"
+          "destructive",
+          "idempotent",
+          "openWorld",
+          "inputSchema"
         ],
         "type": "object"
       },

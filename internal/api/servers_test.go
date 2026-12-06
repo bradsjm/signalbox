@@ -2,7 +2,8 @@
 // problem details whose errors[].location names the form field (body.spec.*
 // for spec rules), keep the slug unique and immutable, store the validated
 // spec with defaults, bump the revision only on a spec change, and expose
-// cached capabilities with per-tool enabled flags.
+// cached capabilities with per-tool enabled flags, annotation hints, and
+// schemas, plus the status change time and the stored server info.
 // Defect: a Resolver that maps a PathError to the wrong location breaks the
 // form error display, a revision bump on metadata edits restarts running
 // containers, and a missing slug check overwrites a server.
@@ -15,6 +16,8 @@ import (
 	"net/http"
 	"reflect"
 	"testing"
+
+	"signalbox/internal/store/db"
 )
 
 // mutate returns a copy of the valid remote create body after fn edits it.
@@ -234,5 +237,79 @@ func TestServer_CreateUpdateRevisionCapabilities(t *testing.T) {
 	}
 	if r := e.do(http.MethodGet, "/api/v1/servers/"+id, nil, cookie); r.status != http.StatusNotFound {
 		t.Fatalf("get after delete = %d, want 404", r.status)
+	}
+}
+
+// Contract: server detail responses carry the status change time, the stored
+// server info, per-tool annotation hints and schemas as stored, and prompt arguments.
+// Defect: dropped fields leave the Overview and Tools tabs empty; an
+// outputSchema key for a tool without one breaks the parameter table.
+// No stronger test covers this: the test above reads only names and counts.
+func TestServer_DetailFieldsFromCache(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	id := e.addRemote(cookie, "detail")
+	// Stop the server so the manager cannot overwrite the stored cache.
+	e.do(http.MethodPost, "/api/v1/servers/"+id+"/stop", nil, cookie)
+	if err := e.st.UpsertServerCapabilities(e.ctx, db.UpsertServerCapabilitiesParams{
+		ServerID: id, Hash: "h", Era: "modern", ProtocolVersion: "2026-07-28", FetchedAt: 1,
+		Tools: `[{"name":"rich","inputSchema":{"type":"object","required":["q"]},"outputSchema":{"type":"string"},` +
+			`"annotations":{"readOnlyHint":true,"idempotentHint":true,"openWorldHint":true,"destructiveHint":true}},` +
+			`{"name":"plain","inputSchema":{"type":"object"}}]`,
+		Prompts:   `[{"name":"greet","arguments":[{"name":"who","description":"Person","required":true},{"name":"tone"}]},{"name":"bare"}]`,
+		Resources: "[]", Templates: "[]",
+		ServerInfo: `{"name":"srv","version":"1.2","title":"Srv"}`,
+	}); err != nil {
+		t.Fatalf("UpsertServerCapabilities() = %v", err)
+	}
+	// srv holds the server response.
+	var srv struct {
+		Status struct {
+			ChangedAt     string `json:"changedAt"`
+			ContainerName string `json:"containerName"`
+		} `json:"status"`
+		Capabilities struct {
+			ServerInfo map[string]string `json:"serverInfo"`
+		} `json:"capabilities"`
+	}
+	e.do(http.MethodGet, "/api/v1/servers/"+id, nil, cookie).decode(t, &srv)
+	if !reflect.DeepEqual(srv.Capabilities.ServerInfo, map[string]string{"name": "srv", "version": "1.2", "title": "Srv"}) {
+		t.Fatalf("serverInfo = %v, want srv 1.2 Srv", srv.Capabilities.ServerInfo)
+	}
+	if srv.Status.ChangedAt == "" || srv.Status.ChangedAt[:4] == "0001" || srv.Status.ContainerName != "" {
+		t.Fatalf("status = %+v, want a real changedAt and an empty container name for a remote server", srv.Status)
+	}
+	// raw holds the capabilities body for the omitted-key check.
+	raw := e.do(http.MethodGet, "/api/v1/servers/"+id+"/capabilities", nil, cookie)
+	// caps holds the decoded tools and prompts.
+	var caps struct {
+		Tools   []map[string]any `json:"tools"`
+		Prompts []map[string]any `json:"prompts"`
+	}
+	raw.decode(t, &caps)
+	if want := []map[string]any{
+		{"name": "greet", "arguments": []any{
+			map[string]any{"name": "who", "description": "Person", "required": true},
+			map[string]any{"name": "tone", "required": false},
+		}},
+		{"name": "bare", "arguments": []any{}},
+	}; !reflect.DeepEqual(caps.Prompts, want) {
+		t.Fatalf("prompts = %v, want %v", caps.Prompts, want)
+	}
+	if len(caps.Tools) != 2 {
+		t.Fatalf("tools = %v, want 2", caps.Tools)
+	}
+	// rich holds the annotated tool.
+	rich := caps.Tools[0]
+	if rich["idempotent"] != true || rich["openWorld"] != true || rich["readOnly"] != true || rich["destructive"] != true ||
+		!reflect.DeepEqual(rich["inputSchema"], map[string]any{"type": "object", "required": []any{"q"}}) ||
+		!reflect.DeepEqual(rich["outputSchema"], map[string]any{"type": "string"}) {
+		t.Fatalf("rich tool = %v, want all hints true and both schemas", rich)
+	}
+	// plain holds the tool without annotations or an output schema.
+	plain := caps.Tools[1]
+	if _, has := plain["outputSchema"]; has || plain["idempotent"] != false || plain["openWorld"] != false ||
+		!reflect.DeepEqual(plain["inputSchema"], map[string]any{"type": "object"}) {
+		t.Fatalf("plain tool = %v, want no outputSchema, false hints, object inputSchema", plain)
 	}
 }

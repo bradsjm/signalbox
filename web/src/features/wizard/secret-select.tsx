@@ -1,0 +1,97 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
+import { useState } from "react";
+import { getListSecretsQueryKey, useCreateSecret, useListSecrets } from "@/api/gen/signalbox";
+import { CreateSecretBody } from "@/api/gen/signalbox.zod";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { SecretDialog } from "@/features/settings/secret-dialog";
+
+/** Props of `SecretSelect`. */
+type SecretSelectProps = {
+  /** Accessible name of the select; it also names the Create secret button. */
+  label: string;
+  /** ID of the selected secret, or an empty string. */
+  value: string;
+  /** Receives the ID of the newly selected secret. */
+  onChange: (secretId: string) => void;
+  /** Element id of the select trigger, so a field label can point to it. */
+  id?: string;
+  /** True while the field shows an error. */
+  invalid?: boolean;
+  /** Describes the select with the hint and error elements. */
+  describedBy?: string;
+};
+
+/** Picker for a stored secret with an inline "Create secret" dialog, so the user stays in the wizard. */
+export function SecretSelect({
+  label,
+  value,
+  onChange,
+  id,
+  invalid,
+  describedBy,
+}: SecretSelectProps) {
+  /** Query client that refreshes the secret list after an inline create. */
+  const queryClient = useQueryClient();
+  /** Stored secrets without their values. */
+  const secrets = useListSecrets();
+  /** Mutation that creates a secret. */
+  const create = useCreateSecret();
+  /** True while the create dialog is open. */
+  const [creating, setCreating] = useState(false);
+  return (
+    <div className="flex gap-1.5">
+      <Select value={value || undefined} onValueChange={onChange}>
+        <SelectTrigger
+          id={id}
+          aria-label={id ? undefined : label}
+          aria-invalid={invalid}
+          aria-describedby={describedBy}
+          className="min-w-40 flex-1"
+        >
+          <SelectValue placeholder="Select a secret" />
+        </SelectTrigger>
+        <SelectContent>
+          {(secrets.data ?? []).map((secret) => (
+            <SelectItem key={secret.id} value={secret.id}>
+              {secret.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-9"
+        aria-label={`Create secret for ${label}`}
+        onClick={() => setCreating(true)}
+      >
+        <Plus />
+        Create secret
+      </Button>
+      {creating ? (
+        <SecretDialog
+          title="New secret"
+          submitLabel="Create secret"
+          nameSchema={CreateSecretBody.shape.name}
+          valueSchema={CreateSecretBody.shape.value}
+          onSubmit={async (values) => {
+            /** Secret that the API created. */
+            const created = await create.mutateAsync({ data: values });
+            await queryClient.invalidateQueries({ queryKey: getListSecretsQueryKey() });
+            onChange(created.id);
+          }}
+          onClose={() => setCreating(false)}
+        />
+      ) : null}
+    </div>
+  );
+}

@@ -602,6 +602,9 @@ func TestStaleDieEventIgnored(t *testing.T) {
 	if sup := fx.manager.supForContainer("c-old"); sup == nil {
 		t.Fatalf("supForContainer(c-old) = nil, want the supervisor")
 	}
+	if got, _ := fx.manager.Status("s1"); got.ContainerName != "c-old" {
+		t.Errorf("Status().ContainerName = %q, want c-old", got.ContainerName)
+	}
 	// Drop the connection. The test holds the teardown inside its stop so
 	// a die event racing the stop finds no owner: the name clears before
 	// the container stops.
@@ -613,6 +616,9 @@ func TestStaleDieEventIgnored(t *testing.T) {
 	}
 	if sup := fx.manager.supForContainer("c-old"); sup != nil {
 		t.Fatalf("supForContainer(c-old) found a supervisor during its stop, want nil")
+	}
+	if got, _ := fx.manager.Status("s1"); got.ContainerName != "" {
+		t.Errorf("Status().ContainerName = %q during the stop, want empty", got.ContainerName)
 	}
 	close(allowStop)
 	// The restart proceeds with a fresh container instead of aborting,

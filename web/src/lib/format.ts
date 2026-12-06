@@ -16,3 +16,24 @@ export function formatUptime(ms: number): string {
   }
   return `${minutes}m`;
 }
+
+/** Formats the time between `iso` and `now` in the largest fitting unit, for example "5 minutes ago". */
+export function formatRelative(iso: string, now: number = Date.now()): string {
+  /** Signed seconds from now; negative for a past time. */
+  const seconds = Math.round((new Date(iso).getTime() - now) / 1000);
+  /** Formatter with words such as "yesterday" for a one-unit distance. */
+  const formatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  /** Units from largest to smallest with their length in seconds. */
+  const units: [Intl.RelativeTimeFormatUnit, number][] = [
+    ["day", 86400],
+    ["hour", 3600],
+    ["minute", 60],
+  ];
+  /** Unit and length of the first unit that fits. */
+  for (const [unit, length] of units) {
+    if (Math.abs(seconds) >= length) {
+      return formatter.format(Math.round(seconds / length), unit);
+    }
+  }
+  return formatter.format(seconds, "second");
+}

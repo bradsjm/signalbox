@@ -87,10 +87,17 @@ export interface CallSummary {
   started: string;
 }
 
+export interface ServerInfoSummary {
+  name: string;
+  title?: string;
+  version: string;
+}
+
 export interface CapabilitySummary {
   fetchedAt?: string;
   prompts: number;
   resources: number;
+  serverInfo: ServerInfoSummary;
   templates: number;
   tools: number;
 }
@@ -464,7 +471,15 @@ export interface ProfileBody {
   rules: Rule[] | null;
 }
 
+export interface PromptArgumentInfo {
+  description?: string;
+  name: string;
+  required: boolean;
+}
+
 export interface PromptInfo {
+  /** @nullable */
+  arguments: PromptArgumentInfo[] | null;
   description?: string;
   name: string;
   title?: string;
@@ -505,6 +520,8 @@ export interface SecretValueInputBody {
 }
 
 export interface ServerStatus {
+  changedAt: string;
+  containerName: string;
   era: string;
   healthy: boolean;
   protocolVersion: string;
@@ -534,11 +551,19 @@ export interface TemplateInfo {
   uriTemplate: string;
 }
 
+export type ToolInfoInputSchema = {[key: string]: unknown};
+
+export type ToolInfoOutputSchema = {[key: string]: unknown};
+
 export interface ToolInfo {
   description?: string;
   destructive: boolean;
   enabled: boolean;
+  idempotent: boolean;
+  inputSchema: ToolInfoInputSchema;
   name: string;
+  openWorld: boolean;
+  outputSchema?: ToolInfoOutputSchema;
   readOnly: boolean;
   title?: string;
 }

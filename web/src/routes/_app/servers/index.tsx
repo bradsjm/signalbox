@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ServersPage } from "@/features/servers/servers-page";
 
-/** Servers route; slice 6b replaces this placeholder with the server list. */
+/** Servers route: the server grid and the Add server wizard. */
 export const Route = createFileRoute("/_app/servers/")({
-  /** Renders the page heading. */
-  component: () => <h1 className="text-xl font-semibold">Servers</h1>,
+  /** Renders the Servers page. */
+  component: ServersPage,
 });

@@ -107,6 +107,9 @@ type Status struct {
 	ProtocolVersion string
 	// ChangedAt is the last state change time.
 	ChangedAt time.Time
+	// ContainerName is the name of the running container, empty for remote
+	// servers and while no container runs.
+	ContainerName string
 }
 
 // serverRow is one server row with its parsed spec for the supervisor loop.
@@ -415,7 +418,16 @@ func (m *Manager) Status(serverID string) (Status, bool) {
 	if !ok {
 		return Status{}, false
 	}
-	return sup.status, true
+	return sup.snapshotLocked(), true
+}
+
+// snapshotLocked copies the status with the live container name; the caller
+// holds m.mu.
+func (sup *supervisor) snapshotLocked() Status {
+	// st holds the copied status.
+	st := sup.status
+	st.ContainerName = sup.containerName
+	return st
 }
 
 // List returns a copy of every known server status ordered by slug.
@@ -426,7 +438,7 @@ func (m *Manager) List() []Status {
 	out := make([]Status, 0, len(m.sups))
 	// sup holds one supervisor for the status copy.
 	for _, sup := range m.sups {
-		out = append(out, sup.status)
+		out = append(out, sup.snapshotLocked())
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Slug != out[j].Slug {

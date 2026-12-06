@@ -110,10 +110,26 @@ type ServerStatus struct {
 	Era string `json:"era"`
 	// ProtocolVersion is the negotiated MCP version once Ready.
 	ProtocolVersion string `json:"protocolVersion"`
+	// ChangedAt is the time of the last state change.
+	ChangedAt time.Time `json:"changedAt"`
+	// ContainerName is the running container, empty for remote servers and while no container runs.
+	ContainerName string `json:"containerName"`
+}
+
+// ServerInfoSummary is the name and version that a server reported at connect time.
+type ServerInfoSummary struct {
+	// Name is the server name.
+	Name string `json:"name"`
+	// Version is the server version.
+	Version string `json:"version"`
+	// Title is the display title, when the server sets one.
+	Title string `json:"title,omitempty"`
 }
 
 // CapabilitySummary counts the cached definitions of one server.
 type CapabilitySummary struct {
+	// ServerInfo is the stored server info; empty before the first connect.
+	ServerInfo ServerInfoSummary `json:"serverInfo"`
 	// Tools is the number of cached tools.
 	Tools int `json:"tools"`
 	// Prompts is the number of cached prompts.
@@ -196,6 +212,24 @@ type ToolInfo struct {
 	ReadOnly bool `json:"readOnly"`
 	// Destructive is the untrusted destructive annotation hint.
 	Destructive bool `json:"destructive"`
+	// Idempotent is the untrusted idempotent annotation hint.
+	Idempotent bool `json:"idempotent"`
+	// OpenWorld is the untrusted open-world annotation hint.
+	OpenWorld bool `json:"openWorld"`
+	// InputSchema is the JSON Schema of the tool arguments as stored.
+	InputSchema map[string]any `json:"inputSchema"`
+	// OutputSchema is the JSON Schema of the tool result as stored; absent when the tool has none.
+	OutputSchema map[string]any `json:"outputSchema,omitempty"`
+}
+
+// PromptArgumentInfo is one argument of a cached upstream prompt.
+type PromptArgumentInfo struct {
+	// Name is the argument name.
+	Name string `json:"name"`
+	// Description is the upstream description.
+	Description string `json:"description,omitempty"`
+	// Required is true when the prompt needs the argument.
+	Required bool `json:"required"`
 }
 
 // PromptInfo is one cached upstream prompt.
@@ -206,6 +240,8 @@ type PromptInfo struct {
 	Title string `json:"title,omitempty"`
 	// Description is the upstream description.
 	Description string `json:"description,omitempty"`
+	// Arguments lists the prompt arguments.
+	Arguments []PromptArgumentInfo `json:"arguments"`
 }
 
 // ResourceInfo is one cached upstream resource.
@@ -355,13 +391,14 @@ func (s *service) serverOf(row db.Server, caps *db.ServerCapability) (Server, er
 	out := Server{
 		ID: row.ID, Slug: row.Slug, DisplayName: row.DisplayName, Description: row.Description, Icon: row.Icon,
 		Enabled: row.Enabled != 0, CallTimeoutMs: int(row.CallTimeoutMs), Revision: int(row.Revision), Spec: spec,
-		Status:    ServerStatus{State: string(upstream.StateDisabled)},
+		Status:    ServerStatus{State: string(upstream.StateDisabled), ChangedAt: unixTime(row.UpdatedAt)},
 		CreatedAt: unixTime(row.CreatedAt), UpdatedAt: unixTime(row.UpdatedAt),
 	}
 	// st holds the supervisor status when the manager knows the server.
 	if st, ok := s.Upstream.Status(row.ID); ok {
 		out.Status = ServerStatus{
 			State: string(st.State), Healthy: st.Healthy, Reason: st.Reason, Era: st.Era, ProtocolVersion: st.ProtocolVersion,
+			ChangedAt: st.ChangedAt, ContainerName: st.ContainerName,
 		}
 	}
 	if caps != nil {
@@ -372,6 +409,8 @@ func (s *service) serverOf(row db.Server, caps *db.ServerCapability) (Server, er
 				Resources: len(lists.Resources), Templates: len(lists.Templates),
 			}
 		}
+		// An undecodable server info counts as empty.
+		_ = json.Unmarshal([]byte(caps.ServerInfo), &out.Capabilities.ServerInfo)
 		if caps.FetchedAt > 0 {
 			// fetched holds the last fetch time.
 			fetched := unixTime(caps.FetchedAt)
@@ -634,12 +673,26 @@ func (s *service) getCapabilities(ctx context.Context, in *IDInput) (*Capabiliti
 		if t.Annotations != nil {
 			info.ReadOnly = t.Annotations.ReadOnlyHint
 			info.Destructive = t.Annotations.DestructiveHint != nil && *t.Annotations.DestructiveHint
+			info.Idempotent = t.Annotations.IdempotentHint
+			info.OpenWorld = t.Annotations.OpenWorldHint != nil && *t.Annotations.OpenWorldHint
+		}
+		// The stored schemas decode as JSON objects; any other shape stays empty.
+		info.InputSchema, _ = t.InputSchema.(map[string]any)
+		info.OutputSchema, _ = t.OutputSchema.(map[string]any)
+		if info.InputSchema == nil {
+			info.InputSchema = map[string]any{}
 		}
 		out.Body.Tools = append(out.Body.Tools, info)
 	}
 	// p holds one cached prompt.
 	for _, p := range lists.Prompts {
-		out.Body.Prompts = append(out.Body.Prompts, PromptInfo{Name: p.Name, Title: p.Title, Description: p.Description})
+		// info holds the converted prompt with an empty argument list instead of null.
+		info := PromptInfo{Name: p.Name, Title: p.Title, Description: p.Description, Arguments: []PromptArgumentInfo{}}
+		// a holds one prompt argument.
+		for _, a := range p.Arguments {
+			info.Arguments = append(info.Arguments, PromptArgumentInfo{Name: a.Name, Description: a.Description, Required: a.Required})
+		}
+		out.Body.Prompts = append(out.Body.Prompts, info)
 	}
 	// r holds one cached resource.
 	for _, r := range lists.Resources {

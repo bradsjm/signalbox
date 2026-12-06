@@ -1,0 +1,174 @@
+// Contract: the wizard helpers turn form state into the API request that the server accepts
+// (`buildSpec` sends `[]` for empty arrays and drops the fields of other kinds), propose a valid
+// slug from the source (`slugFromSource`), import `.env` text (`parseDotEnv`), flag exposed tool
+// names above 64 characters (`longToolNames`), and report step errors by form field
+// (`validateStep`).
+// Defect: a `null` or missing array, a leftover field of another kind, or a wrong slug rule makes
+// the create request fail with a 422 or creates a server the user did not configure; a wrong
+// `.env` parse stores wrong values; a wrong length check hides a name that clients reject.
+// No stronger test covers it: the Go tests check the API rules, not the browser form mapping.
+import { describe, expect, it } from "vitest";
+import {
+  buildSpec,
+  defaultFormValues,
+  longToolNames,
+  parseDotEnv,
+  slugFromSource,
+  validateStep,
+} from "./server-form";
+
+describe("slugFromSource", () => {
+  it("derives the slug from the image, package, or host", () => {
+    expect(slugFromSource("container-stdio", "ghcr.io/acme/github-mcp:1.2")).toBe("github-mcp");
+    expect(slugFromSource("container-http", "localhost:5000/team/Fetch_Tool@sha256:abc")).toBe(
+      "fetch-tool",
+    );
+    expect(slugFromSource("package", "@scope/server-everything")).toBe("server-everything");
+    expect(slugFromSource("package", "mcp-server-time")).toBe("mcp-server-time");
+    expect(slugFromSource("remote", "https://mcp.notion.com/mcp")).toBe("mcp-notion-com");
+  });
+
+  it("removes a leading dash and cuts the slug at 32 characters", () => {
+    expect(slugFromSource("package", "__private")).toBe("private");
+    expect(slugFromSource("package", "a".repeat(40))).toBe("a".repeat(32));
+  });
+});
+
+describe("parseDotEnv", () => {
+  it("reads quoted, exported, and commented lines and reports invalid names with the line number", () => {
+    /** Text with every supported form and two invalid lines. */
+    const text = [
+      "# comment",
+      "",
+      "PLAIN=one",
+      "export EXPORTED=two",
+      'DOUBLE="three words"',
+      "SINGLE='four'",
+      "INLINE=five # trailing",
+      "EMPTY=",
+      "1BAD=six",
+      "no equals sign",
+    ].join("\n");
+    expect(parseDotEnv(text)).toEqual({
+      vars: [
+        { name: "PLAIN", value: "one" },
+        { name: "EXPORTED", value: "two" },
+        { name: "DOUBLE", value: "three words" },
+        { name: "SINGLE", value: "four" },
+        { name: "INLINE", value: "five" },
+        { name: "EMPTY", value: "" },
+      ],
+      invalid: [
+        { line: 9, text: "1BAD=six" },
+        { line: 10, text: "no equals sign" },
+      ],
+    });
+  });
+});
+
+describe("buildSpec", () => {
+  it("sends empty arrays and drops the fields of other kinds", () => {
+    /** Form state of a remote server that also holds stale container values. */
+    const values = defaultFormValues("remote");
+    values.spec.container.image = "stale:1";
+    values.spec.env = [{ name: "STALE", literal: "x", secret: false, secretId: "" }];
+    values.spec.remote.url = " https://example.com/mcp ";
+    expect(buildSpec(values.spec)).toEqual({
+      kind: "remote",
+      env: [],
+      remote: {
+        url: "https://example.com/mcp",
+        transport: "auto",
+        headers: [],
+        auth: { type: "none" },
+      },
+    });
+  });
+
+  it("builds a container-http spec with literal and secret variables, numbers, and defaults", () => {
+    /** Form state of an HTTP container. */
+    const values = defaultFormValues("container-http");
+    values.spec.container.image = " img:1 ";
+    values.spec.container.port = "8080";
+    values.spec.container.args = ["-transport", " ", "http"];
+    values.spec.env = [
+      { name: "A", literal: "1", secret: false, secretId: "" },
+      { name: "B", literal: "ignored", secret: true, secretId: "sec-1" },
+    ];
+    values.spec.runtime.mounts = [{ type: "bind", source: "/data", target: "/in", readOnly: true }];
+    values.spec.package.name = "stale";
+    expect(buildSpec(values.spec)).toEqual({
+      kind: "container-http",
+      env: [
+        { name: "A", literal: "1" },
+        { name: "B", secretId: "sec-1" },
+      ],
+      container: { image: "img:1", args: ["-transport", "http"], port: 8080, path: "/mcp" },
+      runtime: {
+        cpus: 1,
+        memoryMiB: 1024,
+        network: "network",
+        mounts: [{ type: "bind", source: "/data", target: "/in", readOnly: true }],
+        readOnlyRootFs: false,
+        keepDefaultCapabilities: false,
+      },
+    });
+  });
+
+  it("sends empty args and no command or port for a bare container-stdio spec", () => {
+    /** Form state of a stdio container with only an image. */
+    const values = defaultFormValues("container-stdio");
+    values.spec.container.image = "img:1";
+    values.spec.container.port = "9";
+    expect(buildSpec(values.spec).container).toEqual({ image: "img:1", args: [] });
+  });
+
+  it("defaults the package version to latest and sends empty args", () => {
+    /** Form state of a package server with a blank version. */
+    const values = defaultFormValues("package");
+    values.spec.package = { ecosystem: "pypi", name: "mcp-server-time", version: "", args: [] };
+    expect(buildSpec(values.spec).package).toEqual({
+      ecosystem: "pypi",
+      name: "mcp-server-time",
+      version: "latest",
+      args: [],
+    });
+  });
+});
+
+describe("longToolNames", () => {
+  it("returns the exposed names above 64 characters", () => {
+    /** Tool name that makes `srv__<name>` exactly 64 characters. */
+    const exact = "t".repeat(59);
+    expect(
+      longToolNames("srv", "__", [{ name: exact }, { name: `${exact}x` }, { name: "short" }]),
+    ).toEqual([`srv__${exact}x`]);
+    expect(longToolNames("srv", "-", [{ name: "t".repeat(61) }])).toEqual([
+      `srv-${"t".repeat(61)}`,
+    ]);
+  });
+});
+
+describe("validateStep", () => {
+  it("reports step 2 and step 3 errors by field and checks the slug against taken slugs", () => {
+    /** Form state with an invalid URL, an invalid variable name, and a taken slug. */
+    const values = defaultFormValues("remote");
+    values.spec.remote.url = "not a url";
+    values.spec.remote.headers = [{ name: "Bad Name", literal: "v", secret: false, secretId: "" }];
+    values.slug = " taken ";
+    values.displayName = "";
+    expect(Object.keys(validateStep(values, 2, ["taken"])).sort()).toEqual([
+      "spec.remote.headers[0].name",
+      "spec.remote.url",
+    ]);
+    expect(Object.keys(validateStep(values, 3, ["taken"])).sort()).toEqual(["displayName", "slug"]);
+    values.slug = "free";
+    expect(Object.keys(validateStep(values, 3, ["taken"]))).toEqual(["displayName"]);
+  });
+
+  it("requires the image of a container server although the generated schema allows an empty one", () => {
+    expect(Object.keys(validateStep(defaultFormValues("container-stdio"), 2, []))).toEqual([
+      "spec.container.image",
+    ]);
+  });
+});

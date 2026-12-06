@@ -594,6 +594,11 @@ export const ListServersResponseItem = zod.object({
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
+  "serverInfo": zod.object({
+  "name": zod.string(),
+  "title": zod.string().optional(),
+  "version": zod.string()
+}),
   "templates": zod.int(),
   "tools": zod.int()
 }),
@@ -654,6 +659,8 @@ export const ListServersResponseItem = zod.object({
 }).optional()
 }),
   "status": zod.object({
+  "changedAt": zod.iso.datetime({"offset":true}),
+  "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
   "protocolVersion": zod.string(),
@@ -745,6 +752,11 @@ export const CreateServerResponse = zod.object({
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
+  "serverInfo": zod.object({
+  "name": zod.string(),
+  "title": zod.string().optional(),
+  "version": zod.string()
+}),
   "templates": zod.int(),
   "tools": zod.int()
 }),
@@ -805,6 +817,8 @@ export const CreateServerResponse = zod.object({
 }).optional()
 }),
   "status": zod.object({
+  "changedAt": zod.iso.datetime({"offset":true}),
+  "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
   "protocolVersion": zod.string(),
@@ -842,6 +856,11 @@ export const GetServerResponse = zod.object({
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
+  "serverInfo": zod.object({
+  "name": zod.string(),
+  "title": zod.string().optional(),
+  "version": zod.string()
+}),
   "templates": zod.int(),
   "tools": zod.int()
 }),
@@ -902,6 +921,8 @@ export const GetServerResponse = zod.object({
 }).optional()
 }),
   "status": zod.object({
+  "changedAt": zod.iso.datetime({"offset":true}),
+  "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
   "protocolVersion": zod.string(),
@@ -993,6 +1014,11 @@ export const UpdateServerResponse = zod.object({
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
+  "serverInfo": zod.object({
+  "name": zod.string(),
+  "title": zod.string().optional(),
+  "version": zod.string()
+}),
   "templates": zod.int(),
   "tools": zod.int()
 }),
@@ -1053,6 +1079,8 @@ export const UpdateServerResponse = zod.object({
 }).optional()
 }),
   "status": zod.object({
+  "changedAt": zod.iso.datetime({"offset":true}),
+  "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
   "protocolVersion": zod.string(),
@@ -1072,6 +1100,11 @@ export const GetServerCapabilitiesParams = zod.object({
 
 export const GetServerCapabilitiesResponse = zod.object({
   "prompts": zod.array(zod.object({
+  "arguments": zod.array(zod.object({
+  "description": zod.string().optional(),
+  "name": zod.string(),
+  "required": zod.boolean()
+})).nullable(),
   "description": zod.string().optional(),
   "name": zod.string(),
   "title": zod.string().optional()
@@ -1091,7 +1124,11 @@ export const GetServerCapabilitiesResponse = zod.object({
   "description": zod.string().optional(),
   "destructive": zod.boolean(),
   "enabled": zod.boolean(),
+  "idempotent": zod.boolean(),
+  "inputSchema": zod.record(zod.string(), zod.unknown()),
   "name": zod.string(),
+  "openWorld": zod.boolean(),
+  "outputSchema": zod.record(zod.string(), zod.unknown()).optional(),
   "readOnly": zod.boolean(),
   "title": zod.string().optional()
 })).nullable()
@@ -1115,6 +1152,11 @@ export const RestartServerResponse = zod.object({
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
+  "serverInfo": zod.object({
+  "name": zod.string(),
+  "title": zod.string().optional(),
+  "version": zod.string()
+}),
   "templates": zod.int(),
   "tools": zod.int()
 }),
@@ -1175,6 +1217,8 @@ export const RestartServerResponse = zod.object({
 }).optional()
 }),
   "status": zod.object({
+  "changedAt": zod.iso.datetime({"offset":true}),
+  "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
   "protocolVersion": zod.string(),
@@ -1202,6 +1246,11 @@ export const StartServerResponse = zod.object({
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
+  "serverInfo": zod.object({
+  "name": zod.string(),
+  "title": zod.string().optional(),
+  "version": zod.string()
+}),
   "templates": zod.int(),
   "tools": zod.int()
 }),
@@ -1262,6 +1311,8 @@ export const StartServerResponse = zod.object({
 }).optional()
 }),
   "status": zod.object({
+  "changedAt": zod.iso.datetime({"offset":true}),
+  "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
   "protocolVersion": zod.string(),
@@ -1289,6 +1340,11 @@ export const StopServerResponse = zod.object({
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
+  "serverInfo": zod.object({
+  "name": zod.string(),
+  "title": zod.string().optional(),
+  "version": zod.string()
+}),
   "templates": zod.int(),
   "tools": zod.int()
 }),
@@ -1349,6 +1405,8 @@ export const StopServerResponse = zod.object({
 }).optional()
 }),
   "status": zod.object({
+  "changedAt": zod.iso.datetime({"offset":true}),
+  "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
   "protocolVersion": zod.string(),
