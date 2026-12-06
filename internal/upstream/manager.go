@@ -763,6 +763,12 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			m.drainWakeLocked(sup)
 			// nrow holds the reloaded row for the wake cause.
 			nrow, nerr := m.loadRowLocked(row.id)
+			if nerr != nil && !errors.Is(nerr, sql.ErrNoRows) {
+				// A transient read error keeps the restart and eviction flags,
+				// so the next wake handles them.
+				m.mu.Unlock()
+				continue
+			}
 			// gone reports deletion, disable, or a docker event eviction.
 			gone := nerr != nil || !nrow.enabled
 			// changed reports a spec revision change.
@@ -774,9 +780,6 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			restart := sup.restart
 			sup.restart = false
 			m.mu.Unlock()
-			if nerr != nil && !errors.Is(nerr, sql.ErrNoRows) {
-				continue
-			}
 			if !gone && !evicted && !changed && !restart {
 				continue
 			}
