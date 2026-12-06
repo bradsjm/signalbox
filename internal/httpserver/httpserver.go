@@ -6,6 +6,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -29,6 +30,8 @@ type Deps struct {
 	Ping func(ctx context.Context) error
 	// Mount registers slice routes on the mux through the same middleware path.
 	Mount func(mux *http.ServeMux)
+	// UI holds the built web app served for every path that no route handles; nil serves none.
+	UI fs.FS
 }
 
 // New returns the gateway HTTP handler.
@@ -54,6 +57,11 @@ func New(cfg Config, deps Deps) http.Handler {
 	})
 	if deps.Mount != nil {
 		deps.Mount(mux)
+	}
+	// Register the web app last so that it only answers paths without a route.
+	if deps.UI != nil {
+		// The pattern has no method because "GET /" conflicts with the method-less "/mcp" pattern; uiHandler allows GET and HEAD only.
+		mux.Handle("/", uiHandler(deps.UI))
 	}
 	// allowed holds the lower-cased public host name.
 	allowed := allowedHosts(cfg.PublicURL)

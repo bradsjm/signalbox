@@ -1,0 +1,49 @@
+import "@fontsource-variable/inter";
+import "@fontsource-variable/jetbrains-mono";
+import "./styles.css";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createRouter, RouterProvider } from "@tanstack/react-router";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { ApiError } from "@/api/errors";
+import { routeTree } from "./routeTree.gen";
+
+/** Query client whose queries do not retry client errors and retry other failures twice. */
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      /** Retries only failures that are not an API error with a status below 500. */
+      retry: (failureCount, error) =>
+        !(error instanceof ApiError && error.status < 500) && failureCount < 2,
+    },
+  },
+});
+
+/** Router for the app; routes read the query client from their context. */
+const router = createRouter({
+  routeTree,
+  context: { queryClient },
+  defaultPreload: "intent",
+});
+
+declare module "@tanstack/react-router" {
+  /** Registers the router type so links and hooks are type-checked. */
+  interface Register {
+    /** Router type of the app. */
+    router: typeof router;
+  }
+}
+
+/** Mount element from `index.html`. */
+const rootElement = document.getElementById("root");
+if (!rootElement) {
+  throw new Error("Root element not found");
+}
+createRoot(rootElement).render(
+  <StrictMode>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  </StrictMode>,
+);

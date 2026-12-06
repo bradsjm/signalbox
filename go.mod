@@ -2,6 +2,8 @@ module signalbox
 
 go 1.26.10
 
+ignore ./web/node_modules
+
 require (
 	github.com/containerd/errdefs v1.0.0
 	github.com/danielgtaylor/huma/v2 v2.41.0

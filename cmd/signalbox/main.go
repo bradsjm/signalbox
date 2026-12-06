@@ -34,6 +34,7 @@ import (
 	"signalbox/internal/store"
 	"signalbox/internal/telemetry"
 	"signalbox/internal/upstream"
+	"signalbox/web"
 )
 
 // version is the gateway version in downstream server info.
@@ -404,6 +405,7 @@ func runServe() error {
 				return hosts
 			},
 			Ping: st.Ping,
+			UI:   web.UI(),
 		},
 	)
 	// server holds the HTTP listener with the gateway handler.

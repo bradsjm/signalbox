@@ -1,0 +1,96 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* The color-scheme meta element in index.html is the source of truth; these rules map it to the CSS property. */
+:root {
+  color-scheme: light dark;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
+/* The dark variant follows the meta element, so it needs no JavaScript class. */
+@custom-variant dark {
+  &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
+    @slot;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:has(> head > meta[name="color-scheme"][content="light dark"]) *) {
+      @slot;
+    }
+  }
+}
+
+/* Color tokens pick the light or dark value from the active color scheme. */
+:root {
+  --background: light-dark(var(--color-zinc-50), var(--color-zinc-950));
+  --foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
+  --card: light-dark(var(--color-white), var(--color-zinc-900));
+  --card-foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
+  --popover: light-dark(var(--color-white), var(--color-zinc-900));
+  --popover-foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
+  --muted: light-dark(var(--color-zinc-100), var(--color-zinc-800));
+  --muted-foreground: light-dark(var(--color-zinc-500), var(--color-zinc-400));
+  --border: light-dark(var(--color-zinc-200), var(--color-zinc-800));
+  --input: light-dark(var(--color-zinc-200), var(--color-zinc-800));
+  --primary: light-dark(var(--color-blue-600), var(--color-blue-600));
+  --primary-foreground: light-dark(var(--color-white), var(--color-white));
+  --ring: light-dark(var(--color-blue-600), var(--color-blue-500));
+  --link: light-dark(var(--color-blue-600), var(--color-blue-500));
+  --destructive: light-dark(var(--color-red-600), var(--color-red-500));
+  --success: light-dark(var(--color-emerald-600), var(--color-emerald-500));
+  --warning: light-dark(var(--color-amber-600), var(--color-amber-500));
+  --gateway: light-dark(var(--color-violet-600), var(--color-violet-500));
+}
+
+/* The theme maps each token to a Tailwind color utility and sets radii and fonts. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-link: var(--link);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-gateway: var(--gateway);
+  --radius-md: 0.5rem;
+  --radius-xl: 0.75rem;
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-size-adjust: from-font;
+}
+
+/* Reduced motion removes animation and smooth scrolling; !important must beat component styles. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
