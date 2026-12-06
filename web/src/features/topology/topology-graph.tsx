@@ -400,10 +400,11 @@ export function TopologyGraph({
   );
   /**
    * Key that remounts the view, and so fits it again, when the shown clients, servers, or tool
-   * server change. The tool nodes are left out: they come and go with live calls, and a remount
-   * would reset the zoom of the user each time.
+   * server change, and once when the first tool node appears, so the tool column is in view. The
+   * other tool node changes are left out: they come and go with live calls, and a remount would
+   * reset the zoom of the user each time.
    */
-  const layoutKey = `${toolsOf ?? ""}:${topology.nodes
+  const layoutKey = `${toolsOf ?? ""}:${topology.nodes.some((node) => node.type === "tool")}:${topology.nodes
     .filter((node) => node.type !== "tool")
     .map((node) => node.id)
     .join(",")}`;
