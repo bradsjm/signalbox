@@ -1,5 +1,5 @@
 import { Check, Loader } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConnectPanel } from "@/features/connect/connect-panel";
 import { agentLabel } from "@/lib/agent";
-import { useLive } from "@/live/live-store";
+import { useLive, useLiveStatus } from "@/live/live-store";
 
 /** Props of `TokenDialog`. */
 type TokenDialogProps = {
@@ -35,13 +35,23 @@ type TokenDialogProps = {
 export function TokenDialog({ clientId, token, onClose }: TokenDialogProps) {
   /** Live facts of the client. */
   const live = useLive((state) => state.clients[clientId]);
+  /** Status of the live stream; the baseline below waits for live data. */
+  const status = useLiveStatus();
+  /** Last seen time of the client in ms, parsed so that time zone offsets compare correctly. */
+  const lastSeenMs = live ? Date.parse(live.lastSeen) || 0 : 0;
   /**
-   * Last seen time of the client when the dialog opened (empty when it was never seen). Comparing
-   * gateway times with each other keeps a clock difference between browser and gateway harmless.
+   * Last seen time in ms when live data first became available after the dialog opened, or null
+   * before that. Comparing gateway times with each other keeps a clock difference between browser
+   * and gateway harmless; waiting for live data keeps an empty store from counting as never seen.
    */
-  const [openedAt] = useState(() => live?.lastSeen ?? "");
-  /** True once a request arrived after the dialog opened. */
-  const connected = live !== undefined && live.lastSeen > openedAt;
+  const [baselineMs, setBaselineMs] = useState<number | null>(null);
+  useEffect(() => {
+    if (baselineMs === null && status === "live") {
+      setBaselineMs(lastSeenMs);
+    }
+  }, [baselineMs, status, lastSeenMs]);
+  /** True once a request arrived after the baseline. */
+  const connected = live !== undefined && baselineMs !== null && lastSeenMs > baselineMs;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">

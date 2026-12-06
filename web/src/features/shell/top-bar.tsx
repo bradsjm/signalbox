@@ -118,7 +118,8 @@ const LIVE_ANNOUNCEMENT: Record<LiveStatus, string> = {
 };
 
 /**
- * Chip with the status of the live stream. While offline it is a button that retries now. A
+ * Chip with the status of the live stream. It is always the same button element, so keyboard focus
+ * stays on it when a click changes the status; it acts only while offline, where it retries now. A
  * hidden polite region announces later status changes, but not the first connect.
  */
 function LiveChip() {
@@ -137,36 +138,26 @@ function LiveChip() {
   }, [status]);
   /** Dot color and label of the status. */
   const display = LIVE_DISPLAY[status];
-  /** Dot and label. */
-  const content = (
-    <>
-      <span aria-hidden="true" className={cn("size-2 rounded-full", display.dot)} />
-      {display.label}
-    </>
-  );
+  /** True while the chip can retry the stream. */
+  const offline = status === "offline";
   return (
     <>
-      {status === "offline" ? (
-        <button
-          type="button"
-          aria-label="Offline, reconnect live data"
-          title="Reconnect live data"
-          data-testid="live-chip"
-          data-status={status}
-          onClick={reconnectLive}
-          className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs hover:bg-accent"
-        >
-          {content}
-        </button>
-      ) : (
-        <span
-          data-testid="live-chip"
-          data-status={status}
-          className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs"
-        >
-          {content}
-        </span>
-      )}
+      <button
+        type="button"
+        aria-label={offline ? "Offline, reconnect live data" : undefined}
+        aria-disabled={offline ? undefined : true}
+        title={offline ? "Reconnect live data" : undefined}
+        data-testid="live-chip"
+        data-status={status}
+        onClick={offline ? reconnectLive : undefined}
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs",
+          offline ? "hover:bg-accent" : "cursor-default",
+        )}
+      >
+        <span aria-hidden="true" className={cn("size-2 rounded-full", display.dot)} />
+        {display.label}
+      </button>
       <span aria-live="polite" className="sr-only">
         {announcement}
       </span>
