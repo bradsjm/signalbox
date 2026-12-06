@@ -119,3 +119,33 @@ func (q *Queries) RevokeAdminSession(ctx context.Context, arg RevokeAdminSession
 	_, err := q.db.ExecContext(ctx, revokeAdminSession, arg.RevokedAt, arg.ID)
 	return err
 }
+
+const revokeOtherAdminSessions = `-- name: RevokeOtherAdminSessions :exec
+UPDATE admin_sessions SET revoked_at = ? WHERE admin_user_id = ? AND id <> ? AND revoked_at IS NULL
+`
+
+type RevokeOtherAdminSessionsParams struct {
+	RevokedAt   sql.NullInt64
+	AdminUserID string
+	ID          string
+}
+
+func (q *Queries) RevokeOtherAdminSessions(ctx context.Context, arg RevokeOtherAdminSessionsParams) error {
+	_, err := q.db.ExecContext(ctx, revokeOtherAdminSessions, arg.RevokedAt, arg.AdminUserID, arg.ID)
+	return err
+}
+
+const updateAdminPassword = `-- name: UpdateAdminPassword :exec
+UPDATE admin_users SET password_hash = ?, updated_at = ? WHERE id = ?
+`
+
+type UpdateAdminPasswordParams struct {
+	PasswordHash []byte
+	UpdatedAt    int64
+	ID           string
+}
+
+func (q *Queries) UpdateAdminPassword(ctx context.Context, arg UpdateAdminPasswordParams) error {
+	_, err := q.db.ExecContext(ctx, updateAdminPassword, arg.PasswordHash, arg.UpdatedAt, arg.ID)
+	return err
+}

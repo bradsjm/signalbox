@@ -932,6 +932,53 @@ func TestGateway_CallTimeout(t *testing.T) {
 	}
 }
 
+// TestGateway_DefaultCallTimeout checks that the default call timeout setting
+// bounds a server with call timeout 0, applies without a re-sync, and leaves a
+// server with its own call timeout alone. A gateway that ignores the setting
+// or applies it over a server value fails one of the two calls.
+func TestGateway_DefaultCallTimeout(t *testing.T) {
+	// env holds two echo upstreams behind the default all-servers profile.
+	env := newTestEnv(t, 2)
+	env.addClient(t, "c1", "default", "token-default-timeout")
+	// row holds the server row whose call timeout becomes 0.
+	row, err := env.st.GetServer(env.ctx, "srv-aaa")
+	if err != nil {
+		t.Fatalf("GetServer() = %v", err)
+	}
+	if err := env.st.UpdateServer(env.ctx, "srv-aaa", store.UpdateServerParams{
+		DisplayName: row.DisplayName, Description: row.Description, Icon: row.Icon,
+		Kind: row.Kind, Enabled: true, Spec: row.Spec, CallTimeoutMs: 0,
+	}); err != nil {
+		t.Fatalf("UpdateServer() = %v", err)
+	}
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	// the setting changes after the sync, so only a per-call read sees it.
+	if err := env.st.SetSetting(env.ctx, store.SettingDefaultCallTimeoutMs, "1"); err != nil {
+		t.Fatalf("SetSetting() = %v", err)
+	}
+	// modern holds the downstream client.
+	modern := dialModern(t, env.url, "token-default-timeout", nil)
+	// slow holds the server whose timeout is 0 and uses the 1 ms default.
+	res, err := modern.CallTool(context.Background(), &mcp.CallToolParams{Name: "aaa__slow", Arguments: map[string]any{"ms": 100}})
+	if err != nil {
+		t.Fatalf("CallTool(aaa__slow) = %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("aaa__slow IsError = false, want a timeout")
+	}
+	waitForCall(t, "default timeout", 10*time.Second, env.calls, "aaa__slow", OutcomeTimeout)
+	// own holds the server with its own 120 s timeout, which the default must not shorten.
+	res, err = modern.CallTool(context.Background(), &mcp.CallToolParams{Name: "bbb__slow", Arguments: map[string]any{"ms": 100}})
+	if err != nil {
+		t.Fatalf("CallTool(bbb__slow) = %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("bbb__slow IsError = true, want success under its own timeout")
+	}
+}
+
 // TestGateway_NotReady checks that a disabled server keeps its cached tool
 // listed, and that calling it returns an isError tool result with a
 // not_ready call event.

@@ -47,6 +47,10 @@ type Deps struct {
 	Upstream *upstream.Manager
 	// PublicURL is the configured public base URL, used until setup stores one.
 	PublicURL string
+	// Version is the gateway version that /system reports.
+	Version string
+	// StartedAt is the process start time that /system reports.
+	StartedAt time.Time
 	// OnSetup runs once after first-run setup creates the admin user.
 	OnSetup func()
 	// Live serves the live snapshot and deltas of the /live stream.
@@ -93,6 +97,7 @@ func Mount(mux *http.ServeMux, deps Deps) huma.API {
 	s.registerAuth(api)
 	s.registerSecrets(api)
 	s.registerSettings(api)
+	s.registerSystem(api)
 	s.registerProfiles(api)
 	s.registerClients(api)
 	s.registerServers(api)

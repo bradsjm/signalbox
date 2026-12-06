@@ -20,3 +20,9 @@ FROM admin_sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?;
 
 -- name: RevokeAdminSession :exec
 UPDATE admin_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL;
+
+-- name: UpdateAdminPassword :exec
+UPDATE admin_users SET password_hash = ?, updated_at = ? WHERE id = ?;
+
+-- name: RevokeOtherAdminSessions :exec
+UPDATE admin_sessions SET revoked_at = ? WHERE admin_user_id = ? AND id <> ? AND revoked_at IS NULL;

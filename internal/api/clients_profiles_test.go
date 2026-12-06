@@ -353,6 +353,40 @@ func TestProfilePreview_TokenEstimate(t *testing.T) {
 	}
 }
 
+// TestSettings_DefaultCallTimeout checks the default of 120000 ms, the
+// 1000 to 600000 range (422 at body.defaultCallTimeoutMs on both sides), and
+// that a stored value is read back. A missing range check would let the UI
+// store a timeout that cancels every call at once.
+func TestSettings_DefaultCallTimeout(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	// got holds the setting read back.
+	var got struct {
+		DefaultCallTimeoutMs int `json:"defaultCallTimeoutMs"`
+	}
+	e.do(http.MethodGet, "/api/v1/settings", nil, cookie).decode(t, &got)
+	if got.DefaultCallTimeoutMs != 120000 {
+		t.Fatalf("default timeout = %d, want 120000", got.DefaultCallTimeoutMs)
+	}
+	// v holds one out-of-range value.
+	for _, v := range []int{999, 600001} {
+		if r := e.do(http.MethodPatch, "/api/v1/settings", map[string]int{"defaultCallTimeoutMs": v}, cookie); r.status != http.StatusUnprocessableEntity ||
+			!reflect.DeepEqual(r.locations(t), []string{"body.defaultCallTimeoutMs"}) {
+			t.Fatalf("timeout %d = %d %s, want 422 at body.defaultCallTimeoutMs", v, r.status, r.body)
+		}
+	}
+	if r := e.do(http.MethodPatch, "/api/v1/settings", map[string]int{"defaultCallTimeoutMs": 1000}, cookie); r.status != http.StatusOK {
+		t.Fatalf("patch timeout = %d: %s", r.status, r.body)
+	}
+	e.do(http.MethodGet, "/api/v1/settings", nil, cookie).decode(t, &got)
+	if got.DefaultCallTimeoutMs != 1000 {
+		t.Fatalf("stored timeout = %d, want 1000", got.DefaultCallTimeoutMs)
+	}
+	if stored, err := e.st.GetSetting(e.ctx, "default_call_timeout_ms"); err != nil || stored != "1000" {
+		t.Fatalf("stored key = %q, %v; want 1000", stored, err)
+	}
+}
+
 func TestSettings_SeparatorChangeRenamesTools(t *testing.T) {
 	e := newEnv(t)
 	cookie := e.login()

@@ -368,6 +368,8 @@ func runServe() error {
 	} else if hasAdmin {
 		setupDone.Store(true)
 	}
+	// startedAt is the serve start time that /system reports.
+	startedAt := time.Now()
 	// streamsDone closes at shutdown and ends the admin SSE streams, which would otherwise hold Shutdown for its full timeout.
 	streamsDone := make(chan struct{})
 	// handler holds the mux with Host check and cross-origin protection.
@@ -378,7 +380,7 @@ func runServe() error {
 				mux.Handle("/mcp", gw.Handler())
 				api.Mount(mux, api.Deps{
 					Store: st, Policy: policyCache, Gateway: gw, Upstream: upstreamMgr,
-					PublicURL: cfg.publicURL, OnSetup: func() { setupDone.Store(true) },
+					PublicURL: cfg.publicURL, Version: version, StartedAt: startedAt, OnSetup: func() { setupDone.Store(true) },
 					Live: tel, Docker: dockerRT, Done: streamsDone,
 				})
 			},

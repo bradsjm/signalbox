@@ -398,7 +398,7 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 		}
 		// callCtx bounds the upstream call by the server timeout; its
 		// cancellation also ends the upstream call with the downstream one.
-		callCtx, cancel := context.WithTimeout(ctx, sm.timeout)
+		callCtx, cancel := context.WithTimeout(ctx, g.callTimeout(ctx, sm))
 		defer cancel()
 		// upParams carries the upstream call with the gateway-unique progress
 		// token instead of the downstream one, so concurrent downstream calls
@@ -485,7 +485,7 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
 		// callCtx bounds the upstream call by the server timeout.
-		callCtx, cancel := context.WithTimeout(ctx, sm.timeout)
+		callCtx, cancel := context.WithTimeout(ctx, g.callTimeout(ctx, sm))
 		defer cancel()
 		// res holds the upstream result for pass-through.
 		res, err := sess.GetPrompt(callCtx, &mcp.GetPromptParams{
@@ -563,7 +563,7 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
 		// callCtx bounds the upstream call by the server timeout.
-		callCtx, cancel := context.WithTimeout(ctx, sm.timeout)
+		callCtx, cancel := context.WithTimeout(ctx, g.callTimeout(ctx, sm))
 		defer cancel()
 		// res holds the upstream result for pass-through.
 		res, err := sess.ReadResource(callCtx, &mcp.ReadResourceParams{

@@ -27,6 +27,61 @@
   }
 }
 
+/* State variants that the shadcn components use; they match the Radix `data-state` attribute or a plain boolean data attribute. */
+@custom-variant data-open {
+  &:where([data-state="open"]),
+  &:where([data-open]:not([data-open="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-closed {
+  &:where([data-state="closed"]),
+  &:where([data-closed]:not([data-closed="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-checked {
+  &:where([data-state="checked"]),
+  &:where([data-checked]:not([data-checked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-unchecked {
+  &:where([data-state="unchecked"]),
+  &:where([data-unchecked]:not([data-unchecked="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-active {
+  &:where([data-state="active"]),
+  &:where([data-active]:not([data-active="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-disabled {
+  &:where([data-disabled="true"]),
+  &:where([data-disabled]:not([data-disabled="false"])) {
+    @slot;
+  }
+}
+
+@custom-variant data-horizontal {
+  &:where([data-orientation="horizontal"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-vertical {
+  &:where([data-orientation="vertical"]) {
+    @slot;
+  }
+}
+
 /* Color tokens pick the light or dark value from the active color scheme. */
 :root {
   --background: light-dark(var(--color-zinc-50), var(--color-zinc-950));
@@ -37,6 +92,11 @@
   --popover-foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
   --muted: light-dark(var(--color-zinc-100), var(--color-zinc-800));
   --muted-foreground: light-dark(var(--color-zinc-500), var(--color-zinc-400));
+  --secondary: light-dark(var(--color-zinc-100), var(--color-zinc-800));
+  --secondary-foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
+  --accent: light-dark(var(--color-zinc-100), var(--color-zinc-800));
+  --accent-foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
+  --radius: 0.5rem;
   --border: light-dark(var(--color-zinc-200), var(--color-zinc-800));
   --input: light-dark(var(--color-zinc-200), var(--color-zinc-800));
   --primary: light-dark(var(--color-blue-600), var(--color-blue-600));
@@ -59,6 +119,10 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-primary: var(--primary);

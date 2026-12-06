@@ -37,6 +37,9 @@ const (
 	SettingToolSeparator = "tool_separator"
 	// SettingClientAuthMode holds the downstream auth mode, "token" or "none".
 	SettingClientAuthMode = "client_auth_mode"
+	// SettingDefaultCallTimeoutMs holds the upstream call timeout in milliseconds
+	// for servers whose own call timeout is 0.
+	SettingDefaultCallTimeoutMs = "default_call_timeout_ms"
 )
 
 // Store is an opened signalbox database directory.

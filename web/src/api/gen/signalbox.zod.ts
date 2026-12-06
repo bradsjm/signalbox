@@ -68,6 +68,33 @@ export const MeResponse = zod.object({
 
 
 /**
+ * @summary Change the admin password
+ */
+export const changePasswordBodyCurrentPasswordMin = 1;
+export const changePasswordBodyCurrentPasswordMax = 256;
+
+export const changePasswordBodyNewPasswordMin = 12;
+export const changePasswordBodyNewPasswordMax = 256;
+
+
+
+export const ChangePasswordBody = zod.object({
+  "currentPassword": zod.string().min(changePasswordBodyCurrentPasswordMin).max(changePasswordBodyCurrentPasswordMax),
+  "newPassword": zod.string().min(changePasswordBodyNewPasswordMin).max(changePasswordBodyNewPasswordMax)
+})
+
+export const ChangePasswordResponse = zod.void()
+
+
+/**
+ * @summary Report whether first-run setup is required
+ */
+export const GetSetupStatusResponse = zod.object({
+  "required": zod.boolean()
+})
+
+
+/**
  * @summary Create the admin user on first run
  */
 export const setupBodyPasswordMin = 12;
@@ -1350,8 +1377,14 @@ export const UpdateToolSettingsResponse = zod.void()
 /**
  * @summary Get the gateway settings
  */
+export const getSettingsResponseDefaultCallTimeoutMsMin = 1000;
+export const getSettingsResponseDefaultCallTimeoutMsMax = 600000;
+
+
+
 export const GetSettingsResponse = zod.object({
   "clientAuthMode": zod.enum(['token', 'none']),
+  "defaultCallTimeoutMs": zod.int().min(getSettingsResponseDefaultCallTimeoutMsMin).max(getSettingsResponseDefaultCallTimeoutMsMax),
   "extraAllowedHosts": zod.array(zod.string()).nullable(),
   "payloadCapture": zod.boolean(),
   "publicURL": zod.string(),
@@ -1362,21 +1395,40 @@ export const GetSettingsResponse = zod.object({
 /**
  * @summary Change gateway settings
  */
+export const updateSettingsBodyDefaultCallTimeoutMsMin = 1000;
+export const updateSettingsBodyDefaultCallTimeoutMsMax = 600000;
+
 export const updateSettingsBodyPublicURLRegExp = new RegExp('^https?:/');
 
 
 export const UpdateSettingsBody = zod.object({
   "clientAuthMode": zod.enum(['token', 'none']).optional(),
+  "defaultCallTimeoutMs": zod.int().min(updateSettingsBodyDefaultCallTimeoutMsMin).max(updateSettingsBodyDefaultCallTimeoutMsMax).optional(),
   "extraAllowedHosts": zod.array(zod.string()).optional(),
   "payloadCapture": zod.boolean().optional(),
   "publicURL": zod.url().regex(updateSettingsBodyPublicURLRegExp).optional(),
   "toolSeparator": zod.enum(['__', '-']).optional()
 })
 
+export const updateSettingsResponseDefaultCallTimeoutMsMin = 1000;
+export const updateSettingsResponseDefaultCallTimeoutMsMax = 600000;
+
+
+
 export const UpdateSettingsResponse = zod.object({
   "clientAuthMode": zod.enum(['token', 'none']),
+  "defaultCallTimeoutMs": zod.int().min(updateSettingsResponseDefaultCallTimeoutMsMin).max(updateSettingsResponseDefaultCallTimeoutMsMax),
   "extraAllowedHosts": zod.array(zod.string()).nullable(),
   "payloadCapture": zod.boolean(),
   "publicURL": zod.string(),
   "toolSeparator": zod.enum(['__', '-'])
+})
+
+
+/**
+ * @summary Get the gateway version and start time
+ */
+export const GetSystemResponse = zod.object({
+  "startedAt": zod.iso.datetime({"offset":true}),
+  "version": zod.string()
 })

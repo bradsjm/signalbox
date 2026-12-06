@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,7 +83,7 @@ const (
 	anonymousClientID = "anonymous"
 	// defaultSeparator prefixes exposed names when the setting is absent.
 	defaultSeparator = "__"
-	// defaultCallTimeoutMs bounds one upstream call without a server setting.
+	// defaultCallTimeoutMs bounds one upstream call when neither the server nor the default setting names a timeout.
 	defaultCallTimeoutMs = 120000
 	// legacySessionTimeout closes a legacy session after 30 min without traffic.
 	legacySessionTimeout = 30 * time.Minute
@@ -130,8 +131,28 @@ type serverMeta struct {
 	slug string
 	// displayName names the server in not-ready tool errors.
 	displayName string
-	// timeout bounds one upstream call.
+	// timeout bounds one upstream call; 0 selects the default call timeout setting.
 	timeout time.Duration
+}
+
+// callTimeout returns the upstream call timeout of one server: its own value,
+// or the default call timeout setting when the server has none. It reads the
+// setting on each call, so a settings change applies without a re-sync.
+func (g *Gateway) callTimeout(ctx context.Context, sm serverMeta) time.Duration {
+	if sm.timeout > 0 {
+		return sm.timeout
+	}
+	// raw holds the stored default call timeout in milliseconds.
+	raw, err := g.store.GetSetting(ctx, store.SettingDefaultCallTimeoutMs)
+	if err != nil {
+		return defaultCallTimeoutMs * time.Millisecond
+	}
+	// ms holds the parsed default call timeout.
+	ms, err := strconv.Atoi(raw)
+	if err != nil || ms <= 0 {
+		return defaultCallTimeoutMs * time.Millisecond
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 // progressRoute maps one gateway-unique upstream progress token back to the
@@ -614,11 +635,8 @@ func (g *Gateway) syncLocked(ctx context.Context) error {
 	meta := make(map[string]serverMeta, len(servers))
 	// row holds one server row for the view input.
 	for _, row := range servers {
-		// timeout bounds one upstream call, defaulting to 120 s.
+		// timeout bounds one upstream call; 0 selects the default setting at call time.
 		timeout := time.Duration(row.CallTimeoutMs) * time.Millisecond
-		if timeout <= 0 {
-			timeout = defaultCallTimeoutMs * time.Millisecond
-		}
 		// display holds the human-readable name for not-ready errors.
 		display := row.DisplayName
 		if display == "" {

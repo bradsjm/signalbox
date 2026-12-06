@@ -27,6 +27,8 @@ type Settings struct {
 	ExtraAllowedHosts []string `json:"extraAllowedHosts"`
 	// PayloadCapture selects whether call payloads are stored; the setting is stored only.
 	PayloadCapture bool `json:"payloadCapture"`
+	// DefaultCallTimeoutMs bounds an upstream call of a server without its own call timeout.
+	DefaultCallTimeoutMs int `json:"defaultCallTimeoutMs" minimum:"1000" maximum:"600000"`
 }
 
 // SettingsOutput wraps the settings.
@@ -47,6 +49,8 @@ type SettingsPatch struct {
 	ExtraAllowedHosts *[]string `json:"extraAllowedHosts,omitempty"`
 	// PayloadCapture turns payload capture on or off.
 	PayloadCapture *bool `json:"payloadCapture,omitempty"`
+	// DefaultCallTimeoutMs sets the default upstream call timeout, 1000 to 600000.
+	DefaultCallTimeoutMs *int `json:"defaultCallTimeoutMs,omitempty" minimum:"1000" maximum:"600000"`
 }
 
 // hostNamePattern matches a bare DNS host name: dot-separated labels of
@@ -133,6 +137,14 @@ func (s *service) loadSettings(ctx context.Context) (Settings, error) {
 		return out, err
 	}
 	out.PayloadCapture = capture == "true"
+	// timeout holds the stored default call timeout text.
+	timeout, err := s.setting(ctx, store.SettingDefaultCallTimeoutMs, "120000")
+	if err != nil {
+		return out, err
+	}
+	if out.DefaultCallTimeoutMs, err = strconv.Atoi(timeout); err != nil {
+		out.DefaultCallTimeoutMs = 120000
+	}
 	return out, nil
 }
 
@@ -191,6 +203,11 @@ func (s *service) patchSettings(ctx context.Context, in *PatchSettingsInput) (*S
 			flag = "true"
 		}
 		if err := s.Store.SetSetting(ctx, store.SettingPayloadCapture, flag); err != nil {
+			return nil, err
+		}
+	}
+	if p.DefaultCallTimeoutMs != nil {
+		if err := s.Store.SetSetting(ctx, store.SettingDefaultCallTimeoutMs, strconv.Itoa(*p.DefaultCallTimeoutMs)); err != nil {
 			return nil, err
 		}
 	}

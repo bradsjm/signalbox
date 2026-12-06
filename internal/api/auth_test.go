@@ -107,6 +107,118 @@ func TestSession_LoginCookieLogoutRevoke(t *testing.T) {
 	}
 }
 
+// TestSetupStatus_FollowsAdminExistence checks that the public setup status
+// is true before the admin exists and false after, so the web app routes a
+// first run to /setup and a later visit to /login. A status that stays true
+// would send an installed gateway to the setup page.
+func TestSetupStatus_FollowsAdminExistence(t *testing.T) {
+	e := newEnv(t)
+	// status holds the decoded setup status.
+	var status struct {
+		Required bool `json:"required"`
+	}
+	if r := e.do(http.MethodGet, "/api/v1/auth/setup", nil, ""); r.status != http.StatusOK {
+		t.Fatalf("status before setup = %d, want 200 without a session", r.status)
+	} else {
+		r.decode(t, &status)
+	}
+	if !status.Required {
+		t.Fatalf("required before setup = false, want true")
+	}
+	e.admin()
+	e.do(http.MethodGet, "/api/v1/auth/setup", nil, "").decode(t, &status)
+	if status.Required {
+		t.Fatalf("required after setup = true, want false")
+	}
+}
+
+// TestPassword_ChangeRevokesOtherSessions checks that a password change
+// needs the current password (403 on location body.currentPassword), keeps
+// the calling session, revokes every other session, switches login to the
+// new password, and records the activity event. A change that keeps old
+// sessions alive would leave a stolen session valid after the rotation.
+func TestPassword_ChangeRevokesOtherSessions(t *testing.T) {
+	e := newEnv(t)
+	// current and other hold two live sessions of the admin.
+	current, other := e.login(), e.login()
+	// newPassword holds the replacement password.
+	const newPassword = "another-long-password"
+	// wrong holds a change request with a wrong current password.
+	wrong := map[string]string{"currentPassword": "not-the-password", "newPassword": newPassword}
+	r := e.do(http.MethodPost, "/api/v1/auth/password", wrong, current)
+	if r.status != http.StatusForbidden {
+		t.Fatalf("wrong current password status = %d, want 403: %s", r.status, r.body)
+	}
+	if got := r.locations(t); len(got) != 1 || got[0] != "body.currentPassword" {
+		t.Fatalf("wrong current password locations = %v, want [body.currentPassword]", got)
+	}
+	if r := e.do(http.MethodGet, "/api/v1/auth/me", nil, other); r.status != http.StatusOK {
+		t.Fatalf("other session after a rejected change = %d, want 200", r.status)
+	}
+	// short holds a new password under the 12 character minimum.
+	short := map[string]string{"currentPassword": testPassword, "newPassword": "short"}
+	if r := e.do(http.MethodPost, "/api/v1/auth/password", short, current); r.status != http.StatusUnprocessableEntity {
+		t.Fatalf("short new password status = %d, want 422", r.status)
+	}
+	// good holds the valid change request.
+	good := map[string]string{"currentPassword": testPassword, "newPassword": newPassword}
+	if r := e.do(http.MethodPost, "/api/v1/auth/password", good, current); r.status != http.StatusNoContent {
+		t.Fatalf("change status = %d, want 204: %s", r.status, r.body)
+	}
+	if r := e.do(http.MethodGet, "/api/v1/auth/me", nil, current); r.status != http.StatusOK {
+		t.Fatalf("current session after change = %d, want 200", r.status)
+	}
+	if r := e.do(http.MethodGet, "/api/v1/auth/me", nil, other); r.status != http.StatusUnauthorized {
+		t.Fatalf("other session after change = %d, want 401", r.status)
+	}
+	if r := e.do(http.MethodPost, "/api/v1/auth/login", map[string]string{"password": testPassword}, ""); r.status != http.StatusUnauthorized {
+		t.Fatalf("login with the old password = %d, want 401", r.status)
+	}
+	if r := e.do(http.MethodPost, "/api/v1/auth/login", map[string]string{"password": newPassword}, ""); r.status != http.StatusNoContent {
+		t.Fatalf("login with the new password = %d, want 204", r.status)
+	}
+	// events holds the activity events with the password change type.
+	var events struct {
+		Items []struct {
+			Type string `json:"type"`
+		} `json:"items"`
+	}
+	e.do(http.MethodGet, "/api/v1/activity", nil, current).decode(t, &events)
+	// n counts the password change events.
+	n := 0
+	// it holds one activity event.
+	for _, it := range events.Items {
+		if it.Type == "admin.password_changed" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("admin.password_changed events = %d, want 1", n)
+	}
+}
+
+// TestSystem_ReportsVersionAndStartTime checks that /system needs a session
+// and returns the version and start time that Deps carries. A handler that
+// reads another source, or no session check, shows in the literal values.
+func TestSystem_ReportsVersionAndStartTime(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	if r := e.do(http.MethodGet, "/api/v1/system", nil, ""); r.status != http.StatusUnauthorized {
+		t.Fatalf("system without a session = %d, want 401", r.status)
+	}
+	// r holds the system response.
+	r := e.do(http.MethodGet, "/api/v1/system", nil, cookie)
+	if r.status != http.StatusOK {
+		t.Fatalf("system status = %d, want 200: %s", r.status, r.body)
+	}
+	// sys holds the decoded system information.
+	var sys map[string]string
+	r.decode(t, &sys)
+	if sys["version"] != "test-1.2.3" || sys["startedAt"] != "2026-01-02T03:04:05Z" {
+		t.Fatalf("system = %v, want version test-1.2.3 and startedAt 2026-01-02T03:04:05Z", sys)
+	}
+}
+
 func TestProtectedOperations_RequireSession(t *testing.T) {
 	e := newEnv(t)
 	e.admin()
@@ -121,7 +233,7 @@ func TestProtectedOperations_RequireSession(t *testing.T) {
 	}
 	doc.decode(t, &spec)
 	// public holds the operations that need no session.
-	public := map[string]bool{"POST /auth/setup": true, "POST /auth/login": true}
+	public := map[string]bool{"GET /auth/setup": true, "POST /auth/setup": true, "POST /auth/login": true}
 	// checked counts the protected operations that the loop sent.
 	checked := 0
 	// path and methods hold one documented path.

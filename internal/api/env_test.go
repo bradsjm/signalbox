@@ -177,8 +177,8 @@ func newEnvOpts(t *testing.T, opts envOpts) *env {
 			mux.Handle("/mcp", e.gw.Handler())
 			Mount(mux, Deps{
 				Store: st, Policy: cache, Gateway: e.gw, Upstream: e.mgr,
-				PublicURL: "http://127.0.0.1:8080", OnSetup: func() { e.setupDone.Store(true) },
-				Live: live, Docker: opts.rt, KeepAlive: e.keepAlive, Done: e.shutdown,
+				PublicURL: "http://127.0.0.1:8080", Version: "test-1.2.3", StartedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+				OnSetup: func() { e.setupDone.Store(true) }, Live: live, Docker: opts.rt, KeepAlive: e.keepAlive, Done: e.shutdown,
 			})
 		},
 		SetupDone: e.setupDone.Load,

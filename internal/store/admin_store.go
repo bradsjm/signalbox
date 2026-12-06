@@ -103,6 +103,41 @@ func (s *Store) RevokeAdminSession(ctx context.Context, idHash string) error {
 	})
 }
 
+// ChangeAdminPassword stores the new password hash and revokes every other
+// live session of the admin in one transaction, so a failed write leaves
+// the old password and every session in place. The session keepHash stays.
+func (s *Store) ChangeAdminPassword(ctx context.Context, adminID string, passwordHash []byte, keepHash string) error {
+	// tx holds the write transaction for the hash update and the revocation.
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin change password: %w", err)
+	}
+	// done rolls the transaction back unless the commit clears it.
+	done := false
+	defer func() {
+		if !done {
+			_ = tx.Rollback()
+		}
+	}()
+	// q runs the generated queries inside the transaction.
+	q := s.writes.WithTx(tx)
+	// now holds the change time in Unix milliseconds.
+	now := nowMillis()
+	if err := q.UpdateAdminPassword(ctx, db.UpdateAdminPasswordParams{PasswordHash: passwordHash, UpdatedAt: now, ID: adminID}); err != nil {
+		return fmt.Errorf("update admin password: %w", err)
+	}
+	if err := q.RevokeOtherAdminSessions(ctx, db.RevokeOtherAdminSessionsParams{
+		RevokedAt: sql.NullInt64{Int64: now, Valid: true}, AdminUserID: adminID, ID: keepHash,
+	}); err != nil {
+		return fmt.Errorf("revoke other sessions: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit change password: %w", err)
+	}
+	done = true
+	return nil
+}
+
 // ActivityEvent is one admin or system event for the activity log.
 type ActivityEvent struct {
 	// Actor is admin, system, or client.

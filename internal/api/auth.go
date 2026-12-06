@@ -136,6 +136,26 @@ type LoginInput struct {
 	}
 }
 
+// SetupStatusOutput reports whether first-run setup is still open.
+type SetupStatusOutput struct {
+	// Body holds the setup state.
+	Body struct {
+		// Required is true while no admin user exists.
+		Required bool `json:"required"`
+	}
+}
+
+// ChangePasswordInput is the admin password change request.
+type ChangePasswordInput struct {
+	// Body holds the current and the new password.
+	Body struct {
+		// CurrentPassword is the admin password in effect.
+		CurrentPassword string `json:"currentPassword" minLength:"1" maxLength:"256"`
+		// NewPassword replaces the admin password.
+		NewPassword string `json:"newPassword" minLength:"12" maxLength:"256"`
+	}
+}
+
 // CookieOutput carries a session cookie and no body.
 type CookieOutput struct {
 	// SetCookie sets or clears the session cookie.
@@ -159,6 +179,10 @@ func (s *service) registerAuth(api huma.API) {
 		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusConflict},
 	}, s.setup)
 	huma.Register(api, huma.Operation{
+		OperationID: "get-setup-status", Method: http.MethodGet, Path: "/auth/setup",
+		Summary: "Report whether first-run setup is required", Tags: []string{"auth"},
+	}, s.setupStatus)
+	huma.Register(api, huma.Operation{
 		OperationID: "login", Method: http.MethodPost, Path: "/auth/login",
 		Summary: "Start an admin session", Tags: []string{"auth"},
 		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusUnauthorized},
@@ -169,9 +193,52 @@ func (s *service) registerAuth(api huma.API) {
 		DefaultStatus: http.StatusNoContent,
 	}, s.logout)
 	huma.Register(api, huma.Operation{
+		OperationID: "change-password", Method: http.MethodPost, Path: "/auth/password",
+		Summary: "Change the admin password", Tags: []string{"auth"}, Security: authed,
+		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusForbidden},
+	}, s.changePassword)
+	huma.Register(api, huma.Operation{
 		OperationID: "me", Method: http.MethodGet, Path: "/auth/me",
 		Summary: "Return the authenticated admin", Tags: []string{"auth"}, Security: authed,
 	}, s.me)
+}
+
+// setupStatus reports whether no admin user exists yet.
+func (s *service) setupStatus(ctx context.Context, _ *struct{}) (*SetupStatusOutput, error) {
+	// has reports whether setup already completed.
+	has, err := s.Store.HasAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// out holds the response.
+	out := &SetupStatusOutput{}
+	out.Body.Required = !has
+	return out, nil
+}
+
+// changePassword verifies the current password, stores the new hash, and
+// revokes every other admin session; the calling session stays valid.
+func (s *service) changePassword(ctx context.Context, in *ChangePasswordInput) (*struct{}, error) {
+	// admin holds the single admin user.
+	admin, err := s.Store.GetAdminUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !verifyPassword(in.Body.CurrentPassword, string(admin.PasswordHash)) {
+		return nil, huma.Error403Forbidden("validation failed", &huma.ErrorDetail{
+			Location: "body.currentPassword", Message: "current password is wrong",
+		})
+	}
+	// hash holds the Argon2id hash of the new password.
+	hash, err := hashPassword(in.Body.NewPassword)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Store.ChangeAdminPassword(ctx, admin.ID, []byte(hash), sessionOf(ctx)); err != nil {
+		return nil, err
+	}
+	s.audit(ctx, "admin.password_changed", "admin", admin.ID, "Admin password changed")
+	return nil, nil
 }
 
 // setup creates the admin user while none exists.

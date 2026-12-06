@@ -1,0 +1,242 @@
+import { useForm } from "@tanstack/react-form";
+import { useState } from "react";
+import { type SettingsPatchToolSeparator, useGetSettings } from "@/api/gen/signalbox";
+import {
+  UpdateSettingsBody,
+  updateSettingsBodyDefaultCallTimeoutMsMax,
+  updateSettingsBodyDefaultCallTimeoutMsMin,
+} from "@/api/gen/signalbox.zod";
+import { errorText, FieldShell } from "@/components/field-shell";
+import { submitForm } from "@/components/submit-form";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { zodCheck } from "@/lib/zod-check";
+import { SettingsFooter } from "./settings-footer";
+import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
+
+/** Message that a public URL with the wrong format shows. */
+const URL_MESSAGE = "Enter a full URL that starts with http:// or https://.";
+
+/** Smallest default call timeout in seconds. */
+const MIN_SECONDS = updateSettingsBodyDefaultCallTimeoutMsMin / 1000;
+
+/** Largest default call timeout in seconds. */
+const MAX_SECONDS = updateSettingsBodyDefaultCallTimeoutMsMax / 1000;
+
+/** Checks the call timeout field: a whole number of seconds inside the API limits. */
+function checkSeconds({ value }: { value: string }): string | undefined {
+  /** Parsed number of seconds; NaN for an empty or non-numeric text. */
+  const seconds = Number(value);
+  return value.trim() !== "" &&
+    Number.isInteger(seconds) &&
+    seconds >= MIN_SECONDS &&
+    seconds <= MAX_SECONDS
+    ? undefined
+    : `Enter a whole number from ${MIN_SECONDS} to ${MAX_SECONDS}.`;
+}
+
+/** Splits the hosts text into trimmed, non-empty lines. */
+function parseHosts(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
+/**
+ * Picks the error text of the hosts field: the whole-field error, or the first per-line error
+ * (`extraAllowedHosts[2]`) prefixed with its line number.
+ */
+function hostsError(errors: Record<string, string>): string | undefined {
+  if (errors.extraAllowedHosts) {
+    return errors.extraAllowedHosts;
+  }
+  /** First per-line error key. */
+  const key = Object.keys(errors).find((name) => name.startsWith("extraAllowedHosts["));
+  if (key === undefined) {
+    return undefined;
+  }
+  /** Zero-based line index inside the key. */
+  const index = Number(key.slice("extraAllowedHosts[".length, -1));
+  return `Line ${index + 1}: ${errors[key]}`;
+}
+
+/** General settings form: public URL, tool name separator, extra allowed hosts, call timeout. */
+function GeneralForm({ settings }: SettingsFormProps) {
+  /** Save function and pending state of the settings update. */
+  const { save, saving } = useSaveSettings();
+  /** Field errors that the API returned for the last save, by field name. */
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  /** Form state; the values start from the saved settings. */
+  const form = useForm({
+    defaultValues: {
+      publicURL: settings.publicURL,
+      toolSeparator: settings.toolSeparator as string,
+      extraAllowedHosts: (settings.extraAllowedHosts ?? []).join("\n"),
+      timeoutSeconds: String(settings.defaultCallTimeoutMs / 1000),
+    },
+    onSubmit: async ({ value }) => {
+      setServerErrors({});
+      await save(
+        {
+          publicURL: value.publicURL,
+          toolSeparator: value.toolSeparator as SettingsPatchToolSeparator,
+          extraAllowedHosts: parseHosts(value.extraAllowedHosts),
+          defaultCallTimeoutMs: Number(value.timeoutSeconds) * 1000,
+        },
+        setServerErrors,
+      );
+    },
+  });
+
+  return (
+    <form noValidate className="grid max-w-xl gap-4" onSubmit={(event) => submitForm(event, form)}>
+      <form.Field
+        name="publicURL"
+        validators={{
+          onChange: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
+          onSubmit: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
+        }}
+      >
+        {(field) => (
+          <FieldShell
+            id="general-public-url"
+            label="Public URL"
+            error={
+              (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
+              serverErrors.publicURL
+            }
+          >
+            {(props) => (
+              <Input
+                {...props}
+                name="publicURL"
+                type="url"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={(event) => {
+                  setServerErrors({});
+                  field.handleChange(event.target.value);
+                }}
+              />
+            )}
+          </FieldShell>
+        )}
+      </form.Field>
+      <form.Field name="toolSeparator">
+        {(field) => (
+          <FieldShell
+            id="general-separator"
+            label="Tool name separator"
+            hint="Changes every exposed tool name. Connected clients get the new names after they reconnect."
+            error={serverErrors.toolSeparator}
+          >
+            {(props) => (
+              <Select
+                name="toolSeparator"
+                value={field.state.value}
+                onValueChange={field.handleChange}
+              >
+                <SelectTrigger {...props} className="w-32 font-mono">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__" className="font-mono">
+                    __
+                  </SelectItem>
+                  <SelectItem value="-" className="font-mono">
+                    -
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+          </FieldShell>
+        )}
+      </form.Field>
+      <form.Field name="extraAllowedHosts">
+        {(field) => (
+          <FieldShell
+            id="general-hosts"
+            label="Extra allowed hosts"
+            hint="Host names or IP addresses that may serve the UI and the API, without scheme or port."
+            error={hostsError(serverErrors)}
+          >
+            {(props) => (
+              <Textarea
+                {...props}
+                name="extraAllowedHosts"
+                rows={4}
+                autoCapitalize="none"
+                spellCheck={false}
+                className="font-mono"
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={(event) => {
+                  setServerErrors({});
+                  field.handleChange(event.target.value);
+                }}
+              />
+            )}
+          </FieldShell>
+        )}
+      </form.Field>
+      <form.Field
+        name="timeoutSeconds"
+        validators={{ onChange: checkSeconds, onSubmit: checkSeconds }}
+      >
+        {(field) => (
+          <FieldShell
+            id="general-timeout"
+            label="Default call timeout"
+            hint="Seconds. Applies to servers without their own call timeout."
+            error={
+              (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
+              serverErrors.defaultCallTimeoutMs
+            }
+          >
+            {(props) => (
+              <Input
+                {...props}
+                name="timeoutSeconds"
+                type="number"
+                min={MIN_SECONDS}
+                max={MAX_SECONDS}
+                step={1}
+                className="w-32"
+                value={field.state.value}
+                onBlur={field.handleBlur}
+                onChange={(event) => {
+                  setServerErrors({});
+                  field.handleChange(event.target.value);
+                }}
+              />
+            )}
+          </FieldShell>
+        )}
+      </form.Field>
+      <form.Subscribe selector={(state) => !state.isDefaultValue}>
+        {(dirty) => <SettingsFooter dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
+      </form.Subscribe>
+    </form>
+  );
+}
+
+/** General tab: loads the settings and renders the form; it remounts the form after a save. */
+export function GeneralTab() {
+  /** Current settings. */
+  const settings = useGetSettings();
+  if (!settings.data) {
+    return <Skeleton className="h-64 max-w-xl" />;
+  }
+  return <GeneralForm key={JSON.stringify(settings.data)} settings={settings.data} />;
+}

@@ -2,7 +2,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles.css";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,6 +11,15 @@ import { routeTree } from "./routeTree.gen";
 
 /** Query client whose queries do not retry client errors and retry other failures twice. */
 const queryClient = new QueryClient({
+  /** Cache whose error handler sends a query that fails with 401 to the login page. */
+  queryCache: new QueryCache({
+    /** Redirects to `/login` with the current path when the session is gone. */
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 401) {
+        void router.navigate({ to: "/login", search: { redirect: router.state.location.href } });
+      }
+    },
+  }),
   /** Defaults for every query and mutation. */
   defaultOptions: {
     /** Defaults for every query. */
