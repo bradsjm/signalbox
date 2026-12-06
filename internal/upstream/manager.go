@@ -187,6 +187,8 @@ type supervisor struct {
 	lastCapsHash string
 	// refreshActive marks one in-flight on-demand refresh for this server.
 	refreshActive bool
+	// refreshPending marks a refresh request that arrived during the in-flight one; it runs once more after it.
+	refreshPending bool
 	// serverInfo is the upstream server info JSON for the capability row.
 	serverInfo string
 	// refreshGen debounces list-changed bursts into one refresh.
@@ -1012,7 +1014,9 @@ func compactError(err error) string {
 	// text holds the trimmed reason.
 	text := strings.TrimSpace(err.Error())
 	if len(text) > maxReasonBytes {
-		text = text[len(text)-maxReasonBytes:]
+		// half is the byte budget for each end; the start names the failed step and the end holds the newest stderr.
+		half := maxReasonBytes/2 - 8
+		text = strings.ToValidUTF8(text[:half], "") + "\n[...]\n" + strings.ToValidUTF8(text[len(text)-half:], "")
 	}
 	return text
 }
@@ -1162,32 +1166,64 @@ func (m *Manager) refreshFor(id string, sess *mcp.ClientSession, retry bool) {
 		go m.refreshWithRetry(sup, sess, fetch)
 		return
 	}
-	// Claim the single on-demand flight so a hung fetch cannot pile up
-	// behind bursts and ticks; runReady never blocks on the fetch.
+	// fetch runs one on-demand attempt with the given context.
+	fetch := func(ctx context.Context) error {
+		return m.fetchAndStore(ctx, id, sess)
+	}
+	m.refreshOnDemand(id, fetch)
+}
+
+// refreshOnDemand runs at most one on-demand fetch per server in the
+// background, so a hung fetch cannot pile up behind bursts and ticks and
+// runReady never blocks on it. A request that arrives during the flight
+// marks it pending, and the flight runs once more, because the running
+// fetch may have read the lists before the change.
+func (m *Manager) refreshOnDemand(id string, fetch func(context.Context) error) {
 	m.mu.Lock()
+	// sup holds the supervisor that owns the on-demand flight.
 	sup, ok := m.sups[id]
-	if !ok || sup.refreshActive {
+	if !ok {
+		m.mu.Unlock()
+		return
+	}
+	if sup.refreshActive {
+		sup.refreshPending = true
 		m.mu.Unlock()
 		return
 	}
 	sup.refreshActive = true
 	m.mu.Unlock()
-	go func() {
-		// done clears the in-flight flag when the fetch settles.
-		defer func() {
-			m.mu.Lock()
-			if sup, ok := m.sups[id]; ok {
-				sup.refreshActive = false
-			}
-			m.mu.Unlock()
-		}()
+	go m.runFlight(id, fetch)
+}
+
+// runFlight runs the claimed on-demand flight: one fetch, then one more for
+// each pending mark, until no request is pending or Ready ends. It clears the
+// flight flags before it returns.
+func (m *Manager) runFlight(id string, fetch func(context.Context) error) {
+	for {
 		// ctx bounds one on-demand fetch to the current Ready service.
 		ctx, cancel := context.WithTimeout(m.refreshCtx(id), 60*time.Second)
-		defer cancel()
-		if err := m.fetchAndStore(ctx, id, sess); err != nil && ctx.Err() == nil {
+		// err reports the fetch failure.
+		if err := fetch(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("upstream refresh capabilities", "server", id, "error", err)
 		}
-	}()
+		cancel()
+		m.mu.Lock()
+		// cur holds the supervisor, if it still exists, to settle the flight flags.
+		cur, ok := m.sups[id]
+		if !ok {
+			m.mu.Unlock()
+			return
+		}
+		if !cur.refreshPending || cur.readyCtx == nil || cur.readyCtx.Err() != nil {
+			cur.refreshActive = false
+			cur.refreshPending = false
+			m.mu.Unlock()
+			return
+		}
+		cur.refreshPending = false
+		m.mu.Unlock()
+	}
 }
 
 // refreshCtx returns the Ready-scoped context for on-demand fetches,
