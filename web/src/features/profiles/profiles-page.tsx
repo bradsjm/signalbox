@@ -8,6 +8,7 @@ import {
   getListProfilesQueryKey,
   type Profile,
   useDeleteProfile,
+  useGetSettings,
   useListClients,
   useListProfiles,
 } from "@/api/gen/signalbox";
@@ -27,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSearchShortcut } from "@/lib/use-search-shortcut";
+import { visibleClients } from "../clients/visible-clients";
 import { useProfilePreview } from "./use-profile-preview";
 
 /** Props of `ToolCount`. */
@@ -53,6 +55,8 @@ export function ProfilesPage() {
   const profiles = useListProfiles();
   /** Clients, for the Clients column and the in-use message. */
   const clients = useListClients();
+  /** Settings; the Clients column counts the anonymous client only in auth mode `none`. */
+  const settings = useGetSettings();
   /** Mutation that deletes a profile. */
   const remove = useDeleteProfile();
   /** Navigation function for row clicks. */
@@ -70,11 +74,11 @@ export function ProfilesPage() {
     /** Counts under construction. */
     const counts = new Map<string, number>();
     /** One client. */
-    for (const client of clients.data ?? []) {
+    for (const client of visibleClients(clients.data ?? [], settings.data?.clientAuthMode)) {
       counts.set(client.profileId, (counts.get(client.profileId) ?? 0) + 1);
     }
     return counts;
-  }, [clients.data]);
+  }, [clients.data, settings.data]);
 
   /** Grid columns. */
   const columns = useMemo<DataColumn<Profile>[]>(
@@ -234,8 +238,10 @@ export function ProfilesPage() {
                   await queryClient.invalidateQueries({ queryKey: getListProfilesQueryKey() });
                 } catch (error) {
                   if (error instanceof ApiError && error.status === 409) {
-                    /** Number of clients that use the profile. */
-                    const used = clientCounts.get(deleting.id) ?? 0;
+                    /** Number of clients that use the profile, including the anonymous client that the API counts too. */
+                    const used = (clients.data ?? []).filter(
+                      (client) => client.profileId === deleting.id,
+                    ).length;
                     toast.error(
                       `Profile is in use by ${used} ${used === 1 ? "client" : "clients"}.`,
                     );

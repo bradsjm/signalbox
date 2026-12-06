@@ -78,8 +78,27 @@ describe("buildSnippets", () => {
     expect(s["claude-code-cli"]).toBe(
       'claude mcp add --transport http signalbox http://localhost:18180/mcp --header "Authorization: Bearer $SIGNALBOX_TOKEN"',
     );
-    expect(s["claude-code-json"]).toContain('"Authorization": "Bearer $' + '{SIGNALBOX_TOKEN}"');
-    expect(s.cursor).toContain('"Authorization": "Bearer $' + '{env:SIGNALBOX_TOKEN}"');
+    expect(s["claude-code-json"]).toBe(`{
+  "mcpServers": {
+    "signalbox": {
+      "type": "http",
+      "url": "http://localhost:18180/mcp",
+      "headers": {
+        "Authorization": "Bearer \${SIGNALBOX_TOKEN}"
+      }
+    }
+  }
+}`);
+    expect(s.cursor).toBe(`{
+  "mcpServers": {
+    "signalbox": {
+      "url": "http://localhost:18180/mcp",
+      "headers": {
+        "Authorization": "Bearer \${env:SIGNALBOX_TOKEN}"
+      }
+    }
+  }
+}`);
     expect(s.vscode).toBe(`{
   "inputs": [
     {
@@ -104,6 +123,14 @@ describe("buildSnippets", () => {
     ).not.toContain("sb_abc");
     // Claude Desktop and the generic entry have no variable syntax, so they keep the token.
     expect(s.generic).toBe("URL: http://localhost:18180/mcp\nHeader: Authorization: Bearer sb_abc");
+    expect(s["claude-desktop"]).toBe(
+      [
+        "Open Settings, then Connectors.",
+        "Select Add custom connector.",
+        "Enter the URL http://localhost:18180/mcp.",
+        "Under Request headers, add Authorization with the value Bearer sb_abc.",
+      ].join("\n"),
+    );
   });
 
   it("drops every header when the gateway needs no token", () => {

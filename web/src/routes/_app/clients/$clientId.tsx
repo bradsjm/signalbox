@@ -30,8 +30,8 @@ import {
   ClientConnectTab,
   ClientOverviewTab,
 } from "@/features/clients/client-tabs";
-import { ANONYMOUS_CLIENT_ID } from "@/features/clients/clients-page";
 import { TokenDialog } from "@/features/clients/token-dialog";
+import { ANONYMOUS_CLIENT_ID } from "@/features/clients/visible-clients";
 
 /** Tabs of the client page in display order. */
 const TABS = [

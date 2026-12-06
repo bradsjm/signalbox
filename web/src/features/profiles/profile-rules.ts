@@ -96,13 +96,32 @@ export function checkedTools(tree: ProfileTree, server: TreeServer): string[] {
   return server.tools.filter((name) => selection?.tools.includes(name));
 }
 
-/** Returns the check state of a server row: checked, mixed (some tools), or unchecked. */
+/**
+ * Returns the names in tool rules of a server that the server no longer lists (orphan tool rules).
+ * The all-servers box and a server rule hide them, because they already include everything.
+ */
+export function orphanTools(tree: ProfileTree, server: TreeServer): string[] {
+  /** Selection of the server, if any. */
+  const selection = tree.servers[server.id];
+  if (tree.all || !selection || selection.full) {
+    return [];
+  }
+  return selection.tools.filter((name) => !server.tools.includes(name));
+}
+
+/**
+ * Returns the check state of a server row: checked, mixed (some tools or an orphan tool rule), or
+ * unchecked. An orphan tool rule keeps the server mixed, because the saved rules still include it.
+ */
 export function serverState(tree: ProfileTree, server: TreeServer): CheckState {
   if (tree.all || tree.servers[server.id]?.full) {
     return "checked";
   }
-  /** Number of included tools. */
+  /** Number of included tools that the server lists. */
   const count = checkedTools(tree, server).length;
+  if (orphanTools(tree, server).length > 0) {
+    return "mixed";
+  }
   if (count === 0) {
     return "unchecked";
   }
@@ -167,13 +186,22 @@ export function setToolChecked(
   return withTools(tree, server, next);
 }
 
-/** Returns a tree with the tools in `names` added to the selection of `server`. */
+/**
+ * Returns a tree with the tools in `names` added to the selection of `server`. It only adds
+ * access: when no name is new, the tree comes back unchanged, so a server rule of a server
+ * without tools survives.
+ */
 export function checkTools(tree: ProfileTree, server: TreeServer, names: string[]): ProfileTree {
   /** Tools included before the change. */
   const current = tree.servers[server.id]?.full
     ? server.tools
     : (tree.servers[server.id]?.tools ?? []);
-  return withTools(tree, server, [...current, ...names.filter((name) => !current.includes(name))]);
+  /** Names that the selection does not include yet. */
+  const added = names.filter((name) => !current.includes(name));
+  if (added.length === 0) {
+    return tree;
+  }
+  return withTools(tree, server, [...current, ...added]);
 }
 
 /** Returns true when a rule list includes one tool of one server. */

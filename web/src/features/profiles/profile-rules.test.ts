@@ -4,6 +4,10 @@
  * checked server is tool rules, the all-servers box is one all rule, and rules of unknown servers
  * pass through. Defect caught: a wrong conversion saves a profile that exposes more or fewer
  * tools than the tree shows (a security-relevant mismatch), or drops rules on save.
+ * It also protects two cases where the tree must not hide or drop access: "Select all read-only"
+ * never removes a server rule of a server without tools, and an orphan tool rule (a name that the
+ * server no longer lists) keeps the server mixed until the user unchecks it. Defect: a save then
+ * silently removes access, or keeps an access that the tree shows as off.
  * No stronger test exists: the Go tests cover rule evaluation, not the editor conversion.
  */
 import { describe, expect, it } from "vitest";
@@ -11,6 +15,7 @@ import type { Profile, Rule } from "@/api/gen/signalbox";
 import {
   checkedTools,
   checkTools,
+  orphanTools,
   type ProfileTree,
   profilesIncluding,
   rulesToTree,
@@ -154,6 +159,64 @@ describe("tree operations", () => {
       { kind: "server", serverId: "gh" },
       { kind: "tool", serverId: "pg", toolName: "query" },
     ]);
+  });
+});
+
+describe("select all read-only on servers that need no change", () => {
+  it("keeps the server rule of a server without tools and of a full server", () => {
+    /** Tree with a server rule on `empty` (no tools) and on `gh`. */
+    const tree: ProfileTree = {
+      all: false,
+      servers: { empty: { full: true, tools: [] }, gh: { full: true, tools: [] } },
+      unknown: [],
+    };
+    /** Tree after adding no read-only tool to `empty`, and one tool that `gh` already includes. */
+    const after = checkTools(
+      checkTools(tree, servers[2] as (typeof servers)[number], []),
+      servers[0] as (typeof servers)[number],
+      ["search"],
+    );
+    expect(treeToRules(after)).toEqual([
+      { kind: "server", serverId: "empty" },
+      { kind: "server", serverId: "gh" },
+    ]);
+  });
+});
+
+describe("orphan tool rules", () => {
+  /** Tree whose `gh` selection has the tool rule `gone`, which the server does not list. */
+  const tree: ProfileTree = {
+    all: false,
+    servers: { gh: { full: false, tools: ["gone"] } },
+    unknown: [],
+  };
+
+  it("shows the server as mixed and lists the orphan name", () => {
+    expect(serverState(tree, servers[0] as (typeof servers)[number])).toBe("mixed");
+    expect(checkedTools(tree, servers[0] as (typeof servers)[number])).toEqual([]);
+    expect(orphanTools(tree, servers[0] as (typeof servers)[number])).toEqual(["gone"]);
+  });
+
+  it("keeps the orphan rule when a listed tool is checked and drops it when it is unchecked", () => {
+    expect(
+      treeToRules(setToolChecked(tree, servers[0] as (typeof servers)[number], "search", true)),
+    ).toEqual([
+      { kind: "tool", serverId: "gh", toolName: "gone" },
+      { kind: "tool", serverId: "gh", toolName: "search" },
+    ]);
+    expect(
+      treeToRules(setToolChecked(tree, servers[0] as (typeof servers)[number], "gone", false)),
+    ).toEqual([]);
+  });
+
+  it("hides orphans under a server rule and under the all-servers box", () => {
+    expect(
+      orphanTools(
+        { ...tree, servers: { gh: { full: true, tools: ["gone"] } } },
+        servers[0] as (typeof servers)[number],
+      ),
+    ).toEqual([]);
+    expect(orphanTools({ ...tree, all: true }, servers[0] as (typeof servers)[number])).toEqual([]);
   });
 });
 

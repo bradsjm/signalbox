@@ -14,6 +14,7 @@ import {
   type ToolInfo,
   useCreateProfile,
   useGetProfile,
+  useGetSettings,
   useListClients,
   useListServers,
   useUpdateProfile,
@@ -31,6 +32,7 @@ import { compactCount } from "@/lib/format";
 import { useDebounced } from "@/lib/use-debounced";
 import { zodCheck } from "@/lib/zod-check";
 import { DEFAULT_PROFILE_ID } from "../clients/client-form";
+import { visibleClients } from "../clients/visible-clients";
 import { type ProfileTree, rulesToTree, treeToRules } from "./profile-rules";
 import { ProfileTreeEditor, type TreeNode } from "./profile-tree";
 import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
@@ -289,6 +291,8 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
   const servers = useListServers();
   /** Clients, for the summary card. */
   const clients = useListClients();
+  /** Settings; the anonymous client counts only in client authentication mode `none`. */
+  const settings = useGetSettings();
   /** Tools of every server, loaded from its cached capabilities. */
   const capabilities = useQueries({
     queries: (servers.data ?? []).map((server) => getGetServerCapabilitiesQueryOptions(server.id)),
@@ -322,13 +326,16 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
   if (
     !servers.data ||
     !clients.data ||
+    !settings.data ||
     capabilities.pending ||
     (profileId !== undefined && !profile.data)
   ) {
     return <Skeleton className="h-64" />;
   }
   /** Clients that use the profile. */
-  const using = clients.data.filter((client) => client.profileId === profileId);
+  const using = visibleClients(clients.data, settings.data.clientAuthMode).filter(
+    (client) => client.profileId === profileId,
+  );
   return (
     <div className="grid gap-4">
       <h1 className="text-xl font-semibold">{profile.data ? profile.data.name : "New profile"}</h1>

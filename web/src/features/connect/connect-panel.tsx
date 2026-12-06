@@ -14,8 +14,18 @@ type SnippetBlock = {
   title: string;
 };
 
+/** One tab of the Connect panel. */
+type ConnectTab = {
+  /** Tab value. */
+  id: string;
+  /** Visible tab label. */
+  label: string;
+  /** Snippet blocks that the tab shows, in order. */
+  blocks: SnippetBlock[];
+};
+
 /** Connect tabs in display order with the snippet blocks of each. */
-const TABS: { id: string; label: string; blocks: SnippetBlock[] }[] = [
+const TABS: ConnectTab[] = [
   {
     id: "claude-code",
     label: "Claude Code",

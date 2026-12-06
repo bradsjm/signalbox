@@ -11,9 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { NewClientDialog } from "./new-client-dialog";
 import { TokenDialog } from "./token-dialog";
-
-/** ID of the built-in anonymous client. */
-export const ANONYMOUS_CLIENT_ID = "anonymous";
+import { visibleClients } from "./visible-clients";
 
 /** Clients page: the client grid with search, the New client dialog, and the one-time token dialog. */
 export function ClientsPage() {
@@ -104,12 +102,11 @@ export function ClientsPage() {
   const rows = useMemo(() => {
     /** Lower-case search text. */
     const needle = search.trim().toLowerCase();
-    return (clients.data ?? []).filter(
+    return visibleClients(clients.data ?? [], settings.data?.clientAuthMode).filter(
       (client) =>
-        (client.id !== ANONYMOUS_CLIENT_ID || settings.data?.clientAuthMode === "none") &&
-        (needle === "" ||
-          client.name.toLowerCase().includes(needle) ||
-          client.description.toLowerCase().includes(needle)),
+        needle === "" ||
+        client.name.toLowerCase().includes(needle) ||
+        client.description.toLowerCase().includes(needle),
     );
   }, [clients.data, settings.data, search]);
 

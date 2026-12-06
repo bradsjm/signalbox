@@ -12,6 +12,7 @@ import {
   type CheckState,
   checkedTools,
   checkTools,
+  orphanTools,
   type ProfileTree,
   serverState,
   setServerChecked,
@@ -40,18 +41,36 @@ type ProfileTreeEditorProps = {
   nodes: TreeNode[];
 };
 
-/** One visible row of the flat tree. */
+/** Fields that every visible row of the flat tree has. */
+type RowBase = {
+  /** Unique key of the row, also its element ID suffix. */
+  key: string;
+  /** Server that the row belongs to. */
+  node: TreeNode;
+  /** 1-based position among the rows of the same level and parent, for `aria-posinset`. */
+  position: number;
+  /** Number of rows of the same level and parent, for `aria-setsize`. */
+  size: number;
+};
+
+/** One visible row of the flat tree: a server row or a tool row. */
 type Row =
-  | { kind: "server"; key: string; node: TreeNode; position: number; size: number }
-  | {
+  | (RowBase & {
+      /** Marks a server row. */
+      kind: "server";
+      /** True when the server has tool rows, listed or orphan, so the row can expand. */
+      expandable: boolean;
+    })
+  | (RowBase & {
+      /** Marks a tool row. */
       kind: "tool";
-      key: string;
-      node: TreeNode;
-      tool: ToolInfo;
+      /** Name of the tool. */
+      name: string;
+      /** Tool that the server lists, or undefined for an orphan tool rule. */
+      tool: ToolInfo | undefined;
+      /** Key of the server row above this row. */
       parentKey: string;
-      position: number;
-      size: number;
-    };
+    });
 
 /** Returns the key of a server row. */
 const serverKey = (node: TreeNode) => `s:${node.id}`;
@@ -62,8 +81,14 @@ const treeServer = (node: TreeNode) => ({
   tools: node.tools.map((tool) => tool.name),
 });
 
+/** Props of `CheckIcon`. */
+type CheckIconProps = {
+  /** Check state to draw. */
+  state: CheckState;
+};
+
 /** Returns the checkbox icon of a check state; the state itself is on `aria-checked`. */
-function CheckIcon({ state }: { state: CheckState }) {
+function CheckIcon({ state }: CheckIconProps) {
   if (state === "checked") {
     return <SquareCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />;
   }
@@ -101,18 +126,25 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
     const filtering = needle !== "" || readOnlyOnly;
     /** Rows under construction. */
     const out: Row[] = [];
-    /** Servers that pass the filters with their visible tools. */
+    /** Servers that pass the filters with their visible tool rows. */
     const shown = nodes
       .map((node) => {
         /** True when the server name matches the filter text. */
         const nameMatches = needle !== "" && node.displayName.toLowerCase().includes(needle);
+        /** True when a tool name passes the filter text. */
+        const textMatches = (name: string) =>
+          needle === "" || nameMatches || name.toLowerCase().includes(needle);
         return {
           node,
-          tools: node.tools.filter(
-            (tool) =>
-              (!readOnlyOnly || tool.readOnly) &&
-              (needle === "" || nameMatches || tool.name.toLowerCase().includes(needle)),
-          ),
+          /** Tool rows: the listed tools first, then the orphan tool rules (unknown annotations hide them under the read-only filter). */
+          tools: [
+            ...node.tools
+              .filter((tool) => (!readOnlyOnly || tool.readOnly) && textMatches(tool.name))
+              .map((tool) => ({ name: tool.name, tool })),
+            ...(readOnlyOnly ? [] : orphanTools(tree, treeServer(node)))
+              .filter(textMatches)
+              .map((name) => ({ name, tool: undefined })),
+          ],
           nameMatches,
         };
       })
@@ -122,14 +154,22 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
     shown.forEach((entry, index) => {
       /** Key of the server row. */
       const key = serverKey(entry.node);
-      out.push({ kind: "server", key, node: entry.node, position: index + 1, size: shown.length });
+      out.push({
+        kind: "server",
+        key,
+        node: entry.node,
+        expandable: entry.tools.length > 0,
+        position: index + 1,
+        size: shown.length,
+      });
       if (!collapsed.has(key)) {
-        entry.tools.forEach((tool, toolIndex) => {
+        entry.tools.forEach((item, toolIndex) => {
           out.push({
             kind: "tool",
-            key: `t:${entry.node.id}:${tool.name}`,
+            key: `t:${entry.node.id}:${item.name}`,
             node: entry.node,
-            tool,
+            name: item.name,
+            tool: item.tool,
             parentKey: key,
             position: toolIndex + 1,
             size: entry.tools.length,
@@ -138,7 +178,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
       }
     });
     return out;
-  }, [nodes, filter, readOnlyOnly, collapsed]);
+  }, [nodes, tree, filter, readOnlyOnly, collapsed]);
 
   /** Key of the row with the tab stop: the active row while it is visible, else the first row. */
   const stopKey = rows.some((row) => row.key === activeKey) ? activeKey : rows[0]?.key;
@@ -165,8 +205,9 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
       setToolChecked(
         tree,
         treeServer(row.node),
-        row.tool.name,
-        !checkedTools(tree, treeServer(row.node)).includes(row.tool.name),
+        row.name,
+        // An orphan tool rule is always checked, so its toggle removes the rule.
+        row.tool !== undefined && !checkedTools(tree, treeServer(row.node)).includes(row.name),
       ),
     );
   };
@@ -190,7 +231,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
     /** Position of the row among the visible rows. */
     const index = rows.findIndex((candidate) => candidate.key === row.key);
     /** True for a server row that has tool rows. */
-    const parent = row.kind === "server" && row.node.tools.length > 0;
+    const parent = row.kind === "server" && row.expandable;
     switch (event.key) {
       case "ArrowDown":
         focusRow(rows[index + 1]?.key);
@@ -288,14 +329,16 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
             const state: CheckState =
               row.kind === "server"
                 ? serverState(tree, treeServer(row.node))
-                : tree.all || checkedTools(tree, treeServer(row.node)).includes(row.tool.name)
+                : tree.all ||
+                    row.tool === undefined ||
+                    checkedTools(tree, treeServer(row.node)).includes(row.name)
                   ? "checked"
                   : "unchecked";
             /** Number of included tools of a server row. */
             const count =
               row.kind === "server" ? checkedTools(tree, treeServer(row.node)).length : 0;
             /** True for a server row that has tool rows. */
-            const parent = row.kind === "server" && row.node.tools.length > 0;
+            const parent = row.kind === "server" && row.expandable;
             /** True for a server rule, which includes tools added later. */
             const full = row.kind === "server" && (tree.all || tree.servers[row.node.id]?.full);
             return (
@@ -348,7 +391,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
                 {row.kind === "server" ? (
                   <>
                     <span className="font-medium">{row.node.displayName}</span>
-                    {parent ? (
+                    {row.node.tools.length > 0 ? (
                       <span className="font-mono text-xs text-muted-foreground">
                         {count}/{row.node.tools.length}
                       </span>
@@ -364,12 +407,16 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
                   </>
                 ) : (
                   <>
-                    <span className="font-mono">{row.tool.name}</span>
-                    {annotationChips(row.tool).map((chip) => (
-                      <Badge key={chip} variant="outline">
-                        {chip}
-                      </Badge>
-                    ))}
+                    <span className="font-mono">{row.name}</span>
+                    {row.tool ? (
+                      annotationChips(row.tool).map((chip) => (
+                        <Badge key={chip} variant="outline">
+                          {chip}
+                        </Badge>
+                      ))
+                    ) : (
+                      <Badge variant="outline">Not listed by the server</Badge>
+                    )}
                   </>
                 )}
               </div>
