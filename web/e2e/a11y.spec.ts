@@ -1,7 +1,8 @@
 // Contract (TDS 6.7): the main screens have no WCAG 2.2 AA axe violations in the light and the dark
 // color scheme: login, Dashboard, Servers, every server tab, every wizard step, Clients, every
-// client tab, Profiles, the profile editor, every Settings tab, Topology, Activity, and the top
-// bar live chip in the states Live, Reconnecting, and Offline.
+// client tab, Profiles, the profile editor, every Settings tab, Topology (graph and table), both
+// Activity tabs with the call details sheet, the call charts, and the top bar live chip in the
+// states Live, Reconnecting, and Offline.
 // Defect it catches: a missing label, heading, landmark, or accessible name, a low-contrast token,
 // or a keyboard trap that axe detects on a real, populated page.
 // Why no stronger test covers it: Vitest runs in Node without a browser; axe needs real layout,
@@ -17,10 +18,10 @@ const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const SCHEMES = ["light", "dark"] as const;
 
 /** Server detail tabs. */
-const SERVER_TABS = ["overview", "tools", "prompts", "resources", "logs", "settings"];
+const SERVER_TABS = ["overview", "tools", "prompts", "resources", "logs", "activity", "settings"];
 
 /** Client detail tabs. */
-const CLIENT_TABS = ["overview", "connect", "access"];
+const CLIENT_TABS = ["overview", "usage", "connect", "access", "activity"];
 
 /** Settings tabs. */
 const SETTINGS_SECTIONS = ["general", "security", "docker", "secrets", "data", "about"];
@@ -86,9 +87,20 @@ for (const scheme of SCHEMES) {
     test("Topology and Activity", async ({ page }) => {
       await login(page);
       await open(page, "/topology", "Topology");
-      await audit(page, "topology");
+      await audit(page, "topology graph");
+      await open(page, "/topology?view=table", "Topology");
+      await expect(page.getByRole("region", { name: "Topology edges" })).toBeVisible();
+      await audit(page, "topology table");
       await open(page, "/activity", "Activity");
-      await audit(page, "activity");
+      await expect(page.locator('[data-testid^="feed-row-"]').first()).toBeVisible();
+      await audit(page, "activity calls");
+      await page.locator('[data-testid^="feed-row-"] button').first().click();
+      await expect(page.getByRole("dialog", { name: "Call details" })).toBeVisible();
+      await audit(page, "activity call details");
+      await page.keyboard.press("Escape");
+      await open(page, "/activity?tab=events", "Activity");
+      await expect(page.locator('[data-testid^="feed-row-"]').first()).toBeVisible();
+      await audit(page, "activity events");
     });
 
     test("top bar live chip", async ({ page }) => {
@@ -122,6 +134,11 @@ for (const scheme of SCHEMES) {
         await expect(page.getByRole("tabpanel").first()).toBeVisible();
         await audit(page, `server ${tab}`);
       }
+      // The remote server has calls from the A5 spec, so its Overview shows the charts.
+      const remote = servers.find((candidate) => candidate.slug === SERVERS.remote.slug);
+      await open(page, `/servers/${remote?.id}`, SERVERS.remote.displayName);
+      await expect(page.locator('[data-slot="chart"]').first()).toBeVisible();
+      await audit(page, "server overview charts");
     });
 
     test("wizard steps", async ({ page }) => {
@@ -166,6 +183,9 @@ for (const scheme of SCHEMES) {
         await expect(page.getByRole("tabpanel").first()).toBeVisible();
         await audit(page, `client ${tab}`);
       }
+      await open(page, `/clients/${client?.id}?tab=usage`, LIMITED.client);
+      await expect(page.locator('[data-slot="chart"]').first()).toBeVisible();
+      await audit(page, "client usage charts");
     });
 
     test("profile editor", async ({ page }) => {

@@ -1,0 +1,193 @@
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
+import { type CallRecord, type Client, listCalls, type Server } from "@/api/gen/signalbox";
+import { FeedTable } from "@/components/feed-table";
+import { Outcome } from "@/components/outcome";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { agentLabel } from "@/lib/agent";
+import { formatLatency } from "@/lib/format";
+import { useLive } from "@/live/live-store";
+import { CallDetailsSheet } from "./call-details-sheet";
+import { FeedBar } from "./feed-bar";
+import { type ActivityRange, useRangeStart } from "./range";
+import { useLiveFeed } from "./use-live-feed";
+
+/** Filters of the call feed. */
+export type CallFilters = {
+  /** Client ID to keep, or undefined for all clients. */
+  clientId: string | undefined;
+  /** Server ID to keep, or undefined for all servers. */
+  serverId: string | undefined;
+  /** Outcome to keep, or undefined for all outcomes. */
+  outcome: string | undefined;
+  /** Time range of the feed. */
+  range: ActivityRange;
+};
+
+/** Props of `CallsFeed`. */
+type CallsFeedProps = {
+  /** Filters of the feed. */
+  filters: CallFilters;
+  /** All clients, to show the name of each call's client. */
+  clients: Client[];
+  /** All servers, to show the name of each call's server. */
+  servers: Server[];
+};
+
+/** Returns the ID of a call. */
+const callId = (call: CallRecord): string => call.id;
+
+/** Returns the start time of a call. */
+const callTime = (call: CallRecord): string => call.startedAt;
+
+/**
+ * Tool calls tab: the call log with filters, 50 calls per page, and live calls on top. A call
+ * that the stream delivers joins the list while the table is at the top; otherwise a button
+ * counts the new calls. The query key does not start with `/calls`, so a stream refresh does
+ * not reload the pages and move the rows.
+ */
+export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
+  /** Start of the time range; it changes only when the range changes. */
+  const from = useRangeStart(filters.range);
+  /** Query parameters without the cursor. */
+  const params = useMemo(
+    () => ({
+      clientId: filters.clientId,
+      serverId: filters.serverId,
+      outcome: filters.outcome,
+      from,
+      limit: 50,
+    }),
+    [filters.clientId, filters.serverId, filters.outcome, from],
+  );
+  /** Pages of calls from the API. */
+  const query = useInfiniteQuery({
+    queryKey: ["feed-calls", params],
+    queryFn: ({ pageParam, signal }) =>
+      listCalls({ ...params, cursor: pageParam || undefined }, { signal }),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor || undefined,
+  });
+  /** Calls that the stream delivered, newest first. */
+  const liveCalls = useLive((state) => state.recentCalls);
+  /** Calls of all loaded pages. */
+  const loaded = useMemo(
+    () => query.data?.pages.flatMap((page) => page.items ?? []) ?? [],
+    [query.data],
+  );
+  /** True for a live call that passes the filters and the time range. */
+  const matches = useCallback(
+    (call: CallRecord) =>
+      (filters.clientId === undefined || call.clientId === filters.clientId) &&
+      (filters.serverId === undefined || call.serverId === filters.serverId) &&
+      (filters.outcome === undefined || call.outcome === filters.outcome) &&
+      Date.parse(call.startedAt) >= Date.parse(from),
+    [filters.clientId, filters.serverId, filters.outcome, from],
+  );
+  /** Merged list and the stream state. */
+  const feed = useLiveFeed({
+    loaded,
+    live: liveCalls,
+    matches,
+    getId: callId,
+    getTime: callTime,
+  });
+  /** Call whose details the sheet shows. */
+  const [selected, setSelected] = useState<CallRecord>();
+  /** Name of each client by ID. */
+  const clientNames = useMemo(
+    () => new Map(clients.map((client) => [client.id, client.name])),
+    [clients],
+  );
+  /** Display name of each server by ID. */
+  const serverNames = useMemo(
+    () => new Map(servers.map((server) => [server.id, server.displayName])),
+    [servers],
+  );
+  if (!query.data) {
+    return <Skeleton className="h-64" />;
+  }
+  return (
+    <div className="grid gap-3">
+      <FeedBar
+        id="calls-stream"
+        stream={feed.stream}
+        onStream={feed.setStream}
+        pending={feed.pending}
+        noun="calls"
+        onFlush={feed.flush}
+      />
+      <FeedTable
+        caption="Tool calls"
+        rows={feed.rows}
+        getId={callId}
+        freshIds={feed.freshIds}
+        scrollerRef={feed.scroller}
+        onScrollTop={feed.onScrollTop}
+        onRowClick={setSelected}
+        empty="No calls match these filters."
+        columns={[
+          {
+            id: "time",
+            header: "Time",
+            cell: (call) => (
+              <button
+                type="button"
+                className="font-mono text-xs hover:underline"
+                onClick={() => setSelected(call)}
+              >
+                <time dateTime={call.startedAt}>
+                  {new Date(call.startedAt).toLocaleTimeString("en-GB")}
+                </time>
+              </button>
+            ),
+          },
+          {
+            id: "client",
+            header: "Client",
+            cell: (call) => clientNames.get(call.clientId) ?? call.clientId,
+          },
+          {
+            id: "agent",
+            header: "Agent",
+            cell: (call) => agentLabel(call.agentName, call.agentVersion),
+          },
+          {
+            id: "server",
+            header: "Server",
+            cell: (call) => serverNames.get(call.serverId) ?? call.serverId,
+          },
+          {
+            id: "name",
+            header: "Name",
+            cell: (call) => <span className="font-mono text-xs">{call.name}</span>,
+          },
+          {
+            id: "duration",
+            header: "Duration",
+            cell: (call) => formatLatency(call.durationMs),
+          },
+          { id: "outcome", header: "Outcome", cell: (call) => <Outcome outcome={call.outcome} /> },
+        ]}
+      />
+      {query.hasNextPage ? (
+        <div>
+          <Button
+            variant="outline"
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
+            Load more
+          </Button>
+        </div>
+      ) : null}
+      <CallDetailsSheet
+        call={selected}
+        clientName={selected ? (clientNames.get(selected.clientId) ?? selected.clientId) : ""}
+        serverName={selected ? (serverNames.get(selected.serverId) ?? selected.serverId) : ""}
+        onClose={() => setSelected(undefined)}
+      />
+    </div>
+  );
+}

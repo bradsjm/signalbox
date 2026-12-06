@@ -4,6 +4,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { ApiError } from "@/api/errors";
 import { useGetServer } from "@/api/gen/signalbox";
+import { SubjectActivity } from "@/components/activity-list";
 import { StatePill } from "@/components/state-pill";
 import {
   AlertDialog,
@@ -33,6 +34,7 @@ const TABS = [
   { id: "prompts", label: "Prompts" },
   { id: "resources", label: "Resources" },
   { id: "logs", label: "Logs" },
+  { id: "activity", label: "Activity" },
   { id: "settings", label: "Settings" },
 ] as const;
 
@@ -41,7 +43,7 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
   /** Search parameter `tab` defaults to Overview. */
   validateSearch: z.object({
     tab: z
-      .enum(["overview", "tools", "prompts", "resources", "logs", "settings"])
+      .enum(["overview", "tools", "prompts", "resources", "logs", "activity", "settings"])
       .catch("overview"),
   }),
   /** Renders the header and the tabs. */
@@ -148,6 +150,9 @@ function ServerPage() {
         </TabsContent>
         <TabsContent value="logs">
           <LogsTab server={data} />
+        </TabsContent>
+        <TabsContent value="activity">
+          <SubjectActivity subjectId={data.id} />
         </TabsContent>
         <TabsContent value="settings">
           <SettingsTab key={data.revision} server={data} />

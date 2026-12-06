@@ -1,12 +1,192 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { z } from "zod";
+import { useGetSettings, useListClients, useListServers } from "@/api/gen/signalbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CallsFeed } from "@/features/activity/calls-feed";
+import { EventsFeed, type EventType } from "@/features/activity/events-feed";
+import { type ActivityRange, RANGES } from "@/features/activity/range";
+import { visibleClients } from "@/features/clients/visible-clients";
 
-/** Activity route; the event and call feed arrives in a later step. */
+/** Value of the filter selects that stands for no filter. */
+const ALL = "all";
+
+/** Outcomes that the Outcome select offers. */
+const OUTCOMES = [
+  "ok",
+  "tool_error",
+  "protocol_error",
+  "denied",
+  "unknown",
+  "not_ready",
+  "timeout",
+  "cancelled",
+  "input_required",
+];
+
+/** Event types that the Type select offers, with their labels. */
+const EVENT_TYPES: { value: EventType; label: string }[] = [
+  { value: "all", label: "All events" },
+  { value: "configuration", label: "Configuration" },
+  { value: "lifecycle", label: "Lifecycle" },
+];
+
+/** Activity route; the search parameters keep the tab and the filters in the URL. */
 export const Route = createFileRoute("/_app/activity")({
-  /** Renders the placeholder page. */
+  /** Search parameters; an invalid or missing value falls back to its default. */
+  validateSearch: z.object({
+    tab: z.enum(["calls", "events"]).catch("calls"),
+    client: z.string().optional().catch(undefined),
+    server: z.string().optional().catch(undefined),
+    outcome: z.string().optional().catch(undefined),
+    range: z.enum(["1h", "24h", "7d", "14d"]).catch("24h"),
+    type: z.enum(["all", "configuration", "lifecycle"]).catch("all"),
+  }),
+  /** Renders the Activity page. */
   component: ActivityPage,
 });
 
-/** Placeholder Activity page with its heading. */
+/** Activity page: the Tool calls and System events tabs, each with its filters and live feed. */
 function ActivityPage() {
-  return <h1 className="text-xl font-semibold">Activity</h1>;
+  /** Search parameters. */
+  const search = Route.useSearch();
+  /** Navigation function that changes the search parameters. */
+  const navigate = useNavigate({ from: Route.fullPath });
+  /** Client list. */
+  const clients = useListClients();
+  /** Server list. */
+  const servers = useListServers();
+  /** Settings; the anonymous client shows in the filter only in auth mode `none`. */
+  const settings = useGetSettings();
+
+  /** Changes search parameters and keeps the others. */
+  const update = (next: Partial<typeof search>) =>
+    void navigate({ search: (previous) => ({ ...previous, ...next }) });
+
+  if (!clients.data || !servers.data || !settings.data) {
+    return <Skeleton className="h-64" />;
+  }
+  /** Range select, shared by both tabs. */
+  const rangeSelect = (
+    <Select
+      value={search.range}
+      onValueChange={(value) => update({ range: value as ActivityRange })}
+    >
+      <SelectTrigger aria-label="Range" className="w-40">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {RANGES.map((range) => (
+          <SelectItem key={range.value} value={range.value}>
+            {range.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+  return (
+    <div className="grid gap-4">
+      <h1 className="text-xl font-semibold">Activity</h1>
+      <Tabs
+        value={search.tab}
+        onValueChange={(value) => update({ tab: value as "calls" | "events" })}
+      >
+        <TabsList variant="line">
+          <TabsTrigger value="calls">Tool calls</TabsTrigger>
+          <TabsTrigger value="events">System events</TabsTrigger>
+        </TabsList>
+        <TabsContent value="calls" className="grid gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Select
+              value={search.client ?? ALL}
+              onValueChange={(value) => update({ client: value === ALL ? undefined : value })}
+            >
+              <SelectTrigger aria-label="Client filter" className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>All clients</SelectItem>
+                {visibleClients(clients.data, settings.data.clientAuthMode).map((client) => (
+                  <SelectItem key={client.id} value={client.id}>
+                    {client.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={search.server ?? ALL}
+              onValueChange={(value) => update({ server: value === ALL ? undefined : value })}
+            >
+              <SelectTrigger aria-label="Server filter" className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>All servers</SelectItem>
+                {servers.data.map((server) => (
+                  <SelectItem key={server.id} value={server.id}>
+                    {server.displayName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={search.outcome ?? ALL}
+              onValueChange={(value) => update({ outcome: value === ALL ? undefined : value })}
+            >
+              <SelectTrigger aria-label="Outcome filter" className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>All outcomes</SelectItem>
+                {OUTCOMES.map((outcome) => (
+                  <SelectItem key={outcome} value={outcome}>
+                    {outcome.replaceAll("_", " ")}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {rangeSelect}
+          </div>
+          <CallsFeed
+            filters={{
+              clientId: search.client,
+              serverId: search.server,
+              outcome: search.outcome,
+              range: search.range,
+            }}
+            clients={clients.data}
+            servers={servers.data}
+          />
+        </TabsContent>
+        <TabsContent value="events" className="grid gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Select
+              value={search.type}
+              onValueChange={(value) => update({ type: value as EventType })}
+            >
+              <SelectTrigger aria-label="Type filter" className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {EVENT_TYPES.map((type) => (
+                  <SelectItem key={type.value} value={type.value}>
+                    {type.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {rangeSelect}
+          </div>
+          <EventsFeed type={search.type} range={search.range} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
 }

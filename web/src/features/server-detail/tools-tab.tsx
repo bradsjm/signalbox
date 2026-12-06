@@ -32,6 +32,13 @@ import { profilesIncluding } from "@/features/profiles/profile-rules";
 import { annotationChips } from "./annotation-chips";
 import { schemaParams } from "./schema-params";
 import type { ServerTabProps } from "./server-tab-props";
+import { useCallCounts } from "./use-call-counts";
+
+/** Grid row of the Tools tab: a tool with its calls in the last 24 hours. */
+type ToolRow = ToolInfo & {
+  /** Calls of the tool in the last 24 hours, or undefined while the count loads. */
+  calls: number | undefined;
+};
 
 /** Props of `EnabledSwitch`. */
 type EnabledSwitchProps = {
@@ -181,10 +188,21 @@ export function ToolsTab({ server }: ServerTabProps) {
   const capabilities = useGetServerCapabilities(server.id);
   /** Profiles, for the Profiles column. */
   const profiles = useListProfiles();
+  /** Calls of the last 24 hours per tool name. */
+  const counts = useCallCounts(server, "tool");
   /** Tool whose JSON dialog is open. */
   const [viewing, setViewing] = useState<ToolInfo>();
+  /** Grid rows: the tools with their call counts; a new row object makes the table read the new count. */
+  const rows = useMemo<ToolRow[]>(
+    () =>
+      (capabilities.data?.tools ?? []).map((tool) => ({
+        ...tool,
+        calls: counts ? (counts.get(tool.name) ?? 0) : undefined,
+      })),
+    [capabilities.data, counts],
+  );
   /** Grid columns; the Profiles column reads the loaded profile list. */
-  const columns = useMemo<DataColumn<ToolInfo>[]>(
+  const columns = useMemo<DataColumn<ToolRow>[]>(
     () => [
       {
         id: "name",
@@ -222,6 +240,13 @@ export function ToolsTab({ server }: ServerTabProps) {
         cell: ({ row }) =>
           profilesIncluding(profiles.data ?? [], server.id, row.original.name).join(", ") || "-",
       },
+      {
+        id: "calls",
+        header: "Calls 24h",
+        accessorFn: (row) => row.calls ?? 0,
+        sortFn: "basic",
+        cell: ({ row }) => row.original.calls ?? "-",
+      },
     ],
     [server.id, profiles.data],
   );
@@ -236,7 +261,7 @@ export function ToolsTab({ server }: ServerTabProps) {
       <DataTable
         caption="Tools"
         columns={columns}
-        data={capabilities.data.tools ?? []}
+        data={rows}
         getRowId={(row) => row.name}
         expandLabel={(row) => `Show parameters of ${row.name}`}
         renderExpanded={(row) => <ToolDetail tool={row} onViewJson={() => setViewing(row)} />}

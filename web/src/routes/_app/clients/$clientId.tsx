@@ -12,6 +12,7 @@ import {
   useGetClient,
   useRotateClientToken,
 } from "@/api/gen/signalbox";
+import { SubjectActivity } from "@/components/activity-list";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,21 +31,24 @@ import {
   ClientConnectTab,
   ClientOverviewTab,
 } from "@/features/clients/client-tabs";
+import { ClientUsageTab } from "@/features/clients/client-usage-tab";
 import { TokenDialog } from "@/features/clients/token-dialog";
 import { ANONYMOUS_CLIENT_ID } from "@/features/clients/visible-clients";
 
 /** Tabs of the client page in display order. */
 const TABS = [
   { id: "overview", label: "Overview" },
+  { id: "usage", label: "Usage" },
   { id: "connect", label: "Connect" },
   { id: "access", label: "Access" },
+  { id: "activity", label: "Activity" },
 ] as const;
 
 /** Client detail route; the search parameter `tab` selects the open tab. */
 export const Route = createFileRoute("/_app/clients/$clientId")({
   /** Search parameter `tab` defaults to Overview. */
   validateSearch: z.object({
-    tab: z.enum(["overview", "connect", "access"]).catch("overview"),
+    tab: z.enum(["overview", "usage", "connect", "access", "activity"]).catch("overview"),
   }),
   /** Renders the header and the tabs. */
   component: ClientPage,
@@ -129,11 +133,17 @@ function ClientPage() {
         <TabsContent value="overview">
           <ClientOverviewTab key={`${data.id}-${data.name}-${data.profileId}`} client={data} />
         </TabsContent>
+        <TabsContent value="usage">
+          <ClientUsageTab client={data} />
+        </TabsContent>
         <TabsContent value="connect">
           <ClientConnectTab />
         </TabsContent>
         <TabsContent value="access">
           <ClientAccessTab client={data} />
+        </TabsContent>
+        <TabsContent value="activity">
+          <SubjectActivity subjectId={data.id} />
         </TabsContent>
       </Tabs>
       <AlertDialog

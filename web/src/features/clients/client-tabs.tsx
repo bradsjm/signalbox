@@ -19,7 +19,7 @@ import { useLive } from "@/live/live-store";
 import { ClientForm } from "./client-form";
 
 /** Props of every client detail tab. */
-type ClientTabProps = {
+export type ClientTabProps = {
   /** Client that the page shows. */
   client: Client;
 };

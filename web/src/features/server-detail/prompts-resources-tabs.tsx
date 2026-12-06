@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   type PromptInfo,
   type ResourceInfo,
@@ -7,9 +8,16 @@ import {
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ServerTabProps } from "./server-tab-props";
+import { useCallCounts } from "./use-call-counts";
 
-/** Columns of the prompt grid: name and arguments, with required arguments marked. */
-const PROMPT_COLUMNS: DataColumn<PromptInfo>[] = [
+/** Grid row of the Prompts tab: a prompt with its calls in the last 24 hours. */
+type PromptRow = PromptInfo & {
+  /** Calls of the prompt in the last 24 hours, or undefined while the count loads. */
+  calls: number | undefined;
+};
+
+/** Columns of the prompt grid: name, arguments with required arguments marked, and calls in the last 24 hours. */
+const PROMPT_COLUMNS: DataColumn<PromptRow>[] = [
   {
     id: "name",
     header: "Name",
@@ -31,6 +39,13 @@ const PROMPT_COLUMNS: DataColumn<PromptInfo>[] = [
             .join(", ")}
         </span>
       ),
+  },
+  {
+    id: "calls",
+    header: "Calls 24h",
+    accessorFn: (row) => row.calls ?? 0,
+    sortFn: "basic",
+    cell: ({ row }) => row.original.calls ?? "-",
   },
 ];
 
@@ -69,6 +84,17 @@ const TEMPLATE_COLUMNS: DataColumn<TemplateInfo>[] = [
 export function PromptsTab({ server }: ServerTabProps) {
   /** Cached definitions of the server. */
   const capabilities = useGetServerCapabilities(server.id);
+  /** Calls of the last 24 hours per prompt name. */
+  const counts = useCallCounts(server, "prompt");
+  /** Grid rows: the prompts with their call counts; a new row object makes the table read the new count. */
+  const rows = useMemo<PromptRow[]>(
+    () =>
+      (capabilities.data?.prompts ?? []).map((prompt) => ({
+        ...prompt,
+        calls: counts ? (counts.get(prompt.name) ?? 0) : undefined,
+      })),
+    [capabilities.data, counts],
+  );
   if (!capabilities.data) {
     return <Skeleton className="h-40" />;
   }
@@ -80,7 +106,7 @@ export function PromptsTab({ server }: ServerTabProps) {
       <DataTable
         caption="Prompts"
         columns={PROMPT_COLUMNS}
-        data={capabilities.data.prompts ?? []}
+        data={rows}
         getRowId={(row) => row.name}
         empty="This server has no cached prompts."
       />
