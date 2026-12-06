@@ -1107,7 +1107,7 @@ Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min
 
 ### 6.6 Real-time behavior
 
-- The UI opens one SSE connection after login. A small external store (`web/src/live`, read with `useSyncExternalStore`) applies the snapshot and deltas, so all views read one source. It is not part of the TanStack Query cache, because the live state is a stream, not a fetched resource. Deltas invalidate the REST queries that they affect: `/servers` on server changes, `/calls` and `/activity` at most every 5 s. A reconnect snapshot invalidates all three.
+- The UI opens one SSE connection after login. A small external store (`web/src/live`, read with `useSyncExternalStore`) applies the snapshot and deltas, so all views read one source. It is not part of the TanStack Query cache, because the live state is a stream, not a fetched resource. Deltas invalidate the REST queries that they affect: `/servers` on server changes, `/calls` and `/activity` at most every 5 s. A reconnect snapshot invalidates all three. The Activity page feeds do not reload on deltas, so their rows stay still; they merge live items, and they reload once 1.5 s after every snapshot (after the 1 s call batch is stored), so calls from before the stream opened appear.
 - On reconnect, the UI applies the new snapshot without notifications.
 - New rows in live tables show a highlight for 1 s.
 - Above 4 pulses per second on one edge, the graph shows a steady glow and the call rate instead of single pulses.
