@@ -47,9 +47,18 @@ func TestLive_RequiresSession(t *testing.T) {
 func TestLive_SnapshotThenDeltaFromRealTelemetry(t *testing.T) {
 	e := newEnv(t)
 	cookie := e.login()
-	// A call before the connection puts the live Seq at 1.
+	// A call before the connection puts the live Seq at 1. The tick send
+	// returns before the delta is emitted, so wait for the delta on a
+	// separate subscription before the stream takes its snapshot.
+	emitted, stopEmitted := e.tel.Subscribe()
 	e.tel.Record(telemetry.Call{Started: time.Now(), ClientID: "c1", ServerID: "s1", Kind: "tool", Name: "first", Outcome: "ok"})
 	e.deltaTick <- time.Now()
+	select {
+	case <-emitted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first delta was not emitted")
+	}
+	stopEmitted()
 
 	// conn is the open live stream.
 	conn := e.openSSE(http.MethodGet, "/api/v1/live", nil, cookie)
