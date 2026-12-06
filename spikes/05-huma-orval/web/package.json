@@ -1,0 +1,21 @@
+{
+  "name": "spike5-huma-orval-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "gen": "orval",
+    "check": "tsc --noEmit",
+    "roundtrip": "bun run src/roundtrip.ts"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.108.5",
+    "react": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "orval": "8.52.0",
+    "typescript": "7.0.2"
+  }
+}
