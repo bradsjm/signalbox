@@ -178,8 +178,8 @@ func TestIntegrationDockerModes(t *testing.T) {
 		if got := sess.InitializeResult().ProtocolVersion; got != "2025-11-25" {
 			t.Fatalf("protocol = %q, want 2025-11-25", got)
 		}
-		// want holds the five fixture tool names.
-		want := []string{"add_tool", "ask_name", "echo", "fail", "slow"}
+		// want holds the six fixture tool names.
+		want := []string{"add_tool", "ask_name", "echo", "fail", "progress", "slow"}
 		if got := toolNames(t, ctx, sess); fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Fatalf("tools = %v, want %v", got, want)
 		}

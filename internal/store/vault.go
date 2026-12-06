@@ -114,13 +114,10 @@ func (s *Store) KeyMismatch() bool {
 
 // DeriveKey returns a 32-byte key derived from the master key with
 // HKDF-SHA256 over info. The gateway uses it for the MRTR requestState HMAC
-// so the state key never equals the vault encryption key. It reports
-// ErrKeyMismatch when the master key does not match the stored secrets.
+// so the state key never equals the vault encryption key. The HMAC state is
+// ephemeral, so derivation works from the current master key even when
+// KeyMismatch is true and stored secrets do not decrypt.
 func (s *Store) DeriveKey(info string) ([]byte, error) {
-	// mismatch guards derivation under a wrong master key.
-	if s.KeyMismatch() {
-		return nil, ErrKeyMismatch
-	}
 	// key holds the derived 32-byte state key.
 	key, err := hkdf.Key(sha256.New, s.masterKey[:], []byte("signalbox-state"), info, 32)
 	if err != nil {

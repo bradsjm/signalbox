@@ -31,6 +31,7 @@ func New(era string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "echo-mcp", Version: "0.1.0"}, opts)
 	server.AddTool(&mcp.Tool{Name: "echo", Description: "Returns its text argument.", InputSchema: json.RawMessage(objectSchema)}, echoTool)
 	server.AddTool(&mcp.Tool{Name: "slow", Description: "Waits ms milliseconds or until cancelled.", InputSchema: json.RawMessage(`{"type":"object","properties":{"ms":{"type":"integer"}}}`)}, slowTool)
+	server.AddTool(&mcp.Tool{Name: "progress", Description: "Sends n progress notifications for the request token, if any.", InputSchema: json.RawMessage(`{"type":"object","properties":{"n":{"type":"integer"}}}`)}, progressTool)
 	server.AddTool(&mcp.Tool{Name: "fail", Description: "Returns a tool result with isError.", InputSchema: json.RawMessage(objectSchema)}, failTool)
 	server.AddTool(&mcp.Tool{Name: "ask_name", Description: "Asks for a name through elicitation.", InputSchema: json.RawMessage(objectSchema)}, askNameTool)
 	server.AddTool(&mcp.Tool{Name: "add_tool", Description: "Adds a tool named by its name argument at runtime.", InputSchema: json.RawMessage(`{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}`)}, addToolHandler(server))
@@ -94,6 +95,44 @@ func slowTool(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResul
 	case <-timer.C:
 		return textResult("slow done"), nil
 	}
+}
+
+// progressPace spaces progress notifications so a concurrent canceller
+// reliably lands mid-call. It paces emission, not state waiting.
+const progressPace = 10 * time.Millisecond
+
+// progressTool sends n progress notifications for the request progress
+// token and reports how many it sent. Without a token it sends none.
+func progressTool(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	// args holds the raw tool arguments for the notification count.
+	var args struct {
+		// N is the number of progress notifications to send.
+		N int `json:"n"`
+	}
+	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+		return nil, err
+	}
+	// tok holds the request progress token, if the client sent one.
+	tok := req.Params.GetProgressToken()
+	if tok == nil {
+		return textResult("no token"), nil
+	}
+	// i counts the sent notifications.
+	for i := range args.N {
+		// notifyErr reports the progress send failure.
+		if notifyErr := req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
+			ProgressToken: tok, Progress: float64(i + 1), Total: float64(args.N), Message: fmt.Sprintf("p%d", i),
+		}); notifyErr != nil {
+			return nil, notifyErr
+		}
+		// pace holds the emission gap so cancellation lands mid-call.
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(progressPace):
+		}
+	}
+	return textResult(fmt.Sprintf("sent %d", args.N)), nil
 }
 
 // failTool returns a tool result flagged with isError.

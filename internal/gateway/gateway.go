@@ -137,8 +137,12 @@ type serverMeta struct {
 // progressRoute maps one gateway-unique upstream progress token back to the
 // downstream request and its original token.
 type progressRoute struct {
+	// ctx is the downstream handler context for the relay notification.
+	ctx context.Context
 	// session is the downstream server session for the notification.
 	session *mcp.ServerSession
+	// serverID is the owning upstream server; only its notifications relay.
+	serverID string
 	// token is the downstream request progress token.
 	token any
 }
@@ -178,8 +182,6 @@ type Gateway struct {
 	progressMu sync.Mutex
 	// progress maps gateway-unique upstream tokens to downstream routes.
 	progress map[string]progressRoute
-	// progressSeq numbers gateway-unique progress tokens.
-	progressSeq atomic.Uint64
 }
 
 // Option configures a Gateway.
@@ -218,8 +220,9 @@ func (g *Gateway) SyncAll(ctx context.Context) error {
 	return g.syncLocked(ctx)
 }
 
-// SyncServer rebuilds every profile view after one upstream server changed
-// its capabilities. Only profiles with a new revision are re-synced.
+// SyncServer rebuilds all profile views after one upstream server changed
+// its capabilities. Every view is rebuilt from the store, but only profiles
+// with a new revision are re-synced into their profile servers.
 func (g *Gateway) SyncServer(ctx context.Context, serverID string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -266,6 +269,40 @@ func (g *Gateway) DisconnectClient(clientID string) {
 			if !ok || owner != clientID {
 				continue
 			}
+			_ = ss.Close()
+			g.sessionClient.Delete(ss.ID())
+		}
+	}
+}
+
+// Close cancels all in-flight modern requests and closes all legacy
+// sessions across every profile server. Serve calls it before HTTP shutdown
+// so open listen streams and GET streams never hold Shutdown waiting.
+func (g *Gateway) Close() {
+	g.modernMu.Lock()
+	// pending holds every in-flight modern cancel by client for shutdown.
+	pending := g.modern
+	g.modern = map[string]map[uint64]context.CancelFunc{}
+	g.modernMu.Unlock()
+	// cancels holds one in-flight modern request for shutdown.
+	for _, cancels := range pending {
+		// cancel ends one in-flight modern request.
+		for _, cancel := range cancels {
+			cancel()
+		}
+	}
+	g.mu.RLock()
+	// servers holds the profile servers for the shutdown session scan.
+	servers := make([]*mcp.Server, 0, len(g.servers))
+	// srv holds one profile server for the shutdown session scan.
+	for _, srv := range g.servers {
+		servers = append(servers, srv)
+	}
+	g.mu.RUnlock()
+	// srv holds one profile server for session closing.
+	for _, srv := range servers {
+		// ss holds one legacy session for closing.
+		for ss := range srv.Sessions() {
 			_ = ss.Close()
 			g.sessionClient.Delete(ss.ID())
 		}
@@ -390,6 +427,7 @@ func isModernVersion(header string) bool {
 func (g *Gateway) trackModern(r *http.Request) (context.Context, func()) {
 	// clientID holds the principal of the modern request, if any.
 	var clientID string
+	// ti holds the verified bearer identity of the request, if any.
 	if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
 		clientID = ti.UserID
 	}
@@ -640,9 +678,15 @@ func (g *Gateway) newProfileServer() *mcp.Server {
 			Prompts:   &mcp.PromptCapabilities{ListChanged: true},
 			Resources: &mcp.ResourceCapabilities{ListChanged: true},
 		},
-		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
-			c.TTLMs = cacheTTLMs
-			c.CacheScope = cacheScopePrivate
+		// cacheListResults marks only the four list results cacheable:
+		// reads and discovery carry per-request data, not list data.
+		SetCacheable: func(_ context.Context, req mcp.Request, c *mcp.Cacheable) {
+			switch req.(type) {
+			case *mcp.ListToolsRequest, *mcp.ListPromptsRequest,
+				*mcp.ListResourcesRequest, *mcp.ListResourceTemplatesRequest:
+				c.TTLMs = cacheTTLMs
+				c.CacheScope = cacheScopePrivate
+			}
 		},
 	})
 	srv.AddReceivingMiddleware(g.receiveMiddleware())
@@ -653,17 +697,17 @@ func (g *Gateway) newProfileServer() *mcp.Server {
 // next view, adding new or changed items and removing dropped ones. Each
 // mutating call is guarded by recover so one bad definition cannot stop the gateway.
 func (g *Gateway) syncProfileServer(srv *mcp.Server, prev, next policy.ProfileView) {
-	// prevTools maps exposed names to the previous tool definitions.
-	prevTools := map[string]*mcp.Tool{}
+	// prevTools maps exposed names to the previous exposed tools.
+	prevTools := map[string]policy.ExposedTool{}
 	// t holds one previous tool for the map.
 	for _, t := range prev.Tools {
-		prevTools[t.Name] = t.Tool
+		prevTools[t.Name] = t
 	}
-	// nextTools maps exposed names to the next tool definitions.
-	nextTools := map[string]*mcp.Tool{}
+	// nextTools maps exposed names to the next exposed tools.
+	nextTools := map[string]policy.ExposedTool{}
 	// t holds one next tool for the map.
 	for _, t := range next.Tools {
-		nextTools[t.Name] = t.Tool
+		nextTools[t.Name] = t
 	}
 	// removedTools holds exposed names that left the view.
 	var removedTools []string
@@ -680,9 +724,11 @@ func (g *Gateway) syncProfileServer(srv *mcp.Server, prev, next policy.ProfileVi
 	}
 	// t holds one next tool for the add scan.
 	for _, t := range next.Tools {
-		// old holds the previous definition for the change check.
+		// old holds the previous exposed tool for the change check. The
+		// owner matters: when routing moves to another server, the handler
+		// closure must be rebound even for an identical definition.
 		old, ok := prevTools[t.Name]
-		if ok && toolJSON(old) == toolJSON(t.Tool) {
+		if ok && old.ServerID == t.ServerID && old.UpstreamName == t.UpstreamName && toolJSON(old.Tool) == toolJSON(t.Tool) {
 			continue
 		}
 		// exposed holds the tool under sync for its handler closure.
@@ -701,17 +747,17 @@ func (g *Gateway) syncProfileServer(srv *mcp.Server, prev, next policy.ProfileVi
 
 // syncPrompts diffs one profile server prompts from the previous view to the next view.
 func (g *Gateway) syncPrompts(srv *mcp.Server, prev, next policy.ProfileView) {
-	// prevPrompts maps exposed names to the previous prompt definitions.
-	prevPrompts := map[string]*mcp.Prompt{}
+	// prevPrompts maps exposed names to the previous exposed prompts.
+	prevPrompts := map[string]policy.ExposedPrompt{}
 	// p holds one previous prompt for the map.
 	for _, p := range prev.Prompts {
-		prevPrompts[p.Name] = p.Prompt
+		prevPrompts[p.Name] = p
 	}
-	// nextPrompts maps exposed names to the next prompt definitions.
-	nextPrompts := map[string]*mcp.Prompt{}
+	// nextPrompts maps exposed names to the next exposed prompts.
+	nextPrompts := map[string]policy.ExposedPrompt{}
 	// p holds one next prompt for the map.
 	for _, p := range next.Prompts {
-		nextPrompts[p.Name] = p.Prompt
+		nextPrompts[p.Name] = p
 	}
 	// removed holds exposed names that left the view.
 	var removed []string
@@ -728,9 +774,9 @@ func (g *Gateway) syncPrompts(srv *mcp.Server, prev, next policy.ProfileView) {
 	}
 	// p holds one next prompt for the add scan.
 	for _, p := range next.Prompts {
-		// old holds the previous definition for the change check.
+		// old holds the previous exposed prompt for the change check.
 		old, ok := prevPrompts[p.Name]
-		if ok && toolJSON(old) == toolJSON(p.Prompt) {
+		if ok && old.ServerID == p.ServerID && old.UpstreamName == p.UpstreamName && toolJSON(old.Prompt) == toolJSON(p.Prompt) {
 			continue
 		}
 		// exposed holds the prompt under sync for its handler closure.
@@ -746,17 +792,17 @@ func (g *Gateway) syncPrompts(srv *mcp.Server, prev, next policy.ProfileView) {
 
 // syncResources diffs one profile server resources from the previous view to the next view.
 func (g *Gateway) syncResources(srv *mcp.Server, prev, next policy.ProfileView) {
-	// prevResources maps URIs to the previous resource definitions.
-	prevResources := map[string]*mcp.Resource{}
+	// prevResources maps URIs to the previous exposed resources.
+	prevResources := map[string]policy.ExposedResource{}
 	// r holds one previous resource for the map.
 	for _, r := range prev.Resources {
-		prevResources[r.URI] = r.Resource
+		prevResources[r.URI] = r
 	}
-	// nextResources maps URIs to the next resource definitions.
-	nextResources := map[string]*mcp.Resource{}
+	// nextResources maps URIs to the next exposed resources.
+	nextResources := map[string]policy.ExposedResource{}
 	// r holds one next resource for the map.
 	for _, r := range next.Resources {
-		nextResources[r.URI] = r.Resource
+		nextResources[r.URI] = r
 	}
 	// removed holds URIs that left the view.
 	var removed []string
@@ -773,9 +819,9 @@ func (g *Gateway) syncResources(srv *mcp.Server, prev, next policy.ProfileView) 
 	}
 	// r holds one next resource for the add scan.
 	for _, r := range next.Resources {
-		// old holds the previous definition for the change check.
+		// old holds the previous exposed resource for the change check.
 		old, ok := prevResources[r.URI]
-		if ok && toolJSON(old) == toolJSON(r.Resource) {
+		if ok && old.ServerID == r.ServerID && toolJSON(old.Resource) == toolJSON(r.Resource) {
 			continue
 		}
 		// exposed holds the resource under sync for its handler closure.
@@ -788,17 +834,17 @@ func (g *Gateway) syncResources(srv *mcp.Server, prev, next policy.ProfileView) 
 
 // syncTemplates diffs one profile server resource templates from the previous view to the next view.
 func (g *Gateway) syncTemplates(srv *mcp.Server, prev, next policy.ProfileView) {
-	// prevTemplates maps templates to the previous template definitions.
-	prevTemplates := map[string]*mcp.ResourceTemplate{}
+	// prevTemplates maps templates to the previous exposed templates.
+	prevTemplates := map[string]policy.ExposedTemplate{}
 	// t holds one previous template for the map.
 	for _, t := range prev.Templates {
-		prevTemplates[t.URITemplate] = t.Template
+		prevTemplates[t.URITemplate] = t
 	}
-	// nextTemplates maps templates to the next template definitions.
-	nextTemplates := map[string]*mcp.ResourceTemplate{}
+	// nextTemplates maps templates to the next exposed templates.
+	nextTemplates := map[string]policy.ExposedTemplate{}
 	// t holds one next template for the map.
 	for _, t := range next.Templates {
-		nextTemplates[t.URITemplate] = t.Template
+		nextTemplates[t.URITemplate] = t
 	}
 	// removed holds templates that left the view.
 	var removed []string
@@ -815,9 +861,9 @@ func (g *Gateway) syncTemplates(srv *mcp.Server, prev, next policy.ProfileView) 
 	}
 	// t holds one next template for the add scan.
 	for _, t := range next.Templates {
-		// old holds the previous definition for the change check.
+		// old holds the previous exposed template for the change check.
 		old, ok := prevTemplates[t.URITemplate]
-		if ok && toolJSON(old) == toolJSON(t.Template) {
+		if ok && old.ServerID == t.ServerID && toolJSON(old.Template) == toolJSON(t.Template) {
 			continue
 		}
 		// exposed holds the template under sync for its handler closure.

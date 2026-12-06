@@ -5,8 +5,9 @@ package gateway
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -66,9 +67,10 @@ func (g *Gateway) recordSession(req mcp.Request, clientID string) {
 	if clientID == "" {
 		return
 	}
-	// sess holds the session of the request, if any.
-	sess := req.GetSession()
-	if sess == nil || sess.ID() == "" {
+	// sess holds the server session of the request, if any. Other session
+	// kinds carry no legacy state worth recording.
+	sess, ok := req.GetSession().(*mcp.ServerSession)
+	if !ok || sess == nil || sess.ID() == "" {
 		return
 	}
 	// params holds the request params for the era check. The list methods,
@@ -84,7 +86,20 @@ func (g *Gateway) recordSession(req mcp.Request, clientID string) {
 			}
 		}
 	}
-	g.sessionClient.Store(sess.ID(), clientID)
+	// loaded reports whether the session was already known; only the first
+	// request of a session starts its end watcher.
+	_, loaded := g.sessionClient.LoadOrStore(sess.ID(), clientID)
+	if !loaded {
+		go g.watchSession(sess)
+	}
+}
+
+// watchSession deletes one legacy session ID from the client map when the
+// session ends, so the map never grows with dead sessions.
+func (g *Gateway) watchSession(sess *mcp.ServerSession) {
+	// waitErr reports the session end; the result is irrelevant here.
+	_ = sess.Wait()
+	g.sessionClient.Delete(sess.ID())
 }
 
 // classify maps one tools/call, prompts/get, or resources/read name to
@@ -114,6 +129,7 @@ func (g *Gateway) classify(clientID, method string, req mcp.Request) (outcome, o
 		if id == profileID {
 			continue
 		}
+		// ownerID holds the owning server of the name; found reports a match.
 		if ownerID, found := viewOwner(view, kind, name); found {
 			return OutcomeDenied, ownerID
 		}
@@ -257,19 +273,23 @@ func templateMatch(tmpl, uri string) bool {
 // requestFacts returns the downstream era and agent label of one request.
 func requestFacts(req mcp.Request) (era, agentName, agentVersion string) {
 	era = EraLegacy
+	// r holds the typed downstream request for its facts.
 	switch r := req.(type) {
 	case *mcp.CallToolRequest:
 		era = eraOfProtocol(r.ProtocolVersion())
+		// info holds the downstream client label, if the client sent one.
 		if info := r.ClientInfo(); info != nil {
 			agentName, agentVersion = info.Name, info.Version
 		}
 	case *mcp.GetPromptRequest:
 		era = eraOfProtocol(r.ProtocolVersion())
+		// info holds the downstream client label, if the client sent one.
 		if info := r.ClientInfo(); info != nil {
 			agentName, agentVersion = info.Name, info.Version
 		}
 	case *mcp.ReadResourceRequest:
 		era = eraOfProtocol(r.ProtocolVersion())
+		// info holds the downstream client label, if the client sent one.
 		if info := r.ClientInfo(); info != nil {
 			agentName, agentVersion = info.Name, info.Version
 		}
@@ -333,8 +353,15 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 		// routeKey maps upstream progress back to this request when the
 		// downstream request carries a progress token.
 		routeKey := ""
+		// tok holds the downstream progress token, if the client sent one.
 		if tok := req.Params.GetProgressToken(); tok != nil {
-			routeKey = g.progressAdd(req.Session, tok)
+			// newKey holds the gateway-unique upstream token for this call.
+			newKey, keyErr := g.progressAdd(ctx, req.Session, serverID, tok)
+			if keyErr != nil {
+				report(OutcomeProtocolError, keyErr.Error())
+				return nil, keyErr
+			}
+			routeKey = newKey
 			defer g.progressRemove(routeKey)
 		}
 		// upState unwraps the MRTR retry state, if this call is a retry.
@@ -347,12 +374,19 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 		// cancellation also ends the upstream call with the downstream one.
 		callCtx, cancel := context.WithTimeout(ctx, sm.timeout)
 		defer cancel()
-		// res holds the upstream result for pass-through.
-		res, err := sess.CallTool(callCtx, &mcp.CallToolParams{
+		// upParams carries the upstream call with the gateway-unique progress
+		// token instead of the downstream one, so concurrent downstream calls
+		// sharing one token never collide on the shared upstream session.
+		upParams := &mcp.CallToolParams{
 			Meta: g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
 			Name: upstreamName, Arguments: req.Params.Arguments,
 			InputResponses: req.Params.InputResponses, RequestState: upState,
-		})
+		}
+		if routeKey != "" {
+			upParams.SetProgressToken(routeKey)
+		}
+		// res holds the upstream result for pass-through.
+		res, err := sess.CallTool(callCtx, upParams)
 		if err != nil {
 			return g.toolCallError(callCtx, ctx, err, sm, report)
 		}
@@ -693,6 +727,7 @@ func (g *Gateway) forwardMeta(downMeta map[string]any, caps *mcp.ClientCapabilit
 	meta := mcp.Meta{}
 	// k holds one trace key for pass-through.
 	for _, k := range []string{"traceparent", "tracestate", "baggage"} {
+		// v holds the trace value; ok reports a present key.
 		if v, ok := downMeta[k]; ok {
 			meta[k] = v
 		}
@@ -707,14 +742,21 @@ func (g *Gateway) forwardMeta(downMeta map[string]any, caps *mcp.ClientCapabilit
 }
 
 // progressAdd registers one downstream request under a gateway-unique token
-// and returns that token for the upstream call.
-func (g *Gateway) progressAdd(sess *mcp.ServerSession, token any) string {
+// and returns that token for the upstream call. The token carries 128
+// random bits so a client cannot guess another call's token.
+func (g *Gateway) progressAdd(ctx context.Context, sess *mcp.ServerSession, serverID string, token any) (string, error) {
+	// raw holds 128 random bits for the gateway-unique token.
+	raw := make([]byte, 16)
+	// readErr reports the random read failure.
+	if _, readErr := rand.Read(raw); readErr != nil {
+		return "", readErr
+	}
 	// key holds the gateway-unique upstream progress token.
-	key := "sb-" + strconv.FormatUint(g.progressSeq.Add(1), 10)
+	key := "sb-" + hex.EncodeToString(raw)
 	g.progressMu.Lock()
-	g.progress[key] = progressRoute{session: sess, token: token}
+	g.progress[key] = progressRoute{ctx: ctx, session: sess, serverID: serverID, token: token}
 	g.progressMu.Unlock()
-	return key
+	return key, nil
 }
 
 // progressRemove forgets one gateway-unique progress token at call end.
@@ -726,8 +768,9 @@ func (g *Gateway) progressRemove(key string) {
 
 // OnUpstreamProgress relays one upstream progress notification to the
 // downstream request that owns the gateway-unique token. Unknown tokens are
-// ignored: their call already ended. The upstream manager calls it through
-// WithProgressHandler.
+// ignored: their call already ended. Notifications from another server than
+// the route owner are ignored: tokens never cross servers. The upstream
+// manager calls it through WithProgressHandler.
 func (g *Gateway) OnUpstreamProgress(ctx context.Context, serverID string, req *mcp.ProgressNotificationClientRequest) {
 	// key holds the gateway-unique token echoed by the upstream.
 	key, ok := req.Params.ProgressToken.(string)
@@ -738,10 +781,12 @@ func (g *Gateway) OnUpstreamProgress(ctx context.Context, serverID string, req *
 	// route holds the downstream request behind the token.
 	route, ok := g.progress[key]
 	g.progressMu.Unlock()
-	if !ok || route.session == nil {
+	if !ok || route.session == nil || route.serverID != serverID {
 		return
 	}
-	_ = route.session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
+	// The relay uses the downstream handler context: the upstream client
+	// context cannot route to the downstream request stream.
+	_ = route.session.NotifyProgress(route.ctx, &mcp.ProgressNotificationParams{
 		ProgressToken: route.token, Progress: req.Params.Progress,
 		Total: req.Params.Total, Message: req.Params.Message,
 	})

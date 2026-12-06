@@ -290,8 +290,9 @@ func runServe() error {
 	if err := upstreamMgr.Start(ctx); err != nil {
 		return fmt.Errorf("start upstream manager: %w", err)
 	}
-	if err := gw.SyncAll(ctx); err != nil {
-		return fmt.Errorf("sync gateway profiles: %w", err)
+	// syncErr reports the initial profile sync failure.
+	if syncErr := gw.SyncAll(ctx); syncErr != nil {
+		return fmt.Errorf("sync gateway profiles: %w", syncErr)
 	}
 	slog.Info("gateway profiles synced")
 	if st.KeyMismatch() {
@@ -353,6 +354,9 @@ func runServe() error {
 		return err
 	case <-signals:
 	}
+	// Close the gateway first: open legacy GET streams and modern listen
+	// streams would otherwise hold Shutdown waiting the full 15 s.
+	gw.Close()
 	// shutdownCtx bounds graceful shutdown to 15 s.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	// cancel releases the shutdown timeout resources.

@@ -315,8 +315,8 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	changes.waitForCount(t, capsCtx, "it-stdio", 1)
 	changes.waitForCount(t, capsCtx, "it-http", 1)
 	changes.waitForCount(t, capsCtx, "it-remote", 1)
-	// want holds the five echo tool names.
-	want := []string{"add_tool", "ask_name", "echo", "fail", "slow"}
+	// want holds the six echo tool names.
+	want := []string{"add_tool", "ask_name", "echo", "fail", "progress", "slow"}
 	for _, id := range []string{"it-stdio", "it-http", "it-remote"} {
 		// row holds the cached capabilities for the tool check.
 		row, err := st.GetServerCapabilities(ctx, id)

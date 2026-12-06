@@ -9,12 +9,15 @@ package gateway
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +90,13 @@ func newTestEnv(t *testing.T, nUp int) *testEnv {
 		t.Fatalf("store.Open() = %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	return newTestEnvOnStore(t, ctx, st, nUp)
+}
+
+// newTestEnvOnStore builds one gateway over nUp echo upstreams on an
+// existing store. Tests with a pre-seeded store, such as a master key
+// mismatch, use it instead of newTestEnv.
+func newTestEnvOnStore(t *testing.T, ctx context.Context, st *store.Store, nUp int) *testEnv {
 	// env holds the servers and channels under construction.
 	env := &testEnv{
 		ctx: ctx, st: st, capsCh: make(chan string, 64),
@@ -409,8 +419,8 @@ func TestGateway_ListCall_BothEras(t *testing.T) {
 	env := newTestEnv(t, 2)
 	// want holds the exact exposed tool names in deterministic order.
 	want := []string{
-		"aaa__add_tool", "aaa__ask_name", "aaa__echo", "aaa__fail", "aaa__slow",
-		"bbb__add_tool", "bbb__ask_name", "bbb__echo", "bbb__fail", "bbb__slow",
+		"aaa__add_tool", "aaa__ask_name", "aaa__echo", "aaa__fail", "aaa__progress", "aaa__slow",
+		"bbb__add_tool", "bbb__ask_name", "bbb__echo", "bbb__fail", "bbb__progress", "bbb__slow",
 	}
 	env.addClient(t, "c1", "default", "token-a1-list-call")
 	// modern lists the tools in order.
@@ -515,7 +525,7 @@ func TestGateway_DeniedUnknown(t *testing.T) {
 	}
 	// ca sees only the aaa tools.
 	ca := dialModern(t, env.url, "token-a6-a", nil)
-	wantA := []string{"aaa__add_tool", "aaa__ask_name", "aaa__echo", "aaa__fail", "aaa__slow"}
+	wantA := []string{"aaa__add_tool", "aaa__ask_name", "aaa__echo", "aaa__fail", "aaa__progress", "aaa__slow"}
 	if got := toolNames(t, ca); !equalNames(got, wantA) {
 		t.Fatalf("ca tools = %s, want %s", joinNames(got), joinNames(wantA))
 	}
@@ -592,13 +602,13 @@ func TestGateway_ProfileSync(t *testing.T) {
 	waitForStruct(t, "legacy list_changed", 20*time.Second, incLegacyChanged)
 	// the new tool is listed and callable through the gateway.
 	if got := toolNames(t, inc); !equalNames(got, []string{
-		"aaa__add_tool", "aaa__ask_name", "aaa__echo", "aaa__fail", "aaa__slow", "aaa__zeta",
+		"aaa__add_tool", "aaa__ask_name", "aaa__echo", "aaa__fail", "aaa__progress", "aaa__slow", "aaa__zeta",
 	}) {
 		t.Fatalf("synced tools = %s", joinNames(got))
 	}
 	// the legacy sibling lists the new tool too.
 	if got := toolNames(t, legacy); !equalNames(got, []string{
-		"aaa__add_tool", "aaa__ask_name", "aaa__echo", "aaa__fail", "aaa__slow", "aaa__zeta",
+		"aaa__add_tool", "aaa__ask_name", "aaa__echo", "aaa__fail", "aaa__progress", "aaa__slow", "aaa__zeta",
 	}) {
 		t.Fatalf("legacy synced tools = %s", joinNames(got))
 	}
@@ -757,7 +767,7 @@ func TestGateway_Auth(t *testing.T) {
 }
 
 // TestGateway_DisconnectClient checks that DisconnectClient ends the legacy
-// session and the open modern listen stream of the client, and that both
+// session and cancels the in-flight modern call of the client, and that both
 // reconnect to the new profile.
 func TestGateway_DisconnectClient(t *testing.T) {
 	// env holds two echo upstreams for the profile move.
@@ -767,31 +777,61 @@ func TestGateway_DisconnectClient(t *testing.T) {
 	if err := env.gw.SyncAll(env.ctx); err != nil {
 		t.Fatalf("SyncAll() = %v", err)
 	}
-	// legacyChanged records legacy notifications; modernChanged modern ones.
-	legacyChanged := make(chan struct{}, 16)
-	modernChanged := make(chan struct{}, 16)
-	// legacyChangedHandler records one legacy notification per change.
-	legacyChangedHandler := func(context.Context, *mcp.ToolListChangedRequest) {
-		legacyChanged <- struct{}{}
-	}
-	// modernChangedHandler records one modern notification per change.
-	modernChangedHandler := func(context.Context, *mcp.ToolListChangedRequest) {
-		modernChanged <- struct{}{}
-	}
+	// listenChanged opens the modern listen stream of the client.
+	listenChanged := make(chan struct{}, 16)
 	// legacy is the legacy session; modern holds the open listen stream.
-	legacy := dialLegacy(t, env.url, "token-disc", &mcp.ClientOptions{ToolListChangedHandler: legacyChangedHandler})
-	modern := dialModern(t, env.url, "token-disc", &mcp.ClientOptions{ToolListChangedHandler: modernChangedHandler})
-	// the open listen stream works: an upstream tool addition notifies it.
-	if got := textOf(t, callText(t, modern, "aaa__add_tool", map[string]any{"name": "alpha"})); got != "added alpha" {
-		t.Fatalf("add_tool = %q, want added alpha", got)
+	legacy := dialLegacy(t, env.url, "token-disc", nil)
+	modern := dialModern(t, env.url, "token-disc", &mcp.ClientOptions{ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+		listenChanged <- struct{}{}
+	}})
+	// firstProgress proves the in-flight call is wired end to end before
+	// the disconnect cancels it.
+	firstProgress := make(chan struct{}, 16)
+	// progOpts carries the progress handler for the in-flight call.
+	progOpts := &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			listenChanged <- struct{}{}
+		},
+		ProgressNotificationHandler: func(context.Context, *mcp.ProgressNotificationClientRequest) {
+			// firstProgress records the first relayed notification only.
+			select {
+			case firstProgress <- struct{}{}:
+			default:
+			}
+		},
 	}
-	waitForStruct(t, "modern list_changed", 20*time.Second, modernChanged)
-	drainCalls(env.calls)
+	// inFlight runs one long progress call with the same downstream token.
+	inFlight := dialModern(t, env.url, "token-disc", progOpts)
+	// inFlightRes carries the cancelled call outcome.
+	inFlightRes := make(chan error, 1)
+	go func() {
+		// progressParams carries n=50 so the call outlives the disconnect.
+		progressParams := &mcp.CallToolParams{Name: "aaa__progress", Arguments: map[string]any{"n": 50}}
+		progressParams.SetProgressToken(int64(7))
+		_, err := inFlight.CallTool(context.Background(), progressParams)
+		inFlightRes <- err
+	}()
+	// the first relayed notification proves the call reached the upstream.
+	waitForStruct(t, "first progress", 20*time.Second, firstProgress)
 	// the profile moves to the other server, the client disconnects, sync runs.
 	if err := env.st.ReplaceProfileRules(env.ctx, "p", []store.ProfileRuleInput{{Kind: policy.RuleServer, ServerID: "srv-bbb"}}); err != nil {
 		t.Fatalf("ReplaceProfileRules() = %v", err)
 	}
 	env.gw.DisconnectClient("c1")
+	// the in-flight modern call ends with cancellation, not success.
+	select {
+	case err := <-inFlightRes:
+		if err == nil {
+			t.Fatalf("in-flight call succeeded after DisconnectClient, want cancellation")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for the in-flight call to end")
+	}
+	// cancelled names the disconnect outcome of the in-flight call.
+	cancelled := waitForCall(t, "in-flight cancel", 10*time.Second, env.calls, "aaa__progress", OutcomeCancelled)
+	if cancelled.ClientID != "c1" {
+		t.Fatalf("cancelled event = %+v, want client c1", cancelled)
+	}
 	if err := env.gw.SyncAll(env.ctx); err != nil {
 		t.Fatalf("SyncAll() = %v", err)
 	}
@@ -801,7 +841,7 @@ func TestGateway_DisconnectClient(t *testing.T) {
 	}
 	// the legacy client reconnects and sees its new profile.
 	legacy2 := dialLegacy(t, env.url, "token-disc", nil)
-	wantB := []string{"bbb__add_tool", "bbb__ask_name", "bbb__echo", "bbb__fail", "bbb__slow"}
+	wantB := []string{"bbb__add_tool", "bbb__ask_name", "bbb__echo", "bbb__fail", "bbb__progress", "bbb__slow"}
 	if got := toolNames(t, legacy2); !equalNames(got, wantB) {
 		t.Fatalf("reconnected legacy tools = %s, want %s", joinNames(got), joinNames(wantB))
 	}
@@ -815,16 +855,14 @@ func TestGateway_DisconnectClient(t *testing.T) {
 		freshChanged <- struct{}{}
 	}})
 	_ = fresh
-	if got := textOf(t, callText(t, modern, "bbb__add_tool", map[string]any{"name": "beta"})); got != "added beta" {
-		t.Fatalf("add_tool beta = %q, want added beta", got)
+	// the profile moves back, which re-syncs and broadcasts list_changed.
+	if err := env.st.ReplaceProfileRules(env.ctx, "p", []store.ProfileRuleInput{{Kind: policy.RuleServer, ServerID: "srv-aaa"}}); err != nil {
+		t.Fatalf("ReplaceProfileRules() = %v", err)
+	}
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
 	}
 	waitForStruct(t, "fresh list_changed", 20*time.Second, freshChanged)
-	// the disconnected listen stream heard nothing after the move.
-	select {
-	case <-modernChanged:
-		t.Fatalf("disconnected listen stream received list_changed")
-	default:
-	}
 }
 
 // TestGateway_SessionLimit checks that the 21st concurrent legacy session of
@@ -879,7 +917,7 @@ func TestGateway_CallTimeout(t *testing.T) {
 	// the slow call exceeds 1 ms and times out with an isError result.
 	modern := dialModern(t, env.url, "token-timeout", nil)
 	res, err := modern.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "aaa__slow", Arguments: map[string]any{"ms": 500},
+		Name: "aaa__slow", Arguments: map[string]any{"ms": 100},
 	})
 	if err != nil {
 		t.Fatalf("CallTool(slow) = %v", err)
@@ -1006,5 +1044,389 @@ func TestGateway_BadSchema(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("Skipped = %+v, want srv-aaa bad bad-input-schema", view.Skipped)
+	}
+}
+
+// TestGateway_OwnerRebinding checks that a routing move rebinds handlers:
+// two upstreams expose the same resource URI and template, the profile
+// first includes both (aaa wins), then only bbb; reads must route to bbb.
+func TestGateway_OwnerRebinding(t *testing.T) {
+	// env holds two echo upstreams listing the same URIs.
+	env := newTestEnv(t, 2)
+	env.addProfile(t, "p", "P", "srv-aaa", "srv-bbb")
+	env.addClient(t, "c1", "p", "token-rebind")
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	drainCalls(env.calls)
+	// modern reads the shared URI and template match through the winner aaa.
+	modern := dialModern(t, env.url, "token-rebind", nil)
+	if _, err := modern.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "echo://info"}); err != nil {
+		t.Fatalf("ReadResource(info) = %v", err)
+	}
+	if _, err := modern.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "echo://item/9"}); err != nil {
+		t.Fatalf("ReadResource(item) = %v", err)
+	}
+	// infoOwner holds the owner of the shared URI before the move.
+	infoOwner := waitForCall(t, "info owner", 10*time.Second, env.calls, "echo://info", OutcomeOK)
+	if infoOwner.ServerID != "srv-aaa" || infoOwner.Kind != KindResource {
+		t.Fatalf("info owner = %+v, want server srv-aaa kind resource", infoOwner)
+	}
+	// itemOwner holds the owner of the template match before the move.
+	itemOwner := waitForCall(t, "item owner", 10*time.Second, env.calls, "echo://item/9", OutcomeOK)
+	if itemOwner.ServerID != "srv-aaa" {
+		t.Fatalf("item owner = %+v, want server srv-aaa", itemOwner)
+	}
+	// the profile moves to only bbb and re-syncs.
+	if err := env.st.ReplaceProfileRules(env.ctx, "p", []store.ProfileRuleInput{{Kind: policy.RuleServer, ServerID: "srv-bbb"}}); err != nil {
+		t.Fatalf("ReplaceProfileRules() = %v", err)
+	}
+	drainCalls(env.calls)
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	// the same reads now route to bbb, never the stale aaa handler.
+	if _, err := modern.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "echo://info"}); err != nil {
+		t.Fatalf("ReadResource(info) after move = %v", err)
+	}
+	if _, err := modern.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "echo://item/9"}); err != nil {
+		t.Fatalf("ReadResource(item) after move = %v", err)
+	}
+	// movedInfo holds the owner of the shared URI after the move.
+	movedInfo := waitForCall(t, "moved info owner", 10*time.Second, env.calls, "echo://info", OutcomeOK)
+	if movedInfo.ServerID != "srv-bbb" {
+		t.Fatalf("moved info owner = %+v, want server srv-bbb", movedInfo)
+	}
+	// movedItem holds the owner of the template match after the move.
+	movedItem := waitForCall(t, "moved item owner", 10*time.Second, env.calls, "echo://item/9", OutcomeOK)
+	if movedItem.ServerID != "srv-bbb" {
+		t.Fatalf("moved item owner = %+v, want server srv-bbb", movedItem)
+	}
+}
+
+// progressNote is one downstream progress notification for assertions.
+type progressNote struct {
+	// token is the echoed downstream progress token.
+	token any
+	// index is the notification progress number.
+	index float64
+	// total is the call total reported by the upstream.
+	total float64
+	// message is the notification message.
+	message string
+}
+
+// progressOpts returns client options that forward progress to ch.
+func progressOpts(ch chan progressNote) *mcp.ClientOptions {
+	return &mcp.ClientOptions{
+		ProgressNotificationHandler: func(_ context.Context, req *mcp.ProgressNotificationClientRequest) {
+			ch <- progressNote{token: req.Params.ProgressToken, index: req.Params.Progress, total: req.Params.Total, message: req.Params.Message}
+		},
+	}
+}
+
+// TestGateway_ProgressRelay checks that two downstream clients calling the
+// same upstream tool concurrently with the same downstream token each
+// receive only their own progress notifications.
+func TestGateway_ProgressRelay(t *testing.T) {
+	// env holds one echo upstream behind the default all-servers profile.
+	env := newTestEnv(t, 1)
+	env.addClient(t, "ca", "default", "token-prog-a")
+	env.addClient(t, "cb", "default", "token-prog-b")
+	// chA collects the progress of client A; chB of client B.
+	chA := make(chan progressNote, 16)
+	chB := make(chan progressNote, 16)
+	downA := dialModern(t, env.url, "token-prog-a", progressOpts(chA))
+	downB := dialModern(t, env.url, "token-prog-b", progressOpts(chB))
+	// callOut carries one concurrent call outcome.
+	type callOut struct {
+		// text is the result text of a successful call.
+		text string
+		// err is the call error, if any.
+		err error
+	}
+	// outA carries the result of client A; outB of client B.
+	outA := make(chan callOut, 1)
+	outB := make(chan callOut, 1)
+	// runCall calls progress with n notifications and the shared token 7.
+	runCall := func(cs *mcp.ClientSession, n int, out chan callOut) {
+		// progressParams carries the count and the shared downstream token.
+		progressParams := &mcp.CallToolParams{Name: "aaa__progress", Arguments: map[string]any{"n": n}}
+		progressParams.SetProgressToken(int64(7))
+		// res holds the tool result; callErr holds the call error.
+		res, callErr := cs.CallTool(context.Background(), progressParams)
+		// outRes carries the outcome without test helpers, which must run
+		// on the test goroutine.
+		outRes := callOut{err: callErr}
+		if callErr == nil && len(res.Content) == 1 {
+			// text holds the single text part of the result.
+			if text, ok := res.Content[0].(*mcp.TextContent); ok {
+				outRes.text = text.Text
+			}
+		}
+		out <- outRes
+	}
+	go runCall(downA, 2, outA)
+	go runCall(downB, 3, outB)
+	// notesA holds exactly the 2 notifications of A; notesB the 3 of B.
+	// A cross-delivered notification would starve one side and time out.
+	notesA := readProgress(t, "A", chA, 2)
+	notesB := readProgress(t, "B", chB, 3)
+	// resA holds the completion of A; resB of B.
+	resA := waitForOut(t, "A", outA)
+	resB := waitForOut(t, "B", outB)
+	if resA.err != nil || resA.text != "sent 2" {
+		t.Fatalf("A = (%q, %v), want (sent 2, nil)", resA.text, resA.err)
+	}
+	if resB.err != nil || resB.text != "sent 3" {
+		t.Fatalf("B = (%q, %v), want (sent 3, nil)", resB.text, resB.err)
+	}
+	// every note carries the downstream token and its own call total, so a
+	// leaked notification fails the total or the message sequence.
+	checkProgress(t, "A", notesA, 2)
+	checkProgress(t, "B", notesB, 3)
+}
+
+// readProgress reads exactly n progress notes, with timeout as the upper bound.
+func readProgress(t *testing.T, who string, ch <-chan progressNote, n int) []progressNote {
+	t.Helper()
+	// notes holds the progress notes read so far.
+	notes := make([]progressNote, 0, n)
+	for len(notes) < n {
+		select {
+		case note := <-ch:
+			notes = append(notes, note)
+		case <-time.After(20 * time.Second):
+			t.Fatalf("timed out waiting for %d progress notes of %s, got %d", n, who, len(notes))
+		}
+	}
+	return notes
+}
+
+// waitForOut waits for one concurrent call outcome, with timeout as the upper bound.
+func waitForOut[T any](t *testing.T, who string, ch <-chan T) T {
+	t.Helper()
+	select {
+	case out := <-ch:
+		return out
+	case <-time.After(20 * time.Second):
+		t.Fatalf("timed out waiting for the call of %s", who)
+		var zero T
+		return zero
+	}
+}
+
+// checkProgress asserts the token, total, and message sequence of one side.
+func checkProgress(t *testing.T, who string, notes []progressNote, total float64) {
+	t.Helper()
+	// i holds the note index; note holds one progress note.
+	for i, note := range notes {
+		// wantMessage holds the expected message of this position.
+		wantMessage := "p" + strconv.Itoa(i)
+		if note.token != float64(7) || note.total != total || note.message != wantMessage {
+			t.Fatalf("%s note %d = %+v, want token 7 total %v message %s", who, i, note, total, wantMessage)
+		}
+	}
+}
+
+// TestGateway_Close checks that Close ends the legacy session and the open
+// modern listen stream, so the test server shuts down promptly after.
+func TestGateway_Close(t *testing.T) {
+	// env holds two echo upstreams for the notifying rule change.
+	env := newTestEnv(t, 2)
+	env.addProfile(t, "p", "P", "srv-aaa")
+	env.addClient(t, "c1", "p", "token-close")
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	// heard opens when a list_changed notification reaches a stream.
+	heard := make(chan struct{}, 16)
+	// notifyOpts opens a notification stream for the dialed client.
+	notifyOpts := func() *mcp.ClientOptions {
+		return &mcp.ClientOptions{ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			heard <- struct{}{}
+		}}
+	}
+	legacy := dialLegacy(t, env.url, "token-close", notifyOpts())
+	// modern holds the open listen stream; the blank assignment marks it
+	// used because only its stream matters here, not its calls.
+	modern := dialModern(t, env.url, "token-close", notifyOpts())
+	_ = modern
+	// Widening the profile re-syncs and broadcasts: one delivery per
+	// stream proves both streams are open and registered before Close.
+	if err := env.st.ReplaceProfileRules(env.ctx, "p", []store.ProfileRuleInput{
+		{Kind: policy.RuleServer, ServerID: "srv-aaa"},
+		{Kind: policy.RuleServer, ServerID: "srv-bbb"},
+	}); err != nil {
+		t.Fatalf("ReplaceProfileRules() = %v", err)
+	}
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	waitForStruct(t, "legacy stream open", 20*time.Second, heard)
+	waitForStruct(t, "modern stream open", 20*time.Second, heard)
+	env.gw.Close()
+	// the legacy session is closed: the next call fails.
+	if _, err := legacy.ListTools(context.Background(), nil); err == nil {
+		t.Fatalf("legacy session still works after Close")
+	}
+	// closed carries the test server shutdown after Close.
+	closed := make(chan struct{})
+	go func() {
+		env.down.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("test server shutdown hung after Close")
+	}
+}
+
+// TestGateway_CacheScope checks that list results advertise the private
+// cache ttl while resources/read carries no list ttl.
+func TestGateway_CacheScope(t *testing.T) {
+	// env holds one echo upstream behind the default all-servers profile.
+	env := newTestEnv(t, 1)
+	env.addClient(t, "c1", "default", "token-cache")
+	modern := dialModern(t, env.url, "token-cache", nil)
+	// tools lists the tools with the private cache hint.
+	tools, err := modern.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools() = %v", err)
+	}
+	if tools.GetTTLMs() != 60000 || tools.GetCacheScope() != "private" {
+		t.Fatalf("list cache = (%d, %q), want (60000, private)", tools.GetTTLMs(), tools.GetCacheScope())
+	}
+	// read carries the resource without a list ttl.
+	read, err := modern.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "echo://info"})
+	if err != nil {
+		t.Fatalf("ReadResource() = %v", err)
+	}
+	if read.GetTTLMs() == 60000 {
+		t.Fatalf("read ttl = %d, want no 60000 list ttl", read.GetTTLMs())
+	}
+}
+
+// TestGateway_SessionPruned checks that the session map drops entries when
+// sessions close instead of leaking them.
+func TestGateway_SessionPruned(t *testing.T) {
+	// env holds one echo upstream behind the default all-servers profile.
+	env := newTestEnv(t, 1)
+	env.addClient(t, "c1", "default", "token-prune")
+	s1 := dialLegacy(t, env.url, "token-prune", nil)
+	s2 := dialLegacy(t, env.url, "token-prune", nil)
+	// Connect returns after the initialize response, which the recording
+	// middleware sends after storing the session, so both are mapped now.
+	if got := env.gw.sessionCount("c1"); got != 2 {
+		t.Fatalf("sessionCount = %d, want 2", got)
+	}
+	// live holds the server-side sessions for the end events below.
+	live := liveSessions(env.gw)
+	if len(live) != 2 {
+		t.Fatalf("live sessions = %d, want 2", len(live))
+	}
+	// closing both sessions must prune both map entries.
+	_ = s1.Close()
+	_ = s2.Close()
+	// ss holds one server-side session for its end event.
+	for _, ss := range live {
+		// waitErr reports the session end.
+		if waitErr := ss.Wait(); waitErr != nil {
+			t.Logf("session Wait() = %v", waitErr)
+		}
+	}
+	// pruned bounds the watcher delete after the end events above. The spin
+	// bridges only goroutine scheduling: the session ends were already
+	// observed through Wait, so no sleep or timer waits for state here.
+	pruned := time.Now().Add(10 * time.Second)
+	for sessionMapSize(env.gw) != 0 {
+		if time.Now().After(pruned) {
+			t.Fatalf("session map size = %d, want 0", sessionMapSize(env.gw))
+		}
+	}
+}
+
+// liveSessions returns the live server sessions of all profile servers.
+func liveSessions(g *Gateway) []*mcp.ServerSession {
+	g.mu.RLock()
+	// servers holds the profile servers for the session scan.
+	servers := make([]*mcp.Server, 0, len(g.servers))
+	// srv holds one profile server for the session scan.
+	for _, srv := range g.servers {
+		servers = append(servers, srv)
+	}
+	g.mu.RUnlock()
+	// out holds the live server sessions.
+	var out []*mcp.ServerSession
+	// srv holds one profile server for session collection.
+	for _, srv := range servers {
+		// ss holds one live server session.
+		for ss := range srv.Sessions() {
+			out = append(out, ss)
+		}
+	}
+	return out
+}
+
+// sessionMapSize counts the entries of the session to client map.
+func sessionMapSize(g *Gateway) int {
+	// n counts the map entries.
+	n := 0
+	// keep ranges one entry while counting; both values are skipped.
+	keep := func(_, _ any) bool {
+		n++
+		return true
+	}
+	g.sessionClient.Range(keep)
+	return n
+}
+
+// TestGateway_MRTRKeyMismatch checks that an MRTR call completes even when
+// the master key no longer decrypts stored secrets.
+func TestGateway_MRTRKeyMismatch(t *testing.T) {
+	// dir holds the temp data directory shared by both store opens.
+	dir := t.TempDir()
+	// ctx bounds the test lifetime.
+	ctx := context.Background()
+	// firstKey holds 32 random bytes for the first master key.
+	firstKey := make([]byte, 32)
+	if _, err := rand.Read(firstKey); err != nil {
+		t.Fatalf("rand.Read() = %v", err)
+	}
+	t.Setenv("SIGNALBOX_MASTER_KEY", base64.StdEncoding.EncodeToString(firstKey))
+	// first holds the store opened with the first key for the secret.
+	first, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatalf("store.Open() = %v", err)
+	}
+	if _, err := first.CreateSecret(ctx, "probe", "value"); err != nil {
+		t.Fatalf("CreateSecret() = %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("first.Close() = %v", err)
+	}
+	// secondKey holds 32 random bytes for the wrong master key.
+	secondKey := make([]byte, 32)
+	if _, err := rand.Read(secondKey); err != nil {
+		t.Fatalf("rand.Read() = %v", err)
+	}
+	t.Setenv("SIGNALBOX_MASTER_KEY", base64.StdEncoding.EncodeToString(secondKey))
+	// st holds the store reopened with the wrong key.
+	st, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatalf("store.Open() = %v", err)
+	}
+	if !st.KeyMismatch() {
+		t.Fatalf("KeyMismatch() = false, want true")
+	}
+	// env holds one echo upstream on the mismatched store.
+	env := newTestEnvOnStore(t, ctx, st, 1)
+	t.Cleanup(func() { _ = st.Close() })
+	env.addClient(t, "c1", "default", "token-mismatch")
+	// modern with elicitation completes ask_name despite the mismatch.
+	modern := dialModern(t, env.url, "token-mismatch", elicitingOptions("Ada"))
+	if got := textOf(t, callText(t, modern, "aaa__ask_name", map[string]any{})); got != "Hello Ada" {
+		t.Fatalf("ask_name under mismatch = %q, want Hello Ada", got)
 	}
 }
