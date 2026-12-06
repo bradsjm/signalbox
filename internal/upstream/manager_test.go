@@ -8,10 +8,12 @@
 package upstream
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -675,14 +677,6 @@ func TestLatchResetOnReenable(t *testing.T) {
 	}
 	fx.manager.Apply("s1")
 	fx.waitState(t, StateDisabled)
-	// The Ready fetch context is cancelled on the way out.
-	fx.manager.mu.Lock()
-	// readyNil reports the cleared Ready context.
-	readyNil := fx.manager.sups["s1"].readyCtx == nil
-	fx.manager.mu.Unlock()
-	if !readyNil {
-		t.Fatalf("sup.readyCtx still set after Disabled")
-	}
 	// Re-enable restarts through Starting instead of parking in Failed.
 	if err := fx.store.SetServerEnabled(ctx, "s1", true); err != nil {
 		t.Fatalf("SetServerEnabled() = %v", err)
@@ -1109,6 +1103,92 @@ func TestFetchSkipsUndeclaredLists(t *testing.T) {
 		if column != "[]" {
 			t.Fatalf("undeclared list column = %q, want []", column)
 		}
+	}
+}
+
+func TestHungFetchDoesNotBlockDisable(t *testing.T) {
+	// fx holds a manager without the refresh stub so the production fetch runs.
+	fx := newTestFixture(t)
+	fx.manager.refreshFn = nil
+	// inner serves the echo fixture for non-list methods.
+	inner := echoserver.Handler(echoserver.New("both"), "both")
+	// ts hangs list calls until the request context ends.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// body holds the JSON-RPC request for the method check.
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		// msg holds the decoded method name.
+		var msg struct {
+			Method string `json:"method"`
+		}
+		if err := json.Unmarshal(body, &msg); err != nil {
+			return
+		}
+		switch msg.Method {
+		case "tools/list", "prompts/list", "resources/list", "resources/templates/list":
+			t.Logf("hanging %s", msg.Method)
+			<-r.Context().Done()
+			return
+		default:
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			inner.ServeHTTP(w, r)
+		}
+	}))
+	defer ts.Close()
+	fx.manager.dialFn = func(ctx context.Context, row serverRow, sup *supervisor) (dialResult, error) {
+		fx.dials <- 1
+		// mc holds the upstream client.
+		mc := mcp.NewClient(&mcp.Implementation{Name: "it", Version: "1"}, nil)
+		// connectedSess holds the established session.
+		connectedSess, err := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp"}, nil)
+		if err != nil {
+			return dialResult{}, err
+		}
+		return dialResult{
+			session:         connectedSess,
+			modern:          true,
+			era:             EraModern,
+			protocolVersion: "2026-07-28",
+			serverInfo:      "{}",
+			done:            make(chan struct{}),
+			cleanup:         func(context.Context) { _ = connectedSess.Close() },
+		}, nil
+	}
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	// Sync the entry health and TTL timer arms so the advance below
+	// actually fires them; without this the Ready event can arrive
+	// before runReady arms its timers.
+	fx.waitArmsTotal(t, 2)
+	// Fire the TTL refresh; its fetch hangs inside the list calls.
+	fx.clock.Advance(61 * time.Second)
+	// Disable while the fetch is hung: runReady must still process the
+	// wake and move through Stopping to Disabled within the deadline.
+	if err := fx.store.SetServerEnabled(ctx, "s1", false); err != nil {
+		t.Fatalf("SetServerEnabled() = %v", err)
+	}
+	fx.manager.Apply("s1")
+	fx.waitState(t, StateStopping)
+	fx.waitState(t, StateDisabled)
+	// The Ready fetch context is cancelled on the way out, which is what
+	// unblocks the hung fetch above.
+	fx.manager.mu.Lock()
+	// readyNil reports the cleared Ready context.
+	readyNil := fx.manager.sups["s1"].readyCtx == nil
+	fx.manager.mu.Unlock()
+	if !readyNil {
+		t.Fatalf("sup.readyCtx still set after Disabled")
 	}
 }
 

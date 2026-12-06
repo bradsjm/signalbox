@@ -695,6 +695,9 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			m.mu.Lock()
 			m.forgetContainerLocked(sup)
 			m.mu.Unlock()
+			// Cancel in-flight fetches before tearing down so a hung
+			// fetch cannot stall the restart.
+			m.cancelReady(sup)
 			m.teardownRes(res)
 			m.mu.Lock()
 			m.clearSessionLocked(sup, res)
@@ -728,6 +731,9 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			m.mu.Lock()
 			m.forgetContainerLocked(sup)
 			m.mu.Unlock()
+			// Cancel in-flight fetches before tearing down so a hung
+			// fetch cannot stall the reload.
+			m.cancelReady(sup)
 			m.teardownRes(res)
 			m.mu.Lock()
 			m.clearSessionLocked(sup, res)
@@ -760,6 +766,9 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			if fails >= 3 {
 				m.forgetContainerLocked(sup)
 				m.mu.Unlock()
+				// Cancel in-flight fetches before tearing down so a
+				// hung fetch cannot stall the restart.
+				m.cancelReady(sup)
 				m.teardownRes(res)
 				m.mu.Lock()
 				m.clearSessionLocked(sup, res)

@@ -221,9 +221,9 @@ func TestDiscoverLoopReportsRealError(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	// readyCtx bounds the window short for the test.
-	readyCtx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	readyCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer cancel()
-	_, err := discoverLoop(context.Background(), readyCtx, "http://x/mcp", 20*time.Millisecond, 5*time.Millisecond, connect)
+	_, err := discoverLoop(context.Background(), readyCtx, "http://x/mcp", 2*time.Millisecond, time.Millisecond, connect)
 	if !errors.Is(err, errDiscoverBoom) {
 		t.Fatalf("discoverLoop() = %v, want the real error", err)
 	}
@@ -233,9 +233,9 @@ func TestDiscoverLoopReportsRealError(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	// timeoutCtx bounds the all-timeout window.
-	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer timeoutCancel()
-	_, err = discoverLoop(context.Background(), timeoutCtx, "http://x/mcp", 20*time.Millisecond, 5*time.Millisecond, connectHangs)
+	_, err = discoverLoop(context.Background(), timeoutCtx, "http://x/mcp", 2*time.Millisecond, time.Millisecond, connectHangs)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("discoverLoop() = %v, want the attempt timeout", err)
 	}
