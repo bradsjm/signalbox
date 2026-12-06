@@ -824,7 +824,8 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 
 | Resource | Operations |
 | --- | --- |
-| `/auth` | `POST /login`, `POST /logout`, `GET /me`, `POST /setup` (first run only) |
+| `/auth` | `POST /login`, `POST /logout`, `GET /me`, `POST /setup` (first run only), `GET /setup` (public: `{required}` while no admin user exists), `POST /password` (`{currentPassword, newPassword}`; revokes every other session of the admin) |
+| `/system` | `GET` returns the gateway version and start time |
 | `/servers` | list, create, get, update, delete. Actions: `start`, `stop`, `restart`, `pull`, `test`. Sub-resources: `capabilities`, `tools/{name}/settings`, `logs` (SSE) |
 | `/servers/test` | `POST` with `{slug, callTimeoutMs, spec}`. The response is an SSE stream with typed events: `step`, `pull_progress`, `result`, `error`. The wizard and the server Settings tab use it. The browser reads it with `fetch` (`EventSource` cannot send `POST`). |
 | `/profiles` | list, create, get, update, delete. `preview` returns the exposed tool set and a token estimate. |
@@ -834,7 +835,7 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | `/calls` | Tool calls. Query with filters and cursor paging, get one record, statistics. |
 | `/live` | SSE (section 5.6.3) |
 | `/docker` | status, `prune-orphans` |
-| `/settings` | get, update |
+| `/settings` | get, update. Settings: `publicURL`, `toolSeparator`, `extraAllowedHosts`, `clientAuthMode`, `payloadCapture`, `defaultCallTimeoutMs` (1 000 to 600 000, default 120 000; applies to servers whose `callTimeoutMs` is 0, read at each call) |
 
 Admin authentication:
 
@@ -924,7 +925,7 @@ The pill always shows the state label, so color is never the only signal.
 ```
 
 - Sidebar items: Dashboard, Topology, Servers, Clients, Profiles, Activity, Settings. The footer shows the version and the collapse button.
-- Top bar: the MCP endpoint URL with a copy button, the protocol revisions served, a Docker chip (mode, engine version, container count), uptime, the live connection indicator, search, theme, and the user menu.
+- Top bar: the MCP endpoint URL with a copy button, the protocol revisions served, a Docker chip (mode and engine version; red when not connected), uptime, the live connection indicator (slice 7), the theme menu (System, Light, Dark), and the user menu. M1 has no global search: list pages have a page search field that `/` focuses. Global search (`⌘K`) is M2.
 - Live indicator states: "Live" (green), "Reconnecting" (amber), "Offline" (red).
 
 ### 6.4 Screens
@@ -994,7 +995,7 @@ Tabs:
 
 | Tab | Content |
 | --- | --- |
-| Overview | Current state and last state change, connection facts (era, protocol version, server info, URL or image digest, container ID), resource limits, call and latency charts, last failure reason with stderr lines |
+| Overview | Current state and last state change, connection facts (era, protocol version, server info, image reference or URL, container name), resource limits, call timeout (or the default from Settings), call and latency charts (slice 7), last failure reason with stderr lines. The image digest is M2. |
 | Tools | Grid: name, title, annotation chips (read-only, destructive, idempotent, open world), enabled switch, profiles that include the tool, calls 24 h. An expanded row shows the input and output schema as a parameter table. "View JSON" opens a read-only, formatted `<pre>` view with a copy button. M2: "Try tool" form generated from `inputSchema`. |
 | Prompts | Grid: name, arguments, calls |
 | Resources | Grid: URI, name, MIME type. Templates in a second section. URI conflicts at the top. |
@@ -1026,7 +1027,7 @@ The wizard is a full-height dialog with a step list on the left. It has four ste
 | --- | --- |
 | 1 Source | Five kind cards. In Docker mode `none`, the three container kinds are disabled with the hint "Requires Docker access". M2: "Paste a command or config snippet" fills the later steps from an `mcpServers` entry, a `docker run` line, or an `npx` or `uvx` line. |
 | 2 Configuration | Only the fields of the selected kind. Docker kinds: image reference, command override and arguments as a token list (add, edit, drag to reorder). HTTP image: container port and MCP path (default `/mcp`). Package kinds: package name, version (default `latest`), arguments. Remote: URL, transport (Auto, Streamable HTTP, Legacy SSE), authentication (None, or Bearer token from a secret), custom headers. Below the source fields: the environment editor for container kinds, or the header editor for remote servers (Dockhand pattern: name, value, secret toggle, status icon for set, missing, or invalid name). The secret toggle replaces the value with a picker that has "Create secret" inline, so the user does not leave the wizard. "Load .env" imports `KEY=value` lines. Container kinds also have a collapsed "Advanced" section with the defaults filled in: CPU, memory, network (rules in section 5.4.3), mounts (with the path rule for the current Docker mode), user, read-only root filesystem, "Keep default capabilities". |
-| 3 Identity, access | Slug (generated from the image or package name, editable, unique, `^[a-z0-9][a-z0-9-]{0,31}$`, cannot change after create), display name, icon (from the server `icons` after the test, or a Lucide picker), description, profiles that include this server (profiles with the all-servers rule show as included and locked), call timeout. |
+| 3 Identity, access | Slug (generated from the image or package name, editable, unique, `^[a-z0-9][a-z0-9-]{0,31}$`, cannot change after create), display name, icon (a Lucide picker; icons from the server `icons` are M2), description, profiles that include this server (profiles with the all-servers rule show as included and locked), call timeout. |
 | 4 Test and create | Runs pull (with progress), start, connect, discover, and list as a vertical checklist. Shows era, protocol version, server info, and the discovered tools, prompts, and resources. Warns about tool names longer than 64 characters with the prefix. Buttons: Back, "Create disabled", and "Create and start". |
 
 A test failure shows the failed step, the reason, and the last stderr lines, with a "Fix configuration" button that opens step 2. The user changes a field and runs the test again.
@@ -1172,7 +1173,8 @@ Accepted costs:
 | Orval | 8.52.0 | Generates the TanStack Query client and Zod schemas from `openapi.json` |
 | Biome | 2.6.10 | Web lint and format |
 | Vitest | 5.1.2 | Web unit tests |
-| Playwright | 1.65.2 | UI end-to-end tests |
+| Playwright | 1.65.2 | UI end-to-end tests (`scripts/e2e.sh`; bundled Chromium works on arm64 Linux) |
+| `@axe-core/playwright` | 4.14.1 | Accessibility checks in the end-to-end suite |
 
 ### 7.2 Gateway (Go modules)
 
@@ -1467,8 +1469,8 @@ M1 build order. Each slice ends in a working, tested state.
 | 3 Upstream and policy (done) | `upstream` (four kinds, handshake rules, state machine, health checks, cache); `policy` (`BuildProfileView`, URI conflicts) | Unit tests for the state machine and `BuildProfileView`; integration tests against modern and legacy `echo-mcp` |
 | 4 Gateway and telemetry (split: 4a `gateway` (done), which reports calls through an `OnCall` callback; 4b `telemetry` (done), which consumes it) | `gateway` (profile sync with validation and `recover`, era router, both handlers, auth, `DisconnectClient`, progress token map, error passthrough, `denied`/`unknown`, MRTR codec with name-binding test and fuzz test); `telemetry` | Integration suite for A1, A2, A4, A6, A7, A9; MCP Inspector CLI smoke test |
 | 5 Admin API and contract (split: 5a (done) auth, secrets, settings, profiles, clients, servers CRUD and actions, activity writes, `openapi`; 5b (done) `/live`, logs, `/servers/test` SSE, `/calls`, `/activity`, `/docker`; 5c (done) `web/` scaffold, Orval, drift check in `scripts/check.sh`) | `signalbox openapi` subcommand; `api` (setup and login, servers with `Resolve`, `/servers/test` SSE, `/live`, logs); `web/` scaffold with Orval | `go test ./internal/api/...` (422 locations, no secret in any response); CI drift check (`signalbox openapi`, `orval`, `tsc --noEmit`) |
-| 6 Configuration UI | Shell, first run, Servers and detail, wizard, Clients with Connect, Profiles, Settings | Playwright for A3, A4, A6; axe-core |
-| 7 Live UI | Live cache, Dashboard, Topology, Activity | Playwright for A5; axe-core |
+| 6 Configuration UI (done; split into 6a shell, auth, settings; 6b servers, wizard, server detail; 6c clients, Connect, profiles; 6d end-to-end) | Shell, first run, Servers and detail, wizard, Clients with Connect, Profiles, Settings | Playwright for A3, A4, A6; axe-core (`scripts/e2e.sh`) |
+| 7 Live UI | Live cache, live indicator, Dashboard KPIs and topology card, Topology page, Activity page, Topology and Activity sidebar items. Live columns deferred from slice 6: server list Clients, Calls 1h, Errors, p95; server Overview charts and Activity tab; client presence, agent labels, era, calls 24 h, client Usage and Activity tabs; Connect panel "Waiting for the first request..." | Playwright for A5; axe-core |
 | 8 Packaging | Dockerfile, both Compose files, shutdown, load script | A1 to A9 against both Compose stacks; load smoke |
 
 ### M2: Depth
