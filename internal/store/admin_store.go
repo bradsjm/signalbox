@@ -152,12 +152,32 @@ type ActivityEvent struct {
 	Summary string
 }
 
-// InsertActivityEvent stores one activity event with the current time.
-func (s *Store) InsertActivityEvent(ctx context.Context, ev ActivityEvent) error {
-	return s.writes.InsertActivityEvent(ctx, db.InsertActivityEventParams{
-		ID: ulid.Make().String(), Ts: nowMillis(), Actor: ev.Actor, Type: ev.Type,
+// InsertActivityEvent stores one activity event with the current time and
+// returns its ID and the stored time, which has millisecond precision.
+func (s *Store) InsertActivityEvent(ctx context.Context, ev ActivityEvent) (id string, at time.Time, err error) {
+	// ts holds the event time in Unix milliseconds.
+	ts := nowMillis()
+	id = ulid.Make().String()
+	if err = s.writes.InsertActivityEvent(ctx, db.InsertActivityEventParams{
+		ID: id, Ts: ts, Actor: ev.Actor, Type: ev.Type,
 		SubjectType: ev.SubjectType, SubjectID: ev.SubjectID, Summary: ev.Summary,
+	}); err != nil {
+		return "", time.Time{}, err
+	}
+	return id, time.UnixMilli(ts), nil
+}
+
+// UpdateClientSeen stores the last seen time and agent label of one client.
+func (s *Store) UpdateClientSeen(ctx context.Context, id string, lastSeen time.Time, agentName, agentVersion, era string) error {
+	return s.writes.UpdateClientSeen(ctx, db.UpdateClientSeenParams{
+		LastSeenAt: sql.NullInt64{Int64: lastSeen.UnixMilli(), Valid: true},
+		AgentName:  agentName, AgentVersion: agentVersion, Era: era, ID: id,
 	})
+}
+
+// ListSeenClients returns the clients that have a stored last seen time.
+func (s *Store) ListSeenClients(ctx context.Context) ([]db.Client, error) {
+	return s.reads.ListSeenClients(ctx)
 }
 
 // GetClient returns one client row by ID.

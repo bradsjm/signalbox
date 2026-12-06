@@ -35,6 +35,16 @@ export interface ActivityEvent {
   type: string;
 }
 
+export interface ActivityItem {
+  actor: string;
+  at: string;
+  id: string;
+  subjectId: string;
+  subjectType: string;
+  summary: string;
+  type: string;
+}
+
 export interface ActivityPage {
   /** @nullable */
   items: ActivityEvent[] | null;
@@ -77,14 +87,35 @@ export interface CallStats {
 }
 
 export interface CallSummary {
+  agentName: string;
+  agentVersion: string;
   clientId: string;
   durationMs: number;
+  era: string;
   error: string;
+  id: string;
   kind: string;
   name: string;
   outcome: string;
   serverId: string;
-  started: string;
+  startedAt: string;
+}
+
+export interface CallSummaryItem {
+  calls: number;
+  clientId: string;
+  clients: number;
+  errors: number;
+  kind: string;
+  name: string;
+  p95Ms: number;
+  serverId: string;
+}
+
+export interface CallSummaryResult {
+  /** @nullable */
+  items: CallSummaryItem[] | null;
+  window: string;
 }
 
 export interface ServerInfoSummary {
@@ -143,6 +174,7 @@ export interface ClientLive {
   era: string;
   id: string;
   lastSeen: string;
+  openSessions: number;
   presence: string;
 }
 
@@ -316,11 +348,14 @@ export interface DockerStatus {
 }
 
 export interface EdgeLive {
+  calls5m: number;
   calls60m: number;
   calls60s: number;
   clientId: string;
+  errors5m: number;
   errors60m: number;
   errors60s: number;
+  inFlight: number;
   lastCallAt: string;
   lastTool: string;
   p95Ms: number;
@@ -360,7 +395,24 @@ export interface ServerLive {
   state: string;
 }
 
+export interface ToolEdgeLive {
+  calls5m: number;
+  calls60m: number;
+  calls60s: number;
+  clientId: string;
+  errors5m: number;
+  errors60m: number;
+  errors60s: number;
+  lastCallAt: string;
+  lastTool: string;
+  p95Ms: number;
+  serverId: string;
+  tool: string;
+}
+
 export interface LiveDelta {
+  /** @nullable */
+  activity: ActivityItem[] | null;
   at: string;
   /** @nullable */
   calls: CallSummary[] | null;
@@ -373,19 +425,8 @@ export interface LiveDelta {
   seq: number;
   /** @nullable */
   servers: ServerLive[] | null;
-}
-
-export interface ToolEdgeLive {
-  calls60m: number;
-  calls60s: number;
-  clientId: string;
-  errors60m: number;
-  errors60s: number;
-  lastCallAt: string;
-  lastTool: string;
-  p95Ms: number;
-  serverId: string;
-  tool: string;
+  /** @nullable */
+  toolEdges: ToolEdgeLive[] | null;
 }
 
 export interface LiveSnapshot {
@@ -784,6 +825,7 @@ export interface UpdateServerRequest {
 export type ListActivityParams = {
   type?: string;
   actor?: string;
+  subjectId?: string;
   from?: string;
   to?: string;
   cursor?: string;
@@ -822,6 +864,42 @@ export const GetCallStatsWindow = {
   '1h': '1h',
   '24h': '24h',
   '7d': '7d',
+} as const;
+
+export type GetCallSummaryParams = {
+  window?: GetCallSummaryWindow;
+  groupBy?: GetCallSummaryGroupBy;
+  serverId?: string;
+  clientId?: string;
+  kind?: GetCallSummaryKind;
+};
+
+export type GetCallSummaryWindow = typeof GetCallSummaryWindow[keyof typeof GetCallSummaryWindow];
+
+
+export const GetCallSummaryWindow = {
+  '1h': '1h',
+  '24h': '24h',
+  '7d': '7d',
+} as const;
+
+export type GetCallSummaryGroupBy = typeof GetCallSummaryGroupBy[keyof typeof GetCallSummaryGroupBy];
+
+
+export const GetCallSummaryGroupBy = {
+  none: 'none',
+  server: 'server',
+  client: 'client',
+  name: 'name',
+} as const;
+
+export type GetCallSummaryKind = typeof GetCallSummaryKind[keyof typeof GetCallSummaryKind];
+
+
+export const GetCallSummaryKind = {
+  tool: 'tool',
+  prompt: 'prompt',
+  resource: 'resource',
 } as const;
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
@@ -1665,6 +1743,114 @@ export function useGetCallStats<TData = Awaited<ReturnType<typeof getCallStats>>
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetCallStatsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetCallSummaryUrl = (params?: GetCallSummaryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/calls/summary?${stringifiedParams}` : `/calls/summary`
+}
+
+/**
+ * @summary Call totals of a window, grouped by server, client, or name
+ */
+export const getCallSummary = async (params?: GetCallSummaryParams, options?: Parameters<typeof apiFetch>[1]): Promise<CallSummaryResult> => {
+
+  return apiFetch<CallSummaryResult>(getGetCallSummaryUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetCallSummaryQueryKey = (params?: GetCallSummaryParams,) => {
+    return [
+    `/calls/summary`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetCallSummaryQueryOptions = <TData = Awaited<ReturnType<typeof getCallSummary>>, TError = ErrorType<ErrorModel>>(params?: GetCallSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCallSummary>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetCallSummaryQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getCallSummary>>> = ({ signal }) => getCallSummary(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCallSummary>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetCallSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof getCallSummary>>>
+export type GetCallSummaryQueryError = ErrorType<ErrorModel>
+
+
+/** @summary Call totals of a window, grouped by server, client, or name */
+export function useGetCallSummary<TData = Awaited<ReturnType<typeof getCallSummary>>, TError = ErrorType<ErrorModel>>(
+ params: undefined |  GetCallSummaryParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCallSummary>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCallSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getCallSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Call totals of a window, grouped by server, client, or name */
+export function useGetCallSummary<TData = Awaited<ReturnType<typeof getCallSummary>>, TError = ErrorType<ErrorModel>>(
+ params?: GetCallSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCallSummary>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCallSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getCallSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Call totals of a window, grouped by server, client, or name */
+export function useGetCallSummary<TData = Awaited<ReturnType<typeof getCallSummary>>, TError = ErrorType<ErrorModel>>(
+ params?: GetCallSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCallSummary>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Call totals of a window, grouped by server, client, or name */
+export function useGetCallSummary<TData = Awaited<ReturnType<typeof getCallSummary>>, TError = ErrorType<ErrorModel>>(
+ params?: GetCallSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCallSummary>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetCallSummaryQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

@@ -15,6 +15,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/sse"
 
 	"signalbox/internal/docker"
+	"signalbox/internal/store"
 	"signalbox/internal/telemetry"
 	"signalbox/internal/upstream"
 )
@@ -34,6 +35,8 @@ type LiveSource interface {
 	// Subscribe returns live deltas and a cancel function; the channel
 	// closes when the subscriber falls behind.
 	Subscribe() (<-chan telemetry.LiveDelta, func())
+	// RecordActivity stores one activity event and streams it in the next delta.
+	RecordActivity(ctx context.Context, ev store.ActivityEvent) error
 }
 
 // LogLine is one container log line of the logs stream.

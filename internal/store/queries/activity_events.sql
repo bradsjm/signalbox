@@ -10,6 +10,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, '{}');
 SELECT * FROM activity_events
 WHERE (CAST(sqlc.arg(type_prefix) AS TEXT) = '' OR substr(type, 1, length(CAST(sqlc.arg(type_prefix) AS TEXT))) = CAST(sqlc.arg(type_prefix) AS TEXT))
   AND (CAST(sqlc.arg(actor) AS TEXT) = '' OR actor = sqlc.arg(actor))
+  AND (CAST(sqlc.arg(subject_id) AS TEXT) = '' OR subject_id = sqlc.arg(subject_id))
   AND ts >= CAST(sqlc.arg(from_ms) AS INTEGER)
   AND ts <= CAST(sqlc.arg(to_ms) AS INTEGER)
   AND (CAST(sqlc.arg(after_ts) AS INTEGER) < 0

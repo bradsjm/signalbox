@@ -18,6 +18,7 @@ export const listActivityQueryLimitMax = 200;
 export const ListActivityQueryParams = zod.object({
   "type": zod.string().optional(),
   "actor": zod.string().optional(),
+  "subjectId": zod.string().optional(),
   "from": zod.iso.datetime({"offset":true}).optional(),
   "to": zod.iso.datetime({"offset":true}).optional(),
   "cursor": zod.string().optional(),
@@ -168,6 +169,35 @@ export const GetCallStatsResponse = zod.object({
   "errors": zod.int(),
   "p95Ms": zod.number(),
   "start": zod.iso.datetime({"offset":true})
+})).nullable(),
+  "window": zod.string()
+})
+
+
+/**
+ * @summary Call totals of a window, grouped by server, client, or name
+ */
+export const getCallSummaryQueryWindowDefault = `1h`;
+export const getCallSummaryQueryGroupByDefault = `none`;
+
+export const GetCallSummaryQueryParams = zod.object({
+  "window": zod.enum(['1h', '24h', '7d']).default(getCallSummaryQueryWindowDefault),
+  "groupBy": zod.enum(['none', 'server', 'client', 'name']).default(getCallSummaryQueryGroupByDefault),
+  "serverId": zod.string().optional(),
+  "clientId": zod.string().optional(),
+  "kind": zod.enum(['tool', 'prompt', 'resource']).optional()
+})
+
+export const GetCallSummaryResponse = zod.object({
+  "items": zod.array(zod.object({
+  "calls": zod.int(),
+  "clientId": zod.string(),
+  "clients": zod.int(),
+  "errors": zod.int(),
+  "kind": zod.string(),
+  "name": zod.string(),
+  "p95Ms": zod.number(),
+  "serverId": zod.string()
 })).nullable(),
   "window": zod.string()
 })

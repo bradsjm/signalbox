@@ -11,10 +11,12 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
 
+	"signalbox/internal/store"
 	"signalbox/internal/telemetry"
 )
 
@@ -28,6 +30,9 @@ type fakeLive struct {
 
 // Snapshot returns the fixed snapshot.
 func (f *fakeLive) Snapshot() telemetry.LiveSnapshot { return f.snap }
+
+// RecordActivity discards the event; tests that use fakeLive read no activity.
+func (f *fakeLive) RecordActivity(context.Context, store.ActivityEvent) error { return nil }
 
 // Subscribe returns the test-owned delta channel.
 func (f *fakeLive) Subscribe() (<-chan telemetry.LiveDelta, func()) {

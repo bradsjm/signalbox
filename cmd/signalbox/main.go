@@ -215,8 +215,22 @@ func runServe() error {
 	}
 	defer st.Close()
 	slog.Info("store opened", "install_id", st.InstallID())
-	// tel records finished calls and keeps the live state.
-	tel := telemetry.New(st)
+	// gwRef holds the gateway once it exists; the telemetry loops read it
+	// from their own goroutines, so a plain variable would race.
+	var gwRef atomic.Pointer[gateway.Gateway]
+	// tel records finished calls and keeps the live state; its session
+	// counter reads the open legacy sessions of the gateway.
+	tel := telemetry.New(st, telemetry.WithSessionCounter(func() map[string]int {
+		// g holds the gateway, nil before it is created.
+		if g := gwRef.Load(); g != nil {
+			return g.OpenSessions()
+		}
+		return nil
+	}))
+	// A failed load leaves every client unknown until its next request.
+	if loadErr := tel.Load(ctx); loadErr != nil {
+		slog.Warn("telemetry load clients", "error", loadErr)
+	}
 	// telCtx bounds the telemetry background loops.
 	telCtx, stopTel := context.WithCancel(ctx)
 	go tel.Run(telCtx)
@@ -260,8 +274,25 @@ func runServe() error {
 	// gw holds the downstream gateway; the callbacks below reference it
 	// once it exists after the manager starts.
 	var gw *gateway.Gateway
-	// upstreamMgr supervises one connection per enabled server.
-	upstreamMgr := upstream.New(st, dockerRT, st.RevealSecret,
+	// upstreamMgr supervises one connection per enabled server; the
+	// lifecycle writer below reads its status.
+	var upstreamMgr *upstream.Manager
+	// lc turns state changes into system activity events on its own
+	// goroutine, because the state callback must not call into the manager.
+	lc := newLifecycle(tel.RecordActivity, func(id string) (upstream.Status, bool) { return upstreamMgr.Status(id) })
+	// lcDone stops the lifecycle writer; lcExited reports that it returned.
+	lcDone, lcExited := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(lcExited)
+		lc.Run(ctx, lcDone)
+	}()
+	// The defer registers before the teardown defer below, so the writer
+	// stops after the manager and before telemetry and the store close.
+	defer func() {
+		close(lcDone)
+		<-lcExited
+	}()
+	upstreamMgr = upstream.New(st, dockerRT, st.RevealSecret,
 		func(serverID string) {
 			slog.Info("upstream capabilities changed", "server", serverID)
 			if gw != nil {
@@ -277,6 +308,7 @@ func runServe() error {
 		func(serverID string, state upstream.State, healthy bool) {
 			slog.Info("upstream state", "server", serverID, "state", string(state))
 			tel.ServerState(serverID, string(state), healthy)
+			lc.Notify(serverID, state, healthy)
 		},
 		upstream.WithProgressHandler(func(serverID string, pctx context.Context, req *mcp.ProgressNotificationClientRequest) {
 			if gw != nil {
@@ -335,7 +367,12 @@ func runServe() error {
 				Outcome: ev.Outcome, Error: ev.Error,
 			})
 		}),
+		gateway.WithOnSeen(func(s gateway.Seen) {
+			tel.Seen(s.ClientID, s.AgentName, s.AgentVersion, s.Era)
+		}),
+		gateway.WithOnInFlight(tel.InFlight),
 	)
+	gwRef.Store(gw)
 	if err := upstreamMgr.Start(ctx); err != nil {
 		return fmt.Errorf("start upstream manager: %w", err)
 	}

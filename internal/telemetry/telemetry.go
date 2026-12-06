@@ -2,9 +2,8 @@
 // keeps the in-memory live state of TDS section 5.6.3, and prunes old rows.
 // It imports store only; the gateway maps its own call event to Call.
 //
-// Out of scope for this slice: open listen streams and legacy sessions do
-// not count toward client presence (the gateway has no hook for them), and
-// in-flight call counts are absent (the gateway emits no call-started event).
+// Open legacy sessions count toward client presence through the session
+// counter option; open modern listen streams do not.
 package telemetry
 
 import (
@@ -43,6 +42,8 @@ const (
 // Call is one finished downstream tool, prompt, or resource request. It has
 // the same fields as gateway.CallEvent.
 type Call struct {
+	// ID is the call record ID; Record fills it when empty.
+	ID string
 	// Started is the time the downstream request arrived.
 	Started time.Time
 	// Duration is the handler wall time.
@@ -83,6 +84,12 @@ type Option func(*Service)
 // WithClock replaces the wall clock used for live state slots and presence.
 func WithClock(now func() time.Time) Option {
 	return func(s *Service) { s.live.now = now }
+}
+
+// WithSessionCounter sets the function that returns the open legacy session
+// count per client ID; a client with an open session is active.
+func WithSessionCounter(fn func() map[string]int) Option {
+	return func(s *Service) { s.live.sessions = fn }
 }
 
 // WithTickers replaces the real tickers of Run.
@@ -143,6 +150,9 @@ func New(st *store.Store, opts ...Option) *Service {
 func (s *Service) Record(c Call) {
 	if s.closed.Load() {
 		return
+	}
+	if c.ID == "" {
+		c.ID = ulid.Make().String()
 	}
 	s.live.recordCall(c)
 	select {
@@ -236,8 +246,52 @@ func (s *Service) runFlush(ctx context.Context, tick <-chan time.Time) {
 			s.flushMu.Lock()
 			s.drainLocked(ctx)
 			s.flushMu.Unlock()
+			s.persistClients(ctx)
 		}
 	}
+}
+
+// persistClients writes the last seen data of every flagged client. A failed
+// write is logged and skipped: the next request flags the client again.
+func (s *Service) persistClients(ctx context.Context) {
+	// writeCtx lets the write finish after ctx ends, like the call insert.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
+	defer cancel()
+	// cl holds one client to write.
+	for _, cl := range s.live.takePersist() {
+		// err reports the failed write.
+		if err := s.store.UpdateClientSeen(writeCtx, cl.ID, cl.LastSeen, cl.AgentName, cl.AgentVersion, cl.Era); err != nil {
+			slog.Warn("telemetry persist client", "client", cl.ID, "error", err)
+		}
+	}
+}
+
+// Load restores the clients with a stored last seen time into the live state,
+// so presence and labels survive a restart. Call it before Run.
+func (s *Service) Load(ctx context.Context) error {
+	// rows holds the stored clients; err reports the query failure.
+	rows, err := s.store.ListSeenClients(ctx)
+	if err != nil {
+		return err
+	}
+	s.live.restoreClients(rows)
+	return nil
+}
+
+// RecordActivity stores one activity event and adds it to the next live delta.
+func (s *Service) RecordActivity(ctx context.Context, ev store.ActivityEvent) error {
+	// id and at hold the stored event identity; err reports the insert failure.
+	id, at, err := s.store.InsertActivityEvent(ctx, ev)
+	if err != nil {
+		return err
+	}
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	s.live.pendingActivity = append(s.live.pendingActivity, ActivityItem{
+		ID: id, At: at, Actor: ev.Actor, Type: ev.Type,
+		SubjectType: ev.SubjectType, SubjectID: ev.SubjectID, Summary: ev.Summary,
+	})
+	return nil
 }
 
 // drainLocked moves every queued call into the buffer, inserting full
@@ -265,12 +319,12 @@ func (s *Service) flushLocked(ctx context.Context) {
 	if len(s.buf) == 0 {
 		return
 	}
-	// rows holds the generated insert parameters with fresh ULIDs.
+	// rows holds the generated insert parameters.
 	rows := make([]db.InsertCallRecordParams, len(s.buf))
 	// c holds one buffered call.
 	for i, c := range s.buf {
 		rows[i] = db.InsertCallRecordParams{
-			ID: ulid.Make().String(), StartedAt: c.Started.UnixMilli(),
+			ID: c.ID, StartedAt: c.Started.UnixMilli(),
 			DurationMs: c.Duration.Milliseconds(), ClientID: c.ClientID,
 			AgentName: c.AgentName, AgentVersion: c.AgentVersion, Era: c.Era,
 			ServerID: c.ServerID, Kind: c.Kind, Name: c.Name,
@@ -310,6 +364,7 @@ func (s *Service) Close(ctx context.Context) error {
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
 	s.drainLocked(ctx)
+	s.persistClients(ctx)
 	return nil
 }
 

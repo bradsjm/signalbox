@@ -50,6 +50,12 @@ func (s *Store) ListCallStatRows(ctx context.Context, p db.ListCallStatRowsParam
 	return s.reads.ListCallStatRows(ctx, p)
 }
 
+// ListCallSummaryRows returns the grouping fields, duration, and outcome of
+// every call in the window of p.
+func (s *Store) ListCallSummaryRows(ctx context.Context, p db.ListCallSummaryRowsParams) ([]db.ListCallSummaryRowsRow, error) {
+	return s.reads.ListCallSummaryRows(ctx, p)
+}
+
 // ListActivityEvents returns activity events newest first under the filters of p.
 func (s *Store) ListActivityEvents(ctx context.Context, p db.ListActivityEventsParams) ([]db.ActivityEvent, error) {
 	return s.reads.ListActivityEvents(ctx, p)

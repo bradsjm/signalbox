@@ -146,10 +146,11 @@ func sessionOf(ctx context.Context) string {
 	return hash
 }
 
-// audit records one admin activity event. A failed write is logged and does
-// not fail the request, because the change itself already succeeded.
+// audit records one admin activity event through the live source, which
+// stores it and streams it. A failed write is logged and does not fail the
+// request, because the change itself already succeeded.
 func (s *service) audit(ctx context.Context, typ, subjectType, subjectID, summary string) {
-	if err := s.Store.InsertActivityEvent(context.WithoutCancel(ctx), store.ActivityEvent{
+	if err := s.Live.RecordActivity(context.WithoutCancel(ctx), store.ActivityEvent{
 		Actor: "admin", Type: typ, SubjectType: subjectType, SubjectID: subjectID, Summary: summary,
 	}); err != nil {
 		slog.Warn("write activity event", "type", typ, "error", err)

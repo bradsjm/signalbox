@@ -224,3 +224,67 @@ func (q *Queries) ListCallStatRows(ctx context.Context, arg ListCallStatRowsPara
 	}
 	return items, nil
 }
+
+const listCallSummaryRows = `-- name: ListCallSummaryRows :many
+SELECT client_id, server_id, kind, name, duration_ms, outcome FROM call_records
+WHERE started_at >= CAST(?1 AS INTEGER)
+  AND started_at <= CAST(?2 AS INTEGER)
+  AND (CAST(?3 AS TEXT) = '' OR client_id = ?3)
+  AND (CAST(?4 AS TEXT) = '' OR server_id = ?4)
+  AND (CAST(?5 AS TEXT) = '' OR kind = ?5)
+`
+
+type ListCallSummaryRowsParams struct {
+	FromMs   int64
+	ToMs     int64
+	ClientID string
+	ServerID string
+	Kind     string
+}
+
+type ListCallSummaryRowsRow struct {
+	ClientID   string
+	ServerID   string
+	Kind       string
+	Name       string
+	DurationMs int64
+	Outcome    string
+}
+
+// Returns the grouping fields, duration, and outcome of every call in the window
+// for aggregation; filters match when their argument is empty.
+func (q *Queries) ListCallSummaryRows(ctx context.Context, arg ListCallSummaryRowsParams) ([]ListCallSummaryRowsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCallSummaryRows,
+		arg.FromMs,
+		arg.ToMs,
+		arg.ClientID,
+		arg.ServerID,
+		arg.Kind,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCallSummaryRowsRow
+	for rows.Next() {
+		var i ListCallSummaryRowsRow
+		if err := rows.Scan(
+			&i.ClientID,
+			&i.ServerID,
+			&i.Kind,
+			&i.Name,
+			&i.DurationMs,
+			&i.Outcome,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

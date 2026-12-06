@@ -181,6 +181,10 @@ type Gateway struct {
 	version string
 	// onCall receives one event per finished downstream request, or nil.
 	onCall func(CallEvent)
+	// onSeen receives every downstream request or notification with a client ID, or nil.
+	onSeen func(Seen)
+	// onInFlight receives +1 and -1 around each forwarded upstream call, or nil.
+	onInFlight func(clientID, serverID string, delta int)
 	// mu guards servers, views, revisions, and meta.
 	mu sync.RWMutex
 	// servers maps profile IDs to profile servers.
@@ -218,6 +222,46 @@ type Option func(*Gateway)
 func WithOnCall(fn func(CallEvent)) Option {
 	// opt applies the event sink to the gateway.
 	return func(g *Gateway) { g.onCall = fn }
+}
+
+// Seen is one downstream request or notification from an identified client.
+type Seen struct {
+	// ClientID is the authenticated downstream client.
+	ClientID string
+	// AgentName is the downstream clientInfo name, empty when unknown.
+	AgentName string
+	// AgentVersion is the downstream clientInfo version, empty when unknown.
+	AgentVersion string
+	// Era is modern or legacy.
+	Era string
+}
+
+// WithOnSeen sets the sink that receives every request and notification
+// from an identified client, so presence does not wait for a finished call.
+func WithOnSeen(fn func(Seen)) Option {
+	// opt applies the sink to the gateway.
+	return func(g *Gateway) { g.onSeen = fn }
+}
+
+// WithOnInFlight sets the sink that receives +1 when a forwarded call starts
+// and -1 when it ends.
+func WithOnInFlight(fn func(clientID, serverID string, delta int)) Option {
+	// opt applies the sink to the gateway.
+	return func(g *Gateway) { g.onInFlight = fn }
+}
+
+// OpenSessions returns the number of open legacy sessions per client ID.
+func (g *Gateway) OpenSessions() map[string]int {
+	// out holds the session counts by client.
+	out := map[string]int{}
+	g.sessionClient.Range(func(_, v any) bool {
+		// id holds the client ID of one session.
+		if id, ok := v.(string); ok {
+			out[id]++
+		}
+		return true
+	})
+	return out
 }
 
 // New creates a gateway. The caller runs SyncAll after the upstream manager

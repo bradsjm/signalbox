@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 )
 
 const createClient = `-- name: CreateClient :exec
@@ -52,7 +53,7 @@ func (q *Queries) DeleteClient(ctx context.Context, id string) (int64, error) {
 }
 
 const getClientByID = `-- name: GetClientByID :one
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
 FROM clients WHERE id = ?
 `
 
@@ -70,12 +71,15 @@ func (q *Queries) GetClientByID(ctx context.Context, id string) (Client, error) 
 		&i.RevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AgentName,
+		&i.AgentVersion,
+		&i.Era,
 	)
 	return i, err
 }
 
 const getClientByTokenHash = `-- name: GetClientByTokenHash :one
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
 FROM clients WHERE token_hash = ?
 `
 
@@ -93,13 +97,16 @@ func (q *Queries) GetClientByTokenHash(ctx context.Context, tokenHash []byte) (C
 		&i.RevokedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AgentName,
+		&i.AgentVersion,
+		&i.Era,
 	)
 	return i, err
 }
 
 const listClients = `-- name: ListClients :many
 
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
 FROM clients ORDER BY name
 `
 
@@ -124,6 +131,51 @@ func (q *Queries) ListClients(ctx context.Context) ([]Client, error) {
 			&i.RevokedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AgentName,
+			&i.AgentVersion,
+			&i.Era,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSeenClients = `-- name: ListSeenClients :many
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
+FROM clients WHERE last_seen_at IS NOT NULL ORDER BY id
+`
+
+func (q *Queries) ListSeenClients(ctx context.Context) ([]Client, error) {
+	rows, err := q.db.QueryContext(ctx, listSeenClients)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Client
+	for rows.Next() {
+		var i Client
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.ProfileID,
+			&i.TokenHash,
+			&i.TokenPrefix,
+			&i.LastSeenAt,
+			&i.RevokedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AgentName,
+			&i.AgentVersion,
+			&i.Era,
 		); err != nil {
 			return nil, err
 		}
@@ -162,6 +214,29 @@ func (q *Queries) UpdateClient(ctx context.Context, arg UpdateClientParams) (int
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const updateClientSeen = `-- name: UpdateClientSeen :exec
+UPDATE clients SET last_seen_at = ?, agent_name = ?, agent_version = ?, era = ? WHERE id = ?
+`
+
+type UpdateClientSeenParams struct {
+	LastSeenAt   sql.NullInt64
+	AgentName    string
+	AgentVersion string
+	Era          string
+	ID           string
+}
+
+func (q *Queries) UpdateClientSeen(ctx context.Context, arg UpdateClientSeenParams) error {
+	_, err := q.db.ExecContext(ctx, updateClientSeen,
+		arg.LastSeenAt,
+		arg.AgentName,
+		arg.AgentVersion,
+		arg.Era,
+		arg.ID,
+	)
+	return err
 }
 
 const updateClientToken = `-- name: UpdateClientToken :execrows

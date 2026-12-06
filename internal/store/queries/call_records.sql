@@ -31,6 +31,16 @@ LIMIT CAST(sqlc.arg(row_limit) AS INTEGER);
 -- name: GetCallRecord :one
 SELECT * FROM call_records WHERE id = ?;
 
+-- name: ListCallSummaryRows :many
+-- Returns the grouping fields, duration, and outcome of every call in the window
+-- for aggregation; filters match when their argument is empty.
+SELECT client_id, server_id, kind, name, duration_ms, outcome FROM call_records
+WHERE started_at >= CAST(sqlc.arg(from_ms) AS INTEGER)
+  AND started_at <= CAST(sqlc.arg(to_ms) AS INTEGER)
+  AND (CAST(sqlc.arg(client_id) AS TEXT) = '' OR client_id = sqlc.arg(client_id))
+  AND (CAST(sqlc.arg(server_id) AS TEXT) = '' OR server_id = sqlc.arg(server_id))
+  AND (CAST(sqlc.arg(kind) AS TEXT) = '' OR kind = sqlc.arg(kind));
+
 -- name: ListCallStatRows :many
 -- Returns the start, duration, and outcome of every call in the window for bucketing.
 SELECT started_at, duration_ms, outcome FROM call_records

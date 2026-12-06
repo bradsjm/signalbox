@@ -43,18 +43,20 @@ const listActivityEvents = `-- name: ListActivityEvents :many
 SELECT id, ts, actor, type, subject_type, subject_id, summary, details FROM activity_events
 WHERE (CAST(?1 AS TEXT) = '' OR substr(type, 1, length(CAST(?1 AS TEXT))) = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) = '' OR actor = ?2)
-  AND ts >= CAST(?3 AS INTEGER)
-  AND ts <= CAST(?4 AS INTEGER)
-  AND (CAST(?5 AS INTEGER) < 0
-       OR ts < ?5
-       OR (ts = ?5 AND id < CAST(?6 AS TEXT)))
+  AND (CAST(?3 AS TEXT) = '' OR subject_id = ?3)
+  AND ts >= CAST(?4 AS INTEGER)
+  AND ts <= CAST(?5 AS INTEGER)
+  AND (CAST(?6 AS INTEGER) < 0
+       OR ts < ?6
+       OR (ts = ?6 AND id < CAST(?7 AS TEXT)))
 ORDER BY ts DESC, id DESC
-LIMIT CAST(?7 AS INTEGER)
+LIMIT CAST(?8 AS INTEGER)
 `
 
 type ListActivityEventsParams struct {
 	TypePrefix string
 	Actor      string
+	SubjectID  string
 	FromMs     int64
 	ToMs       int64
 	AfterTs    int64
@@ -68,6 +70,7 @@ func (q *Queries) ListActivityEvents(ctx context.Context, arg ListActivityEvents
 	rows, err := q.db.QueryContext(ctx, listActivityEvents,
 		arg.TypePrefix,
 		arg.Actor,
+		arg.SubjectID,
 		arg.FromMs,
 		arg.ToMs,
 		arg.AfterTs,

@@ -33,6 +33,11 @@ func (g *Gateway) receiveMiddleware() mcp.Middleware {
 			// clientID holds the authenticated downstream client.
 			clientID := requestClient(req)
 			g.recordSession(req, clientID)
+			if clientID != "" && g.onSeen != nil {
+				// era, agentName and agentVersion describe the caller.
+				era, agentName, agentVersion := requestFacts(req)
+				g.onSeen(Seen{ClientID: clientID, AgentName: agentName, AgentVersion: agentVersion, Era: era})
+			}
 			// outcome holds denied or unknown for names outside the view.
 			outcome, owner := g.classify(clientID, method, req)
 			// res holds the handler result; callErr holds the SDK lookup or handler error.
@@ -296,29 +301,33 @@ func templateMatch(tmpl, uri string) bool {
 	return true
 }
 
+// requestIdentity is implemented by every mcp.ServerRequest and reports the
+// negotiated protocol version and the client label of the request.
+type requestIdentity interface {
+	// ProtocolVersion returns the protocol version of the request.
+	ProtocolVersion() string
+	// ClientInfo returns the client label, or nil when the client sent none.
+	ClientInfo() *mcp.Implementation
+}
+
 // requestFacts returns the downstream era and agent label of one request.
+// An initialize request carries them in its params, because its session has
+// no initialize params yet.
 func requestFacts(req mcp.Request) (era, agentName, agentVersion string) {
 	era = EraLegacy
-	// r holds the typed downstream request for its facts.
-	switch r := req.(type) {
-	case *mcp.CallToolRequest:
-		era = eraOfProtocol(r.ProtocolVersion())
-		// info holds the downstream client label, if the client sent one.
-		if info := r.ClientInfo(); info != nil {
-			agentName, agentVersion = info.Name, info.Version
+	// info holds the downstream client label, if the client sent one.
+	var info *mcp.Implementation
+	if init, ok := req.(*mcp.ServerRequest[*mcp.InitializeParams]); ok {
+		if init.Params != nil {
+			era = eraOfProtocol(init.Params.ProtocolVersion)
+			info = init.Params.ClientInfo
 		}
-	case *mcp.GetPromptRequest:
+	} else if r, ok := req.(requestIdentity); ok {
 		era = eraOfProtocol(r.ProtocolVersion())
-		// info holds the downstream client label, if the client sent one.
-		if info := r.ClientInfo(); info != nil {
-			agentName, agentVersion = info.Name, info.Version
-		}
-	case *mcp.ReadResourceRequest:
-		era = eraOfProtocol(r.ProtocolVersion())
-		// info holds the downstream client label, if the client sent one.
-		if info := r.ClientInfo(); info != nil {
-			agentName, agentVersion = info.Name, info.Version
-		}
+		info = r.ClientInfo()
+	}
+	if info != nil {
+		agentName, agentVersion = info.Name, info.Version
 	}
 	return era, agentName, agentVersion
 }
@@ -342,6 +351,7 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 		start := time.Now()
 		// clientID holds the authenticated downstream client.
 		clientID := requestClient(req)
+		defer g.trackInFlight(clientID, serverID)()
 		// era, agentName and agentVersion describe the caller.
 		era, agentName, agentVersion := requestFacts(req)
 		// report emits one call event for this attempt.
@@ -450,6 +460,7 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 		start := time.Now()
 		// clientID holds the authenticated downstream client.
 		clientID := requestClient(req)
+		defer g.trackInFlight(clientID, serverID)()
 		// era, agentName and agentVersion describe the caller.
 		era, agentName, agentVersion := requestFacts(req)
 		// report emits one call event for this attempt.
@@ -526,6 +537,7 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 		start := time.Now()
 		// clientID holds the authenticated downstream client.
 		clientID := requestClient(req)
+		defer g.trackInFlight(clientID, serverID)()
 		// era, agentName and agentVersion describe the caller.
 		era, agentName, agentVersion := requestFacts(req)
 		// uri is the downstream and upstream resource URI.
@@ -589,6 +601,17 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 		report(OutcomeOK, "")
 		return res, nil
 	}
+}
+
+// trackInFlight reports one started upstream call to the in-flight hook and
+// returns the function that reports its end. Calls without a client ID and
+// gateways without a hook report nothing.
+func (g *Gateway) trackInFlight(clientID, serverID string) func() {
+	if g.onInFlight == nil || clientID == "" {
+		return func() {}
+	}
+	g.onInFlight(clientID, serverID, 1)
+	return func() { g.onInFlight(clientID, serverID, -1) }
 }
 
 // readyServer returns the routing data and supervisor state of one server

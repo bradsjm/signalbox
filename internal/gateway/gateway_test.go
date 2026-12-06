@@ -66,6 +66,10 @@ type testEnv struct {
 	stateCh chan stateChange
 	// calls receives one call event per finished downstream request.
 	calls chan CallEvent
+	// seen receives one Seen per request or notification from a known client.
+	seen chan Seen
+	// flight receives one flightEvent per in-flight change.
+	flight chan flightEvent
 	// upstreams maps server IDs to fixtures.
 	upstreams map[string]*testUpstream
 }
@@ -101,6 +105,7 @@ func newTestEnvOnStore(t *testing.T, ctx context.Context, st *store.Store, nUp i
 	env := &testEnv{
 		ctx: ctx, st: st, capsCh: make(chan string, 64),
 		stateCh: make(chan stateChange, 64), calls: make(chan CallEvent, 512),
+		seen: make(chan Seen, 512), flight: make(chan flightEvent, 512),
 		upstreams: map[string]*testUpstream{},
 	}
 	// slugs holds the deterministic upstream slugs.
@@ -143,6 +148,16 @@ func newTestEnvOnStore(t *testing.T, ctx context.Context, st *store.Store, nUp i
 	// gw terminates the downstream endpoint for the test.
 	env.gw = New(st, env.cache, env.mgr, "test", WithOnCall(func(ev CallEvent) {
 		env.calls <- ev
+	}), WithOnSeen(func(s Seen) {
+		select {
+		case env.seen <- s:
+		default:
+		}
+	}), WithOnInFlight(func(clientID, serverID string, delta int) {
+		select {
+		case env.flight <- flightEvent{clientID, serverID, delta}:
+		default:
+		}
 	}))
 	gwHolder = env.gw
 	if err := env.mgr.Start(ctx); err != nil {

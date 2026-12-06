@@ -134,6 +134,54 @@ type CallStatsOutput struct {
 	Body CallStats
 }
 
+// CallSummaryItem is the call totals of one group of a summary.
+type CallSummaryItem struct {
+	// ServerID is the group server, empty when the grouping has no server key.
+	ServerID string `json:"serverId"`
+	// ClientID is the group client, empty when the grouping has no client key.
+	ClientID string `json:"clientId"`
+	// Kind is the group call kind, empty when the grouping has no name key.
+	Kind string `json:"kind"`
+	// Name is the group tool, prompt, or resource name, empty when the grouping has no name key.
+	Name string `json:"name"`
+	// Calls counts the calls of the group.
+	Calls int `json:"calls"`
+	// Errors counts the calls with an error outcome.
+	Errors int `json:"errors"`
+	// P95Ms is the 95th percentile of the call durations in milliseconds.
+	P95Ms float64 `json:"p95Ms"`
+	// Clients counts the distinct clients of the group.
+	Clients int `json:"clients"`
+}
+
+// CallSummaryResult is the call totals of one window, grouped.
+type CallSummaryResult struct {
+	// Window is 1h, 24h, or 7d.
+	Window string `json:"window"`
+	// Items holds the groups, most calls first.
+	Items []CallSummaryItem `json:"items"`
+}
+
+// CallSummaryInput selects the window, the grouping, and the filters of the summary.
+type CallSummaryInput struct {
+	// Window is the time span: 1h, 24h, or 7d.
+	Window string `query:"window" enum:"1h,24h,7d" default:"1h"`
+	// GroupBy is none, server, client, or name (server, kind, and name).
+	GroupBy string `query:"groupBy" enum:"none,server,client,name" default:"none"`
+	// ServerID keeps the calls of one server.
+	ServerID string `query:"serverId"`
+	// ClientID keeps the calls of one client.
+	ClientID string `query:"clientId"`
+	// Kind keeps tool, prompt, or resource calls.
+	Kind string `query:"kind" enum:"tool,prompt,resource"`
+}
+
+// CallSummaryOutput wraps the summary.
+type CallSummaryOutput struct {
+	// Body holds the summary.
+	Body CallSummaryResult
+}
+
 // ActivityEvent is one admin or system event.
 type ActivityEvent struct {
 	// ID is the event ID.
@@ -166,6 +214,8 @@ type ListActivityInput struct {
 	Type string `query:"type"`
 	// Actor keeps the events of one actor.
 	Actor string `query:"actor"`
+	// SubjectID keeps the events of one subject row.
+	SubjectID string `query:"subjectId"`
 	// From keeps events at or after this time (RFC 3339).
 	From time.Time `query:"from"`
 	// To keeps events at or before this time (RFC 3339).
@@ -192,6 +242,10 @@ func (s *service) registerCalls(api huma.API) {
 		OperationID: "get-call-stats", Method: http.MethodGet, Path: "/calls/stats",
 		Summary: "Call counts, errors, and p95 duration per time bucket", Tags: []string{"calls"}, Security: authed,
 	}, s.callStats)
+	huma.Register(api, huma.Operation{
+		OperationID: "get-call-summary", Method: http.MethodGet, Path: "/calls/summary",
+		Summary: "Call totals of a window, grouped by server, client, or name", Tags: []string{"calls"}, Security: authed,
+	}, s.callSummary)
 	huma.Register(api, huma.Operation{
 		OperationID: "get-call", Method: http.MethodGet, Path: "/calls/{id}",
 		Summary: "Get one call record", Tags: []string{"calls"}, Security: authed,
@@ -336,12 +390,103 @@ func (s *service) callStats(ctx context.Context, in *CallStatsInput) (*CallStats
 		if len(ds) == 0 {
 			continue
 		}
-		sort.Slice(ds, func(a, b int) bool { return ds[a] < ds[b] })
-		// rank is the one-based nearest rank: ceil(0.95 * n).
-		rank := (len(ds)*95 + 99) / 100
-		out.Buckets[i].P95Ms = float64(ds[rank-1])
+		out.Buckets[i].P95Ms = p95Ms(ds)
 	}
 	return &CallStatsOutput{Body: out}, nil
+}
+
+// p95Ms returns the nearest-rank 95th percentile of the non-empty durations
+// ds in milliseconds. It sorts ds in place.
+func p95Ms(ds []int64) float64 {
+	sort.Slice(ds, func(a, b int) bool { return ds[a] < ds[b] })
+	// rank is the one-based nearest rank: ceil(0.95 * n).
+	rank := (len(ds)*95 + 99) / 100
+	return float64(ds[rank-1])
+}
+
+// summaryGroup accumulates the calls of one summary group.
+type summaryGroup struct {
+	// item holds the key fields and, after the scan, the totals.
+	item CallSummaryItem
+	// durations holds the call durations for the percentile.
+	durations []int64
+	// clients holds the distinct client IDs.
+	clients map[string]struct{}
+}
+
+// callSummary totals the calls of a window per group. Groups are computed in
+// Go from the stored rows, because the p95 needs every duration.
+func (s *service) callSummary(ctx context.Context, in *CallSummaryInput) (*CallSummaryOutput, error) {
+	// window holds the time span of the summary.
+	window := map[string]time.Duration{"1h": time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour}[in.Window]
+	// now is the end of the window.
+	now := time.Now()
+	// rows holds the filtered calls of the window; err reports the query failure.
+	rows, err := s.Store.ListCallSummaryRows(ctx, db.ListCallSummaryRowsParams{
+		FromMs: now.Add(-window).UnixMilli(), ToMs: now.UnixMilli(),
+		ClientID: in.ClientID, ServerID: in.ServerID, Kind: in.Kind,
+	})
+	if err != nil {
+		return nil, err
+	}
+	// groups maps each group key to its accumulator.
+	groups := map[CallSummaryItem]*summaryGroup{}
+	// row holds one call of the window.
+	for _, row := range rows {
+		// key holds the group key; fields outside the grouping stay empty.
+		var key CallSummaryItem
+		switch in.GroupBy {
+		case "server":
+			key.ServerID = row.ServerID
+		case "client":
+			key.ClientID = row.ClientID
+		case "name":
+			key.ServerID, key.Kind, key.Name = row.ServerID, row.Kind, row.Name
+		}
+		// g holds the accumulator of the group, created on first call.
+		g := groups[key]
+		if g == nil {
+			g = &summaryGroup{item: key, clients: map[string]struct{}{}}
+			groups[key] = g
+		}
+		g.item.Calls++
+		if telemetry.IsErrorOutcome(row.Outcome) {
+			g.item.Errors++
+		}
+		g.durations = append(g.durations, row.DurationMs)
+		g.clients[row.ClientID] = struct{}{}
+	}
+	if in.GroupBy == "none" && len(groups) == 0 {
+		groups[CallSummaryItem{}] = &summaryGroup{}
+	}
+	// out holds the response with an empty array instead of null.
+	out := CallSummaryResult{Window: in.Window, Items: []CallSummaryItem{}}
+	// g holds one finished group.
+	for _, g := range groups {
+		if len(g.durations) > 0 {
+			g.item.P95Ms = p95Ms(g.durations)
+		}
+		g.item.Clients = len(g.clients)
+		out.Items = append(out.Items, g.item)
+	}
+	sort.Slice(out.Items, func(i, j int) bool {
+		// a and b hold the two items to compare.
+		a, b := out.Items[i], out.Items[j]
+		if a.Calls != b.Calls {
+			return a.Calls > b.Calls
+		}
+		if a.ServerID != b.ServerID {
+			return a.ServerID < b.ServerID
+		}
+		if a.ClientID != b.ClientID {
+			return a.ClientID < b.ClientID
+		}
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		return a.Name < b.Name
+	})
+	return &CallSummaryOutput{Body: out}, nil
 }
 
 // listActivity returns one page of activity events under the filters.
@@ -355,7 +500,7 @@ func (s *service) listActivity(ctx context.Context, in *ListActivityInput) (*Act
 	fromMs, toMs := rangeMs(in.From, in.To)
 	// rows holds one row more than the page, to detect a next page; err reports the query failure.
 	rows, err := s.Store.ListActivityEvents(ctx, db.ListActivityEventsParams{
-		TypePrefix: in.Type, Actor: in.Actor, FromMs: fromMs, ToMs: toMs,
+		TypePrefix: in.Type, Actor: in.Actor, SubjectID: in.SubjectID, FromMs: fromMs, ToMs: toMs,
 		AfterTs: afterTs, AfterID: afterID, RowLimit: int64(in.Limit) + 1,
 	})
 	if err != nil {

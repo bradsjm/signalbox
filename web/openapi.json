@@ -38,6 +38,43 @@
         ],
         "type": "object"
       },
+      "ActivityItem": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "subjectId": {
+            "type": "string"
+          },
+          "subjectType": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "type",
+          "subjectType",
+          "subjectId",
+          "summary"
+        ],
+        "type": "object"
+      },
       "ActivityPage": {
         "additionalProperties": false,
         "properties": {
@@ -168,6 +205,12 @@
       "CallSummary": {
         "additionalProperties": false,
         "properties": {
+          "agentName": {
+            "type": "string"
+          },
+          "agentVersion": {
+            "type": "string"
+          },
           "clientId": {
             "type": "string"
           },
@@ -175,7 +218,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "era": {
+            "type": "string"
+          },
           "error": {
+            "type": "string"
+          },
+          "id": {
             "type": "string"
           },
           "kind": {
@@ -190,20 +239,90 @@
           "serverId": {
             "type": "string"
           },
-          "started": {
+          "startedAt": {
             "format": "date-time",
             "type": "string"
           }
         },
         "required": [
-          "started",
+          "id",
+          "startedAt",
           "durationMs",
           "clientId",
+          "agentName",
+          "agentVersion",
+          "era",
           "serverId",
           "kind",
           "name",
           "outcome",
           "error"
+        ],
+        "type": "object"
+      },
+      "CallSummaryItem": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clients": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "errors": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "p95Ms": {
+            "format": "double",
+            "type": "number"
+          },
+          "serverId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "serverId",
+          "clientId",
+          "kind",
+          "name",
+          "calls",
+          "errors",
+          "p95Ms",
+          "clients"
+        ],
+        "type": "object"
+      },
+      "CallSummaryResult": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CallSummaryItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "window": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "items"
         ],
         "type": "object"
       },
@@ -345,11 +464,16 @@
             "format": "date-time",
             "type": "string"
           },
+          "openSessions": {
+            "format": "int64",
+            "type": "integer"
+          },
           "presence": {
             "type": "string"
           }
         },
         "required": [
+          "openSessions",
           "id",
           "agentName",
           "agentVersion",
@@ -586,6 +710,10 @@
       "EdgeLive": {
         "additionalProperties": false,
         "properties": {
+          "calls5m": {
+            "format": "int64",
+            "type": "integer"
+          },
           "calls60m": {
             "format": "int64",
             "type": "integer"
@@ -597,11 +725,19 @@
           "clientId": {
             "type": "string"
           },
+          "errors5m": {
+            "format": "int64",
+            "type": "integer"
+          },
           "errors60m": {
             "format": "int64",
             "type": "integer"
           },
           "errors60s": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "inFlight": {
             "format": "int64",
             "type": "integer"
           },
@@ -623,10 +759,13 @@
         "required": [
           "clientId",
           "serverId",
+          "inFlight",
           "calls60s",
           "errors60s",
           "calls60m",
           "errors60m",
+          "calls5m",
+          "errors5m",
           "p95Ms",
           "lastTool",
           "lastCallAt"
@@ -746,6 +885,15 @@
       "LiveDelta": {
         "additionalProperties": false,
         "properties": {
+          "activity": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "at": {
             "format": "date-time",
             "type": "string"
@@ -793,6 +941,15 @@
               "array",
               "null"
             ]
+          },
+          "toolEdges": {
+            "items": {
+              "$ref": "#/components/schemas/ToolEdgeLive"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
@@ -801,6 +958,8 @@
           "calls",
           "callsTruncated",
           "edges",
+          "toolEdges",
+          "activity",
           "clients",
           "servers"
         ],
@@ -2040,6 +2199,10 @@
       "ToolEdgeLive": {
         "additionalProperties": false,
         "properties": {
+          "calls5m": {
+            "format": "int64",
+            "type": "integer"
+          },
           "calls60m": {
             "format": "int64",
             "type": "integer"
@@ -2050,6 +2213,10 @@
           },
           "clientId": {
             "type": "string"
+          },
+          "errors5m": {
+            "format": "int64",
+            "type": "integer"
           },
           "errors60m": {
             "format": "int64",
@@ -2085,6 +2252,8 @@
           "errors60s",
           "calls60m",
           "errors60m",
+          "calls5m",
+          "errors5m",
           "p95Ms",
           "lastTool",
           "lastCallAt"
@@ -2213,6 +2382,14 @@
             "explode": false,
             "in": "query",
             "name": "actor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "subjectId",
             "schema": {
               "type": "string"
             }
@@ -2735,6 +2912,102 @@
           }
         ],
         "summary": "Call counts, errors, and p95 duration per time bucket",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/calls/summary": {
+      "get": {
+        "operationId": "get-call-summary",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "window",
+            "schema": {
+              "default": "1h",
+              "enum": [
+                "1h",
+                "24h",
+                "7d"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "groupBy",
+            "schema": {
+              "default": "none",
+              "enum": [
+                "none",
+                "server",
+                "client",
+                "name"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "serverId",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "clientId",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "enum": [
+                "tool",
+                "prompt",
+                "resource"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallSummaryResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Call totals of a window, grouped by server, client, or name",
         "tags": [
           "calls"
         ]

@@ -4,6 +4,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"signalbox/internal/store/db"
 )
 
 // Live state sizing from TDS section 5.6.3.
@@ -22,6 +24,8 @@ const (
 	subscriberBuffer = 8
 	// deltaCallCap bounds the call summaries kept for one delta window.
 	deltaCallCap = 1000
+	// shortWindowMinutes is the length of the short edge window in one-minute slots.
+	shortWindowMinutes = 5
 	// kindTool is the Call.Kind value of a tool call.
 	kindTool = "tool"
 )
@@ -38,6 +42,8 @@ const (
 
 // ClientLive is one downstream client in the live state.
 type ClientLive struct {
+	// OpenSessions is the number of open legacy sessions of the client.
+	OpenSessions int `json:"openSessions"`
 	// ID is the client ID.
 	ID string `json:"id"`
 	// AgentName is the last seen clientInfo name.
@@ -72,6 +78,10 @@ type EdgeStats struct {
 	Calls60m int `json:"calls60m"`
 	// Errors60m counts error outcomes in the last 60 one-minute slots.
 	Errors60m int `json:"errors60m"`
+	// Calls5m counts finished calls in the last 5 one-minute slots.
+	Calls5m int `json:"calls5m"`
+	// Errors5m counts error outcomes in the last 5 one-minute slots.
+	Errors5m int `json:"errors5m"`
 	// P95Ms is the 95th percentile of the last 64 durations, in milliseconds.
 	P95Ms float64 `json:"p95Ms"`
 	// LastTool is the exposed name of the last tool call.
@@ -86,6 +96,8 @@ type EdgeLive struct {
 	ClientID string `json:"clientId"`
 	// ServerID is the called server.
 	ServerID string `json:"serverId"`
+	// InFlight is the number of calls running on the edge.
+	InFlight int `json:"inFlight"`
 	// EdgeStats holds the edge counters, flattened in JSON.
 	EdgeStats
 }
@@ -119,14 +131,23 @@ type LiveSnapshot struct {
 	ToolEdges []ToolEdgeLive `json:"toolEdges"`
 }
 
-// CallSummary is one finished call in a delta.
+// CallSummary is one finished call in a delta. Its JSON fields equal those
+// of api.CallRecord, so a streamed row and a stored row render the same.
 type CallSummary struct {
+	// ID is the call record ID.
+	ID string `json:"id"`
 	// Started is the time the request arrived.
-	Started time.Time `json:"started"`
+	Started time.Time `json:"startedAt"`
 	// DurationMs is the handler wall time in milliseconds.
 	DurationMs int64 `json:"durationMs"`
 	// ClientID is the calling client.
 	ClientID string `json:"clientId"`
+	// AgentName is the downstream clientInfo name.
+	AgentName string `json:"agentName"`
+	// AgentVersion is the downstream clientInfo version.
+	AgentVersion string `json:"agentVersion"`
+	// Era is modern or legacy.
+	Era string `json:"era"`
 	// ServerID is the owning server, empty for denied and unknown calls.
 	ServerID string `json:"serverId"`
 	// Kind is tool, prompt, or resource.
@@ -139,9 +160,28 @@ type CallSummary struct {
 	Error string `json:"error"`
 }
 
-// LiveDelta is one batch of live changes. Edge, client, and server entries
-// carry absolute values, so applying a delta twice is harmless. Tool edges
-// appear only in snapshots. Subscribers must not modify the slices.
+// ActivityItem is one activity event in a delta. Its JSON fields equal those
+// of api.ActivityEvent.
+type ActivityItem struct {
+	// ID is the event ID.
+	ID string `json:"id"`
+	// At is the event time.
+	At time.Time `json:"at"`
+	// Actor is admin, system, or client.
+	Actor string `json:"actor"`
+	// Type is the dotted event type, for example server.created.
+	Type string `json:"type"`
+	// SubjectType names the kind of the subject.
+	SubjectType string `json:"subjectType"`
+	// SubjectID is the ID of the subject row.
+	SubjectID string `json:"subjectId"`
+	// Summary is a short sentence without secret values.
+	Summary string `json:"summary"`
+}
+
+// LiveDelta is one batch of live changes. Edge, tool edge, client, and server
+// entries carry absolute values, so applying a delta twice is harmless.
+// Subscribers must not modify the slices.
 type LiveDelta struct {
 	// Seq increases by one for every non-empty delta. A subscriber never
 	// sees a gap: one that falls behind is closed and must reconnect with
@@ -155,6 +195,10 @@ type LiveDelta struct {
 	CallsTruncated bool `json:"callsTruncated"`
 	// Edges lists the edges whose counters changed.
 	Edges []EdgeLive `json:"edges"`
+	// ToolEdges lists the tool edges whose counters changed.
+	ToolEdges []ToolEdgeLive `json:"toolEdges"`
+	// Activity lists the activity events recorded in this window.
+	Activity []ActivityItem `json:"activity"`
 	// Clients lists the clients whose data or presence changed.
 	Clients []ClientLive `json:"clients"`
 	// Servers lists the servers whose state changed.
@@ -182,11 +226,11 @@ func (s *slot) bump(epoch int64, isErr bool) {
 	}
 }
 
-// sumSlots adds the slots whose epoch lies in the last 60 epochs up to nowEpoch.
-func sumSlots(slots *[ringSlots]slot, nowEpoch int64) (calls, errs int) {
+// sumSlots adds the slots whose epoch lies in the last window epochs up to nowEpoch.
+func sumSlots(slots *[ringSlots]slot, nowEpoch, window int64) (calls, errs int) {
 	// s holds one ring slot.
 	for _, s := range slots {
-		if s.epoch > nowEpoch-ringSlots && s.epoch <= nowEpoch {
+		if s.epoch > nowEpoch-window && s.epoch <= nowEpoch {
 			calls += s.calls
 			errs += s.errors
 		}
@@ -204,6 +248,10 @@ type counts struct {
 	calls60m int
 	// errors60m mirrors EdgeStats.Errors60m.
 	errors60m int
+	// calls5m mirrors EdgeStats.Calls5m.
+	calls5m int
+	// errors5m mirrors EdgeStats.Errors5m.
+	errors5m int
 }
 
 // edgeState holds the counters of one edge or tool edge.
@@ -222,7 +270,9 @@ type edgeState struct {
 	lastTool string
 	// lastCall is the time of the last finished call.
 	lastCall time.Time
-	// dirty is true when a call finished since the last delta.
+	// inFlight is the number of calls running on the edge.
+	inFlight int
+	// dirty is true when a call finished or the in-flight count changed since the last delta.
 	dirty bool
 	// announced holds the counters sent in the last delta.
 	announced counts
@@ -248,8 +298,9 @@ func (e *edgeState) observe(now time.Time, c Call, isErr bool) {
 func (e *edgeState) counts(now time.Time) counts {
 	// c holds the window sums.
 	var c counts
-	c.calls60s, c.errors60s = sumSlots(&e.secs, now.Unix())
-	c.calls60m, c.errors60m = sumSlots(&e.mins, now.Unix()/60)
+	c.calls60s, c.errors60s = sumSlots(&e.secs, now.Unix(), ringSlots)
+	c.calls60m, c.errors60m = sumSlots(&e.mins, now.Unix()/60, ringSlots)
+	c.calls5m, c.errors5m = sumSlots(&e.mins, now.Unix()/60, shortWindowMinutes)
 	return c
 }
 
@@ -260,6 +311,7 @@ func (e *edgeState) stats(now time.Time) EdgeStats {
 	return EdgeStats{
 		Calls60s: c.calls60s, Errors60s: c.errors60s,
 		Calls60m: c.calls60m, Errors60m: c.errors60m,
+		Calls5m: c.calls5m, Errors5m: c.errors5m,
 		P95Ms: e.p95Ms(), LastTool: e.lastTool, LastCallAt: e.lastCall,
 	}
 }
@@ -286,6 +338,10 @@ type clientState struct {
 	dirty bool
 	// announced is the presence sent in the last delta.
 	announced string
+	// announcedSessions is the open session count sent in the last delta.
+	announcedSessions int
+	// persist is true when the last seen data waits for the next database write.
+	persist bool
 }
 
 // serverState holds one server in the live state.
@@ -342,6 +398,10 @@ type live struct {
 	pending []CallSummary
 	// truncated is true when pending hit deltaCallCap.
 	truncated bool
+	// pendingActivity holds the activity events recorded since the last delta.
+	pendingActivity []ActivityItem
+	// sessions returns the open legacy session count per client ID, or is nil.
+	sessions func() map[string]int
 }
 
 // newLive creates an empty live state on the given clock.
@@ -366,12 +426,22 @@ func IsErrorOutcome(outcome string) bool {
 	return true
 }
 
-// presence derives the presence of a client from its last seen time.
-func presence(now, lastSeen time.Time) string {
+// sessionCounts returns the open session count per client ID. The caller
+// must not hold l.mu, because the counter takes its own locks.
+func (l *live) sessionCounts() map[string]int {
+	if l.sessions == nil {
+		return nil
+	}
+	return l.sessions()
+}
+
+// presence derives the presence of a client from its last seen time and its
+// open session count; an open session keeps the client active.
+func presence(now, lastSeen time.Time, sessions int) string {
 	// age is the time since the last request.
 	age := now.Sub(lastSeen)
 	switch {
-	case age < activeWindow:
+	case sessions > 0 || age < activeWindow:
 		return PresenceActive
 	case age < idleWindow:
 		return PresenceIdle
@@ -415,8 +485,9 @@ func (l *live) recordCall(c Call) {
 	}
 	if len(l.pending) < deltaCallCap {
 		l.pending = append(l.pending, CallSummary{
-			Started: c.Started, DurationMs: c.Duration.Milliseconds(),
-			ClientID: c.ClientID, ServerID: c.ServerID, Kind: c.Kind,
+			ID: c.ID, Started: c.Started, DurationMs: c.Duration.Milliseconds(),
+			ClientID: c.ClientID, AgentName: c.AgentName, AgentVersion: c.AgentVersion,
+			Era: c.Era, ServerID: c.ServerID, Kind: c.Kind,
 			Name: c.Name, Outcome: c.Outcome, Error: c.Error,
 		})
 	} else {
@@ -424,7 +495,9 @@ func (l *live) recordCall(c Call) {
 	}
 }
 
-// seenLocked updates one client; the caller holds l.mu.
+// seenLocked updates one client and queues it for the database write. An
+// empty label field keeps the stored value, so a request without clientInfo
+// does not erase the label. The caller holds l.mu.
 func (l *live) seenLocked(clientID, agentName, agentVersion, era string, now time.Time) {
 	if clientID == "" {
 		return
@@ -435,11 +508,77 @@ func (l *live) seenLocked(clientID, agentName, agentVersion, era string, now tim
 		cs = &clientState{info: ClientLive{ID: clientID}}
 		l.clients[clientID] = cs
 	}
-	cs.info.AgentName = agentName
-	cs.info.AgentVersion = agentVersion
-	cs.info.Era = era
+	if agentName != "" {
+		cs.info.AgentName = agentName
+	}
+	if agentVersion != "" {
+		cs.info.AgentVersion = agentVersion
+	}
+	if era != "" {
+		cs.info.Era = era
+	}
 	cs.info.LastSeen = now
 	cs.dirty = true
+	cs.persist = true
+}
+
+// Seen marks one client as seen now, for requests that are not finished
+// calls, such as initialize and tools/list.
+func (l *live) Seen(clientID, agentName, agentVersion, era string) {
+	// now is the time of the request.
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seenLocked(clientID, agentName, agentVersion, era, now)
+}
+
+// InFlight adds delta to the running call count of one edge, never below
+// zero, and marks the edge changed.
+func (l *live) InFlight(clientID, serverID string, delta int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// ek keys the client to server edge.
+	ek := edgeKey{clientID, serverID}
+	// edge holds the counters of the edge, created on first use.
+	edge := l.edges[ek]
+	if edge == nil {
+		edge = &edgeState{}
+		l.edges[ek] = edge
+	}
+	edge.inFlight = max(0, edge.inFlight+delta)
+	edge.dirty = true
+}
+
+// restoreClients loads stored clients that the live state does not know yet.
+func (l *live) restoreClients(rows []db.Client) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// row holds one stored client.
+	for _, row := range rows {
+		if !row.LastSeenAt.Valid || l.clients[row.ID] != nil {
+			continue
+		}
+		l.clients[row.ID] = &clientState{info: ClientLive{
+			ID: row.ID, AgentName: row.AgentName, AgentVersion: row.AgentVersion,
+			Era: row.Era, LastSeen: time.UnixMilli(row.LastSeenAt.Int64).UTC(),
+		}, dirty: true}
+	}
+}
+
+// takePersist returns the flagged clients and clears their flags.
+func (l *live) takePersist() []ClientLive {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// out holds the clients to write.
+	var out []ClientLive
+	// cs holds one client state.
+	for _, cs := range l.clients {
+		if cs.persist {
+			cs.persist = false
+			out = append(out, cs.info)
+		}
+	}
+	return out
 }
 
 // ServerState records the state and health flag of one upstream server.
@@ -458,11 +597,12 @@ func (l *live) ServerState(serverID, state string, healthy bool) {
 	ss.info.Healthy = healthy
 }
 
-// view returns the client with its presence at time now.
-func (cs *clientState) view(now time.Time) ClientLive {
+// view returns the client with its presence at time now and its open session count.
+func (cs *clientState) view(now time.Time, sessions int) ClientLive {
 	// out holds the copy with computed presence.
 	out := cs.info
-	out.Presence = presence(now, cs.info.LastSeen)
+	out.OpenSessions = sessions
+	out.Presence = presence(now, cs.info.LastSeen, sessions)
 	return out
 }
 
@@ -470,6 +610,8 @@ func (cs *clientState) view(now time.Time) ClientLive {
 func (l *live) Snapshot() LiveSnapshot {
 	// now is the snapshot time.
 	now := l.now()
+	// sessions holds the open session counts, read before the lock.
+	sessions := l.sessionCounts()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// snap holds the result; empty slices marshal as [].
@@ -480,7 +622,7 @@ func (l *live) Snapshot() LiveSnapshot {
 	}
 	// cs holds one client state.
 	for _, cs := range l.clients {
-		snap.Clients = append(snap.Clients, cs.view(now))
+		snap.Clients = append(snap.Clients, cs.view(now, sessions[cs.info.ID]))
 	}
 	sort.Slice(snap.Clients, func(i, j int) bool { return snap.Clients[i].ID < snap.Clients[j].ID })
 	// ss holds one server state.
@@ -488,7 +630,7 @@ func (l *live) Snapshot() LiveSnapshot {
 		snap.Servers = append(snap.Servers, ss.info)
 	}
 	sort.Slice(snap.Servers, func(i, j int) bool { return snap.Servers[i].ID < snap.Servers[j].ID })
-	snap.Edges = l.edgesLocked(now, false)
+	snap.Edges = edgesLocked(now, l.edges, false)
 	// tools holds the tool edges with calls in the last 60 min.
 	var tools []ToolEdgeLive
 	// tk and te hold one tool edge key and state.
@@ -522,14 +664,15 @@ func (l *live) Snapshot() LiveSnapshot {
 	return snap
 }
 
-// edgesLocked returns the edges ordered by client then server; with
-// changedOnly it returns only edges that changed since the last delta and
-// marks them announced. The caller holds l.mu.
-func (l *live) edgesLocked(now time.Time, changedOnly bool) []EdgeLive {
-	// out holds the selected edges.
-	out := []EdgeLive{}
-	// ek and e hold one edge key and state.
-	for ek, e := range l.edges {
+// collectLocked returns one entry per edge state in m, built by build and
+// ordered by less; with changedOnly it returns only the edges that changed
+// since the last delta and marks them announced. It serves edges and tool
+// edges alike. The caller holds l.mu.
+func collectLocked[K comparable, T any](now time.Time, m map[K]*edgeState, changedOnly bool, build func(K, *edgeState, EdgeStats) T, less func(a, b T) bool) []T {
+	// out holds the selected entries.
+	out := []T{}
+	// k and e hold one key and state.
+	for k, e := range m {
 		// c holds the current window counters.
 		c := e.counts(now)
 		if changedOnly {
@@ -539,15 +682,43 @@ func (l *live) edgesLocked(now time.Time, changedOnly bool) []EdgeLive {
 			e.dirty = false
 			e.announced = c
 		}
-		out = append(out, EdgeLive{ClientID: ek.client, ServerID: ek.server, EdgeStats: e.stats(now)})
+		out = append(out, build(k, e, e.stats(now)))
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].ClientID != out[j].ClientID {
-			return out[i].ClientID < out[j].ClientID
-		}
-		return out[i].ServerID < out[j].ServerID
-	})
+	sort.Slice(out, func(i, j int) bool { return less(out[i], out[j]) })
 	return out
+}
+
+// edgesLocked returns the client to server edges ordered by client then
+// server. The caller holds l.mu.
+func edgesLocked(now time.Time, m map[edgeKey]*edgeState, changedOnly bool) []EdgeLive {
+	return collectLocked(now, m, changedOnly,
+		func(k edgeKey, e *edgeState, st EdgeStats) EdgeLive {
+			return EdgeLive{ClientID: k.client, ServerID: k.server, InFlight: e.inFlight, EdgeStats: st}
+		},
+		func(a, b EdgeLive) bool {
+			if a.ClientID != b.ClientID {
+				return a.ClientID < b.ClientID
+			}
+			return a.ServerID < b.ServerID
+		})
+}
+
+// toolEdgesLocked returns the tool edges ordered by client, server, then
+// tool. The caller holds l.mu.
+func toolEdgesLocked(now time.Time, m map[toolKey]*edgeState, changedOnly bool) []ToolEdgeLive {
+	return collectLocked(now, m, changedOnly,
+		func(k toolKey, _ *edgeState, st EdgeStats) ToolEdgeLive {
+			return ToolEdgeLive{ClientID: k.client, ServerID: k.server, Tool: k.tool, EdgeStats: st}
+		},
+		func(a, b ToolEdgeLive) bool {
+			if a.ClientID != b.ClientID {
+				return a.ClientID < b.ClientID
+			}
+			if a.ServerID != b.ServerID {
+				return a.ServerID < b.ServerID
+			}
+			return a.Tool < b.Tool
+		})
 }
 
 // emitDelta sends one delta to every subscriber when anything changed.
@@ -557,20 +728,30 @@ func (l *live) edgesLocked(now time.Time, changedOnly bool) []EdgeLive {
 func (l *live) emitDelta() {
 	// now is the delta time.
 	now := l.now()
+	// sessions holds the open session counts, read before the lock.
+	sessions := l.sessionCounts()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// d holds the delta under construction.
-	d := LiveDelta{At: now, Calls: l.pending, CallsTruncated: l.truncated, Edges: l.edgesLocked(now, true)}
+	d := LiveDelta{
+		At: now, Calls: l.pending, CallsTruncated: l.truncated,
+		Edges: edgesLocked(now, l.edges, true), ToolEdges: toolEdgesLocked(now, l.tools, true),
+		Activity: l.pendingActivity,
+	}
 	l.pending = nil
 	l.truncated = false
+	l.pendingActivity = nil
 	// cs holds one client state.
 	for _, cs := range l.clients {
-		// p is the current presence; a change alone makes the client dirty.
-		p := presence(now, cs.info.LastSeen)
-		if cs.dirty || p != cs.announced {
+		// n is the open session count; p is the current presence. A change of
+		// either alone makes the client dirty.
+		n := sessions[cs.info.ID]
+		p := presence(now, cs.info.LastSeen, n)
+		if cs.dirty || p != cs.announced || n != cs.announcedSessions {
 			cs.dirty = false
 			cs.announced = p
-			d.Clients = append(d.Clients, cs.view(now))
+			cs.announcedSessions = n
+			d.Clients = append(d.Clients, cs.view(now, n))
 		}
 	}
 	sort.Slice(d.Clients, func(i, j int) bool { return d.Clients[i].ID < d.Clients[j].ID })
@@ -582,7 +763,8 @@ func (l *live) emitDelta() {
 		}
 	}
 	sort.Slice(d.Servers, func(i, j int) bool { return d.Servers[i].ID < d.Servers[j].ID })
-	if len(d.Calls) == 0 && len(d.Edges) == 0 && len(d.Clients) == 0 && len(d.Servers) == 0 {
+	if len(d.Calls) == 0 && len(d.Edges) == 0 && len(d.ToolEdges) == 0 && len(d.Activity) == 0 &&
+		len(d.Clients) == 0 && len(d.Servers) == 0 {
 		return
 	}
 	l.seq++
