@@ -476,7 +476,7 @@ When an upstream cannot send list-change notifications, the gateway refreshes it
 
 | Object | Name | Notes |
 | --- | --- | --- |
-| Networks | `sb-net-<slug>` (bridge), one for each `container-http` server | Created when the server starts. Removed when the server is deleted or disabled. Other servers cannot reach this server, which has no authentication. In socket modes, the gateway connects its own container to the network once. It finds its own container by hostname, which Docker sets to the short container ID. If the gateway does not run in a container (local development), the server publishes its port on `127.0.0.1` instead. |
+| Networks | `sb-net-<slug>` (bridge), one for each `container-http` server | Created when the server starts. Removed when the server is deleted or disabled. Other servers cannot reach this server, which has no authentication. In socket modes, the gateway connects its own container to the network once. It finds its own container by hostname, which Docker sets to the short container ID. If the gateway does not run in a container (local development), it dials the container IP on that network. This works on Linux hosts and OrbStack. It does not work with Docker Desktop on macOS or a remote daemon; run the gateway in a container there. |
 | Default network | Docker `bridge` | `container-stdio` and `package` servers with network access use it. They need internet access only, because the gateway talks to them over the attach stream. |
 | Volumes | `sb-cache-<slug>` | Package cache for one `package` server. Not shared, so one package cannot change the code of another server. Removed when the server is deleted. |
 | Containers | `sb-<slug>-<revision>` | One container for each enabled local server. |
