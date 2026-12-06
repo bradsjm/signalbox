@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import {
   getGetServerQueryKey,
   getListServersQueryKey,
-  type Server,
   useGetDockerStatus,
   useRestartServer,
   useUpdateServer,
@@ -19,10 +18,15 @@ import {
   formFromServer,
   validateStep,
 } from "@/features/wizard/server-form";
-import { useFieldErrors, useServerForm } from "@/features/wizard/use-server-form";
+import {
+  focusFirstInvalid,
+  useFieldErrors,
+  useServerForm,
+} from "@/features/wizard/use-server-form";
+import type { ServerTabProps } from "./server-tab-props";
 
 /** Settings tab: the wizard configuration and identity fields as one form with a save footer. */
-export function SettingsTab({ server }: { server: Server }) {
+export function SettingsTab({ server }: ServerTabProps) {
   /** Query client that refreshes the server after a save. */
   const queryClient = useQueryClient();
   /** Docker status for the mount hint. */
@@ -47,9 +51,7 @@ export function SettingsTab({ server }: { server: Server }) {
     delete found.slug;
     setErrors(found);
     if (Object.keys(found).length > 0) {
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLElement>('main [aria-invalid="true"]')?.focus(),
-      );
+      focusFirstInvalid("main");
       return;
     }
     setSaving(true);
@@ -75,6 +77,7 @@ export function SettingsTab({ server }: { server: Server }) {
             Object.entries(mapped).map(([key, message]) => [formFieldName(key), message]),
           ),
         );
+        focusFirstInvalid("main");
       });
     } finally {
       setSaving(false);

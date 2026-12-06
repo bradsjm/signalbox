@@ -3,12 +3,12 @@ import { AnsiUp } from "ansi_up";
 import { Download, Pause, Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
-import type { Server } from "@/api/gen/signalbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { type LogEvents, streamSSE } from "@/live/sse";
+import type { ServerTabProps } from "./server-tab-props";
 
 /** Most lines that the viewer keeps; older lines drop out first. */
 const MAX_LINES = 10000;
@@ -41,7 +41,7 @@ function streamMessage(error: unknown): string {
 }
 
 /** Logs tab: live container log with ANSI colors, search, follow, pause, and download. */
-export function LogsTab({ server }: { server: Server }) {
+export function LogsTab({ server }: ServerTabProps) {
   /** True for a remote server, which has no container. */
   const remote = server.spec.kind === "remote";
   /** Lines received so far. */
@@ -52,8 +52,8 @@ export function LogsTab({ server }: { server: Server }) {
   const [search, setSearch] = useState("");
   /** True while the view follows new lines. */
   const [follow, setFollow] = useState(true);
-  /** Number of lines the view shows while paused, or undefined while live. */
-  const [pausedAt, setPausedAt] = useState<number>();
+  /** Copy of the lines taken when the user paused, or undefined while the view is live. */
+  const [frozen, setFrozen] = useState<string[]>();
   /** Scroll container of the virtual list. */
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -99,16 +99,16 @@ export function LogsTab({ server }: { server: Server }) {
     };
   }, [server.id, remote, server.status.containerName]);
 
-  /** Lines that the view shows: the frozen prefix while paused, filtered by the search text. */
+  /** Lines that the view shows: the frozen copy while paused, filtered by the search text. */
   const visible = useMemo(() => {
     /** Lines before the filter. */
-    const base = pausedAt === undefined ? lines : lines.slice(0, pausedAt);
+    const base = frozen ?? lines;
     /** Lower-case search text. */
     const needle = search.trim().toLowerCase();
     return needle === ""
       ? base
       : base.filter((line) => stripAnsi(line).toLowerCase().includes(needle));
-  }, [lines, pausedAt, search]);
+  }, [lines, frozen, search]);
 
   /** Virtual list over the visible lines. */
   const virtualizer = useVirtualizer({
@@ -120,10 +120,10 @@ export function LogsTab({ server }: { server: Server }) {
 
   // Keeps the newest line in view while follow is on.
   useEffect(() => {
-    if (follow && pausedAt === undefined && visible.length > 0) {
+    if (follow && frozen === undefined && visible.length > 0) {
       virtualizer.scrollToIndex(visible.length - 1, { align: "end" });
     }
-  }, [follow, pausedAt, visible.length, virtualizer]);
+  }, [follow, frozen, visible.length, virtualizer]);
 
   if (remote) {
     return (
@@ -155,13 +155,11 @@ export function LogsTab({ server }: { server: Server }) {
         </div>
         <Button
           variant="outline"
-          aria-pressed={pausedAt !== undefined}
-          onClick={() =>
-            setPausedAt((current) => (current === undefined ? lines.length : undefined))
-          }
+          aria-pressed={frozen !== undefined}
+          onClick={() => setFrozen((current) => (current === undefined ? [...lines] : undefined))}
         >
-          {pausedAt === undefined ? <Pause /> : <Play />}
-          {pausedAt === undefined ? "Pause" : "Resume"}
+          {frozen === undefined ? <Pause /> : <Play />}
+          {frozen === undefined ? "Pause" : "Resume"}
         </Button>
         <Button
           variant="outline"

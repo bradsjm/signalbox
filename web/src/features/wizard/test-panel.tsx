@@ -20,8 +20,14 @@ const STATUS_TEXT: Record<StepStatus, string> = {
   failed: "Failed",
 };
 
+/** Props of `StepStatusLabel`. */
+type StepStatusLabelProps = {
+  /** Status of the step. */
+  status: StepStatus;
+};
+
 /** Icon and text of one step status; the text keeps the status readable without color. */
-function StepStatusLabel({ status }: { status: StepStatus }) {
+function StepStatusLabel({ status }: StepStatusLabelProps) {
   if (status === "ok") {
     return (
       <span className="inline-flex items-center gap-1 text-success">
@@ -119,9 +125,14 @@ export function TestPanel({ state, slug, separator, remote, onFix }: TestPanelPr
           </div>
         </div>
       ) : null}
-      {state.message ? (
+      {state.message || state.problem ? (
         <div className="grid gap-2 rounded-lg border border-destructive/40 p-3">
-          <p className="break-words text-destructive">{state.message}</p>
+          <p className="flex items-center gap-1.5 font-medium text-destructive">
+            <CircleX className="size-4" aria-hidden="true" />
+            The test could not finish.
+          </p>
+          <p className="break-words">{state.message ?? state.problem?.message}</p>
+          <p className="text-muted-foreground">Run the test again, or fix the configuration.</p>
           <div>
             <Button type="button" variant="outline" onClick={onFix}>
               Fix configuration

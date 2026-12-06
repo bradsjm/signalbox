@@ -54,8 +54,16 @@ export const SERVER_ICONS: Record<string, ComponentType<SVGProps<SVGSVGElement>>
   "book-open": BookOpen,
 };
 
+/** Props of `ServerIcon`. */
+type ServerIconProps = {
+  /** Stored icon name; an unknown or empty name shows the default icon. */
+  name: string;
+  /** Tailwind classes for the icon size; defaults to `size-4`. */
+  className?: string;
+};
+
 /** Decorative icon of a server; an unknown or empty name shows the default server icon. */
-export function ServerIcon({ name, className }: { name: string; className?: string }) {
+export function ServerIcon({ name, className }: ServerIconProps) {
   /** Component for the stored name, or the default. */
   const Icon = SERVER_ICONS[name] ?? Server;
   return <Icon className={className ?? "size-4"} aria-hidden="true" />;

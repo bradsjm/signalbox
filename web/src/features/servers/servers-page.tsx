@@ -47,8 +47,14 @@ const STATE_FILTERS = [
 /** Milliseconds between list refreshes; slice 7 replaces polling with live data. */
 const POLL_MS = 5000;
 
+/** Props of `ToolsCount`. */
+type ToolsCountProps = {
+  /** Server whose tool counts the cell shows. */
+  server: Server;
+};
+
 /** Tools cell: enabled and total tool counts of one server, loaded from its capabilities. */
-function ToolsCount({ server }: { server: Server }) {
+function ToolsCount({ server }: ToolsCountProps) {
   /** Cached capabilities of the server. */
   const capabilities = useGetServerCapabilities(server.id, {
     query: { refetchInterval: POLL_MS },
@@ -65,16 +71,18 @@ function ToolsCount({ server }: { server: Server }) {
   );
 }
 
-/** Row actions of one server: Logs, Restart, Stop or Start, Edit, and Delete. */
-function RowActions({
-  server,
-  actions,
-  onDelete,
-}: {
+/** Props of `RowActions`. */
+type RowActionsProps = {
+  /** Server that the row shows. */
   server: Server;
+  /** Lifecycle actions shared with the server header. */
   actions: ServerActions;
+  /** Opens the delete confirmation for the server. */
   onDelete: (server: Server) => void;
-}) {
+};
+
+/** Row actions of one server: Logs, Restart, Stop or Start, Edit, and Delete. */
+function RowActions({ server, actions, onDelete }: RowActionsProps) {
   return (
     <div className="flex justify-end gap-0.5">
       <Button variant="ghost" size="icon-sm" asChild>

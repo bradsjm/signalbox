@@ -1,12 +1,12 @@
 import {
   type PromptInfo,
   type ResourceInfo,
-  type Server,
   type TemplateInfo,
   useGetServerCapabilities,
 } from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { ServerTabProps } from "./server-tab-props";
 
 /** Columns of the prompt grid: name and arguments, with required arguments marked. */
 const PROMPT_COLUMNS: DataColumn<PromptInfo>[] = [
@@ -66,7 +66,7 @@ const TEMPLATE_COLUMNS: DataColumn<TemplateInfo>[] = [
 ];
 
 /** Prompts tab: the grid of cached prompts with their arguments. */
-export function PromptsTab({ server }: { server: Server }) {
+export function PromptsTab({ server }: ServerTabProps) {
   /** Cached definitions of the server. */
   const capabilities = useGetServerCapabilities(server.id);
   if (!capabilities.data) {
@@ -89,7 +89,7 @@ export function PromptsTab({ server }: { server: Server }) {
 }
 
 /** Resources tab: the grid of cached resources and a second grid of resource templates. */
-export function ResourcesTab({ server }: { server: Server }) {
+export function ResourcesTab({ server }: ServerTabProps) {
   /** Cached definitions of the server. */
   const capabilities = useGetServerCapabilities(server.id);
   if (!capabilities.data) {

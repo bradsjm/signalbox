@@ -53,8 +53,16 @@ function rowStatus(
   return row.literal === "" ? { text: "Missing value", kind: "warn" } : { text: "Set", kind: "ok" };
 }
 
+/** Props of `StatusLabel`. */
+type StatusLabelProps = {
+  /** Status text, for example Set or Invalid name. */
+  text: string;
+  /** Status kind that picks the icon and the color. */
+  kind: "ok" | "warn" | "bad";
+};
+
 /** Icon and text that show the status of a row; the text keeps the status readable without color. */
-function StatusLabel({ text, kind }: { text: string; kind: "ok" | "warn" | "bad" }) {
+function StatusLabel({ text, kind }: StatusLabelProps) {
   /** Icon for the status kind. */
   const Icon = kind === "ok" ? CircleCheck : kind === "warn" ? TriangleAlert : CircleX;
   /** Color class for the status kind. */
@@ -68,14 +76,16 @@ function StatusLabel({ text, kind }: { text: string; kind: "ok" | "warn" | "bad"
   );
 }
 
-/** Dialog that imports `KEY=value` lines into the row list. */
-function DotEnvDialog({
-  onImport,
-  onClose,
-}: {
+/** Props of `DotEnvDialog`. */
+type DotEnvDialogProps = {
+  /** Receives the valid variables of the pasted text. */
   onImport: (vars: { name: string; value: string }[]) => void;
+  /** Closes the dialog. */
   onClose: () => void;
-}) {
+};
+
+/** Dialog that imports `KEY=value` lines into the row list. */
+function DotEnvDialog({ onImport, onClose }: DotEnvDialogProps) {
   /** Text typed or pasted into the dialog. */
   const [text, setText] = useState("");
   return (

@@ -37,6 +37,18 @@ export function useFieldErrors(): {
   return { errors, setErrors, clear };
 }
 
+/**
+ * Moves focus to the first control with `aria-invalid` inside `scope` after the errors render.
+ * Two animation frames pass first, so a step change and an opened section are in the DOM.
+ */
+export function focusFirstInvalid(scope: string): void {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>(`${scope} [aria-invalid="true"]`)?.focus(),
+    ),
+  );
+}
+
 /** Props that every field group of the server form receives. */
 export type FieldGroupProps = {
   /** Form instance with the values. */

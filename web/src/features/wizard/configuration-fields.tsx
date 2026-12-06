@@ -1,4 +1,5 @@
 import { Plus, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { FieldShell } from "@/components/field-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,26 +19,35 @@ import type { FieldGroupProps } from "./use-server-form";
 import { VarEditor } from "./var-editor";
 
 /** Option of a `SelectField`. */
-type SelectOption = { value: string; label: string; disabled?: boolean };
+type SelectOption = {
+  /** Value that the select reports when the option is chosen. */
+  value: string;
+  /** Visible option text. */
+  label: string;
+  /** True when the option cannot be chosen. */
+  disabled?: boolean;
+};
+
+/** Props of `SelectField`. */
+type SelectFieldProps = {
+  /** Form field name; the control id derives from it. */
+  name: string;
+  /** Visible label. */
+  label: string;
+  /** Persistent help text under the control. */
+  hint?: string;
+  /** Error message of the field. */
+  error?: string;
+  /** Selected option value. */
+  value: string;
+  /** Options in display order. */
+  options: SelectOption[];
+  /** Receives the value of the chosen option. */
+  onChange: (value: string) => void;
+};
 
 /** Labeled select with a hint and an error message. */
-function SelectField({
-  name,
-  label,
-  hint,
-  error,
-  value,
-  options,
-  onChange,
-}: {
-  name: string;
-  label: string;
-  hint?: string;
-  error?: string;
-  value: string;
-  options: SelectOption[];
-  onChange: (value: string) => void;
-}) {
+function SelectField({ name, label, hint, error, value, options, onChange }: SelectFieldProps) {
   return (
     <FieldShell id={fieldId(name)} label={label} hint={hint} error={error}>
       {(props) => (
@@ -71,18 +81,20 @@ function mountHint(mode: string): string {
     : "A bind source is a path on the Docker host, not in the gateway container. Mounts are read-only by default.";
 }
 
-/** Editor for the mount rows of the Advanced section. */
-function MountsEditor({
-  value,
-  onChange,
-  mode,
-  errors,
-}: {
+/** Props of `MountsEditor`. */
+type MountsEditorProps = {
+  /** Current mount rows. */
   value: MountRow[];
+  /** Receives the new rows after any change. */
   onChange: (value: MountRow[]) => void;
+  /** Docker mode of the gateway; it decides the path hint. */
   mode: string;
+  /** Current error messages by field name. */
   errors: Record<string, string>;
-}) {
+};
+
+/** Editor for the mount rows of the Advanced section. */
+function MountsEditor({ value, onChange, mode, errors }: MountsEditorProps) {
   /** Returns a copy of the rows with one row changed. */
   const patch = (index: number, change: Partial<MountRow>): MountRow[] =>
     value.map((row, i) => (i === index ? { ...row, ...change } : row));
@@ -106,6 +118,7 @@ function MountsEditor({
           </Select>
           <Input
             aria-label={`Mount ${index + 1} source`}
+            aria-invalid={Boolean(errors["spec.runtime.mounts"])}
             className="w-48 font-mono"
             autoCapitalize="none"
             spellCheck={false}
@@ -176,6 +189,16 @@ type ConfigurationFieldsProps = FieldGroupProps & {
 export function ConfigurationFields({ form, errors, clear, dockerMode }: ConfigurationFieldsProps) {
   /** Shared props of the text fields. */
   const group = { form, errors, clear };
+  /** True while any Advanced field has an error, so the section must be visible. */
+  const runtimeError = Object.keys(errors).some((key) => key.startsWith("spec.runtime"));
+  /** True while the Advanced section is open; it opens for an error and stays open until closed. */
+  const [advancedOpen, setAdvancedOpen] = useState(runtimeError);
+  // Opens the Advanced section when an error appears in it.
+  useEffect(() => {
+    if (runtimeError) {
+      setAdvancedOpen(true);
+    }
+  }, [runtimeError]);
   return (
     <form.Subscribe selector={(state) => state.values.spec}>
       {(spec) => (
@@ -400,7 +423,11 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                   />
                 )}
               </form.Field>
-              <details className="rounded-lg border p-3">
+              <details
+                open={advancedOpen}
+                onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+                className="rounded-lg border p-3"
+              >
                 <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
                 <div className="mt-3 grid gap-4">
                   <div className="grid gap-4 sm:grid-cols-2">

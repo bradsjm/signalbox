@@ -51,8 +51,14 @@ type DataTableProps<TData extends RowData> = {
   expandLabel?: (row: TData) => string;
 };
 
+/** Props of `SortIcon`. */
+type SortIconProps = {
+  /** Current sort direction of the column, or false when unsorted. */
+  direction: false | "asc" | "desc";
+};
+
 /** Sort direction icon of a header; decorative, the state is on the `aria-sort` attribute of the header. */
-function SortIcon({ direction }: { direction: false | "asc" | "desc" }) {
+function SortIcon({ direction }: SortIconProps) {
   if (direction === "asc") {
     return <ChevronUp className="size-3.5" aria-hidden="true" />;
   }

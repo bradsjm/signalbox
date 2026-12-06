@@ -31,8 +31,16 @@ const TONES: Record<StateTone, string> = {
   neutral: "bg-muted text-muted-foreground",
 };
 
+/** Props of `StatePill`. */
+type StatePillProps = {
+  /** Supervisor state name, for example `Ready`. */
+  state: string;
+  /** Health flag; `false` in `Ready` adds the Unhealthy badge. */
+  healthy: boolean;
+};
+
 /** Pill with the icon and text label of a server state, plus the amber badge for an unhealthy `Ready`. */
-export function StatePill({ state, healthy }: { state: string; healthy: boolean }) {
+export function StatePill({ state, healthy }: StatePillProps) {
   /** Label, icon, tone, and optional badge of the state. */
   const display = stateDisplay(state, healthy);
   /** Icon component of the pill. */

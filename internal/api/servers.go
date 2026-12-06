@@ -35,7 +35,7 @@ type CreateServerRequest struct {
 	Icon string `json:"icon,omitempty"`
 	// Enabled selects whether the gateway runs the server.
 	Enabled bool `json:"enabled"`
-	// CallTimeoutMs bounds one upstream call; zero means the default of 120000.
+	// CallTimeoutMs bounds one upstream call; zero uses the default call timeout setting.
 	CallTimeoutMs int `json:"callTimeoutMs,omitempty" minimum:"1000"`
 	// ProfileIDs lists the profiles that get a server rule for the new server.
 	ProfileIDs []string `json:"profileIds"`
@@ -58,7 +58,7 @@ type UpdateServerRequest struct {
 	Icon string `json:"icon,omitempty"`
 	// Enabled selects whether the gateway runs the server.
 	Enabled bool `json:"enabled"`
-	// CallTimeoutMs bounds one upstream call; zero means the default of 120000.
+	// CallTimeoutMs bounds one upstream call; zero uses the default call timeout setting.
 	CallTimeoutMs int `json:"callTimeoutMs,omitempty" minimum:"1000"`
 	// Spec is the server definition.
 	Spec upstream.ServerSpec `json:"spec"`
@@ -156,7 +156,7 @@ type Server struct {
 	Icon string `json:"icon"`
 	// Enabled selects whether the gateway runs the server.
 	Enabled bool `json:"enabled"`
-	// CallTimeoutMs bounds one upstream call.
+	// CallTimeoutMs bounds one upstream call; zero means the default call timeout setting applies.
 	CallTimeoutMs int `json:"callTimeoutMs"`
 	// Revision increases on each spec change.
 	Revision int `json:"revision"`
@@ -486,7 +486,9 @@ func (s *service) afterServerChange(ctx context.Context, id string) {
 	s.syncAll(ctx)
 }
 
-// callTimeout returns the request timeout, or the default when zero.
+// callTimeout returns the request timeout, or the default when zero. It serves
+// callers that need a concrete timeout, such as the wizard test; a stored server
+// keeps zero so the default call timeout setting applies at call time.
 func callTimeout(ms int) int64 {
 	if ms == 0 {
 		return defaultCallTimeoutMs
@@ -521,7 +523,7 @@ func (s *service) createServer(ctx context.Context, in *CreateServerInput) (*Ser
 	id := ulid.Make().String()
 	if err := s.Store.CreateServer(ctx, store.CreateServerParams{
 		ID: id, Slug: b.Slug, DisplayName: b.DisplayName, Description: b.Description, Icon: b.Icon,
-		Kind: b.Spec.Kind, Enabled: b.Enabled, Spec: raw, CallTimeoutMs: callTimeout(b.CallTimeoutMs),
+		Kind: b.Spec.Kind, Enabled: b.Enabled, Spec: raw, CallTimeoutMs: int64(b.CallTimeoutMs),
 	}); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, huma.Error409Conflict("slug already in use", &huma.ErrorDetail{Location: "body.slug", Message: "already in use", Value: b.Slug})
@@ -580,7 +582,7 @@ func (s *service) updateServer(ctx context.Context, in *UpdateServerInput) (*Ser
 	}
 	if err := s.Store.UpdateServer(ctx, in.ID, store.UpdateServerParams{
 		DisplayName: b.DisplayName, Description: b.Description, Icon: b.Icon, Kind: b.Spec.Kind,
-		Enabled: b.Enabled, Spec: raw, CallTimeoutMs: callTimeout(b.CallTimeoutMs),
+		Enabled: b.Enabled, Spec: raw, CallTimeoutMs: int64(b.CallTimeoutMs),
 	}); err != nil {
 		return nil, notFound(err, "server")
 	}

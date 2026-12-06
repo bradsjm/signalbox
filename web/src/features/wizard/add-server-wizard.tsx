@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Box, Boxes, Globe, Package, Terminal } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -35,7 +36,7 @@ import {
   type WizardStep,
 } from "./server-form";
 import { TestPanel } from "./test-panel";
-import { useFieldErrors, useServerForm } from "./use-server-form";
+import { focusFirstInvalid, useFieldErrors, useServerForm } from "./use-server-form";
 import { useServerTest } from "./use-server-test";
 
 /** Step names in the list on the left. */
@@ -104,6 +105,10 @@ type AddServerWizardProps = {
 export function AddServerWizard({ onClose }: AddServerWizardProps) {
   /** Query client that refreshes the grid after a create. */
   const queryClient = useQueryClient();
+  /** Navigation function for the redirect to the login page. */
+  const navigate = useNavigate();
+  /** Current location, which the login redirect returns to. */
+  const location = useLocation();
   /** Docker status; mode `none` disables the container cards. */
   const docker = useGetDockerStatus();
   /** Settings with the tool name separator. */
@@ -170,22 +175,28 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
     /** Name of the first invalid field. */
     const first = Object.keys(renamed)[0];
     setStep(first ? stepOfField(first) : 2);
+    focusFirstInvalid('[role="dialog"]');
   };
 
-  // A 422 from the test request maps to fields and returns the user to the step that owns the first one.
+  // A failed test request has three outcomes. A 401 sends the user to the login page, as the query
+  // cache handler does. Field errors return the user to the step that owns the first one. Any other
+  // problem stays in the test panel, which shows it.
   const problem = test.state.problem;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the problem object is the trigger
   useEffect(() => {
-    if (problem) {
-      showApiErrors(fieldErrors(problem.problem));
+    if (!problem) {
+      return;
+    }
+    if (problem.status === 401) {
+      void navigate({ to: "/login", search: { redirect: location.href } });
+      return;
+    }
+    /** Field messages of the problem. */
+    const mapped = fieldErrors(problem.problem);
+    if (Object.keys(mapped).length > 0) {
+      showApiErrors(mapped);
     }
   }, [problem]);
-
-  /** Moves focus to the first invalid control after the errors render. */
-  const focusInvalid = () =>
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>('[role="dialog"] [aria-invalid="true"]')?.focus(),
-    );
 
   /** Validates the current step and moves forward. */
   const next = () => {
@@ -200,7 +211,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
       const found = validateStep(values, step, takenSlugs);
       setErrors(found);
       if (Object.keys(found).length > 0) {
-        focusInvalid();
+        focusFirstInvalid('[role="dialog"]');
         return;
       }
       if (step === 2 && !slugEdited) {

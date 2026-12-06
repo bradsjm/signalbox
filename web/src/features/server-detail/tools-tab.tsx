@@ -3,7 +3,6 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   getGetServerCapabilitiesQueryKey,
-  type Server,
   type ToolInfo,
   useGetServerCapabilities,
   useListProfiles,
@@ -30,6 +29,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { profilesIncluding, schemaParams } from "./schema-params";
+import type { ServerTabProps } from "./server-tab-props";
 
 /** Annotation chips of one tool in display order. */
 function annotationChips(tool: ToolInfo): string[] {
@@ -41,8 +41,16 @@ function annotationChips(tool: ToolInfo): string[] {
   ].filter((chip) => chip !== "");
 }
 
+/** Props of `EnabledSwitch`. */
+type EnabledSwitchProps = {
+  /** ID of the server that owns the tool. */
+  serverId: string;
+  /** Tool that the switch controls. */
+  tool: ToolInfo;
+};
+
 /** Enabled switch of one tool; it saves on change and reloads the capabilities. */
-function EnabledSwitch({ serverId, tool }: { serverId: string; tool: ToolInfo }) {
+function EnabledSwitch({ serverId, tool }: EnabledSwitchProps) {
   /** Query client that refreshes the tool list after a change. */
   const queryClient = useQueryClient();
   /** Mutation that saves the flag. */
@@ -68,8 +76,16 @@ function EnabledSwitch({ serverId, tool }: { serverId: string; tool: ToolInfo })
   );
 }
 
+/** Props of `JsonDialog`. */
+type JsonDialogProps = {
+  /** Tool whose schemas the dialog shows. */
+  tool: ToolInfo;
+  /** Closes the dialog. */
+  onClose: () => void;
+};
+
 /** Read-only dialog with the formatted JSON schemas of one tool and a Copy button. */
-function JsonDialog({ tool, onClose }: { tool: ToolInfo; onClose: () => void }) {
+function JsonDialog({ tool, onClose }: JsonDialogProps) {
   /** Formatted input schema. */
   const input = JSON.stringify(tool.inputSchema, null, 2);
   /** Formatted output schema, or undefined when the tool has none. */
@@ -118,8 +134,16 @@ function JsonDialog({ tool, onClose }: { tool: ToolInfo; onClose: () => void }) 
   );
 }
 
+/** Props of `ToolDetail`. */
+type ToolDetailProps = {
+  /** Tool whose parameters the row shows. */
+  tool: ToolInfo;
+  /** Opens the JSON dialog for the tool. */
+  onViewJson: () => void;
+};
+
 /** Expanded row: the input schema as a parameter table and the View JSON button. */
-function ToolDetail({ tool, onViewJson }: { tool: ToolInfo; onViewJson: () => void }) {
+function ToolDetail({ tool, onViewJson }: ToolDetailProps) {
   /** Parameters of the input schema. */
   const params = schemaParams(tool.inputSchema);
   return (
@@ -160,7 +184,7 @@ function ToolDetail({ tool, onViewJson }: { tool: ToolInfo; onViewJson: () => vo
 }
 
 /** Tools tab: the tool grid with annotation chips, the enabled switch, and the profiles that include each tool. */
-export function ToolsTab({ server }: { server: Server }) {
+export function ToolsTab({ server }: ServerTabProps) {
   /** Cached tools of the server. */
   const capabilities = useGetServerCapabilities(server.id);
   /** Profiles, for the Profiles column. */

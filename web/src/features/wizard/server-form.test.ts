@@ -2,15 +2,18 @@
 // (`buildSpec` sends `[]` for empty arrays and drops the fields of other kinds), propose a valid
 // slug from the source (`slugFromSource`), import `.env` text (`parseDotEnv`), flag exposed tool
 // names above 64 characters (`longToolNames`), and report step errors by form field
-// (`validateStep`).
+// (`validateStep`, including the CPU and memory bounds), and read a stored timeout of 0 as an
+// empty field (`formFromServer`).
 // Defect: a `null` or missing array, a leftover field of another kind, or a wrong slug rule makes
 // the create request fail with a 422 or creates a server the user did not configure; a wrong
 // `.env` parse stores wrong values; a wrong length check hides a name that clients reject.
 // No stronger test covers it: the Go tests check the API rules, not the browser form mapping.
 import { describe, expect, it } from "vitest";
+import type { Server } from "@/api/gen/signalbox";
 import {
   buildSpec,
   defaultFormValues,
+  formFromServer,
   longToolNames,
   parseDotEnv,
   slugFromSource,
@@ -123,6 +126,16 @@ describe("buildSpec", () => {
     expect(buildSpec(values.spec).container).toEqual({ image: "img:1", args: [] });
   });
 
+  it("never turns a blank CPU or memory field into 0", () => {
+    /** Container form state with blank limits. */
+    const values = defaultFormValues("container-stdio");
+    values.spec.runtime.cpus = "";
+    values.spec.runtime.memoryMiB = " ";
+    /** Runtime block that the request would send. */
+    const runtime = buildSpec(values.spec).runtime;
+    expect([runtime?.cpus, runtime?.memoryMiB].map(Number.isNaN)).toEqual([true, true]);
+  });
+
   it("defaults the package version to latest and sends empty args", () => {
     /** Form state of a package server with a blank version. */
     const values = defaultFormValues("package");
@@ -133,6 +146,47 @@ describe("buildSpec", () => {
       version: "latest",
       args: [],
     });
+  });
+});
+
+describe("formFromServer", () => {
+  it("maps a stored timeout of 0 to an empty field and a value to seconds", () => {
+    /** Stored remote server with the default timeout. */
+    const server: Server = {
+      id: "id1",
+      slug: "s",
+      displayName: "S",
+      description: "",
+      icon: "",
+      enabled: true,
+      revision: 1,
+      callTimeoutMs: 0,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      capabilities: {
+        prompts: 0,
+        resources: 0,
+        templates: 0,
+        tools: 0,
+        serverInfo: { name: "", version: "" },
+      },
+      status: {
+        state: "Ready",
+        healthy: true,
+        reason: "",
+        era: "",
+        protocolVersion: "",
+        changedAt: "2026-01-01T00:00:00Z",
+        containerName: "",
+      },
+      spec: {
+        kind: "remote",
+        env: [],
+        remote: { url: "https://x.test", transport: "auto", headers: [], auth: { type: "none" } },
+      },
+    };
+    expect(formFromServer(server).callTimeoutSec).toBe("");
+    expect(formFromServer({ ...server, callTimeoutMs: 45000 }).callTimeoutSec).toBe("45");
   });
 });
 
@@ -164,6 +218,24 @@ describe("validateStep", () => {
     expect(Object.keys(validateStep(values, 3, ["taken"])).sort()).toEqual(["displayName", "slug"]);
     values.slug = "free";
     expect(Object.keys(validateStep(values, 3, ["taken"]))).toEqual(["displayName"]);
+  });
+
+  it("rejects a blank, low, high, or fractional CPU and memory limit and accepts the Go bounds", () => {
+    /** Container form state with a valid image. */
+    const values = defaultFormValues("container-stdio");
+    values.spec.container.image = "img:1";
+    /** Returns the runtime fields that step 2 reports for one CPU and memory pair. */
+    const invalid = (cpus: string, memoryMiB: string): string[] => {
+      values.spec.runtime.cpus = cpus;
+      values.spec.runtime.memoryMiB = memoryMiB;
+      return Object.keys(validateStep(values, 2, [])).sort();
+    };
+    expect(invalid("", "")).toEqual(["spec.runtime.cpus", "spec.runtime.memoryMiB"]);
+    expect(invalid("0.2", "127")).toEqual(["spec.runtime.cpus", "spec.runtime.memoryMiB"]);
+    expect(invalid("8.5", "16385")).toEqual(["spec.runtime.cpus", "spec.runtime.memoryMiB"]);
+    expect(invalid("1", "200.5")).toEqual(["spec.runtime.memoryMiB"]);
+    expect(invalid("0.25", "128")).toEqual([]);
+    expect(invalid("8", "16384")).toEqual([]);
   });
 
   it("requires the image of a container server although the generated schema allows an empty one", () => {

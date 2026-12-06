@@ -1,8 +1,9 @@
-import type { Server } from "@/api/gen/signalbox";
+import { type Server, useGetSettings } from "@/api/gen/signalbox";
 import { StatePill } from "@/components/state-pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { kindLabel } from "@/features/wizard/server-form";
 import { formatRelative } from "@/lib/format";
+import type { ServerTabProps } from "./server-tab-props";
 
 /** Returns the image reference or the URL of a server, or "-" when the spec has none. */
 function sourceOf(server: Server): string {
@@ -12,9 +13,18 @@ function sourceOf(server: Server): string {
 }
 
 /** Overview tab: state, last change, failure reason, connection facts, and resource limits. */
-export function OverviewTab({ server }: { server: Server }) {
+export function OverviewTab({ server }: ServerTabProps) {
   /** Server status. */
   const status = server.status;
+  /** Settings that hold the default call timeout. */
+  const settings = useGetSettings();
+  /** Call timeout as text: the server value, or the default with its current value when unset. */
+  const callTimeoutText =
+    server.callTimeoutMs > 0
+      ? `${server.callTimeoutMs / 1000} s`
+      : settings.data
+        ? `Default (${settings.data.defaultCallTimeoutMs / 1000} s)`
+        : "Default";
   /** Container limits, absent for a remote server. */
   const runtime = server.spec.runtime;
   /** Label and value of each fact row. */
@@ -60,7 +70,7 @@ export function OverviewTab({ server }: { server: Server }) {
     ],
     ["CPU limit", runtime ? `${runtime.cpus} CPU` : "-"],
     ["Memory limit", runtime ? `${runtime.memoryMiB} MiB` : "-"],
-    ["Call timeout", `${server.callTimeoutMs / 1000} s`],
+    ["Call timeout", callTimeoutText],
   ];
   return (
     <section className="grid max-w-3xl gap-4" aria-labelledby="overview-heading">

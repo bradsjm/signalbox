@@ -149,8 +149,8 @@ func TestServer_CreateUpdateRevisionCapabilities(t *testing.T) {
 		Spec json.RawMessage `json:"spec"`
 	}
 	e.do(http.MethodGet, "/api/v1/servers/"+id, nil, cookie).decode(t, &srv)
-	if srv.Slug != "alpha" || srv.Revision != 1 || srv.CallTimeoutMs != 120000 || srv.Status.State != "Ready" || srv.Capabilities.Tools != 6 {
-		t.Fatalf("server = %+v, want alpha revision 1 timeout 120000 Ready with 6 tools", srv)
+	if srv.Slug != "alpha" || srv.Revision != 1 || srv.CallTimeoutMs != 0 || srv.Status.State != "Ready" || srv.Capabilities.Tools != 6 {
+		t.Fatalf("server = %+v, want alpha revision 1 timeout 0 (default applies) Ready with 6 tools", srv)
 	}
 	// rules holds the rules of the profile after create.
 	rules, err := e.st.ListProfileRules(e.ctx, profile.ID)
@@ -199,6 +199,27 @@ func TestServer_CreateUpdateRevisionCapabilities(t *testing.T) {
 		r.decode(t, &srv)
 		if srv.Revision != 1 {
 			t.Fatalf("revision after metadata update = %d, want 1", srv.Revision)
+		}
+	}
+	// An own timeout is stored as given, and an update without one returns the server to the default.
+	for _, step := range []struct{ send, want int }{{30000, 30000}, {0, 0}} {
+		// cur holds the stored spec for the update body.
+		var cur struct {
+			Spec map[string]any `json:"spec"`
+		}
+		e.do(http.MethodGet, "/api/v1/servers/"+id, nil, cookie).decode(t, &cur)
+		// body holds the update request; a zero timeout leaves the key out.
+		body := map[string]any{"displayName": "Renamed", "enabled": true, "spec": cur.Spec}
+		if step.send != 0 {
+			body["callTimeoutMs"] = step.send
+		}
+		if r := e.do(http.MethodPut, "/api/v1/servers/"+id, body, cookie); r.status != http.StatusOK {
+			t.Fatalf("timeout update status = %d: %s", r.status, r.body)
+		} else {
+			r.decode(t, &srv)
+		}
+		if srv.CallTimeoutMs != step.want {
+			t.Fatalf("callTimeoutMs after sending %d = %d, want %d", step.send, srv.CallTimeoutMs, step.want)
 		}
 	}
 	if r := update(func(spec map[string]any) {

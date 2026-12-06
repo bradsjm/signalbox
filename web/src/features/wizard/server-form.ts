@@ -71,26 +71,57 @@ export type SpecValues = {
   /** Selected source kind. */
   kind: ServerKind;
   /** Image source of the container kinds. */
-  container: { image: string; command: string[]; args: string[]; port: string; path: string };
+  container: {
+    /** Image reference. */
+    image: string;
+    /** Command override tokens. */
+    command: string[];
+    /** Argument tokens. */
+    args: string[];
+    /** Container port as typed; used by the HTTP kind. */
+    port: string;
+    /** MCP path; used by the HTTP kind. */
+    path: string;
+  };
   /** Package source. */
-  package: { ecosystem: "npm" | "pypi"; name: string; version: string; args: string[] };
+  package: {
+    /** Package ecosystem. */
+    ecosystem: "npm" | "pypi";
+    /** Package name. */
+    name: string;
+    /** Version or tag; blank means `latest`. */
+    version: string;
+    /** Argument tokens. */
+    args: string[];
+  };
   /** Remote source. */
   remote: {
+    /** Endpoint URL. */
     url: string;
+    /** Transport choice. */
     transport: "auto" | "streamable-http" | "sse";
+    /** Authentication type and, for bearer, the secret ID. */
     auth: { type: "none" | "bearer"; secretId: string };
+    /** Custom header rows. */
     headers: VarRow[];
   };
   /** Environment variables of the container kinds. */
   env: VarRow[];
   /** Container limits and options. */
   runtime: {
+    /** CPU limit as typed. */
     cpus: string;
+    /** Memory limit in MiB as typed. */
     memoryMiB: string;
+    /** Network access or none. */
     network: "network" | "none";
+    /** Mount rows. */
     mounts: MountRow[];
+    /** True for a read-only root filesystem. */
     readOnlyRootFs: boolean;
+    /** User or UID:GID; blank uses the image default. */
     user: string;
+    /** True to keep the default Linux capabilities. */
     keepDefaultCapabilities: boolean;
   };
 };
@@ -155,6 +186,11 @@ function varRows(rows: VarRow[]): (EnvVar & HeaderVar)[] {
   );
 }
 
+/** Converts a required number field to a number; a blank or non-numeric field becomes NaN, never 0. */
+function numberField(text: string): number {
+  return text.trim() === "" ? Number.NaN : Number(text);
+}
+
 /** Converts a number field to a number, or undefined for a blank field; text becomes NaN. */
 function numberOrUndefined(text: string): number | undefined {
   return text.trim() === "" ? undefined : Number(text);
@@ -211,8 +247,8 @@ export function buildSpec(values: SpecValues): ServerSpec {
     /** Form values of the container runtime. */
     const rt = values.runtime;
     spec.runtime = {
-      cpus: Number(rt.cpus),
-      memoryMiB: Number(rt.memoryMiB),
+      cpus: numberField(rt.cpus),
+      memoryMiB: numberField(rt.memoryMiB),
       network: rt.network,
       mounts: rt.mounts.map(
         (m): Mount => ({
@@ -292,7 +328,7 @@ export function formFromServer(server: Server): ServerFormValues {
   values.displayName = server.displayName;
   values.description = server.description;
   values.icon = server.icon || "server";
-  values.callTimeoutSec = String(server.callTimeoutMs / 1000);
+  values.callTimeoutSec = server.callTimeoutMs > 0 ? String(server.callTimeoutMs / 1000) : "";
   values.spec.env = rowsFromApi(spec.env);
   if (spec.container) {
     values.spec.container = {
@@ -466,10 +502,49 @@ function formatMessage(field: string): string {
   if (field === "slug") {
     return "Use lower-case letters, digits, and dashes, starting with a letter or digit, up to 32 characters.";
   }
-  if (field.endsWith(".name")) {
-    return "Use letters, digits, and underscores or dashes only, without a leading digit.";
+  if (/^spec\.env\[\d+\]\.name$/.test(field)) {
+    return "Use letters, digits, and underscores, without a leading digit.";
+  }
+  if (/^spec\.remote\.headers\[\d+\]\.name$/.test(field)) {
+    return "Use letters, digits, and dashes only.";
   }
   return "Enter a valid value.";
+}
+
+/** Smallest CPU limit that the API accepts (`docker.MinCPUs`). */
+const MIN_CPUS = 0.25;
+
+/** Largest CPU limit that the API accepts (`docker.MaxCPUs`). */
+const MAX_CPUS = 8;
+
+/** Smallest memory limit in MiB that the API accepts (`docker.MinMemoryMiB`). */
+const MIN_MEMORY_MIB = 128;
+
+/** Largest memory limit in MiB that the API accepts (`docker.MaxMemoryMiB`). */
+const MAX_MEMORY_MIB = 16384;
+
+/**
+ * Checks the CPU and memory limits of a container kind against the Go limits. The generated
+ * schema has no bounds for them, and a blank field must not pass as 0.
+ */
+function runtimeErrors(values: ServerFormValues): Record<string, string> {
+  /** Messages under construction. */
+  const errors: Record<string, string> = {};
+  if (values.spec.kind === "remote") {
+    return errors;
+  }
+  /** Parsed CPU limit, NaN when blank or not a number. */
+  const cpus = numberField(values.spec.runtime.cpus);
+  if (!(cpus >= MIN_CPUS && cpus <= MAX_CPUS)) {
+    errors["spec.runtime.cpus"] = `Enter ${MIN_CPUS} to ${MAX_CPUS}.`;
+  }
+  /** Parsed memory limit, NaN when blank or not a number. */
+  const memory = numberField(values.spec.runtime.memoryMiB);
+  if (!(Number.isInteger(memory) && memory >= MIN_MEMORY_MIB && memory <= MAX_MEMORY_MIB)) {
+    errors["spec.runtime.memoryMiB"] =
+      `Enter a whole number from ${MIN_MEMORY_MIB} to ${MAX_MEMORY_MIB}.`;
+  }
+  return errors;
 }
 
 /** Required text fields of the selected kind that the generated schema leaves optional. */
@@ -511,11 +586,16 @@ export function validateStep(
       /** Form field of the issue. */
       const field = fieldName(issue.path);
       if (stepOfField(field) === step && !(field in errors)) {
-        errors[field] = issueText(issue as Parameters<typeof issueText>[0], formatMessage(field));
+        // The schema bound is in milliseconds, so the seconds field names its own unit.
+        errors[field] =
+          field === "callTimeoutSec"
+            ? "Enter 1 or more seconds."
+            : issueText(issue as Parameters<typeof issueText>[0], formatMessage(field));
       }
     }
   }
   if (step === 2) {
+    Object.assign(errors, runtimeErrors(values));
     /** Required field and its text. */
     for (const [field, text] of requiredFields(values)) {
       if (text.trim() === "" && !(field in errors)) {
