@@ -20,6 +20,26 @@ export const NPM_PACKAGE = { name: "@modelcontextprotocol/server-everything", ve
 /** Pinned PyPI package for the A3 PyPI wizard test (latest stable on 2026-12-06). */
 export const PYPI_PACKAGE = { name: "mcp-server-time", version: "2026.12.5" };
 
+/**
+ * Records the body of every non-streaming `/api/` response that the page receives from now on.
+ * The returned function waits for all bodies and returns them; a body that cannot be read fails
+ * the caller, so an unread response never counts as free of a secret.
+ */
+export function recordApiBodies(page: Page): () => Promise<string[]> {
+  /** Pending body reads, one per recorded response. */
+  const bodies: Promise<string>[] = [];
+  page.on("response", (response) => {
+    /** Path of the response URL. */
+    const path = new URL(response.url()).pathname;
+    /** True for an SSE response, whose body never ends while the page is open. */
+    const stream = response.headers()["content-type"]?.includes("text/event-stream");
+    if (path.startsWith("/api/") && !stream) {
+      bodies.push(response.text());
+    }
+  });
+  return () => Promise.all(bodies);
+}
+
 /** URL of the remote echo server that `scripts/e2e.sh` starts on the host. */
 export const REMOTE_URL = process.env.E2E_REMOTE_URL ?? "";
 

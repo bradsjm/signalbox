@@ -4,8 +4,10 @@
 # It builds the web app, the gateway, and the echo fixture image, starts a
 # Docker socket proxy, a remote echo MCP server, and the gateway on a fresh
 # data directory, runs `bunx playwright test` in web/, and removes everything
-# it started. It touches only its own processes and Docker objects that carry
-# the label dev.signalbox.managed; unrelated containers stay untouched.
+# it started. It touches only its own processes, its own proxy, the cache
+# volumes of the servers that the suite creates, and Docker objects labeled
+# with the install ID of its own gateway. Other Signalbox installs on the same
+# host and unrelated containers stay untouched.
 #
 # Requirements: bun, go, and a docker CLI that can reach the engine.
 # Chromium comes from `bunx playwright install chromium` (run once). If that
@@ -23,13 +25,18 @@ repo_root="$(pwd)"
 proxy_name="sb-e2e-proxy"
 gateway_port=18180
 echo_port=18199
-label="dev.signalbox.managed"
+label="dev.signalbox.install"
+# Cache volumes of the package servers that the A3 spec creates (web/e2e/data.ts).
+# The gateway creates them without labels, so the script removes them by name.
+cache_volumes=(sb-cache-e2e-npm sb-cache-e2e-pypi)
 
 # Temporary directory for binaries, the data directory, and logs.
 work="$(mktemp -d)"
 # PIDs of the background processes; empty until started.
 gateway_pid=""
 echo_pid=""
+# True after this run started the proxy container; cleanup removes only a proxy it started.
+proxy_started=false
 
 # Stops a background process by PID and waits for it; does nothing for an empty PID.
 stop_process() {
@@ -40,12 +47,18 @@ stop_process() {
   fi
 }
 
-# Prints the IDs of Docker objects of one kind (container, network, volume) that carry the label.
+# Prints the install ID that the gateway logged at start, or nothing before the gateway opened its store.
+install_id() {
+  grep -o '"install_id":"[^"]*"' "$work/gateway.log" 2>/dev/null | head -n 1 | cut -d '"' -f 4
+}
+
+# Prints the IDs of Docker objects of one kind (container, network, volume) that carry the install label.
 labeled() {
+  local filter="label=$label=$2"
   case "$1" in
-    container) docker ps -a --filter "label=$label" -q ;;
-    network) docker network ls --filter "label=$label" -q ;;
-    volume) docker volume ls --filter "label=$label" -q ;;
+    container) docker ps -a --filter "$filter" -q ;;
+    network) docker network ls --filter "$filter" -q ;;
+    volume) docker volume ls --filter "$filter" -q ;;
   esac
 }
 
@@ -58,14 +71,19 @@ cleanup() {
   # The gateway stops its containers on SIGTERM; wait so that it can finish.
   stop_process "$gateway_pid"
   stop_process "$echo_pid"
-  docker rm -f "$proxy_name" >/dev/null 2>&1
+  if [ "$proxy_started" = true ]; then
+    docker rm -f "$proxy_name" >/dev/null 2>&1
+  fi
   if [ "$status" -ne 0 ] && [ -f "$work/gateway.log" ]; then
     echo "--- gateway log (last 40 lines) ---" >&2
     tail -n 40 "$work/gateway.log" >&2
   fi
-  local leftovers=0 kind ids
+  local leftovers=0 kind ids id
+  # id is the install ID of this run's gateway; without it no labeled object can be this run's.
+  id="$(install_id)"
   for kind in container network volume; do
-    ids="$(labeled "$kind")"
+    [ -n "$id" ] || break
+    ids="$(labeled "$kind" "$id")"
     if [ -n "$ids" ]; then
       echo "e2e: labeled $kind left behind: $ids" >&2
       leftovers=1
@@ -76,6 +94,8 @@ cleanup() {
       esac
     fi
   done
+  # The cache volumes are expected leftovers (the gateway keeps them across restarts), so they do not fail the run.
+  docker volume rm "${cache_volumes[@]}" >/dev/null 2>&1
   rm -rf "$work"
   if [ "$status" -eq 0 ] && [ "$leftovers" -ne 0 ]; then
     status=1
@@ -108,7 +128,11 @@ go build -o "$work/echo-mcp" ./test/fixtures/echo-mcp
 docker build -q -f test/fixtures/echo-mcp/Dockerfile -t signalbox-echo-mcp:e2e . >/dev/null
 
 # Socket proxy: the gateway reaches the Docker engine through it, as in socket-proxy mode.
-docker rm -f "$proxy_name" >/dev/null 2>&1 || true
+if docker container inspect "$proxy_name" >/dev/null 2>&1; then
+  echo "e2e: container $proxy_name already exists; another e2e run may be active. Remove it and run again." >&2
+  exit 1
+fi
+proxy_started=true
 docker run -d --name "$proxy_name" \
   -e INFO=1 -e CONTAINERS=1 -e IMAGES=1 -e NETWORKS=1 -e VOLUMES=1 -e EVENTS=1 -e POST=1 -e EXEC=0 \
   -v /var/run/docker.sock:/var/run/docker.sock \

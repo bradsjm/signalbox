@@ -13,7 +13,9 @@ import {
   NPM_PACKAGE,
   PYPI_PACKAGE,
   REMOTE_URL,
+  recordApiBodies,
   SECRET_NAME,
+  SECRET_VALUE,
   SERVERS,
 } from "./data";
 
@@ -92,6 +94,8 @@ test("container HTTP server", async ({ page }) => {
 
 test("remote server with a bearer token from a secret", async ({ page }) => {
   await login(page);
+  // A4: responses about a server that references the secret must not contain its value.
+  const bodies = recordApiBodies(page);
   const dialog = await startWizard(page, /^Remote server/);
   await dialog.getByLabel("URL", { exact: true }).fill(REMOTE_URL);
   await dialog.getByRole("combobox", { name: "Authentication" }).click();
@@ -99,6 +103,16 @@ test("remote server with a bearer token from a secret", async ({ page }) => {
   await dialog.getByRole("combobox", { name: "Bearer token secret" }).click();
   await page.getByRole("option", { name: SECRET_NAME, exact: true }).click();
   await finishWizard(page, dialog, SERVERS.remote, READY_MS);
+
+  await page.getByRole("link", { name: SERVERS.remote.displayName, exact: true }).click();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(page.getByLabel("URL", { exact: true })).toHaveValue(REMOTE_URL);
+  const recorded = await bodies();
+  expect(recorded.filter((body) => body.includes(SECRET_VALUE))).toEqual([]);
+  // The recorder saw the server list and the server detail: more than one body holds the new slug.
+  expect(
+    recorded.filter((body) => body.includes(`"slug":"${SERVERS.remote.slug}"`)).length,
+  ).toBeGreaterThan(1);
 });
 
 test("npm package server", async ({ page }) => {
