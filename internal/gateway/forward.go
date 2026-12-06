@@ -1,0 +1,755 @@
+// Downstream request classification and upstream forwarding: the receiving
+// middleware fills the session map and reports denied and unknown names,
+// and each tool, prompt, and resource handler forwards to its upstream.
+package gateway
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"signalbox/internal/policy"
+	"signalbox/internal/upstream"
+)
+
+// receiveMiddleware returns the middleware shared by all profile servers. It
+// records each legacy session under its client for DisconnectClient and
+// classifies unknown names as denied or unknown before the SDK lookup. An
+// upstream -32602 is never denied: the tool handler reports it instead,
+// because this middleware only reports when the name is absent from the view.
+func (g *Gateway) receiveMiddleware() mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			// clientID holds the authenticated downstream client.
+			clientID := requestClient(req)
+			g.recordSession(req, clientID)
+			// outcome holds denied or unknown for names outside the view.
+			outcome, owner := g.classify(clientID, method, req)
+			// res holds the handler result; callErr holds the SDK lookup or handler error.
+			res, callErr := next(ctx, method, req)
+			if callErr != nil && (outcome == OutcomeDenied || outcome == OutcomeUnknown) {
+				// era, agentName and agentVersion describe the caller.
+				era, agentName, agentVersion := requestFacts(req)
+				// name holds the exposed name or URI of the request.
+				name, kind := requestName(method, req)
+				g.emit(CallEvent{
+					Started: time.Now(), ClientID: clientID, AgentName: agentName,
+					AgentVersion: agentVersion, Era: era, ServerID: owner,
+					Kind: kind, Name: name, Outcome: outcome, Error: callErr.Error(),
+				})
+			}
+			return res, callErr
+		}
+	}
+}
+
+// requestClient returns the client ID bound to one downstream request, or
+// empty when the request carries no bearer identity.
+func requestClient(req mcp.Request) string {
+	// extra holds the transport extras of the request.
+	extra := req.GetExtra()
+	if extra == nil || extra.TokenInfo == nil {
+		return ""
+	}
+	return extra.TokenInfo.UserID
+}
+
+// recordSession maps one legacy session ID to its client. Modern requests
+// carry a calendar protocol version in _meta and use temporary sessions,
+// which are never recorded so the map stays bounded.
+func (g *Gateway) recordSession(req mcp.Request, clientID string) {
+	if clientID == "" {
+		return
+	}
+	// sess holds the session of the request, if any.
+	sess := req.GetSession()
+	if sess == nil || sess.ID() == "" {
+		return
+	}
+	// params holds the request params for the era check. The list methods,
+	// ping, and notifications/initialized carry no params; HasParams tells
+	// those apart from requests that do, because GetParams returns a
+	// non-nil Params holding a nil pointer for them.
+	if mcp.HasParams(req) {
+		// params holds the present params for the _meta check.
+		if params := req.GetParams(); params != nil {
+			// version holds the modern protocol version from _meta, if present.
+			if version, ok := params.GetMeta()[mcp.MetaKeyProtocolVersion].(string); ok && isModernVersion(version) {
+				return
+			}
+		}
+	}
+	g.sessionClient.Store(sess.ID(), clientID)
+}
+
+// classify maps one tools/call, prompts/get, or resources/read name to
+// denied when it is absent from the principal's view but present in another
+// profile's view, and to unknown when it is nowhere. Other methods and
+// names inside the view report empty. The owner server ID is set for denied.
+func (g *Gateway) classify(clientID, method string, req mcp.Request) (outcome, owner string) {
+	// name holds the exposed name or URI; kind holds its call kind.
+	name, kind := requestName(method, req)
+	if name == "" {
+		return "", ""
+	}
+	// profileID holds the principal's current profile.
+	profileID, ok := g.cache.ProfileOf(clientID)
+	if !ok {
+		return "", ""
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	// own holds the principal's exposed set.
+	own, ok := g.views[profileID]
+	if ok && viewContains(own, kind, name) {
+		return "", ""
+	}
+	// id holds one other profile ID for the denied scan.
+	for id, view := range g.views {
+		if id == profileID {
+			continue
+		}
+		if ownerID, found := viewOwner(view, kind, name); found {
+			return OutcomeDenied, ownerID
+		}
+	}
+	return OutcomeUnknown, ""
+}
+
+// requestName extracts the exposed tool, prompt, or resource name of one
+// downstream request with its call kind. Other methods and requests without
+// params report empty.
+func requestName(method string, req mcp.Request) (name, kind string) {
+	if !mcp.HasParams(req) {
+		return "", ""
+	}
+	// params holds the request params for the type switch.
+	params := req.GetParams()
+	if params == nil {
+		return "", ""
+	}
+	switch method {
+	case methodCallTool:
+		// call holds the tool call params for the name.
+		call, ok := params.(*mcp.CallToolParamsRaw)
+		if !ok || call == nil {
+			return "", ""
+		}
+		return call.Name, KindTool
+	case methodGetPrompt:
+		// prompt holds the prompt params for the name.
+		prompt, ok := params.(*mcp.GetPromptParams)
+		if !ok || prompt == nil {
+			return "", ""
+		}
+		return prompt.Name, KindPrompt
+	case methodReadResource:
+		// resource holds the resource params for the URI.
+		resource, ok := params.(*mcp.ReadResourceParams)
+		if !ok || resource == nil {
+			return "", ""
+		}
+		return resource.URI, KindResource
+	default:
+		return "", ""
+	}
+}
+
+// viewContains reports whether one exposed set serves a name of a kind,
+// counting template matches for resource URIs.
+func viewContains(view policy.ProfileView, kind, name string) bool {
+	_, found := viewOwner(view, kind, name)
+	return found
+}
+
+// viewOwner returns the owning server of a name of a kind in one exposed
+// set: exact matches for tools, prompts, and resources, plus template
+// matches for resource URIs.
+func viewOwner(view policy.ProfileView, kind, name string) (string, bool) {
+	switch kind {
+	case KindTool:
+		// t holds one exposed tool for the name check.
+		for _, t := range view.Tools {
+			if t.Name == name {
+				return t.ServerID, true
+			}
+		}
+	case KindPrompt:
+		// p holds one exposed prompt for the name check.
+		for _, p := range view.Prompts {
+			if p.Name == name {
+				return p.ServerID, true
+			}
+		}
+	case KindResource:
+		// r holds one exposed resource for the URI check.
+		for _, r := range view.Resources {
+			if r.URI == name {
+				return r.ServerID, true
+			}
+		}
+		// t holds one exposed template for the URI match.
+		for _, t := range view.Templates {
+			if templateMatch(t.URITemplate, name) {
+				return t.ServerID, true
+			}
+		}
+	}
+	return "", false
+}
+
+// templateMatch reports whether one URI template with {placeholder} segments
+// matches a concrete URI. Literal segments must appear in order; the first
+// anchors the start and the last anchors the end.
+func templateMatch(tmpl, uri string) bool {
+	// parts holds the literal segments between placeholders.
+	var parts []string
+	// rest scans the template for the next placeholder.
+	rest := tmpl
+	for {
+		// open marks the next placeholder start.
+		open := strings.IndexByte(rest, '{')
+		if open < 0 {
+			parts = append(parts, rest)
+			break
+		}
+		parts = append(parts, rest[:open])
+		// close marks the placeholder end past the start.
+		close := strings.IndexByte(rest[open:], '}')
+		if close < 0 {
+			return false
+		}
+		rest = rest[open+close+1:]
+	}
+	// pos scans the URI for each literal segment in order.
+	pos := 0
+	// i holds the segment index; p holds one literal segment.
+	for i, p := range parts {
+		if p == "" {
+			continue
+		}
+		if i == 0 {
+			if !strings.HasPrefix(uri, p) {
+				return false
+			}
+			pos = len(p)
+			continue
+		}
+		// at marks the segment start at or after the scan position.
+		at := strings.Index(uri[pos:], p)
+		if at < 0 {
+			return false
+		}
+		pos += at + len(p)
+	}
+	// last holds the final literal segment for the end anchor.
+	if last := parts[len(parts)-1]; last != "" && !strings.HasSuffix(uri, last) {
+		return false
+	}
+	return true
+}
+
+// requestFacts returns the downstream era and agent label of one request.
+func requestFacts(req mcp.Request) (era, agentName, agentVersion string) {
+	era = EraLegacy
+	switch r := req.(type) {
+	case *mcp.CallToolRequest:
+		era = eraOfProtocol(r.ProtocolVersion())
+		if info := r.ClientInfo(); info != nil {
+			agentName, agentVersion = info.Name, info.Version
+		}
+	case *mcp.GetPromptRequest:
+		era = eraOfProtocol(r.ProtocolVersion())
+		if info := r.ClientInfo(); info != nil {
+			agentName, agentVersion = info.Name, info.Version
+		}
+	case *mcp.ReadResourceRequest:
+		era = eraOfProtocol(r.ProtocolVersion())
+		if info := r.ClientInfo(); info != nil {
+			agentName, agentVersion = info.Name, info.Version
+		}
+	}
+	return era, agentName, agentVersion
+}
+
+// eraOfProtocol maps one negotiated protocol version to modern or legacy.
+func eraOfProtocol(version string) string {
+	if version >= "2026-07-28" {
+		return EraModern
+	}
+	return EraLegacy
+}
+
+// makeToolHandler returns the closure that forwards one exposed tool to its
+// upstream server per TDS section 5.2.4.
+func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if !mcp.HasParams(req) {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "missing params"}
+		}
+		// start marks the downstream arrival time for the call event.
+		start := time.Now()
+		// clientID holds the authenticated downstream client.
+		clientID := requestClient(req)
+		// era, agentName and agentVersion describe the caller.
+		era, agentName, agentVersion := requestFacts(req)
+		// report emits one call event for this attempt.
+		report := func(outcome, errText string) {
+			g.emit(CallEvent{
+				Started: start, Duration: time.Since(start), ClientID: clientID,
+				AgentName: agentName, AgentVersion: agentVersion, Era: era,
+				ServerID: serverID, Kind: KindTool, Name: exposedName,
+				Outcome: outcome, Error: errText,
+			})
+		}
+		// sm holds the routing data of the server; state holds its last known state.
+		sm, state, ready := g.readyServer(serverID)
+		if !ready {
+			// text names the server state for the model to read.
+			text := notReadyText(sm, serverID, state)
+			report(OutcomeNotReady, text)
+			return &mcp.CallToolResult{
+				Content: []mcp.Content{&mcp.TextContent{Text: text}},
+				IsError: true,
+			}, nil
+		}
+		// sess holds the live upstream session.
+		sess, ok := g.upstream.Session(serverID)
+		if !ok {
+			// text names the server state for the model to read.
+			text := notReadyText(sm, serverID, state)
+			report(OutcomeNotReady, text)
+			return &mcp.CallToolResult{
+				Content: []mcp.Content{&mcp.TextContent{Text: text}},
+				IsError: true,
+			}, nil
+		}
+		g.upstream.MarkActivity(serverID)
+		// routeKey maps upstream progress back to this request when the
+		// downstream request carries a progress token.
+		routeKey := ""
+		if tok := req.Params.GetProgressToken(); tok != nil {
+			routeKey = g.progressAdd(req.Session, tok)
+			defer g.progressRemove(routeKey)
+		}
+		// upState unwraps the MRTR retry state, if this call is a retry.
+		upState, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodCallTool, exposedName, serverID)
+		if err != nil {
+			report(OutcomeProtocolError, err.Error())
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		// callCtx bounds the upstream call by the server timeout; its
+		// cancellation also ends the upstream call with the downstream one.
+		callCtx, cancel := context.WithTimeout(ctx, sm.timeout)
+		defer cancel()
+		// res holds the upstream result for pass-through.
+		res, err := sess.CallTool(callCtx, &mcp.CallToolParams{
+			Meta: g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
+			Name: upstreamName, Arguments: req.Params.Arguments,
+			InputResponses: req.Params.InputResponses, RequestState: upState,
+		})
+		if err != nil {
+			return g.toolCallError(callCtx, ctx, err, sm, report)
+		}
+		if res.NeedsInput() {
+			// sealed wraps the upstream state bound to this client, method,
+			// and name per TDS section 5.2.5.
+			sealed, serr := g.mrtrSeal(mrtrState{
+				V: mrtrVersion, Sid: serverID, Cid: clientID, M: methodCallTool,
+				N: exposedName, Rs: res.RequestState, Exp: time.Now().Add(mrtrTTL).Unix(),
+			})
+			if serr != nil {
+				report(OutcomeProtocolError, serr.Error())
+				return nil, serr
+			}
+			report(OutcomeInputRequired, "")
+			return &mcp.CallToolResult{InputRequests: res.InputRequests, RequestState: sealed}, nil
+		}
+		if res.IsError {
+			report(OutcomeToolError, toolText(res))
+			return res, nil
+		}
+		report(OutcomeOK, "")
+		return res, nil
+	}
+}
+
+// makePromptHandler returns the closure that forwards one exposed prompt to
+// its upstream server.
+func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) mcp.PromptHandler {
+	return func(ctx context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+		if !mcp.HasParams(req) {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "missing params"}
+		}
+		// start marks the downstream arrival time for the call event.
+		start := time.Now()
+		// clientID holds the authenticated downstream client.
+		clientID := requestClient(req)
+		// era, agentName and agentVersion describe the caller.
+		era, agentName, agentVersion := requestFacts(req)
+		// report emits one call event for this attempt.
+		report := func(outcome, errText string) {
+			g.emit(CallEvent{
+				Started: start, Duration: time.Since(start), ClientID: clientID,
+				AgentName: agentName, AgentVersion: agentVersion, Era: era,
+				ServerID: serverID, Kind: KindPrompt, Name: exposedName,
+				Outcome: outcome, Error: errText,
+			})
+		}
+		// sm holds the routing data of the server; state holds its last known state.
+		sm, state, ready := g.readyServer(serverID)
+		if !ready {
+			// text names the server state.
+			text := notReadyText(sm, serverID, state)
+			report(OutcomeNotReady, text)
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
+		}
+		// sess holds the live upstream session.
+		sess, ok := g.upstream.Session(serverID)
+		if !ok {
+			// text names the server state.
+			text := notReadyText(sm, serverID, state)
+			report(OutcomeNotReady, text)
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
+		}
+		g.upstream.MarkActivity(serverID)
+		// upState unwraps the MRTR retry state, if this call is a retry.
+		upState, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodGetPrompt, exposedName, serverID)
+		if err != nil {
+			report(OutcomeProtocolError, err.Error())
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		// callCtx bounds the upstream call by the server timeout.
+		callCtx, cancel := context.WithTimeout(ctx, sm.timeout)
+		defer cancel()
+		// res holds the upstream result for pass-through.
+		res, err := sess.GetPrompt(callCtx, &mcp.GetPromptParams{
+			Meta: g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
+			Name: upstreamName, Arguments: req.Params.Arguments,
+			InputResponses: req.Params.InputResponses, RequestState: upState,
+		})
+		if err != nil {
+			return g.promptCallError(callCtx, ctx, err, sm, report)
+		}
+		if res.NeedsInput() {
+			// sealed wraps the upstream state bound to this client, method, and name.
+			sealed, serr := g.mrtrSeal(mrtrState{
+				V: mrtrVersion, Sid: serverID, Cid: clientID, M: methodGetPrompt,
+				N: exposedName, Rs: res.RequestState, Exp: time.Now().Add(mrtrTTL).Unix(),
+			})
+			if serr != nil {
+				report(OutcomeProtocolError, serr.Error())
+				return nil, serr
+			}
+			report(OutcomeInputRequired, "")
+			return &mcp.GetPromptResult{Description: res.Description, Messages: res.Messages, InputRequests: res.InputRequests, RequestState: sealed}, nil
+		}
+		report(OutcomeOK, "")
+		return res, nil
+	}
+}
+
+// makeResourceHandler returns the closure that forwards one exposed resource
+// or template match to its owning upstream server. Resource URIs pass
+// through unchanged, so the downstream URI is the upstream URI.
+func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
+	return func(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		if !mcp.HasParams(req) {
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "missing params"}
+		}
+		// start marks the downstream arrival time for the call event.
+		start := time.Now()
+		// clientID holds the authenticated downstream client.
+		clientID := requestClient(req)
+		// era, agentName and agentVersion describe the caller.
+		era, agentName, agentVersion := requestFacts(req)
+		// uri is the downstream and upstream resource URI.
+		uri := req.Params.URI
+		// report emits one call event for this attempt.
+		report := func(outcome, errText string) {
+			g.emit(CallEvent{
+				Started: start, Duration: time.Since(start), ClientID: clientID,
+				AgentName: agentName, AgentVersion: agentVersion, Era: era,
+				ServerID: serverID, Kind: KindResource, Name: uri,
+				Outcome: outcome, Error: errText,
+			})
+		}
+		// sm holds the routing data of the server; state holds its last known state.
+		sm, state, ready := g.readyServer(serverID)
+		if !ready {
+			// text names the server state.
+			text := notReadyText(sm, serverID, state)
+			report(OutcomeNotReady, text)
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
+		}
+		// sess holds the live upstream session.
+		sess, ok := g.upstream.Session(serverID)
+		if !ok {
+			// text names the server state.
+			text := notReadyText(sm, serverID, state)
+			report(OutcomeNotReady, text)
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
+		}
+		g.upstream.MarkActivity(serverID)
+		// upState unwraps the MRTR retry state, if this call is a retry.
+		upState, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodReadResource, uri, serverID)
+		if err != nil {
+			report(OutcomeProtocolError, err.Error())
+			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+		}
+		// callCtx bounds the upstream call by the server timeout.
+		callCtx, cancel := context.WithTimeout(ctx, sm.timeout)
+		defer cancel()
+		// res holds the upstream result for pass-through.
+		res, err := sess.ReadResource(callCtx, &mcp.ReadResourceParams{
+			Meta: g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
+			URI:  uri, InputResponses: req.Params.InputResponses, RequestState: upState,
+		})
+		if err != nil {
+			return g.resourceCallError(callCtx, ctx, err, sm, report)
+		}
+		if res.NeedsInput() {
+			// sealed wraps the upstream state bound to this client, method, and URI.
+			sealed, serr := g.mrtrSeal(mrtrState{
+				V: mrtrVersion, Sid: serverID, Cid: clientID, M: methodReadResource,
+				N: uri, Rs: res.RequestState, Exp: time.Now().Add(mrtrTTL).Unix(),
+			})
+			if serr != nil {
+				report(OutcomeProtocolError, serr.Error())
+				return nil, serr
+			}
+			report(OutcomeInputRequired, "")
+			return &mcp.ReadResourceResult{Contents: res.Contents, InputRequests: res.InputRequests, RequestState: sealed}, nil
+		}
+		report(OutcomeOK, "")
+		return res, nil
+	}
+}
+
+// readyServer returns the routing data and supervisor state of one server
+// and whether it is Ready. Unknown servers report not ready with an empty state.
+func (g *Gateway) readyServer(serverID string) (serverMeta, upstream.State, bool) {
+	g.mu.RLock()
+	// sm holds the routing data of the server.
+	sm, ok := g.meta[serverID]
+	g.mu.RUnlock()
+	if !ok {
+		return serverMeta{}, "", false
+	}
+	// st holds the supervisor status of the server.
+	st, ok := g.upstream.Status(serverID)
+	if !ok || st.State != upstream.StateReady {
+		// state holds the last known supervisor state, empty when unknown.
+		state := upstream.State("")
+		if ok {
+			state = st.State
+		}
+		return sm, state, false
+	}
+	return sm, st.State, true
+}
+
+// upstreamEra reports whether one upstream server speaks the modern era.
+func (g *Gateway) upstreamEra(serverID string) bool {
+	// st holds the supervisor status of the server.
+	st, ok := g.upstream.Status(serverID)
+	return ok && st.Era == upstream.EraModern
+}
+
+// notReadyText names the server state for the model to read. An empty state
+// reports missing.
+func notReadyText(sm serverMeta, serverID string, state upstream.State) string {
+	// name holds the display name, falling back to the slug or server ID.
+	name := sm.displayName
+	if name == "" {
+		name = sm.slug
+	}
+	if name == "" {
+		name = serverID
+	}
+	// text holds the supervisor state, defaulting to missing when unknown.
+	text := string(state)
+	if text == "" {
+		text = "missing"
+	}
+	return "Server \"" + name + "\" is " + text + "."
+}
+
+// toolCallError maps one upstream tool failure to a downstream result: a
+// fired call timeout becomes an isError tool result, a dead downstream
+// context propagates, and a JSON-RPC error passes through with its code and
+// data and a slug-prefixed message. It never wraps with fmt.Errorf, which
+// would hide the code.
+func (g *Gateway) toolCallError(callCtx, ctx context.Context, err error, sm serverMeta, report func(string, string)) (*mcp.CallToolResult, error) {
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		// text names the timed-out server for the model to read.
+		text := "Server \"" + sm.displayName + "\" timed out."
+		report(OutcomeTimeout, text)
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: text}},
+			IsError: true,
+		}, nil
+	}
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		report(OutcomeCancelled, err.Error())
+		return nil, err
+	}
+	// jerr holds the upstream JSON-RPC error for pass-through.
+	var jerr *jsonrpc.Error
+	if errors.As(err, &jerr) {
+		// prefixed carries the same code and data with a slug-prefixed message.
+		prefixed := prefixError(jerr, sm.slug)
+		report(OutcomeProtocolError, prefixed.Message)
+		return nil, prefixed
+	}
+	report(OutcomeProtocolError, err.Error())
+	return nil, err
+}
+
+// promptCallError maps one upstream prompt failure like toolCallError, but a
+// fired timeout is a JSON-RPC error because prompts have no isError result.
+func (g *Gateway) promptCallError(callCtx, ctx context.Context, err error, sm serverMeta, report func(string, string)) (*mcp.GetPromptResult, error) {
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		// text names the timed-out server.
+		text := "Server \"" + sm.displayName + "\" timed out."
+		report(OutcomeTimeout, text)
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
+	}
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		report(OutcomeCancelled, err.Error())
+		return nil, err
+	}
+	// jerr holds the upstream JSON-RPC error for pass-through.
+	var jerr *jsonrpc.Error
+	if errors.As(err, &jerr) {
+		// prefixed carries the same code and data with a slug-prefixed message.
+		prefixed := prefixError(jerr, sm.slug)
+		report(OutcomeProtocolError, prefixed.Message)
+		return nil, prefixed
+	}
+	report(OutcomeProtocolError, err.Error())
+	return nil, err
+}
+
+// resourceCallError maps one upstream resource failure like promptCallError.
+func (g *Gateway) resourceCallError(callCtx, ctx context.Context, err error, sm serverMeta, report func(string, string)) (*mcp.ReadResourceResult, error) {
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		// text names the timed-out server.
+		text := "Server \"" + sm.displayName + "\" timed out."
+		report(OutcomeTimeout, text)
+		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
+	}
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		report(OutcomeCancelled, err.Error())
+		return nil, err
+	}
+	// jerr holds the upstream JSON-RPC error for pass-through.
+	var jerr *jsonrpc.Error
+	if errors.As(err, &jerr) {
+		// prefixed carries the same code and data with a slug-prefixed message.
+		prefixed := prefixError(jerr, sm.slug)
+		report(OutcomeProtocolError, prefixed.Message)
+		return nil, prefixed
+	}
+	report(OutcomeProtocolError, err.Error())
+	return nil, err
+}
+
+// prefixError adds the server slug to one upstream JSON-RPC error message,
+// keeping its code and data.
+func prefixError(err *jsonrpc.Error, slug string) *jsonrpc.Error {
+	// prefix holds the slug prefix, empty when the slug is unknown.
+	prefix := ""
+	if slug != "" {
+		prefix = slug + ": "
+	}
+	return &jsonrpc.Error{Code: err.Code, Message: prefix + err.Message, Data: err.Data}
+}
+
+// toolText renders the text of one isError tool result for the call record.
+func toolText(res *mcp.CallToolResult) string {
+	// out accumulates the text parts of the result.
+	out := ""
+	// c holds one content item for text extraction.
+	for _, c := range res.Content {
+		// t holds one text item.
+		if t, ok := c.(*mcp.TextContent); ok {
+			out += t.Text
+		}
+	}
+	return out
+}
+
+// forwardMeta builds the upstream request _meta: the trace keys pass through
+// unchanged, and modern upstreams get the downstream client capabilities so
+// they send only input requests the client can answer.
+func (g *Gateway) forwardMeta(downMeta map[string]any, caps *mcp.ClientCapabilities, modern bool) mcp.Meta {
+	// meta holds the upstream request metadata.
+	meta := mcp.Meta{}
+	// k holds one trace key for pass-through.
+	for _, k := range []string{"traceparent", "tracestate", "baggage"} {
+		if v, ok := downMeta[k]; ok {
+			meta[k] = v
+		}
+	}
+	if modern {
+		if caps == nil {
+			caps = &mcp.ClientCapabilities{}
+		}
+		meta[mcp.MetaKeyClientCapabilities] = caps
+	}
+	return meta
+}
+
+// progressAdd registers one downstream request under a gateway-unique token
+// and returns that token for the upstream call.
+func (g *Gateway) progressAdd(sess *mcp.ServerSession, token any) string {
+	// key holds the gateway-unique upstream progress token.
+	key := "sb-" + strconv.FormatUint(g.progressSeq.Add(1), 10)
+	g.progressMu.Lock()
+	g.progress[key] = progressRoute{session: sess, token: token}
+	g.progressMu.Unlock()
+	return key
+}
+
+// progressRemove forgets one gateway-unique progress token at call end.
+func (g *Gateway) progressRemove(key string) {
+	g.progressMu.Lock()
+	delete(g.progress, key)
+	g.progressMu.Unlock()
+}
+
+// OnUpstreamProgress relays one upstream progress notification to the
+// downstream request that owns the gateway-unique token. Unknown tokens are
+// ignored: their call already ended. The upstream manager calls it through
+// WithProgressHandler.
+func (g *Gateway) OnUpstreamProgress(ctx context.Context, serverID string, req *mcp.ProgressNotificationClientRequest) {
+	// key holds the gateway-unique token echoed by the upstream.
+	key, ok := req.Params.ProgressToken.(string)
+	if !ok {
+		return
+	}
+	g.progressMu.Lock()
+	// route holds the downstream request behind the token.
+	route, ok := g.progress[key]
+	g.progressMu.Unlock()
+	if !ok || route.session == nil {
+		return
+	}
+	_ = route.session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
+		ProgressToken: route.token, Progress: req.Params.Progress,
+		Total: req.Params.Total, Message: req.Params.Message,
+	})
+}
+
+// emit sends one call event to the sink, if any.
+func (g *Gateway) emit(ev CallEvent) {
+	if g.onCall != nil {
+		g.onCall(ev)
+	}
+}

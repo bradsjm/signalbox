@@ -1,0 +1,851 @@
+// Package gateway aggregates upstream MCP servers behind one downstream
+// endpoint: one profile server per access profile, era routing, bearer
+// auth, request forwarding with MRTR pass-through, and call events.
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"signalbox/internal/policy"
+	"signalbox/internal/store"
+	"signalbox/internal/upstream"
+)
+
+// Downstream method names classified by the gateway.
+const (
+	// methodCallTool is the tools/call method.
+	methodCallTool = "tools/call"
+	// methodGetPrompt is the prompts/get method.
+	methodGetPrompt = "prompts/get"
+	// methodReadResource is the resources/read method.
+	methodReadResource = "resources/read"
+)
+
+// Call kinds for CallEvent.Kind.
+const (
+	// KindTool is a tools/call request.
+	KindTool = "tool"
+	// KindPrompt is a prompts/get request.
+	KindPrompt = "prompt"
+	// KindResource is a resources/read request.
+	KindResource = "resource"
+)
+
+// Call outcomes for CallEvent.Outcome.
+const (
+	// OutcomeOK is a completed call.
+	OutcomeOK = "ok"
+	// OutcomeToolError is an upstream tool result with isError.
+	OutcomeToolError = "tool_error"
+	// OutcomeProtocolError is an upstream JSON-RPC error or gateway failure.
+	OutcomeProtocolError = "protocol_error"
+	// OutcomeDenied is a call to a name in another profile but not this one.
+	OutcomeDenied = "denied"
+	// OutcomeUnknown is a call to a name in no profile.
+	OutcomeUnknown = "unknown"
+	// OutcomeNotReady is a call to a server that is not Ready.
+	OutcomeNotReady = "not_ready"
+	// OutcomeTimeout is a call that exceeded the server call timeout.
+	OutcomeTimeout = "timeout"
+	// OutcomeCancelled is a call cancelled by the downstream client.
+	OutcomeCancelled = "cancelled"
+	// OutcomeInputRequired is an upstream MRTR input request passed through.
+	OutcomeInputRequired = "input_required"
+)
+
+// Eras for CallEvent.Era.
+const (
+	// EraModern is MCP 2026-07-28 and later.
+	EraModern = "modern"
+	// EraLegacy is MCP 2025-11-25 and earlier.
+	EraLegacy = "legacy"
+)
+
+// Gateway limits and defaults.
+const (
+	// anonymousClientID is the principal when auth mode is none.
+	anonymousClientID = "anonymous"
+	// defaultSeparator prefixes exposed names when the setting is absent.
+	defaultSeparator = "__"
+	// defaultCallTimeoutMs bounds one upstream call without a server setting.
+	defaultCallTimeoutMs = 120000
+	// legacySessionTimeout closes a legacy session after 30 min without traffic.
+	legacySessionTimeout = 30 * time.Minute
+	// maxLegacySessions caps legacy sessions per client; the 21st initialize fails.
+	maxLegacySessions = 20
+	// cacheTTLMs is the list ttlMs advertised to downstream clients.
+	cacheTTLMs = 60000
+	// cacheScopePrivate scopes list caching to the requesting client.
+	cacheScopePrivate = "private"
+)
+
+// versionRE matches a calendar protocol version in an MCP-Protocol-Version header.
+var versionRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
+// CallEvent is one finished downstream tool, prompt, or resource request.
+// Slice 4b consumes it; serve logs it at debug level.
+type CallEvent struct {
+	// Started is the time the downstream request arrived.
+	Started time.Time
+	// Duration is the handler wall time.
+	Duration time.Duration
+	// ClientID is the authenticated downstream client.
+	ClientID string
+	// AgentName is the downstream clientInfo name.
+	AgentName string
+	// AgentVersion is the downstream clientInfo version.
+	AgentVersion string
+	// Era is modern or legacy for the downstream request.
+	Era string
+	// ServerID is the owning upstream server, empty for denied and unknown.
+	ServerID string
+	// Kind is tool, prompt, or resource.
+	Kind string
+	// Name is the exposed tool, prompt, or resource URI.
+	Name string
+	// Outcome is one of the Outcome* codes.
+	Outcome string
+	// Error is the short error text, empty on success.
+	Error string
+}
+
+// serverMeta is the per-server routing data refreshed on every sync.
+type serverMeta struct {
+	// slug prefixes exposed names.
+	slug string
+	// displayName names the server in not-ready tool errors.
+	displayName string
+	// timeout bounds one upstream call.
+	timeout time.Duration
+}
+
+// progressRoute maps one gateway-unique upstream progress token back to the
+// downstream request and its original token.
+type progressRoute struct {
+	// session is the downstream server session for the notification.
+	session *mcp.ServerSession
+	// token is the downstream request progress token.
+	token any
+}
+
+// Gateway holds one profile server per access profile and forwards
+// downstream requests to upstream sessions.
+type Gateway struct {
+	// store reads profiles, rules, servers, capabilities, and settings.
+	store *store.Store
+	// cache maps bearer tokens and client IDs to profiles.
+	cache *policy.Cache
+	// upstream owns one supervised connection per enabled server.
+	upstream *upstream.Manager
+	// version is the gateway version in server info.
+	version string
+	// onCall receives one event per finished downstream request, or nil.
+	onCall func(CallEvent)
+	// mu guards servers, views, revisions, and meta.
+	mu sync.RWMutex
+	// servers maps profile IDs to profile servers.
+	servers map[string]*mcp.Server
+	// views maps profile IDs to the last synced exposed set.
+	views map[string]policy.ProfileView
+	// revisions maps profile IDs to the last synced revision hash.
+	revisions map[string]string
+	// meta maps server IDs to routing data.
+	meta map[string]serverMeta
+	// sessionClient maps legacy session IDs to client IDs.
+	sessionClient sync.Map
+	// modernMu guards modern.
+	modernMu sync.Mutex
+	// modern maps client IDs to the cancel functions of in-flight modern requests.
+	modern map[string]map[uint64]context.CancelFunc
+	// modernSeq numbers in-flight modern requests for the cancel map.
+	modernSeq atomic.Uint64
+	// progressMu guards progress.
+	progressMu sync.Mutex
+	// progress maps gateway-unique upstream tokens to downstream routes.
+	progress map[string]progressRoute
+	// progressSeq numbers gateway-unique progress tokens.
+	progressSeq atomic.Uint64
+}
+
+// Option configures a Gateway.
+type Option func(*Gateway)
+
+// WithOnCall sets the call event sink. Slice 4b consumes it; serve logs at debug level.
+func WithOnCall(fn func(CallEvent)) Option {
+	// opt applies the event sink to the gateway.
+	return func(g *Gateway) { g.onCall = fn }
+}
+
+// New creates a gateway. The caller runs SyncAll after the upstream manager
+// starts and wires SyncServer to its onCaps callback.
+func New(st *store.Store, cache *policy.Cache, mgr *upstream.Manager, version string, opts ...Option) *Gateway {
+	// g holds the gateway under construction for option application.
+	g := &Gateway{
+		store: st, cache: cache, upstream: mgr, version: version,
+		servers: map[string]*mcp.Server{}, views: map[string]policy.ProfileView{},
+		revisions: map[string]string{}, meta: map[string]serverMeta{},
+		modern:   map[string]map[uint64]context.CancelFunc{},
+		progress: map[string]progressRoute{},
+	}
+	// opt holds one caller option for application.
+	for _, opt := range opts {
+		opt(g)
+	}
+	return g
+}
+
+// SyncAll rebuilds every profile view from the store and syncs each profile
+// server, creating servers for new profiles and dropping deleted ones. A
+// profile whose revision is unchanged is skipped.
+func (g *Gateway) SyncAll(ctx context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.syncLocked(ctx)
+}
+
+// SyncServer rebuilds every profile view after one upstream server changed
+// its capabilities. Only profiles with a new revision are re-synced.
+func (g *Gateway) SyncServer(ctx context.Context, serverID string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.syncLocked(ctx)
+}
+
+// ProfileView returns the last synced exposed set of one profile for later
+// slices. It reports false when the profile is unknown.
+func (g *Gateway) ProfileView(profileID string) (policy.ProfileView, bool) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	// view holds the synced exposed set of the profile.
+	view, ok := g.views[profileID]
+	return view, ok
+}
+
+// DisconnectClient closes the legacy sessions of one client and cancels its
+// in-flight modern requests, including open listen streams. The admin API
+// calls it on profile moves, token rotation, and client deletion.
+func (g *Gateway) DisconnectClient(clientID string) {
+	g.modernMu.Lock()
+	// cancels holds the in-flight modern request cancels of the client.
+	cancels := g.modern[clientID]
+	delete(g.modern, clientID)
+	g.modernMu.Unlock()
+	// cancel ends one in-flight modern request of the client.
+	for _, cancel := range cancels {
+		cancel()
+	}
+	g.mu.RLock()
+	// servers holds the profile servers for the session scan.
+	servers := make([]*mcp.Server, 0, len(g.servers))
+	// srv holds one profile server for the session scan.
+	for _, srv := range g.servers {
+		servers = append(servers, srv)
+	}
+	g.mu.RUnlock()
+	// srv holds one profile server for session closing.
+	for _, srv := range servers {
+		// ss holds one legacy session for the ownership check.
+		for ss := range srv.Sessions() {
+			// owner holds the client ID recorded for the session.
+			owner, ok := g.sessionClient.Load(ss.ID())
+			if !ok || owner != clientID {
+				continue
+			}
+			_ = ss.Close()
+			g.sessionClient.Delete(ss.ID())
+		}
+	}
+}
+
+// Handler returns the /mcp handler: bearer auth, the era router, and both
+// SDK handlers. The caller mounts it through the httpserver Mount hook.
+func (g *Gateway) Handler() http.Handler {
+	// modern serves 2026-07-28 without sessions.
+	modern := mcp.NewStreamableHTTPHandler(g.getServer, &mcp.StreamableHTTPOptions{
+		Stateless: true, PropagateRequestCancellation: true,
+	})
+	// legacy serves 2025-11-25 and earlier with sessions.
+	legacy := mcp.NewStreamableHTTPHandler(g.getServer, &mcp.StreamableHTTPOptions{
+		SessionTimeout: legacySessionTimeout,
+	})
+	// tracked cancels each modern request with DisconnectClient.
+	tracked := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// trackedCtx carries the cancellable modern request context.
+		trackedCtx, untrack := g.trackModern(r)
+		defer untrack()
+		modern.ServeHTTP(w, r.WithContext(trackedCtx))
+	})
+	// limited rejects the 21st concurrent legacy session of a client.
+	limited := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.Header.Get("Mcp-Session-Id") == "" && g.overSessionLimit(r) {
+			http.Error(w, "too many sessions", http.StatusTooManyRequests)
+			return
+		}
+		legacy.ServeHTTP(w, r)
+	})
+	// router sends modern POSTs to the stateless handler and everything else
+	// to the legacy handler, per TDS section 5.2.1.
+	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && isModernVersion(r.Header.Get("MCP-Protocol-Version")) {
+			tracked.ServeHTTP(w, r)
+			return
+		}
+		limited.ServeHTTP(w, r)
+	})
+	// authed verifies the bearer token and binds the session to the client ID.
+	authed := auth.RequireBearerToken(g.verifyToken, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(router)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g.authMode(r.Context()) == authModeNone {
+			// Without bearer auth the SDK still needs an Authorization
+			// header, so an absent one becomes the anonymous placeholder
+			// that the verifier maps to the anonymous client.
+			if r.Header.Get("Authorization") == "" {
+				r.Header.Set("Authorization", "Bearer signalbox-anonymous")
+			}
+		} else if r.Header.Get("Authorization") == "" {
+			// The SDK sends no challenge for a missing token, so add the
+			// Bearer challenge here per TDS section 5.2.2.
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		authed.ServeHTTP(w, r)
+	})
+}
+
+// authModeNone disables bearer checks; every request is the anonymous client.
+const authModeNone = "none"
+
+// authMode returns the client_auth_mode setting, defaulting to token.
+func (g *Gateway) authMode(ctx context.Context) string {
+	// raw holds the stored auth mode; absent or invalid means token.
+	raw, err := g.store.GetSetting(ctx, store.SettingClientAuthMode)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			slog.Warn("gateway read auth mode", "error", err)
+		}
+		return "token"
+	}
+	if strings.TrimSpace(raw) == authModeNone {
+		return authModeNone
+	}
+	return "token"
+}
+
+// verifyToken maps one bearer token to its client, or to the anonymous
+// client in auth mode none. Unknown tokens report auth.ErrInvalidToken.
+func (g *Gateway) verifyToken(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+	if g.authMode(ctx) == authModeNone {
+		return &auth.TokenInfo{UserID: anonymousClientID}, nil
+	}
+	// clientID holds the authenticated client; ok reports a known token.
+	clientID, _, ok := g.cache.Authenticate(token)
+	if !ok {
+		return nil, auth.ErrInvalidToken
+	}
+	return &auth.TokenInfo{UserID: clientID}, nil
+}
+
+// getServer selects the profile server of the principal's current profile.
+// A profile move takes effect on the next request; unknown principals get no server.
+func (g *Gateway) getServer(r *http.Request) *mcp.Server {
+	// ti holds the verified bearer identity of the request.
+	ti := auth.TokenInfoFromContext(r.Context())
+	if ti == nil {
+		return nil
+	}
+	// profileID holds the principal's current profile.
+	profileID, ok := g.cache.ProfileOf(ti.UserID)
+	if !ok {
+		return nil
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.servers[profileID]
+}
+
+// isModernVersion reports whether one MCP-Protocol-Version header selects
+// the modern handler: a calendar date on or after 2026-07-28.
+func isModernVersion(header string) bool {
+	return versionRE.MatchString(header) && header >= "2026-07-28"
+}
+
+// trackModern registers one modern request context under its client so
+// DisconnectClient cancels it. It returns the child context and untrack.
+func (g *Gateway) trackModern(r *http.Request) (context.Context, func()) {
+	// clientID holds the principal of the modern request, if any.
+	var clientID string
+	if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
+		clientID = ti.UserID
+	}
+	// trackedCtx ends with DisconnectClient or the request.
+	trackedCtx, cancel := context.WithCancel(r.Context())
+	if clientID == "" {
+		return trackedCtx, cancel
+	}
+	// id numbers this request in the client cancel map.
+	id := g.modernSeq.Add(1)
+	g.modernMu.Lock()
+	// pending holds the in-flight cancels of the client.
+	pending, ok := g.modern[clientID]
+	if !ok {
+		pending = map[uint64]context.CancelFunc{}
+		g.modern[clientID] = pending
+	}
+	pending[id] = cancel
+	g.modernMu.Unlock()
+	// untrack forgets the request without cancelling it.
+	untrack := func() {
+		g.modernMu.Lock()
+		// pending holds the remaining in-flight cancels of the client.
+		if pending, ok := g.modern[clientID]; ok {
+			delete(pending, id)
+			if len(pending) == 0 {
+				delete(g.modern, clientID)
+			}
+		}
+		g.modernMu.Unlock()
+	}
+	return trackedCtx, untrack
+}
+
+// overSessionLimit reports whether a sessionless POST carries a legacy
+// initialize that would exceed the per-client session cap.
+func (g *Gateway) overSessionLimit(r *http.Request) bool {
+	// ti holds the verified bearer identity of the request.
+	ti := auth.TokenInfoFromContext(r.Context())
+	if ti == nil {
+		return false
+	}
+	// body holds the request body for the initialize check, restored below.
+	body, err := io.ReadAll(r.Body)
+	_ = r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil || !isInitializeBody(body) {
+		return false
+	}
+	return g.sessionCount(ti.UserID) >= maxLegacySessions
+}
+
+// isInitializeBody reports whether one JSON-RPC body opens a session with an
+// initialize request, either alone or inside a batch.
+func isInitializeBody(body []byte) bool {
+	// single holds one JSON-RPC request for the method check.
+	var single struct {
+		// Method is the JSON-RPC method name.
+		Method string `json:"method"`
+	}
+	if err := json.Unmarshal(body, &single); err == nil {
+		return single.Method == "initialize"
+	}
+	// batch holds one JSON-RPC batch for the initialize scan.
+	var batch []struct {
+		// Method is the JSON-RPC method name.
+		Method string `json:"method"`
+	}
+	if err := json.Unmarshal(body, &batch); err != nil {
+		return false
+	}
+	// req holds one batched request for the method check.
+	for _, req := range batch {
+		if req.Method == "initialize" {
+			return true
+		}
+	}
+	return false
+}
+
+// sessionCount counts the known legacy sessions of one client across all
+// profile servers.
+func (g *Gateway) sessionCount(clientID string) int {
+	g.mu.RLock()
+	// servers holds the profile servers for the session scan.
+	servers := make([]*mcp.Server, 0, len(g.servers))
+	// srv holds one profile server for the session scan.
+	for _, srv := range g.servers {
+		servers = append(servers, srv)
+	}
+	g.mu.RUnlock()
+	// n counts the sessions owned by the client.
+	n := 0
+	// srv holds one profile server for session counting.
+	for _, srv := range servers {
+		// ss holds one session for the ownership check.
+		for ss := range srv.Sessions() {
+			// owner holds the client ID recorded for the session.
+			owner, ok := g.sessionClient.Load(ss.ID())
+			if ok && owner == clientID {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// syncLocked rebuilds every profile view from the store and syncs each
+// profile server. The caller holds the write lock.
+func (g *Gateway) syncLocked(ctx context.Context) error {
+	// separator prefixes exposed names; it defaults to a double underscore.
+	separator := defaultSeparator
+	// raw holds the stored separator value when present.
+	if raw, err := g.store.GetSetting(ctx, store.SettingToolSeparator); err == nil && raw != "" {
+		separator = raw
+	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	// profiles holds all profile rows for the view rebuild.
+	profiles, err := g.store.ListProfiles(ctx)
+	if err != nil {
+		return err
+	}
+	// servers holds all server rows for the view inputs and routing meta.
+	servers, err := g.store.ListServers(ctx)
+	if err != nil {
+		return err
+	}
+	// caps holds all cached capability rows for decoding.
+	caps, err := g.store.ListServerCapabilities(ctx)
+	if err != nil {
+		return err
+	}
+	// decoded maps server IDs to decoded capability lists; a row that does
+	// not decode contributes nothing, like a server with no cache.
+	decoded := map[string]*store.CachedLists{}
+	// row holds one capability row for decoding.
+	for _, row := range caps {
+		// lists holds the decoded tools, prompts, resources, and templates.
+		lists, err := store.UnmarshalLists(row.Tools, row.Prompts, row.Resources, row.Templates)
+		if err != nil {
+			slog.Warn("gateway skipped undecodable capabilities", "server", row.ServerID, "error", err)
+			continue
+		}
+		// cached holds the decoded lists for the view input.
+		cached := lists
+		decoded[row.ServerID] = &cached
+	}
+	// toolFlags holds every tool flag ordered by server and tool.
+	toolFlags, err := g.store.ListAllToolSettings(ctx)
+	if err != nil {
+		return err
+	}
+	// toolsByServer maps server IDs to per-tool enabled flags.
+	toolsByServer := map[string]map[string]bool{}
+	// setting holds one tool flag for the enabled map.
+	for _, setting := range toolFlags {
+		// flags holds the tool flags of one server.
+		flags, ok := toolsByServer[setting.ServerID]
+		if !ok {
+			flags = map[string]bool{}
+			toolsByServer[setting.ServerID] = flags
+		}
+		flags[setting.ToolName] = setting.Enabled != 0
+	}
+	// inputs holds the per-server view inputs in store order.
+	inputs := make([]policy.ServerCaps, 0, len(servers))
+	// meta holds the refreshed routing data for every server row.
+	meta := make(map[string]serverMeta, len(servers))
+	// row holds one server row for the view input.
+	for _, row := range servers {
+		// timeout bounds one upstream call, defaulting to 120 s.
+		timeout := time.Duration(row.CallTimeoutMs) * time.Millisecond
+		if timeout <= 0 {
+			timeout = defaultCallTimeoutMs * time.Millisecond
+		}
+		// display holds the human-readable name for not-ready errors.
+		display := row.DisplayName
+		if display == "" {
+			display = row.Slug
+		}
+		meta[row.ID] = serverMeta{slug: row.Slug, displayName: display, timeout: timeout}
+		inputs = append(inputs, policy.ServerCaps{
+			ServerID: row.ID, Slug: row.Slug, Enabled: row.Enabled != 0,
+			ToolsEnabled: toolsByServer[row.ID], Cached: decoded[row.ID],
+		})
+	}
+	g.meta = meta
+	// seen marks the profiles that still exist for server dropping.
+	seen := map[string]bool{}
+	// profile holds one profile row for the view rebuild.
+	for _, profile := range profiles {
+		seen[profile.ID] = true
+		// rules holds the allow rules of the profile.
+		rules, err := g.store.ListProfileRules(ctx, profile.ID)
+		if err != nil {
+			return err
+		}
+		// in holds one rule input for the view build.
+		in := make([]policy.ProfileRule, 0, len(rules))
+		// rule holds one stored rule for conversion.
+		for _, rule := range rules {
+			in = append(in, policy.ProfileRule{
+				Kind: rule.Kind, ServerID: rule.ServerID.String, ToolName: rule.ToolName.String,
+			})
+		}
+		// view holds the rebuilt exposed set of the profile.
+		view := policy.BuildProfileView(policy.Profile{ID: profile.ID, Name: profile.Name, Rules: in}, inputs, separator)
+		if g.revisions[profile.ID] == view.Revision {
+			continue
+		}
+		// srv holds the profile server, created for a new profile.
+		srv, ok := g.servers[profile.ID]
+		if !ok {
+			srv = g.newProfileServer()
+			g.servers[profile.ID] = srv
+		}
+		// prev holds the previously synced set, empty for a new profile.
+		prev := g.views[profile.ID]
+		g.syncProfileServer(srv, prev, view)
+		g.views[profile.ID] = view
+		g.revisions[profile.ID] = view.Revision
+	}
+	// id holds one synced profile ID for the drop scan.
+	for id, srv := range g.servers {
+		if seen[id] {
+			continue
+		}
+		// ss holds one session of the dropped profile for closing.
+		for ss := range srv.Sessions() {
+			_ = ss.Close()
+			g.sessionClient.Delete(ss.ID())
+		}
+		delete(g.servers, id)
+		delete(g.views, id)
+		delete(g.revisions, id)
+	}
+	return nil
+}
+
+// newProfileServer creates one profile server with listChanged capabilities,
+// private list caching, and the classification middleware.
+func (g *Gateway) newProfileServer() *mcp.Server {
+	// srv holds the profile server under construction.
+	srv := mcp.NewServer(&mcp.Implementation{Name: "signalbox", Version: g.version}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{
+			Tools:     &mcp.ToolCapabilities{ListChanged: true},
+			Prompts:   &mcp.PromptCapabilities{ListChanged: true},
+			Resources: &mcp.ResourceCapabilities{ListChanged: true},
+		},
+		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+			c.TTLMs = cacheTTLMs
+			c.CacheScope = cacheScopePrivate
+		},
+	})
+	srv.AddReceivingMiddleware(g.receiveMiddleware())
+	return srv
+}
+
+// syncProfileServer diffs one profile server from the previous view to the
+// next view, adding new or changed items and removing dropped ones. Each
+// mutating call is guarded by recover so one bad definition cannot stop the gateway.
+func (g *Gateway) syncProfileServer(srv *mcp.Server, prev, next policy.ProfileView) {
+	// prevTools maps exposed names to the previous tool definitions.
+	prevTools := map[string]*mcp.Tool{}
+	// t holds one previous tool for the map.
+	for _, t := range prev.Tools {
+		prevTools[t.Name] = t.Tool
+	}
+	// nextTools maps exposed names to the next tool definitions.
+	nextTools := map[string]*mcp.Tool{}
+	// t holds one next tool for the map.
+	for _, t := range next.Tools {
+		nextTools[t.Name] = t.Tool
+	}
+	// removedTools holds exposed names that left the view.
+	var removedTools []string
+	// name holds one previous tool name for the removal scan.
+	for name := range prevTools {
+		if _, ok := nextTools[name]; !ok {
+			removedTools = append(removedTools, name)
+		}
+	}
+	if len(removedTools) > 0 {
+		guardSync("remove tools "+strings.Join(removedTools, ","), func() {
+			srv.RemoveTools(removedTools...)
+		})
+	}
+	// t holds one next tool for the add scan.
+	for _, t := range next.Tools {
+		// old holds the previous definition for the change check.
+		old, ok := prevTools[t.Name]
+		if ok && toolJSON(old) == toolJSON(t.Tool) {
+			continue
+		}
+		// exposed holds the tool under sync for its handler closure.
+		exposed := t
+		guardSync("add tool "+t.Name, func() {
+			// tool carries the exposed name: the SDK registers by Tool.Name.
+			tool := *exposed.Tool
+			tool.Name = exposed.Name
+			srv.AddTool(&tool, g.makeToolHandler(exposed.ServerID, exposed.UpstreamName, exposed.Name))
+		})
+	}
+	g.syncPrompts(srv, prev, next)
+	g.syncResources(srv, prev, next)
+	g.syncTemplates(srv, prev, next)
+}
+
+// syncPrompts diffs one profile server prompts from the previous view to the next view.
+func (g *Gateway) syncPrompts(srv *mcp.Server, prev, next policy.ProfileView) {
+	// prevPrompts maps exposed names to the previous prompt definitions.
+	prevPrompts := map[string]*mcp.Prompt{}
+	// p holds one previous prompt for the map.
+	for _, p := range prev.Prompts {
+		prevPrompts[p.Name] = p.Prompt
+	}
+	// nextPrompts maps exposed names to the next prompt definitions.
+	nextPrompts := map[string]*mcp.Prompt{}
+	// p holds one next prompt for the map.
+	for _, p := range next.Prompts {
+		nextPrompts[p.Name] = p.Prompt
+	}
+	// removed holds exposed names that left the view.
+	var removed []string
+	// name holds one previous prompt name for the removal scan.
+	for name := range prevPrompts {
+		if _, ok := nextPrompts[name]; !ok {
+			removed = append(removed, name)
+		}
+	}
+	if len(removed) > 0 {
+		guardSync("remove prompts "+strings.Join(removed, ","), func() {
+			srv.RemovePrompts(removed...)
+		})
+	}
+	// p holds one next prompt for the add scan.
+	for _, p := range next.Prompts {
+		// old holds the previous definition for the change check.
+		old, ok := prevPrompts[p.Name]
+		if ok && toolJSON(old) == toolJSON(p.Prompt) {
+			continue
+		}
+		// exposed holds the prompt under sync for its handler closure.
+		exposed := p
+		guardSync("add prompt "+p.Name, func() {
+			// prompt carries the exposed name: the SDK registers by Prompt.Name.
+			prompt := *exposed.Prompt
+			prompt.Name = exposed.Name
+			srv.AddPrompt(&prompt, g.makePromptHandler(exposed.ServerID, exposed.UpstreamName, exposed.Name))
+		})
+	}
+}
+
+// syncResources diffs one profile server resources from the previous view to the next view.
+func (g *Gateway) syncResources(srv *mcp.Server, prev, next policy.ProfileView) {
+	// prevResources maps URIs to the previous resource definitions.
+	prevResources := map[string]*mcp.Resource{}
+	// r holds one previous resource for the map.
+	for _, r := range prev.Resources {
+		prevResources[r.URI] = r.Resource
+	}
+	// nextResources maps URIs to the next resource definitions.
+	nextResources := map[string]*mcp.Resource{}
+	// r holds one next resource for the map.
+	for _, r := range next.Resources {
+		nextResources[r.URI] = r.Resource
+	}
+	// removed holds URIs that left the view.
+	var removed []string
+	// uri holds one previous URI for the removal scan.
+	for uri := range prevResources {
+		if _, ok := nextResources[uri]; !ok {
+			removed = append(removed, uri)
+		}
+	}
+	if len(removed) > 0 {
+		guardSync("remove resources "+strings.Join(removed, ","), func() {
+			srv.RemoveResources(removed...)
+		})
+	}
+	// r holds one next resource for the add scan.
+	for _, r := range next.Resources {
+		// old holds the previous definition for the change check.
+		old, ok := prevResources[r.URI]
+		if ok && toolJSON(old) == toolJSON(r.Resource) {
+			continue
+		}
+		// exposed holds the resource under sync for its handler closure.
+		exposed := r
+		guardSync("add resource "+r.URI, func() {
+			srv.AddResource(exposed.Resource, g.makeResourceHandler(exposed.ServerID))
+		})
+	}
+}
+
+// syncTemplates diffs one profile server resource templates from the previous view to the next view.
+func (g *Gateway) syncTemplates(srv *mcp.Server, prev, next policy.ProfileView) {
+	// prevTemplates maps templates to the previous template definitions.
+	prevTemplates := map[string]*mcp.ResourceTemplate{}
+	// t holds one previous template for the map.
+	for _, t := range prev.Templates {
+		prevTemplates[t.URITemplate] = t.Template
+	}
+	// nextTemplates maps templates to the next template definitions.
+	nextTemplates := map[string]*mcp.ResourceTemplate{}
+	// t holds one next template for the map.
+	for _, t := range next.Templates {
+		nextTemplates[t.URITemplate] = t.Template
+	}
+	// removed holds templates that left the view.
+	var removed []string
+	// tmpl holds one previous template for the removal scan.
+	for tmpl := range prevTemplates {
+		if _, ok := nextTemplates[tmpl]; !ok {
+			removed = append(removed, tmpl)
+		}
+	}
+	if len(removed) > 0 {
+		guardSync("remove templates "+strings.Join(removed, ","), func() {
+			srv.RemoveResourceTemplates(removed...)
+		})
+	}
+	// t holds one next template for the add scan.
+	for _, t := range next.Templates {
+		// old holds the previous definition for the change check.
+		old, ok := prevTemplates[t.URITemplate]
+		if ok && toolJSON(old) == toolJSON(t.Template) {
+			continue
+		}
+		// exposed holds the template under sync for its handler closure.
+		exposed := t
+		guardSync("add template "+t.URITemplate, func() {
+			srv.AddResourceTemplate(exposed.Template, g.makeResourceHandler(exposed.ServerID))
+		})
+	}
+}
+
+// guardSync runs one sync mutation, logging and skipping a panic from a bad
+// upstream definition instead of stopping the gateway.
+func guardSync(what string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Warn("gateway sync skipped bad definition", "what", what, "panic", r)
+		}
+	}()
+	fn()
+}
+
+// toolJSON renders one definition for the sync change check. Unmarshalable
+// values cannot occur for cache-decoded definitions, so errors encode empty.
+func toolJSON(v any) string {
+	// raw holds the encoded definition for comparison.
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}

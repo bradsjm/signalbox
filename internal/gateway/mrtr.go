@@ -1,0 +1,111 @@
+// MRTR pass-through: the gateway binds the upstream requestState to the
+// downstream client, method, and name in an HMAC envelope so no MRTR state
+// lives in gateway memory.
+package gateway
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+)
+
+// MRTR envelope constants.
+const (
+	// mrtrVersion is the only accepted envelope format version.
+	mrtrVersion = 1
+	// mrtrTTL bounds one wrapped requestState to 10 min.
+	mrtrTTL = 10 * time.Minute
+	// mrtrKeyInfo is the HKDF info string for the requestState HMAC key.
+	mrtrKeyInfo = "mrtr-request-state-v1"
+)
+
+// mrtrState is the payload wrapped into the downstream requestState. It
+// binds the upstream state to one client, method, and exposed name with an
+// expiry, following the MRTR spec recommendation.
+type mrtrState struct {
+	// V is the envelope format version.
+	V int `json:"v"`
+	// Sid is the owning upstream server ID.
+	Sid string `json:"sid"`
+	// Cid is the downstream client ID.
+	Cid string `json:"cid"`
+	// M is the downstream method: tools/call, prompts/get, or resources/read.
+	M string `json:"m"`
+	// N is the exposed tool, prompt, or resource URI.
+	N string `json:"n"`
+	// Rs is the upstream requestState to forward on retry.
+	Rs string `json:"rs"`
+	// Exp is the expiry in Unix seconds.
+	Exp int64 `json:"exp"`
+}
+
+// mrtrSeal encodes one state payload as base64url JSON with an HMAC-SHA256
+// tag from the store master key. The MRTR spec requires integrity of the
+// state, and the gateway owns this codec because go-sdk has none.
+func (g *Gateway) mrtrSeal(st mrtrState) (string, error) {
+	// key holds the HMAC key derived from the master key.
+	key, err := g.store.DeriveKey(mrtrKeyInfo)
+	if err != nil {
+		return "", err
+	}
+	// raw holds the JSON payload for encoding.
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return "", err
+	}
+	// payload holds the base64url payload covered by the tag.
+	payload := base64.RawURLEncoding.EncodeToString(raw)
+	// mac holds the HMAC-SHA256 tag over the payload.
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(payload))
+	// tag holds the base64url tag.
+	tag := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return payload + "." + tag, nil
+}
+
+// mrtrUnwrap verifies one downstream requestState and returns the upstream
+// state inside. An empty token means a first call, not a retry. The tag,
+// client, method, name, expiry, and owner server must all match; a replay
+// on another tool of the same server fails the name check.
+func (g *Gateway) mrtrUnwrap(token, clientID, method, name, serverID string) (string, error) {
+	if token == "" {
+		return "", nil
+	}
+	// key holds the HMAC key derived from the master key.
+	key, err := g.store.DeriveKey(mrtrKeyInfo)
+	if err != nil {
+		return "", err
+	}
+	// payload holds the base64url state; tag holds its base64url HMAC.
+	payload, tag, ok := strings.Cut(token, ".")
+	if !ok {
+		return "", errors.New("Invalid requestState.")
+	}
+	// mac holds the expected tag over the payload.
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(payload))
+	// want holds the expected base64url tag.
+	want := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(tag), []byte(want)) {
+		return "", errors.New("Invalid requestState.")
+	}
+	// raw holds the decoded payload for unmarshaling.
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return "", errors.New("Invalid requestState.")
+	}
+	// st holds the decoded state for the binding checks.
+	var st mrtrState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return "", errors.New("Invalid requestState.")
+	}
+	if st.V != mrtrVersion || st.Cid != clientID || st.M != method || st.N != name ||
+		st.Sid != serverID || time.Now().Unix() > st.Exp {
+		return "", errors.New("Invalid requestState.")
+	}
+	return st.Rs, nil
+}

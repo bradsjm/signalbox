@@ -22,12 +22,19 @@ import (
 
 	"database/sql"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"signalbox/internal/docker"
+	"signalbox/internal/gateway"
 	"signalbox/internal/httpserver"
 	"signalbox/internal/policy"
 	"signalbox/internal/store"
 	"signalbox/internal/upstream"
 )
+
+// version is the gateway version in downstream server info.
+// Release builds set it with -ldflags "-X main.version=<version>".
+var version = "dev"
 
 // config holds the gateway settings parsed from the environment.
 type config struct {
@@ -204,14 +211,31 @@ func runServe() error {
 	} else {
 		slog.Info("policy loaded")
 	}
+	// gw holds the downstream gateway; the callbacks below reference it
+	// once it exists after the manager starts.
+	var gw *gateway.Gateway
 	// upstreamMgr supervises one connection per enabled server.
 	upstreamMgr := upstream.New(st, dockerRT, st.RevealSecret,
 		func(serverID string) {
 			slog.Info("upstream capabilities changed", "server", serverID)
+			if gw != nil {
+				// capsCtx bounds the downstream re-sync after a capability change.
+				capsCtx, capsCancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer capsCancel()
+				// syncErr reports the profile re-sync failure for the log.
+				if syncErr := gw.SyncServer(capsCtx, serverID); syncErr != nil {
+					slog.Warn("gateway sync server", "server", serverID, "error", syncErr)
+				}
+			}
 		},
 		func(serverID string, state upstream.State) {
 			slog.Info("upstream state", "server", serverID, "state", string(state))
 		},
+		upstream.WithProgressHandler(func(serverID string, pctx context.Context, req *mcp.ProgressNotificationClientRequest) {
+			if gw != nil {
+				gw.OnUpstreamProgress(pctx, serverID, req)
+			}
+		}),
 	)
 	// teardownDocker stops the manager and containers on every exit path.
 	// The defer registers before Start so it also runs when Start fails,
@@ -253,9 +277,23 @@ func runServe() error {
 		bootCancel()
 		go runDocker(dockerCtx, dockerRT)
 	}
+	// gw terminates the downstream endpoint: one profile server per profile,
+	// era routing, and bearer auth over the policy cache.
+	gw = gateway.New(st, policyCache, upstreamMgr, version,
+		gateway.WithOnCall(func(ev gateway.CallEvent) {
+			slog.Debug("downstream call", "client", ev.ClientID, "agent", ev.AgentName,
+				"era", ev.Era, "server", ev.ServerID, "kind", ev.Kind,
+				"name", ev.Name, "outcome", ev.Outcome, "error", ev.Error,
+				"duration_ms", ev.Duration.Milliseconds())
+		}),
+	)
 	if err := upstreamMgr.Start(ctx); err != nil {
 		return fmt.Errorf("start upstream manager: %w", err)
 	}
+	if err := gw.SyncAll(ctx); err != nil {
+		return fmt.Errorf("sync gateway profiles: %w", err)
+	}
+	slog.Info("gateway profiles synced")
 	if st.KeyMismatch() {
 		slog.Warn("master key does not match stored secrets; secret values stay unreadable")
 	}
@@ -272,6 +310,9 @@ func runServe() error {
 	handler := httpserver.New(
 		httpserver.Config{PublicURL: cfg.publicURL},
 		httpserver.Deps{
+			Mount: func(mux *http.ServeMux) {
+				mux.Handle("/mcp", gw.Handler())
+			},
 			SetupDone: setupDone.Load,
 			ExtraAllowedHosts: func(ctx context.Context) []string {
 				// raw holds the stored extra hosts JSON value.

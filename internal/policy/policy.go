@@ -173,10 +173,12 @@ func HashToken(token string) string {
 
 // Cache is the in-memory client token map for authentication.
 type Cache struct {
-	// mu guards the token map.
+	// mu guards the token and client maps.
 	mu sync.RWMutex
 	// byHash maps token hex hashes to client entries.
 	byHash map[string]cacheEntry
+	// byClient maps client IDs to profile IDs, including clients without a token.
+	byClient map[string]string
 	// store loads the client rows on Reload.
 	store *store.Store
 }
@@ -191,7 +193,7 @@ type cacheEntry struct {
 
 // NewCache creates a token cache over the given store.
 func NewCache(st *store.Store) *Cache {
-	return &Cache{byHash: map[string]cacheEntry{}, store: st}
+	return &Cache{byHash: map[string]cacheEntry{}, byClient: map[string]string{}, store: st}
 }
 
 // Reload rebuilds the token map from the store, dropping revoked clients
@@ -204,8 +206,11 @@ func (c *Cache) Reload(ctx context.Context) error {
 	}
 	// next holds the rebuilt map swapped in under the write lock.
 	next := make(map[string]cacheEntry, len(rows))
+	// profiles holds the client to profile map, including tokenless clients.
+	profiles := make(map[string]string, len(rows))
 	// row holds one client row for the map entry.
 	for _, row := range rows {
+		profiles[row.ID] = row.ProfileID
 		if len(row.TokenHash) == 0 || row.RevokedAt.Valid {
 			continue
 		}
@@ -213,8 +218,20 @@ func (c *Cache) Reload(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	c.byHash = next
+	c.byClient = profiles
 	c.mu.Unlock()
 	return nil
+}
+
+// ProfileOf returns the profile ID of one client ID, including tokenless
+// clients such as the built-in anonymous client. It reports false when the
+// client is unknown. The gateway uses it to select the profile server.
+func (c *Cache) ProfileOf(clientID string) (string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	// profileID holds the profile of the client ID.
+	profileID, ok := c.byClient[clientID]
+	return profileID, ok
 }
 
 // Authenticate maps one bearer token to its client and profile IDs.

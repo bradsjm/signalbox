@@ -18,7 +18,8 @@ import (
 
 // newUpstreamClient builds the go-sdk client for one server: no declared
 // elicitation, sampling, or roots capabilities in M1, disabled MRTR
-// middleware, and list-changed handlers that trigger a debounced refresh.
+// middleware, list-changed handlers that trigger a debounced refresh, and
+// the gateway progress relay when the manager has one.
 func (m *Manager) newUpstreamClient(id string) *mcp.Client {
 	return mcp.NewClient(
 		&mcp.Implementation{Name: "signalbox", Version: "0.1.0"},
@@ -29,6 +30,9 @@ func (m *Manager) newUpstreamClient(id string) *mcp.Client {
 			MultiRoundTrip: &mcp.MultiRoundTripOptions{
 				Disabled: true,
 			},
+			// progress relays upstream progress to the gateway with the
+			// server ID; nil without the slice 4 gateway option.
+			ProgressNotificationHandler: m.progressHandler(id),
 			ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
 				m.scheduleRefresh(id)
 			},
@@ -40,6 +44,19 @@ func (m *Manager) newUpstreamClient(id string) *mcp.Client {
 			},
 		},
 	)
+}
+
+// progressHandler returns the per-server progress relay, or nil when the
+// gateway did not set one. A nil handler keeps client behavior unchanged.
+func (m *Manager) progressHandler(id string) func(context.Context, *mcp.ProgressNotificationClientRequest) {
+	// fn holds the gateway relay set by WithProgressHandler.
+	fn := m.progressFn
+	if fn == nil {
+		return nil
+	}
+	return func(ctx context.Context, req *mcp.ProgressNotificationClientRequest) {
+		fn(id, ctx, req)
+	}
 }
 
 // dialServer establishes one upstream connection for a server row.

@@ -33,6 +33,10 @@ const (
 	SettingVaultCheck = "vault_check"
 	// SettingExtraAllowedHosts holds a JSON array of extra host names.
 	SettingExtraAllowedHosts = "extra_allowed_hosts"
+	// SettingToolSeparator holds the tool name separator, "__" or "-".
+	SettingToolSeparator = "tool_separator"
+	// SettingClientAuthMode holds the downstream auth mode, "token" or "none".
+	SettingClientAuthMode = "client_auth_mode"
 )
 
 // Store is an opened signalbox database directory.
@@ -158,6 +162,12 @@ func (s *Store) setSetting(ctx context.Context, key, value string) error {
 // GetSetting returns the value stored under key, or sql.ErrNoRows when absent.
 func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
 	return s.reads.GetSetting(ctx, key)
+}
+
+// SetSetting writes one key-value pair. Tests use it to change the gateway
+// settings (tool separator, auth mode) without an admin API.
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	return s.setSetting(ctx, key, value)
 }
 
 // Close closes both database pools.

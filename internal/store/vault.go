@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -108,6 +110,23 @@ func loadMasterKey(dataDir string) ([32]byte, error) {
 // The store still opens in that state; secret values stay unreadable.
 func (s *Store) KeyMismatch() bool {
 	return s.keyMismatch.Load()
+}
+
+// DeriveKey returns a 32-byte key derived from the master key with
+// HKDF-SHA256 over info. The gateway uses it for the MRTR requestState HMAC
+// so the state key never equals the vault encryption key. It reports
+// ErrKeyMismatch when the master key does not match the stored secrets.
+func (s *Store) DeriveKey(info string) ([]byte, error) {
+	// mismatch guards derivation under a wrong master key.
+	if s.KeyMismatch() {
+		return nil, ErrKeyMismatch
+	}
+	// key holds the derived 32-byte state key.
+	key, err := hkdf.Key(sha256.New, s.masterKey[:], []byte("signalbox-state"), info, 32)
+	if err != nil {
+		return nil, err
+	}
+	return key, nil
 }
 
 // initVaultCheck writes the encrypted vault check on first boot and verifies

@@ -232,12 +232,27 @@ type Manager struct {
 	refreshFn func(string, *mcp.ClientSession)
 	// healthFn runs one health check; tests script health outcomes with it.
 	healthFn func(context.Context, *mcp.ClientSession, bool) error
+	// progressFn relays upstream progress notifications to the gateway,
+	// which maps the gateway-unique token back to the downstream request.
+	progressFn func(serverID string, ctx context.Context, req *mcp.ProgressNotificationClientRequest)
+}
+
+// Option configures a Manager. Slice 4 uses only WithProgressHandler.
+type Option func(*Manager)
+
+// WithProgressHandler relays upstream progress notifications to the gateway
+// with the owning server ID. The gateway maps the gateway-unique token in
+// each notification back to the downstream request and its own token.
+func WithProgressHandler(fn func(serverID string, ctx context.Context, req *mcp.ProgressNotificationClientRequest)) Option {
+	// opt applies the progress callback to the manager.
+	return func(m *Manager) { m.progressFn = fn }
 }
 
 // New creates an upstream manager. rt may be nil when Docker mode is none;
 // container kinds then fail with a clear reason.
-func New(st *store.Store, rt *docker.Runtime, resolve SecretResolver, onCaps func(string), onState func(string, State)) *Manager {
-	return &Manager{
+func New(st *store.Store, rt *docker.Runtime, resolve SecretResolver, onCaps func(string), onState func(string, State), opts ...Option) *Manager {
+	// m holds the manager under construction for option application.
+	m := &Manager{
 		store:   st,
 		rt:      rt,
 		resolve: resolve,
@@ -248,6 +263,11 @@ func New(st *store.Store, rt *docker.Runtime, resolve SecretResolver, onCaps fun
 		now:     time.Now,
 		after:   time.After,
 	}
+	// opt holds one caller option for application.
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
 }
 
 // Start loads every server row, starts a supervisor for each enabled server,
