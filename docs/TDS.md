@@ -1,4 +1,4 @@
-# Switchyard: MCP Aggregation Gateway
+# Signalbox: MCP Aggregation Gateway
 
 Technical Design Specification (TDS)
 
@@ -6,9 +6,10 @@ Technical Design Specification (TDS)
 | --- | --- |
 | Status | Draft for review |
 | Date | 2026-12-05 |
-| Working name | Switchyard (placeholder, rename freely) |
+| Name | Signalbox |
+| Engine | Go. Web UI: React. |
 | Target MCP revision | `2026-07-28` (modern era), plus `2025-11-25` and `2025-06-18` (legacy era) |
-| Primary inputs | mcpx at commit `193e070` of `TheLunarCompany/lunar` (`mcpx/`), Dockhand public screenshots, MCP specification `2026-07-28`, MCP TypeScript SDK `2.4.0` |
+| Primary inputs | mcpx at commit `193e070` of `TheLunarCompany/lunar` (`mcpx/`), Dockhand public screenshots, MCP specification `2026-07-28`, MCP Go SDK `v1.9.0` |
 
 Conventions:
 
@@ -21,15 +22,16 @@ Conventions:
 
 ## 1. Summary
 
-Switchyard is a self-hosted MCP gateway. It runs as one Docker container and exposes one MCP endpoint, `/mcp`. It connects to many upstream MCP servers and aggregates their tools, prompts, and resources. It starts local MCP servers as Docker containers. It does this through a restricted Docker socket proxy (Docker-outside-of-Docker) or through a Docker-in-Docker sidecar.
+Signalbox is a self-hosted MCP gateway. It runs as one Docker container and exposes one MCP endpoint, `/mcp`. It connects to many upstream MCP servers and aggregates their tools, prompts, and resources. It starts local MCP servers as Docker containers. It does this through a restricted Docker socket proxy (Docker-outside-of-Docker) or through a Docker-in-Docker sidecar.
 
 A web UI configures the whole system with forms, wizards, and editors. The UI never asks the user to edit JSON. A live dashboard and a topology graph show which clients use which servers and tools.
 
 Main differences from mcpx:
 
-| Area | mcpx | Switchyard |
+| Area | mcpx | Signalbox |
 | --- | --- | --- |
-| MCP revision | SDK 1.x, legacy era only | SDK 2.x, modern and legacy era on both sides |
+| MCP revision | TypeScript SDK 1.x, legacy era only | Go SDK `v1.9.0`, modern and legacy era on both sides |
+| Engine | Node.js (Express) | Go, one static binary |
 | Local servers | `npx`, `uvx`, `node`, `docker` processes in the gateway image | All local servers run as hardened containers |
 | Docker | `dockerd` inside the privileged gateway container | External daemon: socket proxy or `docker:dind` sidecar |
 | Configuration | `app.yaml`, `mcp.json`, JSON in Monaco editors | SQLite, typed forms, wizards, export and import |
@@ -151,13 +153,18 @@ Patterns to adopt:
 | 11 | The tools page says that proxies "SHOULD implement a disambiguation strategy such as prefixing tool names with a server identifier" and must not rely on `serverInfo.name`. | The gateway prefixes tool names with a unique slug that the user chooses. |
 | 12 | The compatibility matrix shows that a modern-only client fails against a legacy-only server. | The gateway is dual-era on both sides. It bridges legacy servers to modern clients. |
 
-TypeScript SDK facts (verified in the published `2.4.0` packages):
+Go SDK facts (verified in the source of `github.com/modelcontextprotocol/go-sdk` `v1.9.0`, released 2026-11-17, a Tier 1 SDK):
 
-- `@modelcontextprotocol/server` and `@modelcontextprotocol/client` `2.4.0` implement `2026-07-28`. The v1 package `@modelcontextprotocol/sdk` `1.32.2` is a maintenance line for revisions up to `2025-11-25`.
-- `createMcpHandler(factory, { legacy })` accepts `legacy: 'stateless' | 'reject'`. The SDK documentation shows `isLegacyRequest(request)` as the way to route legacy traffic to a sessionful `WebStandardStreamableHTTPServerTransport` in front of a strict modern handler.
-- The `Client` class accepts `versionNegotiation: { mode: 'auto' }`. It probes with `server/discover` and falls back to `initialize`.
-- The client package exports a `Transport` interface (`start`, `send`, `close`, `onmessage`, `onclose`, `onerror`). The gateway uses it to build a Docker attach transport.
-- The client package still exports `SSEClientTransport` for legacy HTTP+SSE servers.
+- The SDK supports `2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`.
+- `StreamableHTTPHandler` serves `2026-07-28` only with `StreamableHTTPOptions.Stateless = true`. A stateful handler serves the legacy versions and rejects modern requests with `UnsupportedProtocolVersionError` (`mcp/streamable.go`).
+- `NewStreamableHTTPHandler(getServer func(*http.Request) *Server, opts)` selects the server for each request.
+- `Server.AddTool`, `RemoveTools`, and the matching prompt and resource methods send `list_changed` notifications to all sessions of that server. Legacy sessions get them on the GET stream. Modern sessions get them on `subscriptions/listen` streams (`mcp/server.go`, `changeAndNotify`).
+- `Client.Connect` tries `server/discover` first and falls back to `initialize`.
+- `ClientOptions.MultiRoundTrip.Disabled` returns MRTR results to the caller (`NeedsInput()`). A server middleware answers MRTR for legacy clients with real `elicitation/create` requests (`mcp/mrtr.go`).
+- `IOTransport{Reader, Writer}` runs MCP over any byte stream. The gateway uses it for the Docker attach stream.
+- `SSEClientTransport` connects to legacy HTTP+SSE servers (`mcp/sse.go`).
+- `auth.RequireBearerToken` and `TokenInfo.UserID` bind sessions to a principal.
+- The SDK has no `requestState` codec. The gateway implements one (section 5.2.5).
 
 ---
 
@@ -175,7 +182,7 @@ flowchart LR
   end
   Admin[Admin browser]
 
-  subgraph SY["Switchyard container"]
+  subgraph SY["Signalbox container"]
     GW[Gateway process<br/>MCP endpoint, API, UI]
     DB[(SQLite /data)]
   end
@@ -227,21 +234,21 @@ Facts from the Docker research:
 
 ```mermaid
 flowchart TB
-  subgraph P["Gateway process (Node.js 26)"]
-    HTTP[HTTP server<br/>Hono]
+  subgraph P["Gateway process (Go binary)"]
+    HTTP[HTTP server<br/>net/http]
     subgraph DS["Downstream"]
       ER[Era router]
-      MH[Modern handler<br/>createMcpHandler]
-      LS[Legacy session manager]
-      AF[Aggregate server factory]
+      MH[Modern handler<br/>stateless StreamableHTTPHandler]
+      LS[Legacy handler<br/>stateful StreamableHTTPHandler]
+      AF[Profile servers<br/>one mcp.Server per profile]
     end
     AGG[Aggregator<br/>profile views, name maps, routing tables]
     POL[Policy<br/>clients, profiles, tool settings]
     UM[Upstream manager<br/>connections, state machine, list cache]
-    CR[Container runtime<br/>dockerode, attach transport, reconciler]
+    CR[Container runtime<br/>moby client, attach transport, reconciler]
     TEL[Telemetry<br/>event bus, live state, call recorder]
     API[Admin API<br/>REST and SSE]
-    ST[(Store<br/>SQLite, Drizzle, secrets vault)]
+    ST[(Store<br/>SQLite, sqlc, secrets vault)]
   end
 
   HTTP --> ER --> MH & LS
@@ -257,44 +264,45 @@ flowchart TB
 | Component | Responsibility |
 | --- | --- |
 | HTTP server | One port. Routes `/mcp`, `/api/v1/*`, `/api/v1/live`, `/healthz`, `/readyz`, and the static UI. M2 adds `/metrics`. |
-| Era router | Classifies each `/mcp` request as legacy or modern with `isLegacyRequest`. |
-| Modern handler | `createMcpHandler(factory, { legacy: 'reject' })`. Builds a server per request. |
-| Legacy session manager | Owns legacy sessions: one `McpServer` and one `WebStandardStreamableHTTPServerTransport` per session. |
-| Aggregate server factory | Builds an MCP server for a principal from the cached profile view. |
-| Aggregator | Keeps an immutable `ProfileView` for each profile and revision: exposed definitions, name map, resource routing table. |
+| Era router | Sends each `/mcp` request to the modern handler or the legacy handler (section 5.2.1). |
+| Modern handler | go-sdk `StreamableHTTPHandler` with `Stateless: true`. Serves `2026-07-28`. Each request gets a temporary session. |
+| Legacy handler | go-sdk `StreamableHTTPHandler` with `Stateless: false`. Serves `2025-11-25` and earlier with `initialize` sessions. |
+| Profile servers | One `mcp.Server` for each profile. Holds the exposed tools, prompts, resources, and templates of that profile. Both handlers select the server through the principal's profile. |
+| Aggregator | Builds a `ProfileView` for each profile (exposed definitions, name map, resource routing table) and syncs it into the profile server. |
 | Policy | Authenticates client tokens. Evaluates profiles and tool settings. |
 | Upstream manager | One connection per enabled server. Runs the state machine, health checks, and list refresh. |
 | Container runtime | Builds container specs, manages images, networks, and volumes, provides the attach transport, and reconciles orphans. |
 | Telemetry | In-process event bus, live state, and call recorder. M2 adds Prometheus metrics. |
-| Admin API | REST endpoints with Zod validation. SSE stream for live state. |
-| Store | SQLite through Drizzle ORM. Encrypted secret storage. |
+| Admin API | REST endpoints with Huma (OpenAPI 3.1 from Go types). SSE stream for live state. |
+| Store | SQLite through `database/sql`, the pure-Go `modernc.org/sqlite` driver, and sqlc queries. Encrypted secret storage. |
 
-Process model: one Node.js process and one gateway instance. Durable state lives in SQLite. Live state and legacy sessions live in memory.
+Process model: one Go process and one gateway instance. Durable state lives in SQLite. Live state and legacy sessions live in memory.
 
 ### 5.2 Downstream MCP endpoint
 
 #### 5.2.1 Request routing
 
 1. Accept `POST`, `GET`, and `DELETE` on `/mcp`.
-2. Validate the `Host` and `Origin` headers with the SDK helpers (`hostHeaderValidationResponse`, `originValidationResponse`). The allow list contains the host of the public base URL and the hosts in the "Extra allowed hostnames" setting (for example `switchyard` for agents on the same Compose network, or a LAN IP address).
+2. Validate the `Host` header in gateway middleware. One standard library `http.CrossOriginProtection` middleware checks cross-origin requests for both `/mcp` and `/api/v1` (the go-sdk option of the same name is deprecated). The Host allow list contains the host of the public base URL and the hosts in the "Extra allowed hostnames" setting (for example `signalbox` for agents on the same Compose network, or a LAN IP address).
 3. Authenticate the request (section 5.2.2). The result is a principal: one client record.
-4. If `isLegacyRequest(request)` returns `true`, send the request to the legacy session manager.
-5. Else, send the request to the modern handler.
+4. If the `MCP-Protocol-Version` header is `2026-07-28` or later, send the request to the modern handler.
+5. Else, send the request to the legacy handler. This covers `initialize`, requests with `Mcp-Session-Id`, and the legacy `GET` and `DELETE` requests.
 
-The legacy session manager:
+Reason for two handlers: in go-sdk `v1.9.0`, the Streamable HTTP handler accepts `2026-07-28` only when `Stateless` is true, and a stateless handler cannot keep legacy sessions. A stateful handler rejects modern requests with `UnsupportedProtocolVersionError`. Legacy clients need sessions, because they receive `list_changed` notifications on the GET stream and `elicitation/create` as a server-to-client request. M0 spike 2 confirms that modern clients send the header on every request.
 
-- Creates a session on `initialize`: an `McpServer` from the same factory and a `WebStandardStreamableHTTPServerTransport` with a session ID.
-- Binds the session to the principal. Rejects a later request on the session that presents a different token (`403`).
-- Does not freeze the tool set at `initialize`. The session server handlers read the principal's current `ProfileView` on every request (see the performance rule below).
-- Closes a session after 30 min without traffic. Allows a maximum of 20 sessions for each client (setting).
+Both handlers use the same `getServer(request)` function. It returns the profile server of the principal's profile. Thus no MCP server is built for each request.
 
-Reason for sessionful legacy serving: legacy clients receive `list_changed` notifications on the GET stream and receive `elicitation/create` as a server-to-client request. The SDK stateless legacy fallback cannot carry either.
+Legacy sessions:
 
-Performance rule: the handlers read the precomputed `ProfileView` of the principal's current profile on each request. They do not query the database or upstreams. The factory registers low-level request handlers for the list, call, get, read, and complete methods, not one registration for each tool. Thus a profile change or a client move to another profile takes effect on the next request in both eras. M0 spike 2 measures the cost of a per-request server.
+- The SDK binds each session to `TokenInfo.UserID`, which is the client ID. A request on the session with another client's token fails.
+- A session stays on the profile server that it started with. When the admin moves a client to another profile, revokes its token, or rotates its token, the gateway closes the client's legacy sessions. The gateway finds them through `Server.Sessions()` and a session-to-client map that a receiving middleware fills. The client then sends `initialize` again.
+- The gateway closes a session after 30 min without traffic (`StreamableHTTPOptions.SessionTimeout`). It allows a maximum of 20 sessions for each client (setting).
+
+Modern requests select the profile server on each request, so a profile move takes effect on the next request. On a profile move, the gateway also closes the client's open `subscriptions/listen` streams. The client opens them again.
 
 #### 5.2.2 Client authentication and identity
 
-- Auth mode `token` (default). The client sends `Authorization: Bearer sy_<random>`. The gateway hashes the token with SHA-256 and looks up the client. An unknown or revoked token returns `401` with `WWW-Authenticate: Bearer realm="switchyard"`. Tokens have 256 bits of entropy, so a fast hash is sufficient.
+- Auth mode `token` (default). The client sends `Authorization: Bearer sb_<random>`. The SDK middleware `auth.RequireBearerToken` calls the gateway verifier. The verifier hashes the token with SHA-256, looks up the client in an in-memory map, and returns `TokenInfo` with `UserID` set to the client ID. Client tokens do not expire, so the middleware runs with `RequireBearerTokenOptions{AllowMissingExpiration: true}`. Without this option, the SDK rejects every token. A missing, unknown, or revoked token returns `401`. The SDK adds `WWW-Authenticate: Bearer error="invalid_token"` for a bad token. A small wrapper adds `WWW-Authenticate: Bearer` when the token is missing, because the SDK sends no challenge in that case. Tokens have 256 bits of entropy, so a fast hash is sufficient.
 - Auth mode `none`. An explicit setting enables it. The principal is the built-in "Anonymous" client with the default profile. The UI shows a warning banner while this mode is on.
 - Agent label. Modern requests carry `_meta["io.modelcontextprotocol/clientInfo"]`. Legacy sessions carry `clientInfo` from `initialize`. The gateway records `name` and `version` as the agent label. The label is for display. It is not a security boundary.
 - M3 adds a spec-conformant OAuth 2.1 resource server with Protected Resource Metadata (RFC 9728) and a built-in authorization server. This serves clients that cannot send static headers.
@@ -315,13 +323,17 @@ Profiles also filter prompts, resources, resource templates, and completions by 
 | Prompts | Same prefix rule as tools. |
 | Resources and templates | URIs pass through unchanged. A routing table maps each URI to its server. Sources: `resources/list` results and resource template matches. If two servers list the same URI, the first slug in sort order wins, and the server page shows the conflict. |
 | Completions | Route by prompt name prefix or by the owner of the resource template. |
-| Server info | `server/discover` and `initialize` return name `switchyard`, the gateway version, and `instructions`. The instructions combine the `instructions` of each exposed upstream, with a maximum of 2 KB for each server (setting, default on). |
+| Server info | `server/discover` and `initialize` return name `signalbox` and the gateway version. The gateway does not combine upstream `instructions`: no goal needs it, and go-sdk fixes `instructions` when it creates a server. |
 | Declared capabilities | `tools`, `prompts`, and `resources` with `listChanged: true`, and `completions`. The gateway does not declare `logging` or the tasks extension (M3). |
 | Order | Sort by exposed name. The order is deterministic, as the spec recommends. |
-| Caching fields | `ttlMs` = 60 000 (setting). `cacheScope: "private"`. |
+| Caching fields | `ttlMs` = 60 000 (setting). `cacheScope: "private"`. Set through `ServerOptions.SetCacheable`. |
 | Pagination | None. Each list returns all items in one result. Pagination is optional for servers, and 500 tool definitions fit in one response. |
 
 Tool name length: the MCP spec allows up to 128 characters. Many LLM provider APIs limit function names to 64 characters (inference, not verified for each provider). The Anthropic API requires tool names to match `^[a-zA-Z0-9_-]{1,128}$`, and OpenAI does not allow `.`. Thus the separator setting allows only `__` and `-`, and the gateway rejects slugs with other characters. The wizard warns when `slug + separator + tool name` is longer than 64 characters.
+
+Sync into the profile server: when a `ProfileView` changes, the aggregator compares it with the previous view. It calls `AddTool` for new or changed tools and `RemoveTools` for removed tools, and does the same for prompts, resources, and templates. Each tool handler is a closure that forwards to the upstream (section 5.2.4). The SDK passes `inputSchema` and `outputSchema` through as raw JSON and does not validate arguments for tools added with `Server.AddTool`. The upstream validates them.
+
+Upstream definitions are not trusted (section 5.10). `AddTool`, `AddResource`, and `AddResourceTemplate` panic on bad input, and the sync runs outside a request handler, so a panic would stop the gateway. Before each call, the aggregator checks each definition with the SDK rules: `inputSchema` is a JSON object with `type: "object"`, both schemas marshal, header annotations are valid, and URIs and URI templates parse. It skips a bad item, and the server page lists it with the reason. A `recover` around each call is the second guard. The sync logs and skips any item that still panics.
 
 Tools of a server that is not `Ready` stay in the list if the cache has them. A call to such a tool returns a tool error (section 5.2.4). This keeps tool lists stable and prevents notification churn when a server restarts. Tools leave the list only when the user disables the server or the tool, or when the upstream removes the tool.
 
@@ -333,19 +345,20 @@ sequenceDiagram
   participant G as Gateway
   participant U as Upstream (container stdio)
   C->>G: POST /mcp tools/call github__create_issue (_meta, progressToken)
-  G->>G: Authenticate token, resolve ProfileView
-  G->>G: Map name to (server github, tool create_issue)
+  G->>G: Authenticate token, select profile server
+  G->>G: Tool handler maps name to (server github, tool create_issue)
   G->>U: tools/call create_issue (progressToken, traceparent)
   U-->>G: notifications/progress
   G-->>C: notifications/progress (same request stream)
   U-->>G: result (resultType complete)
-  G->>G: Record call, update live state, learn resource links
+  G->>G: Record call, update live state
   G-->>C: result
 ```
 
-1. Resolve the exposed name to `(serverId, upstreamName)` in the principal's `ProfileView`. If the name is not in the view, return JSON-RPC error `-32602` ("Unknown tool"). Record outcome `denied` if the tool exists in another profile. Else, record `unknown`.
+1. The SDK finds the tool in the profile server. If the name is not there, the SDK returns JSON-RPC error `-32602` ("Unknown tool"). A receiving middleware records outcome `denied` if the tool exists in another profile. Else, it records `unknown`. The tool handler knows its `(serverId, upstreamName)` from its closure.
 2. If the server is not `Ready`, return a tool result with `isError: true` and the text `Server "<display name>" is <state>.` The model can read this text.
-3. Forward the request with the SDK client. Pass the arguments, the `progressToken`, and the trace keys `traceparent`, `tracestate`, and `baggage`. Pass the downstream abort signal. Apply the server call timeout (default 120 s, setting for each server).
+3. Forward the request with the SDK client. Pass the arguments, a new progress token, and the trace keys `traceparent`, `tracestate`, and `baggage`. Pass the downstream request context, so that cancellation reaches the upstream call. Apply the server call timeout (default 120 s, setting for each server).
+   - Progress tokens: all clients share one upstream session for each server, and go-sdk delivers its progress notifications to one `ProgressNotificationHandler`. Two clients can use the same token, for example `1`. Thus the gateway sends a gateway-unique token upstream and keeps a map from that token to the downstream request and its original token. The map entry ends with the call.
 4. Relay progress notifications to the downstream request stream.
 5. If the result is `complete`, pass `content`, `structuredContent`, and `isError` through unchanged. 
 6. If the result is `input_required`, apply section 5.2.5.
@@ -353,19 +366,21 @@ sequenceDiagram
 
 An upstream JSON-RPC error passes through with the same code. The gateway adds the server slug to the start of the message.
 
-Cancellation: a modern client cancels a request when it closes the request stream. A legacy client sends `notifications/cancelled`. In both cases, the SDK aborts the handler signal, and the gateway passes the abort to the upstream request.
+Cancellation: a modern client cancels a request when it closes the request stream. A legacy client sends `notifications/cancelled`. In both cases, the SDK cancels the handler context, and the upstream call stops. For modern clients, this needs `StreamableHTTPOptions.PropagateRequestCancellation: true` on the stateless handler. The default is false.
+
+Resource links: a tool result can contain a `resource_link` to a URI that no server lists. The SDK returns "Resource not found" for such a read, because the URI is not registered in the profile server. The gateway does not learn these URIs. A client reads only listed resources and template matches.
 
 #### 5.2.5 Multi Round-Trip Requests (MRTR)
 
-The gateway does not keep MRTR state in memory. It wraps the routing data in the `requestState` value that the client sends back. The upstream SDK client runs with `inputRequired: { autoFulfill: false }` and calls use `allowInputRequired: true`, so the gateway receives the raw `InputRequiredResult`.
+The gateway does not keep MRTR state in memory. It wraps the routing data in the `requestState` value that the client sends back. The upstream SDK clients run with `ClientOptions.MultiRoundTrip.Disabled = true`. Thus the SDK returns the input-required result to the gateway (`CallToolResult.NeedsInput()`, and the same for prompts and resources) and does not try to answer it.
 
-1. The upstream returns `InputRequiredResult` with `inputRequests` and an optional `requestState`.
-2. The gateway returns `InputRequiredResult` with the same `inputRequests` and a new `requestState` from the SDK codec `createRequestStateCodec({ key, bind })`.
-   - Payload: `{ v: 1, sid: serverId, rs: upstreamRequestState | null }`.
-   - `bind` covers the client ID, the method, and the exposed name (tool or prompt name, or resource URI), as the MRTR spec recommends. The codec adds an expiry of 10 min.
-   - The key comes from the master key through HKDF (section 5.8).
+1. The upstream returns an input-required result with `inputRequests` and an optional `requestState`.
+2. The gateway handler returns a result with the same `InputRequests` and a new `RequestState`:
+   - Payload: `{ v: 1, sid: serverId, cid: clientId, m: method, n: exposedName, rs: upstreamRequestState, exp: now + 10 min }`. `n` is the tool or prompt name or the resource URI. The binding to client, method, and name follows the MRTR spec recommendation.
+   - Encoding: base64url of the JSON payload, plus an HMAC-SHA256 tag. The MRTR spec requires integrity, not secrecy. go-sdk has no state codec, so the gateway owns this code (about 50 lines).
+   - The HMAC key comes from the master key through `crypto/hkdf` (section 5.8).
 3. The client retries with `inputResponses` and the wrapped `requestState`.
-4. The gateway verifies the state with the codec. The check fails if the client, method, or name differs, if the state expired, or if `sid` is not the owner server of the name. Then the gateway returns `-32602` ("Invalid requestState").
+4. The gateway checks the tag and the payload. The check fails if the client, method, or name differs, if the state expired, or if `sid` is not the owner server of the name. Then the gateway returns `-32602` ("Invalid requestState").
 5. The gateway forwards the retry with `inputResponses` and the upstream `requestState`.
 
 Era combinations:
@@ -373,20 +388,16 @@ Era combinations:
 | Downstream | Upstream | Behavior |
 | --- | --- | --- |
 | Modern | Modern | Pass-through with a wrapped state, as described above. |
-| Legacy with session | Modern | The gateway handler returns `inputRequired(...)`. The SDK legacy shim sends `elicitation/create` to the client and runs the handler again with the responses. |
-| Any | Legacy | M1: the gateway client does not declare `elicitation`, `sampling`, or `roots` in its `initialize` request, so the upstream must work without them. M2: the gateway bridges an upstream `elicitation/create` request to MRTR with a pending-call registry in memory (timeout 10 min). |
+| Legacy with session | Modern | The gateway handler returns the input-required result. The SDK server middleware for legacy clients sends `elicitation/create` to the client and runs the handler again with the responses. |
+| Any | Legacy | M1: the gateway client sets no elicitation, sampling, or roots handlers, so it does not declare these capabilities in its `initialize` request. The upstream must work without them. M2: the gateway sets `ClientOptions.ElicitationHandler` and bridges an upstream `elicitation/create` request to MRTR with a pending-call registry in memory (timeout 10 min). |
 
-Capabilities: on each forwarded request to a modern upstream, the gateway sets `_meta["io.modelcontextprotocol/clientCapabilities"]` to the elicitation modes (form, URL) that the downstream client declared. The SDK client lets request `_meta` keys replace the keys that it adds. Thus an upstream sends only input requests that the client can answer, and it can use its own fallback for clients without elicitation. Legacy downstream sessions declare their capabilities in `initialize`, and the gateway uses those.
+Capabilities: on each forwarded request to a modern upstream, the gateway sets `_meta["io.modelcontextprotocol/clientCapabilities"]` to the elicitation modes (form, URL) that the downstream client declared. M0 spike 3 confirms that the go-sdk client lets request `_meta` keys replace the keys that it adds. Thus an upstream sends only input requests that the client can answer, and it can use its own fallback for clients without elicitation. Legacy downstream sessions declare their capabilities in `initialize`, and the gateway uses those.
 
 #### 5.2.6 Change notifications
 
 1. An upstream reports a list change, or the admin changes the configuration.
-2. The gateway refreshes the lists of that server (debounce 500 ms) and builds new `ProfileView` objects.
-3. For each profile whose exposed set changed, the gateway notifies:
-   - modern clients with an open `subscriptions/listen` stream that requested the matching type, through the SDK server event bus (the package exports `ServerEventBus` and `InMemoryServerEventBus`);
-   - legacy sessions of clients with that profile, through the SDK list-changed notification methods of the session server.
-
-M0 spike 2 confirms how the SDK event bus selects listen streams. If it cannot select streams by principal, the gateway notifies all listen streams. An extra `list_changed` notification is harmless: the client lists again and gets an unchanged result.
+2. The gateway refreshes the lists of that server (debounce 500 ms), builds new `ProfileView` objects, and syncs them into the profile servers (section 5.2.3).
+3. The SDK sends the notifications. `AddTool`, `RemoveTools`, and the matching prompt and resource methods notify all sessions of that profile server: legacy sessions on their GET stream, and modern `subscriptions/listen` streams that asked for that list type. Only clients with the changed profile get notifications, because each profile has its own server.
 
 Forwarding of resource subscriptions (`resourceSubscriptions`) is in M3.
 
@@ -403,7 +414,7 @@ Forwarding of resource subscriptions (`resourceSubscriptions`) is in M3.
 
 #### 5.3.2 Era detection
 
-Each upstream connection uses an SDK `Client` with `versionNegotiation: { mode: 'auto' }`. The client probes with `server/discover` and falls back to `initialize`. The gateway caches the era for each server revision and shows the era and protocol version on the server page.
+Each upstream connection uses a go-sdk `Client`. `Client.Connect` probes with `server/discover` and falls back to `initialize`. The client sets `MultiRoundTrip.Disabled = true` (section 5.2.5) and the list-changed handlers (`ToolListChangedHandler` and the matching prompt and resource handlers). The gateway caches the era for each server revision and shows the era and protocol version on the server page.
 
 #### 5.3.3 State machine
 
@@ -447,7 +458,7 @@ When an upstream cannot send list-change notifications, the gateway refreshes it
 
 #### 5.4.1 Docker client
 
-- Library: dockerode `5.0.1`. Configuration comes from `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, and `DOCKER_CERT_PATH`.
+- Library: the official Docker Go client `github.com/moby/moby/client` `v0.6.3` with `github.com/moby/moby/api` `v1.57.0`. `client.New(client.FromEnv)` reads `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, and `DOCKER_CERT_PATH`. API version negotiation is on.
 - At startup: `_ping`, `version`, and `info` (the socket proxy needs `INFO=1`). The top status bar shows the engine version, API version, and Docker mode.
 - The gateway subscribes to `GET /events` with a label filter and reconnects with backoff.
 
@@ -455,24 +466,24 @@ When an upstream cannot send list-change notifications, the gateway refreshes it
 
 | Object | Name | Notes |
 | --- | --- | --- |
-| Networks | `sy-net-<slug>` (bridge), one for each server with network access | Created if absent. Servers cannot reach each other. In socket modes, the gateway connects its own container to the network of each `container-http` server. It finds its own container by hostname, which Docker sets to the short container ID. |
-| Volumes | `sy-cache-<slug>` | Package cache for one `package` server. Not shared, so one package cannot change the code of another server. |
-| Containers | `sy-<slug>-<revision>` | One container for each enabled local server. |
+| Networks | `sb-net-<slug>` (bridge), one for each server with network access | Created if absent. Servers cannot reach each other. In socket modes, the gateway connects its own container to the network of each `container-http` server. It finds its own container by hostname, which Docker sets to the short container ID. |
+| Volumes | `sb-cache-<slug>` | Package cache for one `package` server. Not shared, so one package cannot change the code of another server. |
+| Containers | `sb-<slug>-<revision>` | One container for each enabled local server. |
 
 Labels on each container:
 
 | Label | Value |
 | --- | --- |
-| `dev.switchyard.managed` | `true` |
-| `dev.switchyard.install` | Install ID, generated on first boot |
-| `dev.switchyard.server` | Server ID |
-| `dev.switchyard.revision` | Server configuration revision |
+| `dev.signalbox.managed` | `true` |
+| `dev.signalbox.install` | Install ID, generated on first boot |
+| `dev.signalbox.server` | Server ID |
+| `dev.signalbox.revision` | Server configuration revision |
 
 #### 5.4.3 Container policy
 
 | Setting | Default | User control |
 | --- | --- | --- |
-| Network | `sy-net-<slug>` with internet access | "Network access" or "No network". `container-http` requires a network. For `package`, "No network" shows the warning "The runner cannot download the package without a network." |
+| Network | `sb-net-<slug>` with internet access | "Network access" or "No network". `container-http` requires a network. For `package`, "No network" shows the warning "The runner cannot download the package without a network." |
 | CPU limit | 1.0 CPU | 0.25 to 8 |
 | Memory limit | 1024 MiB | 128 MiB to 16 GiB |
 | PID limit | 512 | none |
@@ -490,20 +501,19 @@ The Docker MCP Gateway uses similar defaults: `no-new-privileges`, CPU and memor
 
 #### 5.4.4 Attach transport (stdio over the Docker API)
 
-The class `DockerAttachTransport` implements the SDK `Transport` interface.
+The type `containerStdio` starts a container and gives the go-sdk an `mcp.IOTransport`. The SDK does the JSON-RPC framing (one message for each line).
 
-`start()`:
+Start:
 
 1. Remove any container with the same name (for example, an exited container from a crash). Then create the container with `OpenStdin: true`, `StdinOnce: false`, `AttachStdin: true`, `AttachStdout: true`, `AttachStderr: true`, and `Tty: false`.
-2. Attach with `{ stream: true, stdin: true, stdout: true, stderr: true, hijack: true }`. Attach before start, so that no output is lost.
+2. Call `ContainerAttach` with stream, stdin, stdout, and stderr. The result is a hijacked connection. Attach before start, so that no output is lost.
 3. Start the container.
-4. Demultiplex the stream with `modem.demuxStream`. Send stdout to a newline splitter, then to JSON parse, then to `onmessage`. Send stderr to the log sink.
+4. In a goroutine, demultiplex the stream with `stdcopy.StdCopy` (`github.com/moby/moby/api/pkg/stdcopy`). Write stdout to an `io.Pipe`. Write stderr to the log sink.
+5. Connect the SDK client with `IOTransport{Reader: <pipe reader>, Writer: <hijacked connection>}`. `Close` on the writer half-closes the connection (`CloseWrite`), which ends stdin.
 
-`send(message)`: serialize the message as JSON plus `\n` and write it to the hijacked socket.
+Stop: close the client session (this ends stdin), stop the container with a 10 s grace period, then remove it.
 
-`close()`: end stdin, stop the container with a 10 s grace period, then remove it.
-
-If the socket ends or fails, the transport calls `onclose`, and the state machine restarts the server. The maximum line length is 16 MiB (setting). A longer line is a protocol error and causes a restart.
+If the stream ends or fails, the client session ends, and the state machine restarts the server. `IOTransport.MaxLineLength` is 16 MiB (setting). A longer line is a protocol error and causes a restart.
 
 Stream format (Docker Engine API, attach endpoint): with `Tty: false`, each frame has an 8-byte header `[STREAM_TYPE, 0, 0, 0, SIZE1, SIZE2, SIZE3, SIZE4]`, where the size is a big-endian `uint32` and the stream type is 1 for stdout and 2 for stderr.
 
@@ -511,7 +521,7 @@ Open item (M0 spike): confirm that the hijacked attach connection passes through
 
 #### 5.4.5 HTTP containers
 
-- Socket modes: the gateway connects to `http://sy-<slug>-<revision>:<port><path>` on `sy-net-<slug>`. Container DNS resolves the name.
+- Socket modes: the gateway connects to `http://sb-<slug>-<revision>:<port><path>` on `sb-net-<slug>`. Container DNS resolves the name.
 - `dind` mode: the gateway is outside the inner daemon and cannot use its DNS. The container publishes its port to an ephemeral port on the dind host. The gateway reads the mapping with `inspect` and connects to `http://dind:<published port><path>`.
 - Readiness: the gateway tries `server/discover` (or `initialize`) every 500 ms, for a maximum of 60 s.
 
@@ -523,9 +533,9 @@ Open item (M0 spike): confirm that the hijacked attach connection passes through
 
 #### 5.4.7 Reconciliation
 
-1. At startup, list containers with label `dev.switchyard.install=<install ID>` and remove them.
+1. At startup, list containers with label `dev.signalbox.install=<install ID>` and remove them.
 2. Start all enabled servers.
-3. Every 5 min, remove labeled containers that have exited, and containers whose server is deleted or disabled. Wizard test containers have the label `dev.switchyard.role=test`. The gateway removes them when the test ends, and the sweep removes them after 10 min.
+3. Every 5 min, remove labeled containers that have exited, and containers whose server is deleted or disabled. Wizard test containers have the label `dev.signalbox.role=test`. The gateway removes them when the test ends, and the sweep removes them after 10 min.
 4. Settings → Docker has a "Remove orphaned containers" action.
 
 The gateway recreates containers instead of reattaching. A legacy upstream keeps session state that a gateway restart loses.
@@ -540,7 +550,7 @@ The gateway recreates containers instead of reattaching. A legacy upstream keeps
 #### 5.4.9 Mount paths in each mode
 
 - Socket modes: a mount source is a path on the Docker host, not in the gateway container.
-- `dind` mode: a mount source is a path in the dind container. The `dind` Compose file mounts the `switchyard-workspace` volume at `/workspace` in the dind container.
+- `dind` mode: a mount source is a path in the dind container. The `dind` Compose file mounts the `signalbox-workspace` volume at `/workspace` in the dind container.
 - The wizard shows the rule for the current mode next to the mount fields.
 
 ### 5.5 Policy
@@ -633,17 +643,17 @@ SSE protocol (`GET /api/v1/live`):
 #### 5.6.5 Metrics and tracing
 
 - M2: `/metrics` returns Prometheus text when the metrics setting is on. An optional bearer token protects it.
-- Metrics: `switchyard_calls_total{client,server,outcome}`, `switchyard_call_duration_seconds{server}` (histogram), `switchyard_upstream_state{server,state}`, `switchyard_inflight_calls`. Tool names are not labels, to keep cardinality bounded. The UI has per-tool data.
+- Metrics: `signalbox_calls_total{client,server,outcome}`, `signalbox_call_duration_seconds{server}` (histogram), `signalbox_upstream_state{server,state}`, `signalbox_inflight_calls`. Tool names are not labels, to keep cardinality bounded. The UI has per-tool data.
 - Tracing: the gateway passes `traceparent`, `tracestate`, and `baggage` `_meta` keys to upstreams unchanged. It does not export spans in M1.
 
 ### 5.7 Persistence
 
-- File: `/data/switchyard.db`. WAL mode, `synchronous=NORMAL`.
-- Drizzle migrations run at startup.
+- File: `/data/signalbox.db`. WAL mode, `synchronous=NORMAL`.
+- Driver `modernc.org/sqlite` (pure Go, no cgo). goose migrations, embedded in the binary, run at startup. sqlc generates type-safe query code from SQL files.
 
 | Table | Content |
 | --- | --- |
-| `servers` | `id`, `slug` (unique), `display_name`, `description`, `icon`, `kind`, `enabled`, `spec` (JSON validated by the Zod schema for the kind), `revision`, timestamps |
+| `servers` | `id`, `slug` (unique), `display_name`, `description`, `icon`, `kind`, `enabled`, `spec` (JSON, validated by the Go `ServerSpec` type), `revision`, timestamps |
 | `server_capabilities` | `server_id`, tools, prompts, resources, templates, `hash`, `era`, `protocol_version`, `server_info`, `instructions`, `fetched_at` |
 | `tool_settings` | `server_id`, `tool_name`, `enabled`, `alias`, `description_override`, `presets` |
 | `profiles`, `profile_rules` | Profile metadata and rules (section 5.5.2) |
@@ -655,36 +665,79 @@ SSE protocol (`GET /api/v1/live`):
 | `call_records` | Section 5.6 |
 | `oauth_credentials` | Upstream OAuth tokens and client registrations, keyed by issuer (M2) |
 
-Server spec contract (shared Zod schema, TypeScript view):
+Server spec contract. The Go types are the source. Huma publishes them as OpenAPI 3.1, and Orval generates the TypeScript types and Zod form schemas for the UI (section 7.2).
 
-```ts
-/** Server definition. The `kind` field selects the variant. */
-type ServerSpec =
-  | { kind: "container-stdio"; image: string; command?: string[]; args: string[]; env: EnvVar[]; runtime: ContainerRuntime }
-  | { kind: "container-http"; image: string; port: number; path: string; command?: string[]; args: string[]; env: EnvVar[]; runtime: ContainerRuntime }
-  | { kind: "package"; ecosystem: "npm" | "pypi"; package: string; version: string; args: string[]; env: EnvVar[]; runtime: ContainerRuntime }
-  | { kind: "remote"; url: string; transport: "streamable-http" | "sse"; headers: Header[]; auth: RemoteAuth };
+```go
+// ServerSpec defines one upstream server. Kind selects which source field is set.
+type ServerSpec struct {
+	Kind      string            `json:"kind" enum:"container-stdio,container-http,package,remote"`
+	Container *ContainerSource  `json:"container,omitempty"` // container-stdio and container-http
+	Package   *PackageSource    `json:"package,omitempty"`   // package
+	Remote    *RemoteSource     `json:"remote,omitempty"`    // remote
+	Env       []EnvVar          `json:"env"`                 // container kinds only
+	Runtime   *ContainerRuntime `json:"runtime,omitempty"`   // container kinds only
+}
 
-/** Environment variable. The value is a literal or a secret reference. */
-type EnvVar = { name: string; value: { type: "literal"; value: string } | { type: "secret"; secretId: string } };
+// ContainerSource is a user image. Port and Path apply to container-http only.
+type ContainerSource struct {
+	Image   string   `json:"image"`
+	Command []string `json:"command,omitempty"`
+	Args    []string `json:"args"`
+	Port    int      `json:"port,omitempty"`
+	Path    string   `json:"path,omitempty"`
+}
 
-/** HTTP header for a remote server. The value is a literal or a secret reference. */
-type Header = EnvVar;
+// PackageSource is an npm or PyPI package that a runner image starts.
+type PackageSource struct {
+	Ecosystem string   `json:"ecosystem" enum:"npm,pypi"`
+	Name      string   `json:"name"`
+	Version   string   `json:"version"`
+	Args      []string `json:"args"`
+}
 
-/** Container limits and options (section 5.4.3). */
-type ContainerRuntime = {
-  cpus: number;
-  memoryMiB: number;
-  network: "gateway" | "none";
-  mounts: { type: "bind" | "volume"; source: string; target: string; readOnly: boolean }[];
-  readOnlyRootFs: boolean;
-  user?: string;
-  keepDefaultCapabilities: boolean;
-};
+// RemoteSource is a remote MCP server. Auth type "oauth" is M2.
+type RemoteSource struct {
+	URL       string     `json:"url" format:"uri"`
+	Transport string     `json:"transport" enum:"auto,streamable-http,sse"`
+	Headers   []EnvVar   `json:"headers"`
+	Auth      RemoteAuth `json:"auth"`
+}
 
-/** Remote authentication. OAuth is M2. */
-type RemoteAuth = { type: "none" } | { type: "bearer"; secretId: string } | { type: "oauth"; clientId?: string };
+// EnvVar is a name with a literal value or a secret reference. Headers use the same type.
+type EnvVar struct {
+	Name     string `json:"name"`
+	Literal  string `json:"literal,omitempty"`
+	SecretID string `json:"secretId,omitempty"`
+}
+
+// RemoteAuth selects how the gateway authenticates to a remote server.
+type RemoteAuth struct {
+	Type     string `json:"type" enum:"none,bearer,oauth"`
+	SecretID string `json:"secretId,omitempty"` // bearer
+	ClientID string `json:"clientId,omitempty"` // oauth, optional
+}
+
+// ContainerRuntime holds container limits and options (section 5.4.3).
+type ContainerRuntime struct {
+	CPUs                    float64 `json:"cpus"`
+	MemoryMiB               int     `json:"memoryMiB"`
+	Network                 string  `json:"network" enum:"network,none"`
+	Mounts                  []Mount `json:"mounts"`
+	ReadOnlyRootFS          bool    `json:"readOnlyRootFs"`
+	User                    string  `json:"user,omitempty"`
+	KeepDefaultCapabilities bool    `json:"keepDefaultCapabilities"`
+}
+
+// Mount is a bind mount or a named volume. ReadOnly is true by default in the UI.
+type Mount struct {
+	Type     string `json:"type" enum:"bind,volume"`
+	Source   string `json:"source"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"readOnly"`
+}
 ```
+
+`ServerSpec` implements the Huma `Resolver` interface. It checks that the source field matches `Kind`, that exactly one of `Literal` and `SecretID` is set, and the rules in section 6.4.5.
 
 Common fields on every server: `slug`, `displayName`, `description`, `icon`, `enabled`, and `callTimeoutMs`.
 
@@ -692,19 +745,19 @@ Concurrency: each resource has a `revision`. `PUT` and `PATCH` require `If-Match
 
 ### 5.8 Secrets
 
-- Master key: environment variable `SWITCHYARD_MASTER_KEY` (32 bytes, base64), or the file `/data/master.key`, created at first boot with mode `0600`.
+- Master key: environment variable `SIGNALBOX_MASTER_KEY` (32 bytes, base64), or the file `/data/master.key`, created at first boot with mode `0600`.
 - Encryption: AES-256-GCM for each value, random 96-bit nonce, and the secret ID as additional authenticated data.
 - API: create, update value, rename, and delete. Delete fails while a server references the secret. The API never returns a value. The UI shows "Set", the update time, and "Used by".
 - Use: the gateway decrypts values when it creates a container (environment) or sends a request to a remote server (headers).
 - Exposure: container environment is visible to any user of the Docker API (`docker inspect`). The Security section of the settings page states this.
 - Wrong key at startup: the gateway cannot decrypt secrets. Affected servers go to `NeedsConfig`, and the UI shows "Master key does not match stored secrets."
 - Key rotation is in M2.
-- Backups: if `master.key` is on the same volume as the database, a volume backup contains both. The settings page states this and recommends `SWITCHYARD_MASTER_KEY` for separation.
+- Backups: if `master.key` is on the same volume as the database, a volume backup contains both. The settings page states this and recommends `SIGNALBOX_MASTER_KEY` for separation.
 
 ### 5.9 Admin API
 
-- Base path `/api/v1`. JSON bodies and Zod validation with `@hono/zod-validator`.
-- The Zod schemas live in the shared `contracts` package. The UI forms use the same schemas.
+- Base path `/api/v1`. Huma `v2` on the standard library router (`humago` adapter). Huma validates request bodies against the schemas of the Go types and returns RFC 9457 problem details with the field path of each error.
+- Huma serves the OpenAPI 3.1 document at `/api/v1/openapi.json`. The web build generates its client and Zod schemas from this document. The UI form errors use the field paths.
 
 | Resource | Operations |
 | --- | --- |
@@ -719,14 +772,14 @@ Concurrency: each resource has a `revision`. `PUT` and `PATCH` require `If-Match
 | `/live` | SSE (section 5.6.3) |
 | `/docker` | status, `prune-orphans` |
 | `/settings` | get, update |
-| `/config` | `export` (YAML or JSON download), `import/preview` (diff), `import/apply` |
+| `/config` | `export` (JSON download), `import/preview` (diff), `import/apply` |
 
 Admin authentication:
 
-- One admin user in M1. The first-run page asks for the password, unless `SWITCHYARD_ADMIN_PASSWORD` sets it.
-- Password hash: `scrypt` from `node:crypto` with N = 2^17, r = 8, p = 1 (OWASP parameters). This needs no native dependency.
-- Session cookie `sy_session`: `HttpOnly`, `SameSite=Strict`, and `Secure` when the public URL uses HTTPS.
-- Mutating requests must have an `Origin` header that matches the public URL.
+- One admin user in M1. The first-run page asks for the password, unless `SIGNALBOX_ADMIN_PASSWORD` sets it.
+- Password hash: Argon2id from `golang.org/x/crypto/argon2` with m = 19 MiB, t = 2, p = 1 (OWASP minimum parameters).
+- Session cookie `sb_session`: `HttpOnly`, `SameSite=Strict`, and `Secure` when the public URL uses HTTPS.
+- The shared `http.CrossOriginProtection` middleware (section 5.2.1) rejects cross-origin mutating requests.
 
 ### 5.10 Security model
 
@@ -825,7 +878,7 @@ Purpose: show health and current usage on one page.
 │ └─────────┘ └─────────┘ └─────────┘ └─────────┘ └──────────┘ └─────────┘         │
 │ ┌ Live topology ──────────────────────────────────────────────── Open ⤢ ┐        │
 │ │ [Claude Code]─ ─ ─►┐                    ┌──►[github   ✓ 41 tools]    │        │
-│ │ [Cursor     ]─────►├──►[ Switchyard ]───┼─ ►[postgres ✓ 12 tools]    │        │
+│ │ [Cursor     ]─────►├──►[ Signalbox ]───┼─ ►[postgres ✓ 12 tools]    │        │
 │ │ [n8n agent  ]      ┘                    └──►[notion   ⚠ unhealthy]   │        │
 │ └───────────────────────────────────────────────────────────────────────┘        │
 │ ┌ Recent calls ── ● Stream ───────────┐ ┌ Top tools (1h) ─────────────────┐      │
@@ -888,7 +941,7 @@ Tabs:
 
 #### 6.4.5 Add server wizard
 
-The wizard is a full-height dialog with a step list on the left. "Next" validates the current step with the shared Zod schema. "Back" keeps the entered values.
+The wizard is a full-height dialog with a step list on the left. "Next" validates the current step with the Zod schema that Orval generates from the API contract. The server validates again on save. "Back" keeps the entered values.
 
 ```text
 ┌ Add server ─────────────────────────────────────────────────────────────────────── ✕ ┐
@@ -959,14 +1012,14 @@ A test failure shows the failed step, the reason, and the last stderr lines. The
 
 | Section | Content |
 | --- | --- |
-| General | Public base URL, tool name separator (`__` or `-`), extra allowed hostnames, default call timeout, server instructions on or off |
+| General | Public base URL, tool name separator (`__` or `-`), extra allowed hostnames, default call timeout |
 | Security | Admin password, client auth mode (`token` or `none`), session lifetime |
 | Docker | Mode and status (read-only), network name, runner images (npm and PyPI, pinned by digest), "Remove orphaned containers", registry credentials (M2) |
 | Secrets | Name, used by, updated time. Create, update value, rename, delete. |
 | Data | Retention periods, payload capture (with the hint "Stores tool arguments and results in the database."), export configuration, import configuration with a diff preview |
 | About | Version, build, SDK versions, license notices |
 
-Export format: a versioned YAML document (`apiVersion: switchyard/v1`, `kind: Config`). It contains servers, profiles, tool settings, client names and profiles (without tokens), and secret names (without values). Import shows a diff and asks for the missing secret values before it applies the changes.
+Export format: a versioned JSON document (`apiVersion: signalbox/v1`, `kind: Config`). It contains servers, profiles, tool settings, client names and profiles (without tokens), and secret names (without values). Import shows a diff and asks for the missing secret values before it applies the changes.
 
 #### 6.4.10 First run
 
@@ -1005,19 +1058,21 @@ Export format: a versioned YAML document (`apiVersion: switchyard/v1`, `kind: Co
 
 ## 7. Technology stack
 
-Versions are the latest stable releases on npm on 2026-12-05. Pin exact versions in `package.json` and commit the lockfile.
+Versions are the latest stable releases on 2026-12-05 (Go module proxy, npm, and Docker Hub). Pin exact versions in `go.mod` and `package.json`, and commit `go.sum` and the Bun lockfile.
 
-### 7.0 Engine language options
+### 7.0 Engine language decision
 
-The UI is React in all options. The engine (MCP processing, Docker control, store, admin API) can use Node.js, Go, or Rust. The MCP SDK page lists the TypeScript, Go, and Rust SDKs as Tier 1. Sections 7.1 and 7.2 describe the Node.js option. The workload is I/O-bound with few clients, so raw speed does not decide the choice.
+Decision: the engine is **Go**. The UI is React. This section keeps the comparison that led to the decision.
+
+The engine (MCP processing, Docker control, store, admin API) could use Node.js, Go, or Rust. The MCP SDK page lists the TypeScript, Go, and Rust SDKs as Tier 1. The workload is I/O-bound with few clients, so raw speed did not decide the choice.
 
 | Factor | Node.js (TypeScript SDK `2.4.0`) | Go (go-sdk `v1.9.0`, Go 1.27.4) | Rust (`rmcp` 3.12.1) |
 | --- | --- | --- | --- |
 | Modern and legacy serving | `createMcpHandler` for modern, sessionful transport for legacy, `isLegacyRequest` router | Streamable HTTP serves `2026-07-28` only with `Stateless: true`. Stateful mode serves legacy only. Thus two handlers and a router, as in Node.js. | One Streamable HTTP server: modern requests are stateless, and `legacy_session_mode` (default on) keeps `initialize` sessions |
 | Upstream era detection | `versionNegotiation: { mode: 'auto' }` | `Client.Connect` tries `server/discover`, then falls back to `initialize` | `ClientLifecycleMode::Auto` |
-| MRTR pass-through | Verified: `autoFulfill: false`, `allowInputRequired`, `createRequestStateCodec` | Supported. The pass-through API is not verified. | Manual rounds with the `*_once` client methods. State codec not verified. |
+| MRTR pass-through | Verified: `autoFulfill: false`, `allowInputRequired`, `createRequestStateCodec` | Verified: `MultiRoundTrip.Disabled`, `NeedsInput()`. No state codec. | Manual rounds with the `*_once` client methods. State codec not verified. |
 | Legacy HTTP+SSE upstream client | `SSEClientTransport` | `SSEClientTransport` (`mcp/sse.go`) | Not provided. Drop the option or write it. |
-| Custom stdio-over-Docker transport | `Transport` interface | `Transport` interface | `Transport` trait |
+| Custom stdio-over-Docker transport | `Transport` interface | `IOTransport` over the attach stream | `Transport` trait |
 | Docker client | dockerode `5.0.1` (community). Types target v4. | Official `github.com/moby/moby/client` `v0.6.3`, the same code as the Docker CLI attach | bollard `0.22.0` (community, mature) |
 | Reference implementation | none | Docker MCP Gateway (Go) does container-per-server aggregation | none |
 | SQLite | better-sqlite3 (native module, ABI check in build) | `modernc.org/sqlite` `v1.64.0` (pure Go, no cgo) | rusqlite or sqlx (bundled C) |
@@ -1028,46 +1083,49 @@ The UI is React in all options. The engine (MCP processing, Docker control, stor
 
 Image sizes are estimates, not measurements.
 
-Recommendation: **Go**.
+Reasons for Go:
 
 - The engine is mostly Docker control and stream relay. The official Docker client and the Docker MCP Gateway source give a proven base for the riskiest part (attach transport, section 5.4.4).
 - One static binary with no native modules removes the better-sqlite3 build step and gives a small image.
-- The cost is a second language and generated contracts instead of shared Zod schemas. Orval generates the Zod schemas for forms, so the wizard keeps client-side validation.
+- Orval generates Zod schemas for the forms, so the wizard keeps client-side validation with a second language.
 - Rust gives the simplest dual-era server, but has no legacy SSE client and has slower iteration. Its speed gain does not matter at this load.
-- Node.js is the lowest-effort choice for one person (one language, and the SDK that gets features first). Choose it if one language matters more than the Docker fit.
+- Node.js was the lowest-effort choice for one person (one language, and the SDK that gets features first). The Docker fit outweighed that.
 
-If the choice is Go, M0 spike 3 also verifies MRTR pass-through in go-sdk, and sections 7.1, 7.2, 8, and 9.1 change to the Go stack.
+Accepted costs:
+
+- Two languages in the repository.
+- The API contract is generated (Go types, then OpenAPI, then TypeScript and Zod), not shared source. A CI check fails when the generated files are out of date.
+- go-sdk has no `requestState` codec, so the gateway owns one (section 5.2.5).
 
 ### 7.1 Runtime and tooling
 
 | Item | Version | Reason |
 | --- | --- | --- |
-| Node.js | 26.14.0 (LTS "Lithium") | Active LTS. MCP SDK v2 and dockerode target Node.js. |
-| TypeScript | 7.0.2 | Current stable. If a tool needs the TypeScript JavaScript API, pin TypeScript 6 for that tool only. |
-| Bun | 1.4.5, package manager and workspaces only | Project default package manager. The gateway runs on Node.js, because dockerode's hijacked attach streams target Node.js HTTP. |
-| Biome | 2.6.10 | Lint and format, one tool |
-| Vitest | 5.1.2 | Unit and integration tests |
+| Go | 1.27.4 | Current stable. go-sdk `v1.9.0` needs Go 1.25 or later. |
+| golangci-lint | 2.15.0 | Go lint |
+| sqlc | 1.31.1 | Generates Go query code from SQL. Run with `go tool`. |
+| Bun | 1.4.5 | Package manager and script runner for the web app only |
+| TypeScript | 7.0.2 | Web app. If a tool needs the TypeScript JavaScript API, pin TypeScript 6 for that tool only. |
+| Orval | 8.52.0 | Generates the TanStack Query client and Zod schemas from `openapi.json` |
+| Biome | 2.6.10 | Web lint and format |
+| Vitest | 5.1.2 | Web unit tests |
 | Playwright | 1.65.2 | UI end-to-end tests |
 
-### 7.2 Gateway
+### 7.2 Gateway (Go modules)
 
-| Package | Version | Use |
+| Module | Version | Use |
 | --- | --- | --- |
-| `@modelcontextprotocol/server` | 2.4.0 | Downstream MCP, dual-era |
-| `@modelcontextprotocol/client` | 2.4.0 | Upstream MCP, version negotiation, Streamable HTTP and legacy SSE clients |
-| `hono` | 4.13.23 | HTTP routing. `createMcpHandler().fetch` mounts on `c.req.raw`. |
-| `@hono/node-server` | 2.1.11 | Node.js adapter, static files |
-| `@hono/zod-validator` | 0.9.1 | Request validation with the shared Zod schemas |
-| `zod` | 4.6.7 | Shared schemas |
-| `dockerode` | 5.0.1 | Docker Engine API, attach, demux, events |
-| `@types/dockerode` | 4.0.2 | Types. They target dockerode 4. M0 checks the subset in use. |
-| `drizzle-orm` | 0.45.4 | Type-safe SQL and migrations |
-| `drizzle-kit` | 0.31.11 | Migration generation |
-| `better-sqlite3` | 13.2.0 | SQLite driver. `node:sqlite` is still at stability 1.2 in Node.js 26, and Drizzle 0.45.4 has no driver for it. |
-| `pino` | 10.4.0 | JSON logs |
-| `prom-client` | 15.1.3 | Prometheus metrics (M2) |
-| `shell-quote` | 1.12.0 | Snippet import tokenizer (M2) |
-| `node:crypto` | built in | scrypt, AES-256-GCM, HKDF, SHA-256 |
+| `github.com/modelcontextprotocol/go-sdk` | v1.9.0 | Downstream and upstream MCP, both eras, bearer auth middleware, Streamable HTTP and legacy SSE clients |
+| `github.com/moby/moby/client` | v0.6.3 | Official Docker Engine API client: containers, attach, images, networks, volumes, events |
+| `github.com/moby/moby/api` | v1.57.0 | Engine API types and `pkg/stdcopy` (attach stream demux) |
+| `github.com/danielgtaylor/huma/v2` | v2.41.0 | Admin API: validation from Go types, OpenAPI 3.1, problem details |
+| `modernc.org/sqlite` | v1.64.0 | SQLite driver in pure Go (no cgo) |
+| `github.com/pressly/goose/v3` | v3.30.2 | Embedded SQL migrations |
+| `golang.org/x/crypto` | v0.60.0 | Argon2id password hash |
+| `github.com/oklog/ulid/v2` | v2.1.2 | Sortable IDs for call records and events |
+| `mvdan.cc/sh/v3` | v3.15.0 | Shell-word parser for the snippet import (M2) |
+| `github.com/prometheus/client_golang` | v1.25.0 | Prometheus metrics (M2) |
+| Standard library | Go 1.27 | `net/http` routing and SSE, `log/slog` JSON logs, `embed` for the UI and migrations, `crypto/hkdf`, `crypto/hmac`, AES-256-GCM, SHA-256 |
 
 ### 7.3 Web UI
 
@@ -1081,7 +1139,8 @@ If the choice is Go, M0 spike 3 also verifies MRTR pass-through in go-sdk, and s
 | `@tanstack/react-query` | 5.108.5 | Server state and the live cache |
 | `@tanstack/react-table` | 9.3.1 | Data grids |
 | `@tanstack/react-virtual` | 3.14.32 | Virtual lists for logs and activity |
-| `@tanstack/react-form` | 1.33.6 | Wizard and settings forms with Zod validation |
+| `@tanstack/react-form` | 1.33.6 | Wizard and settings forms with the generated Zod schemas |
+| `zod` | 4.6.7 | Runtime for the generated form schemas |
 | `@xyflow/react` | 13.0.3 | Topology graph |
 | `elkjs` | 0.12.2 | Graph layout |
 | `recharts` | 3.11.3 | Charts through the shadcn chart component |
@@ -1089,14 +1148,17 @@ If the choice is Go, M0 spike 3 also verifies MRTR pass-through in go-sdk, and s
 | `sonner` | 2.0.8 | Toasts |
 | `cmdk` | 1.1.1 | Command palette |
 | `motion` | 15.0.1 | Edge and layout animation |
-| `@uiw/react-codemirror` | 4.25.14 | Read-only JSON and YAML views |
+| `@uiw/react-codemirror` | 4.25.14 | Read-only JSON views |
 | `ansi_up` | 6.0.6 | ANSI colors in the log viewer |
 
 ### 7.4 Images
 
 | Image | Tag | Use |
 | --- | --- | --- |
-| `node` | `26-slim`, pinned by digest | Gateway base and npm runner |
+| `golang` | `1.27.4`, pinned by digest | Build stage for the gateway |
+| `oven/bun` | `1.4.5`, pinned by digest | Build stage for the web app |
+| `gcr.io/distroless/static-debian13` | `nonroot`, pinned by digest | Gateway runtime base |
+| `node` | `26-slim` (Node.js 26.14.0 LTS), pinned by digest | npm runner for `package` servers |
 | `docker` | `29.10.1-dind` | `dind` sidecar |
 | `tecnativa/docker-socket-proxy` | release `v0.6.0`. Confirm the Docker Hub tag name in M0. | Socket proxy |
 | `ghcr.io/astral-sh/uv` | Python variant, pinned by digest | PyPI runner |
@@ -1108,27 +1170,28 @@ If the choice is Go, M0 spike 3 also verifies MRTR pass-through in go-sdk, and s
 ```text
 .
 ├── apps/
-│   ├── gateway/                 Node.js service
-│   │   └── src/
-│   │       ├── main.ts          Startup, wiring, shutdown
-│   │       ├── http/            Hono app, static UI, health
-│   │       ├── mcp/             Era router, legacy sessions, aggregate server, MRTR state
-│   │       ├── upstream/        Connections, state machine, capability cache
-│   │       ├── docker/          Client, container spec, attach transport, reconciler
-│   │       ├── policy/          Client auth, profiles, tool settings
-│   │       ├── telemetry/       Event bus, live state, recorder, metrics (M2)
-│   │       ├── api/             Admin REST routes and SSE
-│   │       └── store/           Drizzle schema, migrations, secrets vault
-│   └── web/                     React SPA
-│       └── src/
-│           ├── routes/          TanStack Router file routes
-│           ├── features/        dashboard, topology, servers, wizard, clients, profiles, activity, settings
-│           ├── components/      shadcn components and shared widgets
-│           └── live/            SSE client and query cache updates
-├── packages/
-│   └── contracts/               Zod schemas: ServerSpec, API types, live events
+├── go.mod                       Go module for the gateway and the test fixture
+├── cmd/
+│   └── signalbox/               main.go: startup, wiring, shutdown; subcommands serve, healthcheck, openapi
+├── internal/
+│   ├── httpserver/              Router, Host check, static UI (embed), health
+│   ├── gateway/                 Era router, both MCP handlers, profile servers, MRTR state
+│   ├── upstream/                Connections, state machine, capability cache
+│   ├── docker/                  Client, container spec, attach transport, reconciler
+│   ├── policy/                  Client auth, profiles, tool settings
+│   ├── telemetry/               Event bus, live state, recorder, metrics (M2)
+│   ├── api/                     Huma operations, Go API types, live SSE
+│   └── store/                   SQL schema, goose migrations, sqlc queries, secrets vault
+├── web/                         React SPA (Bun)
+│   ├── openapi.json             Written by `signalbox openapi`. CI checks that it is current.
+│   └── src/
+│       ├── api/gen/             Orval output: query hooks, types, Zod schemas
+│       ├── routes/              TanStack Router file routes
+│       ├── features/            dashboard, topology, servers, wizard, clients, profiles, activity, settings
+│       ├── components/          shadcn components and shared widgets
+│       └── live/                SSE client and query cache updates
 ├── test/
-│   └── fixtures/echo-mcp/       Test MCP server image (stdio and HTTP, modern and legacy)
+│   └── fixtures/echo-mcp/       Test MCP server in Go (stdio and HTTP, modern and legacy)
 ├── deploy/
 │   ├── Dockerfile
 │   ├── compose.socket-proxy.yaml
@@ -1145,9 +1208,9 @@ If the choice is Go, M0 spike 3 also verifies MRTR pass-through in go-sdk, and s
 
 Multi-stage build:
 
-1. Stage `build` on `node:26-slim`: copy the Bun binary from the official Bun image, run `bun install --frozen-lockfile`, and build `contracts`, `web`, and `gateway`.
-2. Check the native module in the build stage: `node -e "require('better-sqlite3')"`. This makes sure that the binary matches the Node.js ABI of the runtime.
-3. Stage `runtime` on `node:26-slim`: copy the build output and production dependencies. Run as user `node` (UID 1000). Expose port 8080. Declare volume `/data`. Add a `HEALTHCHECK` that calls `/healthz`.
+1. Stage `web` on `oven/bun`: run `bun install --frozen-lockfile` and `bun run build` in `web/`.
+2. Stage `gateway` on `golang`: copy `web/dist` into the embed directory and run `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<version>" ./cmd/signalbox`. Build caches use BuildKit cache mounts.
+3. Stage `runtime` on `gcr.io/distroless/static-debian13:nonroot`: copy the binary. Run as the `nonroot` user (UID 65532). Expose port 8080. Copy an empty directory from the build stage to `/data` with `--chown=65532:65532`, then declare volume `/data`. A new named volume copies this ownership, so the gateway can write the database and `master.key`. Distroless has no shell, so `RUN mkdir` is not available. Add `HEALTHCHECK CMD ["/signalbox", "healthcheck"]`, because the image has no shell or curl.
 
 In `socket` mode, the gateway user needs the group of the Docker socket. The Compose file sets `group_add` with the socket GID.
 
@@ -1155,14 +1218,14 @@ In `socket` mode, the gateway user needs the group of the Docker socket. The Com
 
 ```yaml
 services:
-  switchyard:
-    image: ghcr.io/OWNER/switchyard:0.1.0
+  signalbox:
+    image: ghcr.io/OWNER/signalbox:0.1.0
     init: true
     ports: ["127.0.0.1:8080:8080"]
     environment:
-      SWITCHYARD_PUBLIC_URL: http://localhost:8080
+      SIGNALBOX_PUBLIC_URL: http://localhost:8080
       DOCKER_HOST: tcp://docker-proxy:2375
-    volumes: ["switchyard-data:/data"]
+    volumes: ["signalbox-data:/data"]
     networks: [default, docker-api]
     depends_on: [docker-proxy]
   docker-proxy:
@@ -1183,7 +1246,7 @@ networks:
   default: {}
   docker-api: { internal: true }
 volumes:
-  switchyard-data: {}
+  signalbox-data: {}
 ```
 
 The `:ro` flag on the socket mount does not make the API read-only. The proxy flags control the API.
@@ -1192,17 +1255,17 @@ The `:ro` flag on the socket mount does not make the API read-only. The proxy fl
 
 ```yaml
 services:
-  switchyard:
-    image: ghcr.io/OWNER/switchyard:0.1.0
+  signalbox:
+    image: ghcr.io/OWNER/signalbox:0.1.0
     init: true
     ports: ["127.0.0.1:8080:8080"]
     environment:
-      SWITCHYARD_PUBLIC_URL: http://localhost:8080
+      SIGNALBOX_PUBLIC_URL: http://localhost:8080
       DOCKER_HOST: tcp://dind:2376
       DOCKER_TLS_VERIFY: "1"
       DOCKER_CERT_PATH: /certs/client
     volumes:
-      - switchyard-data:/data
+      - signalbox-data:/data
       - dind-certs-client:/certs/client:ro
     depends_on: [dind]
   dind:
@@ -1215,25 +1278,25 @@ services:
       - dind-certs-ca:/certs/ca
       - dind-certs-client:/certs/client
       - dind-data:/var/lib/docker
-      - switchyard-workspace:/workspace
+      - signalbox-workspace:/workspace
 volumes:
-  switchyard-data: {}
+  signalbox-data: {}
   dind-certs-ca: {}
   dind-certs-client: {}
   dind-data: {}
-  switchyard-workspace: {}
+  signalbox-workspace: {}
 ```
 
 ### 9.4 Environment variables
 
 | Variable | Default | Use |
 | --- | --- | --- |
-| `SWITCHYARD_PUBLIC_URL` | `http://localhost:8080` | Origin and Host allow list, links in snippets |
-| `SWITCHYARD_PORT` | `8080` | Listen port |
-| `SWITCHYARD_DATA_DIR` | `/data` | Database, master key file |
-| `SWITCHYARD_MASTER_KEY` | not set | Secret encryption key (base64, 32 bytes) |
-| `SWITCHYARD_ADMIN_PASSWORD` | not set | First-run admin password |
-| `SWITCHYARD_LOG_LEVEL` | `info` | pino level |
+| `SIGNALBOX_PUBLIC_URL` | `http://localhost:8080` | Origin and Host allow list, links in snippets |
+| `SIGNALBOX_PORT` | `8080` | Listen port |
+| `SIGNALBOX_DATA_DIR` | `/data` | Database, master key file |
+| `SIGNALBOX_MASTER_KEY` | not set | Secret encryption key (base64, 32 bytes) |
+| `SIGNALBOX_ADMIN_PASSWORD` | not set | First-run admin password |
+| `SIGNALBOX_LOG_LEVEL` | `info` | `log/slog` level: `debug`, `info`, `warn`, or `error` |
 | `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` | not set | Docker connection. If not set and no socket exists, the mode is `none`. |
 
 All other settings live in the database and in the UI.
@@ -1262,9 +1325,10 @@ All other settings live in the database and in the UI.
 
 | Level | Scope | Method |
 | --- | --- | --- |
-| Unit | Name mapping, profile evaluation, `ProfileView` build, MRTR state bind and verify, container spec builder, env and secret resolution, Zod schemas | Vitest. Table-driven cases with boundary and invalid inputs. |
-| Attach transport | Frame demux, line split, large messages, stream end | Vitest with recorded frame fixtures, plus an integration test with a real daemon |
-| Dual-era downstream | Modern client and legacy client against the gateway: list, call, prompts, resources, notifications, MRTR | SDK `Client` in both modes against a gateway with the `echo-mcp` fixture upstreams |
+| Unit | Name mapping, profile evaluation, `ProfileView` build and diff, profile server sync, MRTR state encode and verify, era routing, container spec builder, env and secret resolution, `ServerSpec` resolver | `go test`. Table-driven cases with boundary and invalid inputs. Fuzz tests (`testing.F`) for the MRTR state decoder. |
+| Attach transport | Demux, large messages, stream end, half-close | `go test` with recorded attach streams, plus an integration test with a real daemon |
+| Dual-era downstream | Modern client and legacy client against the gateway: list, call, prompts, resources, notifications, MRTR | go-sdk `Client` with a modern version and with `ClientSessionOptions.ProtocolVersion` set to `2025-11-25`, against a gateway with the `echo-mcp` fixture upstreams |
+| API contract | `web/openapi.json` and `web/src/api/gen` match the Go types | CI regenerates both and fails on a diff |
 | Upstream eras | Gateway against modern and legacy `echo-mcp` servers, stdio and HTTP | Integration tests in CI with Docker |
 | Docker modes | `socket-proxy` and `dind` Compose stacks | CI job: start each stack, run the smoke suite, check orphan cleanup after a restart |
 | Interoperability | External client | MCP Inspector `2.18.0` CLI mode against `/mcp` |
@@ -1272,7 +1336,7 @@ All other settings live in the database and in the UI.
 | Accessibility | Main screens | Playwright with an axe-core check |
 | Load smoke | 100 concurrent tool calls across 3 servers | Script. Check p95 overhead of the gateway below 20 ms and no lost calls. |
 
-The `echo-mcp` fixture is a small MCP server in this repository. It uses the SDK, supports both eras, both transports, elicitation through MRTR, list changes on command, and slow or failing tools.
+The `echo-mcp` fixture is a small MCP server in this repository. It is written in Go with go-sdk, supports both eras, both transports, elicitation through MRTR, list changes on command, and slow or failing tools.
 
 ---
 
@@ -1283,10 +1347,10 @@ The `echo-mcp` fixture is a small MCP server in this repository. It uses the SDK
 Each spike ends with a short written result in `docs/spikes/`.
 
 1. Attach transport through the Tecnativa proxy, a direct socket, and `dind`.
-2. SDK v2: `isLegacyRequest` routing, a legacy sessionful transport, and the cost of a per-request server with 500 tools.
-3. MRTR pass-through with a wrapped `requestState` through the SDK APIs, for modern and legacy-session clients.
+2. go-sdk serving: the header-based era router, the two handlers with one `getServer`, profile server sync with 500 tools, and `list_changed` delivery to legacy sessions and modern listen streams. Also confirm that modern clients send `MCP-Protocol-Version` on every request.
+3. go-sdk MRTR: pass-through with `MultiRoundTrip.Disabled` and a wrapped `requestState` for modern and legacy-session clients, and the override of `clientCapabilities` in request `_meta`.
 4. Client matrix: which era Claude Code, Cursor, VS Code, and the MCP Inspector use today, and the exact header configuration for each client.
-5. `@types/dockerode` 4.0.2 against dockerode 5.0.1 for the APIs in use.
+5. Huma to Orval round trip: the `ServerSpec` type produces usable TypeScript types and Zod schemas, and Huma field paths map to form fields.
 
 Exit: each spike has a pass result or a recorded design change.
 
@@ -1328,9 +1392,10 @@ Exit: acceptance criteria A1 to A8 pass in CI. A9 passes for modern upstreams.
 | Popular clients still use the legacy era | Legacy path carries most traffic | Sessionful legacy serving in M1. M0 spike 4 measures the actual mix. |
 | Socket proxy breaks the attach hijack | Stdio containers fail in `socket-proxy` mode | M0 spike 1. Fallback to `socket` mode with a documented risk. |
 | Docker API access is equal to host root | A gateway compromise takes the host | `socket-proxy` limits API sections. `dind` with Sysbox isolates containers. Container policy blocks privileged options. |
-| SDK v2 changes between minor versions | Rework | Pin exact versions. Upgrade with the integration suite. |
+| go-sdk changes between minor versions (it uses `mcpgodebug` flags to phase out old behavior) | Rework | Pin exact versions. Read the release notes and upgrade with the integration suite. |
+| go-sdk gets new MCP features later than the TypeScript SDK | Some spec features wait | The design uses only features that go-sdk `v1.9.0` has. |
 | Clients that require OAuth (for example, remote connectors in some desktop apps) cannot use static tokens | These clients cannot connect before M3 | M3 adds the authorization server. M0 spike 4 confirms which clients need it. |
-| Per-request server construction is slow with many tools | Higher latency | M0 spike 2. Use low-level handlers if needed. |
+| Profile server sync is slow with many tools | Slow configuration changes | M0 spike 2 measures sync with 500 tools. Syncs only the diff. |
 | Long prefixed tool names break LLM APIs with a 64-character limit | Some clients reject tools | Wizard warning. Alias in M2. Separator `-` saves one character. |
 | Third-party MCP images contain malicious code | Data loss or exfiltration from mounts and network | Read-only mounts by default, "No network" option, no host environment, capability drop |
 
@@ -1338,8 +1403,8 @@ Exit: acceptance criteria A1 to A8 pass in CI. A9 passes for modern upstreams.
 
 | Decision | Options | Recommendation |
 | --- | --- | --- |
-| Product name | Switchyard or another name | Choose before M1, because the name appears in labels, environment variables, and the image name. |
-| Engine language | Node.js, Go, or Rust (section 7.0) | Go |
+| Product name | Decided: Signalbox | n/a |
+| Engine language | Decided: Go (section 7.0) | n/a |
 | Default Docker mode | Decided: `socket-proxy` | n/a |
 | Downstream OAuth timing | M1 or M3 | M3, unless M0 spike 4 shows that a primary client needs OAuth. |
 | UI framework | Decided: React | n/a |
@@ -1357,7 +1422,8 @@ MCP specification and SDK:
 - Subscriptions: <https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions>
 - Tools (tool names, proxy guidance): <https://modelcontextprotocol.io/specification/2026-07-28/server/tools>
 - Authorization: <https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization>
-- TypeScript SDK: <https://github.com/modelcontextprotocol/typescript-sdk>
+- Go SDK: <https://github.com/modelcontextprotocol/go-sdk> (`v1.9.0`; `docs/server.md`, `docs/client.md`)
+- SDK tiers: <https://modelcontextprotocol.io/docs/sdk>
 - MCP Inspector: <https://github.com/modelcontextprotocol/inspector>
 
 Docker:
@@ -1368,7 +1434,9 @@ Docker:
 - Tecnativa socket proxy: <https://github.com/Tecnativa/docker-socket-proxy>
 - Sysbox: <https://github.com/nestybox/sysbox>
 - Docker MCP Gateway: <https://github.com/docker/mcp-gateway>
-- dockerode: <https://github.com/apocas/dockerode>
+- Docker Go client: <https://pkg.go.dev/github.com/moby/moby/client>
+- Huma: <https://huma.rocks>
+- Orval: <https://orval.dev>
 
 Source products:
 
