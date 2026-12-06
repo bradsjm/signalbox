@@ -17,6 +17,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 
+	"signalbox/internal/docker"
 	"signalbox/internal/gateway"
 	"signalbox/internal/policy"
 	"signalbox/internal/store"
@@ -48,6 +49,13 @@ type Deps struct {
 	PublicURL string
 	// OnSetup runs once after first-run setup creates the admin user.
 	OnSetup func()
+	// Live serves the live snapshot and deltas of the /live stream.
+	Live LiveSource
+	// Docker is the container runtime, nil when Docker mode is none.
+	Docker *docker.Runtime
+	// KeepAlive replaces the 15 s keep-alive ticker of SSE streams in tests;
+	// nil gives every stream its own real ticker.
+	KeepAlive <-chan time.Time
 }
 
 // service holds the handler methods with their dependencies.
@@ -86,6 +94,9 @@ func Mount(mux *http.ServeMux, deps Deps) huma.API {
 	s.registerProfiles(api)
 	s.registerClients(api)
 	s.registerServers(api)
+	s.registerStreams(api)
+	s.registerCalls(api)
+	s.registerDocker(api)
 	return api
 }
 

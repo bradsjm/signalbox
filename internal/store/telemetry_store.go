@@ -34,6 +34,27 @@ func (s *Store) InsertCallRecords(ctx context.Context, rows []db.InsertCallRecor
 	return nil
 }
 
+// ListCallRecords returns call records newest first under the filters of p.
+func (s *Store) ListCallRecords(ctx context.Context, p db.ListCallRecordsParams) ([]db.CallRecord, error) {
+	return s.reads.ListCallRecords(ctx, p)
+}
+
+// GetCallRecord returns one call record by ID, or sql.ErrNoRows.
+func (s *Store) GetCallRecord(ctx context.Context, id string) (db.CallRecord, error) {
+	return s.reads.GetCallRecord(ctx, id)
+}
+
+// ListCallStatRows returns the start, duration, and outcome of every call in
+// the window of p, oldest first.
+func (s *Store) ListCallStatRows(ctx context.Context, p db.ListCallStatRowsParams) ([]db.ListCallStatRowsRow, error) {
+	return s.reads.ListCallStatRows(ctx, p)
+}
+
+// ListActivityEvents returns activity events newest first under the filters of p.
+func (s *Store) ListActivityEvents(ctx context.Context, p db.ListActivityEventsParams) ([]db.ActivityEvent, error) {
+	return s.reads.ListActivityEvents(ctx, p)
+}
+
 // PruneCallRecords deletes call records that started before cutoff and
 // returns the number of deleted rows.
 func (s *Store) PruneCallRecords(ctx context.Context, cutoff time.Time) (int64, error) {

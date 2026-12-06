@@ -28,10 +28,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/crypto/argon2"
 
+	"signalbox/internal/docker"
 	"signalbox/internal/gateway"
 	"signalbox/internal/httpserver"
 	"signalbox/internal/policy"
 	"signalbox/internal/store"
+	"signalbox/internal/telemetry"
 	"signalbox/internal/upstream"
 	"signalbox/test/fixtures/echoserver"
 )
@@ -65,6 +67,20 @@ type env struct {
 	bodies [][]byte
 	// upstreams holds the echo fixtures to close after the manager stops.
 	upstreams []*httptest.Server
+	// tel is the real telemetry service behind /live.
+	tel *telemetry.Service
+	// deltaTick drives the telemetry delta build, replacing its 250 ms ticker.
+	deltaTick chan time.Time
+	// keepAlive drives the SSE keep-alive comments, replacing the 15 s ticker.
+	keepAlive chan time.Time
+}
+
+// envOpts selects the collaborators that differ between tests.
+type envOpts struct {
+	// rt is the container runtime, nil for Docker mode none.
+	rt *docker.Runtime
+	// live replaces the telemetry service behind /live when set.
+	live LiveSource
 }
 
 // resp is one HTTP response of the harness.
@@ -80,8 +96,17 @@ type resp struct {
 // newEnv starts the stack with an empty store and no admin.
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvOpts(t, envOpts{})
+}
+
+// newEnvOpts starts the stack with the collaborators of opts.
+func newEnvOpts(t *testing.T, opts envOpts) *env {
+	t.Helper()
 	// e holds the harness under construction.
-	e := &env{t: t, ctx: context.Background(), dir: t.TempDir(), capsCh: make(chan string, 64)}
+	e := &env{
+		t: t, ctx: context.Background(), dir: t.TempDir(), capsCh: make(chan string, 64),
+		deltaTick: make(chan time.Time), keepAlive: make(chan time.Time),
+	}
 	// st holds the real store.
 	st, err := store.Open(e.ctx, e.dir)
 	if err != nil {
@@ -89,6 +114,19 @@ func newEnv(t *testing.T) *env {
 	}
 	e.st = st
 	t.Cleanup(func() { _ = st.Close() })
+	// telCtx ends the telemetry loops before its final flush.
+	telCtx, stopTel := context.WithCancel(e.ctx)
+	e.tel = telemetry.New(st, telemetry.WithTickers(telemetry.Tickers{Delta: e.deltaTick}))
+	go e.tel.Run(telCtx)
+	t.Cleanup(func() {
+		stopTel()
+		_ = e.tel.Close(context.Background())
+	})
+	// live is the source behind /live.
+	var live LiveSource = e.tel
+	if opts.live != nil {
+		live = opts.live
+	}
 	// cache holds the real token cache.
 	cache := policy.NewCache(st)
 	if err := cache.Reload(e.ctx); err != nil {
@@ -103,7 +141,7 @@ func newEnv(t *testing.T) *env {
 	})
 	// gwHolder carries the gateway into the manager callback.
 	var gwHolder *gateway.Gateway
-	e.mgr = upstream.New(st, nil, st.RevealSecret,
+	e.mgr = upstream.New(st, opts.rt, st.RevealSecret,
 		func(serverID string) {
 			if gwHolder != nil {
 				_ = gwHolder.SyncServer(context.Background(), serverID)
@@ -138,6 +176,7 @@ func newEnv(t *testing.T) *env {
 			Mount(mux, Deps{
 				Store: st, Policy: cache, Gateway: e.gw, Upstream: e.mgr,
 				PublicURL: "http://127.0.0.1:8080", OnSetup: func() { e.setupDone.Store(true) },
+				Live: live, Docker: opts.rt, KeepAlive: e.keepAlive,
 			})
 		},
 		SetupDone: e.setupDone.Load,

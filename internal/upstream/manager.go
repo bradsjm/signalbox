@@ -123,6 +123,9 @@ type serverRow struct {
 	spec ServerSpec
 	// callTimeout bounds one upstream call for slice 4.
 	callTimeout time.Duration
+	// probe is non-nil for a one-off wizard test: the dial reports steps
+	// and pull progress and starts a test-labeled container.
+	probe *probeRun
 }
 
 // dialResult is one established upstream connection with its teardown.
@@ -141,6 +144,8 @@ type dialResult struct {
 	listChanged bool
 	// containerName identifies the container for docker event restarts.
 	containerName string
+	// logs holds the container log lines, nil for remote servers.
+	logs *docker.LogRing
 	// done closes when the connection is lost.
 	done <-chan struct{}
 	// cleanup closes the session and stops the container.
@@ -185,6 +190,8 @@ type supervisor struct {
 	readyCancel context.CancelFunc
 	// containerName identifies the container for docker event restarts.
 	containerName string
+	// logs holds the log ring of the live container, nil without one.
+	logs *docker.LogRing
 	// cleanup closes the session and stops the container.
 	cleanup func(context.Context)
 	// lastCapsHash is the last stored capability hash for change detection.
@@ -442,6 +449,25 @@ func (m *Manager) Session(serverID string) (*mcp.ClientSession, bool) {
 	return sup.session, true
 }
 
+// Logs returns the log ring of the live container of one server. It is
+// nil for an unknown server, a remote server, and a server without a running
+// container.
+func (m *Manager) Logs(serverID string) *docker.LogRing {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup holds the supervisor for the ring lookup.
+	if sup, ok := m.sups[serverID]; ok {
+		return sup.logs
+	}
+	return nil
+}
+
+// OwnsContainer reports whether a supervisor tracks the named container, so
+// a sweep keeps it.
+func (m *Manager) OwnsContainer(name string) bool {
+	return m.supForContainer(name) != nil
+}
+
 // MarkActivity records downstream traffic for one server so health checks
 // skip busy servers. Slice 4 calls it on every forwarded request.
 func (m *Manager) MarkActivity(serverID string) {
@@ -692,6 +718,7 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 	sup.session = res.session
 	sup.modern = res.modern
 	sup.containerName = res.containerName
+	sup.logs = res.logs
 	sup.cleanup = res.cleanup
 	sup.serverInfo = res.serverInfo
 	sup.listChanged = res.listChanged
@@ -971,6 +998,7 @@ func (m *Manager) shutdownSup(sup *supervisor) {
 	sup.session = nil
 	sup.cleanup = nil
 	sup.containerName = ""
+	sup.logs = nil
 	m.setStateLocked(sup, StateDisabled, false, "", "", "")
 	m.mu.Unlock()
 }
@@ -992,6 +1020,7 @@ func (m *Manager) clearSessionLocked(sup *supervisor, res dialResult) {
 		sup.session = nil
 		sup.cleanup = nil
 		sup.containerName = ""
+		sup.logs = nil
 	}
 }
 
@@ -1000,6 +1029,7 @@ func (m *Manager) clearSessionLocked(sup *supervisor, res dialResult) {
 // supervisor afterwards. The caller holds m.mu.
 func (m *Manager) forgetContainerLocked(sup *supervisor) {
 	sup.containerName = ""
+	sup.logs = nil
 }
 
 // supForContainer returns the supervisor that owns a container name.
@@ -1139,8 +1169,12 @@ func (m *Manager) dialWatch(parentCtx context.Context, row serverRow, sup *super
 	}
 }
 
-// setConnState records a handshake state change from inside dial.
+// setConnState records a handshake state change from inside dial. A
+// wizard test dials without a supervisor and records nothing.
 func (m *Manager) setConnState(sup *supervisor, st State) {
+	if sup == nil {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.setStateLocked(sup, st, false, "", "", "")

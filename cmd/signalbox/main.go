@@ -376,6 +376,7 @@ func runServe() error {
 				api.Mount(mux, api.Deps{
 					Store: st, Policy: policyCache, Gateway: gw, Upstream: upstreamMgr,
 					PublicURL: cfg.publicURL, OnSetup: func() { setupDone.Store(true) },
+					Live: tel, Docker: dockerRT,
 				})
 			},
 			SetupDone: setupDone.Load,
@@ -403,10 +404,15 @@ func runServe() error {
 			Ping: st.Ping,
 		},
 	)
+	// requestCtx is the base context of every request; cancelling it ends the
+	// SSE streams, which would otherwise hold Shutdown for its full timeout.
+	requestCtx, endRequests := context.WithCancel(context.Background())
+	defer endRequests()
 	// server holds the HTTP listener with the gateway handler.
 	server := &http.Server{
-		Addr:    net.JoinHostPort("", strconv.Itoa(cfg.port)),
-		Handler: handler,
+		Addr:        net.JoinHostPort("", strconv.Itoa(cfg.port)),
+		Handler:     handler,
+		BaseContext: func(net.Listener) context.Context { return requestCtx },
 	}
 	// stopped carries the listener outcome to the signal wait.
 	stopped := make(chan error, 1)
@@ -431,6 +437,7 @@ func runServe() error {
 	// Close the gateway first: open legacy GET streams and modern listen
 	// streams would otherwise hold Shutdown waiting the full 15 s.
 	gw.Close()
+	endRequests()
 	// shutdownCtx bounds graceful shutdown to 15 s.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	// cancel releases the shutdown timeout resources.

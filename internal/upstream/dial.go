@@ -86,15 +86,19 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 	}
 	// spec holds the container spec for this revision.
 	spec := mapToContainer(row.slug, revisionName(row.revision), row.spec, env)
-	if err := m.rt.EnsureImage(ctx, spec.Image, func(docker.PullProgress) {}); err != nil {
-		return dialResult{}, fmt.Errorf("upstream: pull %q: %w", spec.Image, err)
+	spec.Test = row.probe != nil
+	if err := m.pullImage(ctx, row, spec.Image); err != nil {
+		return dialResult{}, err
 	}
+	row.probe.begin(stepStart)
 	// sc holds the running stdio container.
 	sc, err := m.rt.StartStdio(ctx, spec)
+	row.probe.end(stepStart, err)
 	if err != nil {
 		return dialResult{}, fmt.Errorf("upstream: start %q: %w", spec.Image, err)
 	}
 	m.setConnState(sup, StateConnecting)
+	row.probe.begin(stepConnect)
 	// hsTimeout bounds one handshake: 120 s for package downloads, 20 s otherwise.
 	hsTimeout := defaultHandshakeTimeout
 	if row.spec.Kind == KindPackage {
@@ -121,10 +125,12 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 	if err != nil {
 		// tail holds the last stderr lines for the failure reason.
 		tail := stderrTail(sc.Logs.Lines())
+		row.probe.setTail(sc.Logs.Lines())
 		_ = sc.Stop(context.Background())
 		// retry holds the restarted container for the modern-first attempt.
 		retry, rerr := m.rt.StartStdio(ctx, spec)
 		if rerr != nil {
+			row.probe.end(stepConnect, rerr)
 			return dialResult{}, fmt.Errorf("upstream: reconnect %q: %v (stderr: %s)", spec.Image, err, tail)
 		}
 		m.setConnState(sup, StateConnecting)
@@ -137,12 +143,29 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 		if merr != nil {
 			// tail holds the restarted container stderr for the reason.
 			tail := stderrTail(retry.Logs.Lines())
+			row.probe.setTail(retry.Logs.Lines())
+			row.probe.end(stepConnect, merr)
 			_ = retry.Stop(context.Background())
 			return dialResult{}, fmt.Errorf("upstream: connect %q: %v (stderr: %s)", spec.Image, merr, tail)
 		}
+		row.probe.end(stepConnect, nil)
 		return m.stdioResult(row, retry, sess), nil
 	}
+	row.probe.end(stepConnect, nil)
 	return m.stdioResult(row, sc, sess), nil
+}
+
+// pullImage ensures the image of one dial is present, reporting the pull
+// step and progress to a wizard test.
+func (m *Manager) pullImage(ctx context.Context, row serverRow, image string) error {
+	row.probe.begin(stepPull)
+	// err reports the pull failure.
+	err := m.rt.EnsureImage(ctx, image, row.probe.pullFn())
+	row.probe.end(stepPull, err)
+	if err != nil {
+		return fmt.Errorf("upstream: pull %q: %w", image, err)
+	}
+	return nil
 }
 
 // stdioResult wraps a stdio session with combined connection-loss detection.
@@ -167,6 +190,7 @@ func (m *Manager) stdioResult(row serverRow, sc *docker.StdioContainer, sess *mc
 		serverInfo:      info,
 		listChanged:     changed,
 		containerName:   sc.Name,
+		logs:            sc.Logs,
 		done:            done,
 		cleanup: func(ctx context.Context) {
 			_ = sess.Close()
@@ -189,15 +213,19 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 	}
 	// spec holds the container spec for this revision.
 	spec := mapToContainer(row.slug, revisionName(row.revision), row.spec, env)
-	if err := m.rt.EnsureImage(ctx, spec.Image, func(docker.PullProgress) {}); err != nil {
-		return dialResult{}, fmt.Errorf("upstream: pull %q: %w", spec.Image, err)
+	spec.Test = row.probe != nil
+	if err := m.pullImage(ctx, row, spec.Image); err != nil {
+		return dialResult{}, err
 	}
+	row.probe.begin(stepStart)
 	// hc holds the running HTTP container.
 	hc, err := m.rt.StartHTTP(ctx, spec)
+	row.probe.end(stepStart, err)
 	if err != nil {
 		return dialResult{}, fmt.Errorf("upstream: start %q: %w", spec.Image, err)
 	}
 	m.setConnState(sup, StateConnecting)
+	row.probe.begin(stepConnect)
 	// cleanup stops the container on every failure path below.
 	cleanup := func() {
 		_ = hc.Stop(context.Background())
@@ -214,7 +242,9 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 	}
 	// sess holds the session when one attempt connects.
 	sess, err := discoverLoop(ctx, readyCtx, endpoint, httpAttemptTimeout, httpAttemptInterval, connect)
+	row.probe.end(stepConnect, err)
 	if err != nil {
+		row.probe.setTail(hc.Logs.Lines())
 		cleanup()
 		return dialResult{}, err
 	}
@@ -228,6 +258,7 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 		serverInfo:      info,
 		listChanged:     changed,
 		containerName:   hc.Name,
+		logs:            hc.Logs,
 		done:            waitChan(sess),
 		cleanup: func(ctx context.Context) {
 			_ = sess.Close()
@@ -280,9 +311,11 @@ func discoverLoop(ctx, readyCtx context.Context, endpoint string, attemptTimeout
 // dialRemote connects to a remote MCP server with header auth, modern first.
 func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor) (dialResult, error) {
 	m.setConnState(sup, StateConnecting)
+	row.probe.begin(stepConnect)
 	// header holds the resolved headers; bearer holds the token value.
 	header, bearer, err := resolveHeaders(ctx, row.spec.Remote, m.resolve)
 	if err != nil {
+		row.probe.end(stepConnect, err)
 		return dialResult{}, err
 	}
 	// ht carries the resolved headers and records HTTP 401 responses.
@@ -302,6 +335,7 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	defer hsCancel()
 	// sess holds the connected session.
 	sess, err := m.newUpstreamClient(row.id).Connect(hsCtx, transport, nil)
+	row.probe.end(stepConnect, err)
 	if err != nil {
 		if ht.unauthorized() {
 			return dialResult{}, &errUnauthorized{url: row.spec.Remote.URL}

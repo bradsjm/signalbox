@@ -33,6 +33,30 @@ func (q *Queries) DeleteCallRecordsBefore(ctx context.Context, startedAt int64) 
 	return result.RowsAffected()
 }
 
+const getCallRecord = `-- name: GetCallRecord :one
+SELECT id, started_at, duration_ms, client_id, agent_name, agent_version, era, server_id, kind, name, outcome, error FROM call_records WHERE id = ?
+`
+
+func (q *Queries) GetCallRecord(ctx context.Context, id string) (CallRecord, error) {
+	row := q.db.QueryRowContext(ctx, getCallRecord, id)
+	var i CallRecord
+	err := row.Scan(
+		&i.ID,
+		&i.StartedAt,
+		&i.DurationMs,
+		&i.ClientID,
+		&i.AgentName,
+		&i.AgentVersion,
+		&i.Era,
+		&i.ServerID,
+		&i.Kind,
+		&i.Name,
+		&i.Outcome,
+		&i.Error,
+	)
+	return i, err
+}
+
 const insertCallRecord = `-- name: InsertCallRecord :exec
 
 INSERT INTO call_records (
@@ -73,4 +97,130 @@ func (q *Queries) InsertCallRecord(ctx context.Context, arg InsertCallRecordPara
 		arg.Error,
 	)
 	return err
+}
+
+const listCallRecords = `-- name: ListCallRecords :many
+SELECT id, started_at, duration_ms, client_id, agent_name, agent_version, era, server_id, kind, name, outcome, error FROM call_records
+WHERE (CAST(?1 AS TEXT) = '' OR client_id = ?1)
+  AND (CAST(?2 AS TEXT) = '' OR server_id = ?2)
+  AND (CAST(?3 AS TEXT) = '' OR outcome = ?3)
+  AND (CAST(?4 AS TEXT) = '' OR kind = ?4)
+  AND started_at >= CAST(?5 AS INTEGER)
+  AND started_at <= CAST(?6 AS INTEGER)
+  AND (CAST(?7 AS INTEGER) < 0
+       OR started_at < ?7
+       OR (started_at = ?7 AND id < CAST(?8 AS TEXT)))
+ORDER BY started_at DESC, id DESC
+LIMIT CAST(?9 AS INTEGER)
+`
+
+type ListCallRecordsParams struct {
+	ClientID     string
+	ServerID     string
+	Outcome      string
+	Kind         string
+	FromMs       int64
+	ToMs         int64
+	AfterStarted int64
+	AfterID      string
+	RowLimit     int64
+}
+
+// Filters match when their argument is empty; from_ms and to_ms bound started_at;
+// a negative after_started disables the keyset cursor.
+func (q *Queries) ListCallRecords(ctx context.Context, arg ListCallRecordsParams) ([]CallRecord, error) {
+	rows, err := q.db.QueryContext(ctx, listCallRecords,
+		arg.ClientID,
+		arg.ServerID,
+		arg.Outcome,
+		arg.Kind,
+		arg.FromMs,
+		arg.ToMs,
+		arg.AfterStarted,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CallRecord
+	for rows.Next() {
+		var i CallRecord
+		if err := rows.Scan(
+			&i.ID,
+			&i.StartedAt,
+			&i.DurationMs,
+			&i.ClientID,
+			&i.AgentName,
+			&i.AgentVersion,
+			&i.Era,
+			&i.ServerID,
+			&i.Kind,
+			&i.Name,
+			&i.Outcome,
+			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCallStatRows = `-- name: ListCallStatRows :many
+SELECT started_at, duration_ms, outcome FROM call_records
+WHERE started_at >= CAST(?1 AS INTEGER)
+  AND started_at < CAST(?2 AS INTEGER)
+  AND (CAST(?3 AS TEXT) = '' OR client_id = ?3)
+  AND (CAST(?4 AS TEXT) = '' OR server_id = ?4)
+ORDER BY started_at
+`
+
+type ListCallStatRowsParams struct {
+	FromMs   int64
+	ToMs     int64
+	ClientID string
+	ServerID string
+}
+
+type ListCallStatRowsRow struct {
+	StartedAt  int64
+	DurationMs int64
+	Outcome    string
+}
+
+// Returns the start, duration, and outcome of every call in the window for bucketing.
+func (q *Queries) ListCallStatRows(ctx context.Context, arg ListCallStatRowsParams) ([]ListCallStatRowsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCallStatRows,
+		arg.FromMs,
+		arg.ToMs,
+		arg.ClientID,
+		arg.ServerID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCallStatRowsRow
+	for rows.Next() {
+		var i ListCallStatRowsRow
+		if err := rows.Scan(&i.StartedAt, &i.DurationMs, &i.Outcome); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

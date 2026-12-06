@@ -54,15 +54,22 @@ func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Sweep removes exited and dead labeled containers, test containers older
-// than 10 min, and empty managed sb-net-* networks of this installation.
-// live reports containers the caller still wants.
-func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) error {
+// SweepResult counts the objects that one Sweep removed.
+type SweepResult struct {
+	// Containers is the number of removed containers.
+	Containers int
+	// Networks is the number of removed networks.
+	Networks int
+}
+
+// CountContainers returns the number of containers with the install label,
+// running or not.
+func (r *Runtime) CountContainers(ctx context.Context) (int, error) {
 	// cli holds the connected engine client.
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return fmt.Errorf("docker: not connected")
+		return 0, fmt.Errorf("docker: not connected")
 	}
 	// found holds every container with the install label.
 	// listErr reports the daemon container list failure.
@@ -71,7 +78,32 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) error 
 		Filters: make(client.Filters).Add("label", LabelInstall+"="+r.installID),
 	})
 	if listErr != nil {
-		return fmt.Errorf("docker: list sweep: %w", listErr)
+		return 0, fmt.Errorf("docker: count containers: %w", listErr)
+	}
+	return len(found.Items), nil
+}
+
+// Sweep removes exited and dead labeled containers, test containers older
+// than 10 min, and empty managed sb-net-* networks of this installation.
+// live reports containers the caller still wants. The result counts what
+// was removed, also when an error reports other failures.
+func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) (SweepResult, error) {
+	// res counts the removed containers and networks.
+	var res SweepResult
+	// cli holds the connected engine client.
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
+		return res, fmt.Errorf("docker: not connected")
+	}
+	// found holds every container with the install label.
+	// listErr reports the daemon container list failure.
+	found, listErr := cli.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("label", LabelInstall+"="+r.installID),
+	})
+	if listErr != nil {
+		return res, fmt.Errorf("docker: list sweep: %w", listErr)
 	}
 	// errs collects per-object removal failures.
 	var errs []error
@@ -100,7 +132,11 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) error 
 			time.Since(time.Unix(item.Created, 0)) > testContainerMaxAge
 		if string(item.State) == "exited" || string(item.State) == "dead" || staleTest {
 			// removeErr reports the per-container force-remove failure.
-			if _, removeErr := cli.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
+			_, removeErr := cli.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true})
+			switch {
+			case removeErr == nil:
+				res.Containers++
+			case !errdefs.IsNotFound(removeErr):
 				errs = append(errs, fmt.Errorf("docker: sweep %q: %w", item.ID, removeErr))
 			}
 		}
@@ -113,7 +149,7 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) error 
 			Add("label", LabelInstall+"="+r.installID),
 	})
 	if netsErr != nil {
-		return errors.Join(append(errs, fmt.Errorf("docker: list networks: %w", netsErr))...)
+		return res, errors.Join(append(errs, fmt.Errorf("docker: list networks: %w", netsErr))...)
 	}
 	// ownID holds the gateway container ID, empty outside a container.
 	ownID, _ := r.ownContainerID(ctx)
@@ -122,12 +158,16 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) error 
 		if !strings.HasPrefix(item.Name, "sb-net-") {
 			continue
 		}
+		// removed reports whether the network was removed.
 		// netErr reports the inspect, disconnect, or remove failure for this network.
-		if netErr := removeNetworkIfOnlySelf(ctx, cli, item.ID, ownID); netErr != nil {
+		removed, netErr := removeNetworkIfOnlySelf(ctx, cli, item.ID, ownID)
+		if netErr != nil {
 			errs = append(errs, fmt.Errorf("docker: sweep network %q: %w", item.Name, netErr))
+		} else if removed {
+			res.Networks++
 		}
 	}
-	return errors.Join(errs...)
+	return res, errors.Join(errs...)
 }
 
 // StopAll stops and removes every container this Runtime started, in

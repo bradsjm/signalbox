@@ -356,9 +356,9 @@ func newLive(now func() time.Time) *live {
 	}
 }
 
-// isErrorOutcome reports whether the outcome counts as an error:
+// IsErrorOutcome reports whether the outcome counts as an error:
 // anything except ok, cancelled, and input_required.
-func isErrorOutcome(outcome string) bool {
+func IsErrorOutcome(outcome string) bool {
 	switch outcome {
 	case "ok", "cancelled", "input_required":
 		return false
@@ -387,7 +387,7 @@ func (l *live) recordCall(c Call) {
 	// now is the finish time used for slots and presence.
 	now := l.now()
 	// isErr is true for error outcomes.
-	isErr := isErrorOutcome(c.Outcome)
+	isErr := IsErrorOutcome(c.Outcome)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seenLocked(c.ClientID, c.AgentName, c.AgentVersion, c.Era, now)

@@ -38,3 +38,68 @@ func (q *Queries) InsertActivityEvent(ctx context.Context, arg InsertActivityEve
 	)
 	return err
 }
+
+const listActivityEvents = `-- name: ListActivityEvents :many
+SELECT id, ts, actor, type, subject_type, subject_id, summary, details FROM activity_events
+WHERE (CAST(?1 AS TEXT) = '' OR substr(type, 1, length(CAST(?1 AS TEXT))) = CAST(?1 AS TEXT))
+  AND (CAST(?2 AS TEXT) = '' OR actor = ?2)
+  AND ts >= CAST(?3 AS INTEGER)
+  AND ts <= CAST(?4 AS INTEGER)
+  AND (CAST(?5 AS INTEGER) < 0
+       OR ts < ?5
+       OR (ts = ?5 AND id < CAST(?6 AS TEXT)))
+ORDER BY ts DESC, id DESC
+LIMIT CAST(?7 AS INTEGER)
+`
+
+type ListActivityEventsParams struct {
+	TypePrefix string
+	Actor      string
+	FromMs     int64
+	ToMs       int64
+	AfterTs    int64
+	AfterID    string
+	RowLimit   int64
+}
+
+// Filters match when their argument is empty; type_prefix matches the start of type;
+// a negative after_ts disables the keyset cursor.
+func (q *Queries) ListActivityEvents(ctx context.Context, arg ListActivityEventsParams) ([]ActivityEvent, error) {
+	rows, err := q.db.QueryContext(ctx, listActivityEvents,
+		arg.TypePrefix,
+		arg.Actor,
+		arg.FromMs,
+		arg.ToMs,
+		arg.AfterTs,
+		arg.AfterID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ActivityEvent
+	for rows.Next() {
+		var i ActivityEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.Ts,
+			&i.Actor,
+			&i.Type,
+			&i.SubjectType,
+			&i.SubjectID,
+			&i.Summary,
+			&i.Details,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

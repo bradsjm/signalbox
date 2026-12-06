@@ -350,39 +350,42 @@ func (r *Runtime) stopHTTP(ctx context.Context, id string, netName string) error
 	}
 	// ownID holds the gateway container ID, empty outside a container.
 	ownID, _ := r.ownContainerID(ctx)
-	return removeNetworkIfOnlySelf(ctx, cli, netName, ownID)
+	// netErr reports the network removal failure; the removed flag is unused here.
+	_, netErr := removeNetworkIfOnlySelf(ctx, cli, netName, ownID)
+	return netErr
 }
 
 // removeNetworkIfOnlySelf removes a network when no container other than the
 // gateway uses it. It inspects first, so a live server that shares the network
 // keeps its gateway connection, and it disconnects the gateway before removal,
 // because Docker refuses to remove a network that still has a member.
-func removeNetworkIfOnlySelf(ctx context.Context, cli *client.Client, netName, ownID string) error {
+// It reports whether it removed the network.
+func removeNetworkIfOnlySelf(ctx context.Context, cli *client.Client, netName, ownID string) (bool, error) {
 	// insp holds the network details for the membership check.
 	// inspectErr reports the daemon network inspect failure.
 	insp, inspectErr := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{})
 	if inspectErr != nil {
 		if errdefs.IsNotFound(inspectErr) {
-			return nil
+			return false, nil
 		}
-		return fmt.Errorf("docker: inspect network %q: %w", netName, inspectErr)
+		return false, fmt.Errorf("docker: inspect network %q: %w", netName, inspectErr)
 	}
 	if !networkOnlySelf(insp.Network.Containers, ownID) {
-		return nil
+		return false, nil
 	}
 	// selfMember reports whether the gateway container is still attached.
 	_, selfMember := insp.Network.Containers[ownID]
 	if ownID != "" && selfMember {
 		// disconnectErr reports the gateway self-disconnect failure.
 		if _, disconnectErr := cli.NetworkDisconnect(ctx, netName, client.NetworkDisconnectOptions{Container: ownID, Force: true}); disconnectErr != nil && !errdefs.IsNotFound(disconnectErr) {
-			return fmt.Errorf("docker: disconnect gateway from %q: %w", netName, disconnectErr)
+			return false, fmt.Errorf("docker: disconnect gateway from %q: %w", netName, disconnectErr)
 		}
 	}
 	// removeErr reports the empty network removal failure.
 	if _, removeErr := cli.NetworkRemove(ctx, netName, client.NetworkRemoveOptions{}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
-		return fmt.Errorf("docker: remove network %q: %w", netName, removeErr)
+		return false, fmt.Errorf("docker: remove network %q: %w", netName, removeErr)
 	}
-	return nil
+	return true, nil
 }
 
 // stopContainer stops one container with a 10 s grace period, then removes it.

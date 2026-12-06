@@ -1,0 +1,315 @@
+// SSE operations of the admin API: the live state stream, container logs,
+// and the wizard server test. Huma's sse package writes the events and
+// registers their payload types as OpenAPI components.
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"reflect"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/sse"
+
+	"signalbox/internal/docker"
+	"signalbox/internal/telemetry"
+	"signalbox/internal/upstream"
+)
+
+const (
+	// keepAliveInterval spaces the SSE comment lines that keep proxies from closing idle streams.
+	keepAliveInterval = 15 * time.Second
+	// logBacklog is the number of buffered log lines that a new log stream replays.
+	logBacklog = 500
+)
+
+// LiveSource is the live state that the /live stream reads. The telemetry
+// service implements it.
+type LiveSource interface {
+	// Snapshot returns the full live state.
+	Snapshot() telemetry.LiveSnapshot
+	// Subscribe returns live deltas and a cancel function; the channel
+	// closes when the subscriber falls behind.
+	Subscribe() (<-chan telemetry.LiveDelta, func())
+}
+
+// LogLine is one container log line of the logs stream.
+type LogLine struct {
+	// Line is the log text without the trailing newline.
+	Line string `json:"line"`
+}
+
+// TestServerRequest is the body of a wizard server test. Nothing is stored.
+type TestServerRequest struct {
+	// Slug names the test container; it need not be unused.
+	Slug string `json:"slug" pattern:"^[a-z0-9][a-z0-9-]{0,31}$"`
+	// CallTimeoutMs bounds the capability requests of the test; zero means the default of 120000.
+	CallTimeoutMs int `json:"callTimeoutMs,omitempty" minimum:"1000"`
+	// Spec is the server definition to test.
+	Spec upstream.ServerSpec `json:"spec"`
+}
+
+// Resolve runs the cross-field ServerSpec rules and reports them under body.spec.
+func (r *TestServerRequest) Resolve(_ huma.Context, prefix *huma.PathBuffer) []error {
+	return specErrors(r.Spec, prefix.With("spec"))
+}
+
+// TestServerInput is the server-test request.
+type TestServerInput struct {
+	// Body holds the server to test.
+	Body TestServerRequest
+}
+
+// TestStepEvent reports the progress of one test step.
+type TestStepEvent struct {
+	// Name is the step: pull, start, connect, discover, or list.
+	Name string `json:"name" enum:"pull,start,connect,discover,list"`
+	// Status is running, ok, or failed.
+	Status string `json:"status" enum:"running,ok,failed"`
+}
+
+// TestPullProgressEvent reports one image pull progress update.
+type TestPullProgressEvent struct {
+	// ID is the layer or image ID the update belongs to.
+	ID string `json:"id"`
+	// Status is the pull status text.
+	Status string `json:"status"`
+	// Current is the downloaded byte count.
+	Current int64 `json:"current"`
+	// Total is the total byte count.
+	Total int64 `json:"total"`
+}
+
+// TestServerInfo is the name and version that the tested server reported.
+type TestServerInfo struct {
+	// Name is the server name.
+	Name string `json:"name"`
+	// Version is the server version.
+	Version string `json:"version"`
+	// Title is the display title, when the server sets one.
+	Title string `json:"title,omitempty"`
+}
+
+// TestResultEvent is the successful end of a server test.
+type TestResultEvent struct {
+	// Era is modern or legacy.
+	Era string `json:"era"`
+	// ProtocolVersion is the negotiated MCP version.
+	ProtocolVersion string `json:"protocolVersion"`
+	// ServerInfo is the name and version that the server reported.
+	ServerInfo TestServerInfo `json:"serverInfo"`
+	// Tools lists the tools of the server.
+	Tools []upstream.ProbeTool `json:"tools"`
+	// Prompts counts the prompts of the server.
+	Prompts int `json:"prompts"`
+	// Resources counts the resources of the server.
+	Resources int `json:"resources"`
+}
+
+// TestErrorEvent is the failed end of a server test.
+type TestErrorEvent struct {
+	// Step is the step that failed.
+	Step string `json:"step" enum:"pull,start,connect,discover,list"`
+	// Reason is the failure text.
+	Reason string `json:"reason"`
+	// StderrTail holds the last container log lines, empty without a container.
+	StderrTail string `json:"stderrTail"`
+}
+
+// registerStreams registers the SSE operations.
+func (s *service) registerStreams(api huma.API) {
+	sse.Register(api, huma.Operation{
+		OperationID: "stream-live", Method: http.MethodGet, Path: "/live",
+		Summary: "Stream the live state: a snapshot, then deltas", Tags: []string{"live"}, Security: authed,
+	}, map[string]any{"snapshot": telemetry.LiveSnapshot{}, "delta": telemetry.LiveDelta{}}, s.streamLive)
+	sse.Register(api, huma.Operation{
+		OperationID: "stream-server-logs", Method: http.MethodGet, Path: "/servers/{id}/logs",
+		Summary: "Stream the container log of a running server", Tags: []string{"servers"}, Security: authed,
+		Errors:      []int{http.StatusNotFound, http.StatusConflict},
+		Middlewares: huma.Middlewares{s.requireLogs(api)},
+	}, map[string]any{"line": LogLine{}}, s.streamLogs)
+	// testEvents maps the test stream event names to their payload types.
+	testEvents := map[string]any{
+		"step": TestStepEvent{}, "pull_progress": TestPullProgressEvent{},
+		"result": TestResultEvent{}, "error": TestErrorEvent{},
+	}
+	sse.Register(api, huma.Operation{
+		OperationID: "test-server", Method: http.MethodPost, Path: "/servers/test",
+		Summary: "Test a server definition without storing it", Tags: []string{"servers"}, Security: authed,
+	}, testEvents, s.streamTest)
+	// registry holds the schema components of the document.
+	registry := api.OpenAPI().Components.Schemas
+	// variants holds one reference per test event payload.
+	variants := make([]*huma.Schema, 0, len(testEvents))
+	// payload holds one event payload sample for its reference; the fixed
+	// order keeps the generated document stable.
+	for _, payload := range []any{TestStepEvent{}, TestPullProgressEvent{}, TestResultEvent{}, TestErrorEvent{}} {
+		variants = append(variants, registry.Schema(reflect.TypeOf(payload), true, ""))
+	}
+	registry.Map()["TestStreamEvent"] = &huma.Schema{OneOf: variants}
+	// The document drops unreferenced components, so the test response
+	// names TestStreamEvent as its item type.
+	api.OpenAPI().Paths["/servers/test"].Post.Responses["200"].Content["text/event-stream"].Schema.Items = &huma.Schema{Ref: "#/components/schemas/TestStreamEvent"}
+}
+
+// keepAlive returns the keep-alive tick channel and its stop function.
+func (s *service) keepAlive() (<-chan time.Time, func()) {
+	if s.KeepAlive != nil {
+		return s.KeepAlive, func() {}
+	}
+	// ticker spaces the keep-alive comments of this stream.
+	ticker := time.NewTicker(keepAliveInterval)
+	return ticker.C, ticker.Stop
+}
+
+// streamLive sends the live snapshot, then each delta newer than it, until
+// the client leaves or the telemetry subscription closes. The subscription
+// opens before the snapshot is read, so no delta falls between them.
+func (s *service) streamLive(ctx context.Context, _ *struct{}, send sse.Sender) {
+	// deltas receives the live deltas; cancel removes the subscription.
+	deltas, cancel := s.Live.Subscribe()
+	defer cancel()
+	// snap is the state that later deltas build on.
+	snap := s.Live.Snapshot()
+	if send.Data(snap) != nil {
+		return
+	}
+	// tick fires the keep-alive comment; stop releases the ticker.
+	tick, stop := s.keepAlive()
+	defer stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		// delta holds the next live delta; open is false once the subscription closed.
+		case delta, open := <-deltas:
+			if !open {
+				// A closed subscription means the reader fell behind; ending the response makes the browser reconnect for a fresh snapshot.
+				return
+			}
+			if delta.Seq <= snap.Seq {
+				continue
+			}
+			if send.Data(delta) != nil {
+				return
+			}
+		case <-tick:
+			if send.Comment("keep-alive") != nil {
+				return
+			}
+		}
+	}
+}
+
+// requireLogs rejects a log stream for an unknown server with 404 and for a
+// server without a running container with 409, before the stream starts.
+func (s *service) requireLogs(api huma.API) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		// id holds the server ID of the path.
+		id := ctx.Param("id")
+		// row holds the stored server for the kind check.
+		row, err := s.Store.GetServer(ctx.Context(), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			_ = huma.WriteErr(api, ctx, http.StatusNotFound, "server not found")
+			return
+		}
+		if err != nil {
+			_ = huma.WriteErr(api, ctx, http.StatusInternalServerError, "load server")
+			return
+		}
+		if row.Kind == upstream.KindRemote {
+			_ = huma.WriteErr(api, ctx, http.StatusConflict, "remote servers have no container logs")
+			return
+		}
+		if s.Upstream.Logs(id) == nil {
+			_ = huma.WriteErr(api, ctx, http.StatusConflict, "server has no running container")
+			return
+		}
+		next(ctx)
+	}
+}
+
+// streamLogs replays the newest buffered lines, then forwards live lines.
+// The subscription opens before the replay is read, so a line at the seam
+// can appear twice but never goes missing. The stream ends when the client
+// leaves or the server runs in a new container, so the browser reconnects.
+func (s *service) streamLogs(ctx context.Context, in *IDInput, send sse.Sender) {
+	// ring holds the log buffer of the current container.
+	ring := s.Upstream.Logs(in.ID)
+	if ring == nil {
+		return
+	}
+	// live receives new lines; cancel removes the subscription.
+	live, cancel := ring.Subscribe()
+	defer cancel()
+	// backlog holds the buffered lines, oldest first.
+	backlog := ring.Lines()
+	if len(backlog) > logBacklog {
+		backlog = backlog[len(backlog)-logBacklog:]
+	}
+	// line holds one replayed line.
+	for _, line := range backlog {
+		if send.Data(LogLine{Line: line}) != nil {
+			return
+		}
+	}
+	// tick fires the keep-alive and the restart check; stop releases the ticker.
+	tick, stop := s.keepAlive()
+	defer stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		// line holds the next live log line.
+		case line := <-live:
+			if send.Data(LogLine{Line: line}) != nil {
+				return
+			}
+		case <-tick:
+			if s.Upstream.Logs(in.ID) != ring {
+				return
+			}
+			if send.Comment("keep-alive") != nil {
+				return
+			}
+		}
+	}
+}
+
+// streamTest runs one server test and streams its steps, pull progress,
+// and the result or the failure. The probe always tears its connection and
+// container down, also when the client leaves and ctx ends.
+func (s *service) streamTest(ctx context.Context, in *TestServerInput, send sse.Sender) {
+	// res holds the test result; err holds the failure.
+	res, err := s.Upstream.Probe(ctx, in.Body.Slug, in.Body.Spec, time.Duration(callTimeout(in.Body.CallTimeoutMs))*time.Millisecond, upstream.ProbeHooks{
+		Step: func(name, status string) {
+			_ = send.Data(TestStepEvent{Name: name, Status: status})
+		},
+		Pull: func(p docker.PullProgress) {
+			_ = send.Data(TestPullProgressEvent{ID: p.ID, Status: p.Status, Current: p.Current, Total: p.Total})
+		},
+	})
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		// pe holds the failed step and the container log tail.
+		var pe *upstream.ProbeError
+		if !errors.As(err, &pe) {
+			pe = &upstream.ProbeError{Step: "start", Reason: err.Error()}
+		}
+		_ = send.Data(TestErrorEvent{Step: pe.Step, Reason: pe.Reason, StderrTail: pe.StderrTail})
+		return
+	}
+	// info holds the server name and version; a malformed value stays empty.
+	var info TestServerInfo
+	_ = json.Unmarshal(res.ServerInfo, &info)
+	_ = send.Data(TestResultEvent{
+		Era: res.Era, ProtocolVersion: res.ProtocolVersion, ServerInfo: info,
+		Tools: res.Tools, Prompts: res.Prompts, Resources: res.Resources,
+	})
+}
