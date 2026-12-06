@@ -871,13 +871,13 @@ The gateway never logs environment values, header values, or tokens. Code review
 
 ### 6.2 Visual language
 
-| Token | Dark (default) | Light | Use |
+| Token | Dark | Light | Use |
 | --- | --- | --- | --- |
 | Background | zinc 950 | zinc 50 | App background |
 | Surface | zinc 900 | white | Cards, tables, dialogs |
 | Border | zinc 800 | zinc 200 | 1 px borders |
 | Text, muted text | zinc 100, zinc 400 | zinc 900, zinc 500 | Body, secondary text |
-| Accent | blue 500 | blue 600 | Primary buttons, links, focus ring |
+| Accent | blue 600 fill, blue 500 links and focus ring | blue 600 | Primary buttons, links, focus ring. Filled buttons use blue 600 in both themes, because white text on blue 500 is 3.7:1, below WCAG AA for 14 px text. |
 | Success | emerald 500 | emerald 600 | `Ready`, `ok` |
 | Warning | amber 500 | amber 600 | `unhealthy` badge, `NeedsConfig`, `NeedsAuth` |
 | Danger | red 500 | red 600 | `Failed`, errors, destructive actions |
@@ -887,7 +887,7 @@ The gateway never logs environment values, header values, or tokens. Code review
 - Shape: 8 px radius on controls, 12 px radius on cards.
 - Icons: Lucide, 16 px in tables, 20 px in headers.
 - Motion: 150 ms CSS transitions. Edge pulses for calls use CSS animation on SVG paths. All motion stops when `prefers-reduced-motion` is set.
-- Themes: Dark, Light, and System.
+- Themes: System (default), Light, and Dark. `<meta name="color-scheme">` holds the choice: `light dark` follows the operating system; a stored override pins `light` or `dark`. CSS maps the meta to `color-scheme`, and color tokens use `light-dark()`. A small inline script in `index.html` applies the stored override before the first paint.
 
 Server state display:
 
@@ -1199,7 +1199,11 @@ Accepted costs:
 | `tailwindcss` | 4.3.5 | Styling and design tokens |
 | `shadcn` (CLI) with `radix-ui` | 4.24.1, 1.8.2 | Copied-in components on Radix primitives |
 | `@tanstack/react-router` | 1.171.0 | Type-safe routes and search parameters |
-| `@tanstack/react-query` | 5.108.5 | Server state and the live cache |
+| `@tanstack/react-query` | 5.108.6 | Server state and the live cache |
+| `@tanstack/router-plugin` | 1.170.1 | Generates the route tree from `src/routes` (Vite plugin) |
+| `@tailwindcss/vite` | 4.3.5 | Tailwind Vite plugin. Its optimizer is off so `light-dark()` stays in the built CSS. |
+| `@fontsource-variable/inter`, `@fontsource-variable/jetbrains-mono` | 5.3.1 | Self-hosted variable fonts |
+| `clsx`, `tailwind-merge`, `class-variance-authority`, `tw-animate-css` | 2.1.1, 3.7.3, 0.7.1, 1.4.0 | shadcn component base |
 | `@tanstack/react-table` | 9.3.1 | Data grids |
 | `@tanstack/react-virtual` | 3.14.32 | Virtual lists for logs and activity |
 | `@tanstack/react-form` | 1.33.6 | Wizard and settings forms with the generated Zod schemas |
@@ -1242,6 +1246,7 @@ Accepted costs:
 │   └── store/                   SQL schema, goose migrations, sqlc queries, secrets vault
 ├── web/                         React SPA (Bun)
 │   ├── openapi.json             Written by `signalbox openapi`. CI checks that it is current.
+│   ├── embed.go                 Embeds `dist/app/` (the Vite build output) into the binary
 │   └── src/
 │       ├── api/gen/             Orval output: query hooks, types, Zod schemas
 │       ├── routes/              TanStack Router file routes
@@ -1281,7 +1286,7 @@ Package dependencies (acyclic; an arrow means "imports"):
 Multi-stage build:
 
 1. Stage `web` on `oven/bun`: run `bun install --frozen-lockfile` and `bun run build` in `web/`.
-2. Stage `gateway` on `golang`: copy `web/dist` into the embed directory and run `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<version>" ./cmd/signalbox`. Build caches use BuildKit cache mounts.
+2. Stage `gateway` on `golang`: copy the built `web/dist/app` to `web/dist/app` in the source tree (the directory that `web/embed.go` embeds) and run `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<version>" ./cmd/signalbox`. Build caches use BuildKit cache mounts.
 3. Stage `runtime` on `gcr.io/distroless/static-debian13:nonroot`: copy the binary. Run as the `nonroot` user (UID 65532). Expose port 8080. Copy an empty directory from the build stage to `/data` with `--chown=65532:65532`, then declare volume `/data`. A new named volume copies this ownership, so the gateway can write the database and `master.key`. Distroless has no shell, so `RUN mkdir` is not available. Add `HEALTHCHECK CMD ["/signalbox", "healthcheck"]`, because the image has no shell or curl.
 
 In `socket` mode, the gateway user needs the group of the Docker socket. The Compose file sets `group_add` with the socket GID.
@@ -1461,7 +1466,7 @@ M1 build order. Each slice ends in a working, tested state.
 | 2 Docker and fixture (done) | `test/fixtures/echo-mcp`; `docker` package | Unit tests for container policy; integration test that runs `echo-mcp` stdio and HTTP containers and cleans up orphans |
 | 3 Upstream and policy (done) | `upstream` (four kinds, handshake rules, state machine, health checks, cache); `policy` (`BuildProfileView`, URI conflicts) | Unit tests for the state machine and `BuildProfileView`; integration tests against modern and legacy `echo-mcp` |
 | 4 Gateway and telemetry (split: 4a `gateway` (done), which reports calls through an `OnCall` callback; 4b `telemetry` (done), which consumes it) | `gateway` (profile sync with validation and `recover`, era router, both handlers, auth, `DisconnectClient`, progress token map, error passthrough, `denied`/`unknown`, MRTR codec with name-binding test and fuzz test); `telemetry` | Integration suite for A1, A2, A4, A6, A7, A9; MCP Inspector CLI smoke test |
-| 5 Admin API and contract (split: 5a (done) auth, secrets, settings, profiles, clients, servers CRUD and actions, activity writes, `openapi`; 5b (done) `/live`, logs, `/servers/test` SSE, `/calls`, `/activity`, `/docker`; 5c `web/` scaffold, Orval, drift check) | `signalbox openapi` subcommand; `api` (setup and login, servers with `Resolve`, `/servers/test` SSE, `/live`, logs); `web/` scaffold with Orval | `go test ./internal/api/...` (422 locations, no secret in any response); CI drift check (`signalbox openapi`, `orval`, `tsc --noEmit`) |
+| 5 Admin API and contract (split: 5a (done) auth, secrets, settings, profiles, clients, servers CRUD and actions, activity writes, `openapi`; 5b (done) `/live`, logs, `/servers/test` SSE, `/calls`, `/activity`, `/docker`; 5c (done) `web/` scaffold, Orval, drift check in `scripts/check.sh`) | `signalbox openapi` subcommand; `api` (setup and login, servers with `Resolve`, `/servers/test` SSE, `/live`, logs); `web/` scaffold with Orval | `go test ./internal/api/...` (422 locations, no secret in any response); CI drift check (`signalbox openapi`, `orval`, `tsc --noEmit`) |
 | 6 Configuration UI | Shell, first run, Servers and detail, wizard, Clients with Connect, Profiles, Settings | Playwright for A3, A4, A6; axe-core |
 | 7 Live UI | Live cache, Dashboard, Topology, Activity | Playwright for A5; axe-core |
 | 8 Packaging | Dockerfile, both Compose files, shutdown, load script | A1 to A9 against both Compose stacks; load smoke |
