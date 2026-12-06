@@ -3,11 +3,14 @@
 // Defect: a wrong unit boundary (for example 60 minutes shown as 60m, or a day shown as 24h)
 // misreports how long the gateway has run in the top bar and on the About tab.
 // No stronger test covers it: no other code formats durations.
+// Contract: `formatErrorRate` and `formatLatency` format the Servers grid columns Errors and p95
+// (one decimal percent, a hyphen for zero calls, `ms` below 1000 and `s` from 1000).
+// Defect: a wrong boundary or a division by zero shows NaN% or 1000 ms in the grid.
 // Contract: `compactCount` shortens counts of 1000 and more to a `k` value with at most one
 // decimal and leaves smaller counts whole. Defect: a wrong boundary or rounding misstates the
 // token estimate of a profile in the summary card (for example 999 as 1k, or 10049 as 10.0k).
 import { describe, expect, it } from "vitest";
-import { compactCount, formatUptime } from "./format";
+import { compactCount, formatErrorRate, formatLatency, formatUptime } from "./format";
 
 describe("formatUptime", () => {
   it("switches units at 60 minutes and 24 hours", () => {
@@ -33,5 +36,25 @@ describe("compactCount", () => {
     expect(compactCount(9400)).toBe("9.4k");
     expect(compactCount(12_000)).toBe("12k");
     expect(compactCount(10_049)).toBe("10k");
+  });
+});
+
+describe("formatErrorRate", () => {
+  it("shows a percent with one decimal and a hyphen for zero calls", () => {
+    expect(formatErrorRate(0, 0)).toBe("-");
+    expect(formatErrorRate(3, 0)).toBe("0.0%");
+    expect(formatErrorRate(8, 1)).toBe("12.5%");
+    expect(formatErrorRate(3, 1)).toBe("33.3%");
+    expect(formatErrorRate(2, 2)).toBe("100.0%");
+  });
+});
+
+describe("formatLatency", () => {
+  it("switches from milliseconds to seconds at 1000 ms", () => {
+    expect(formatLatency(0)).toBe("0 ms");
+    expect(formatLatency(999)).toBe("999 ms");
+    expect(formatLatency(1000)).toBe("1.0 s");
+    expect(formatLatency(1250)).toBe("1.3 s");
+    expect(formatLatency(15400)).toBe("15.4 s");
   });
 });

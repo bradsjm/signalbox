@@ -1,17 +1,46 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Plus, RefreshCw } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { type Client, useGetSettings, useListClients, useListProfiles } from "@/api/gen/signalbox";
+import {
+  type Client,
+  useGetCallSummary,
+  useGetSettings,
+  useListClients,
+  useListProfiles,
+} from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
+import { EraBadge } from "@/components/era-badge";
+import { PresenceDot } from "@/components/presence-dot";
 import { RelativeTime } from "@/components/relative-time";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { agentLabel } from "@/lib/agent";
 import { useSearchShortcut } from "@/lib/use-search-shortcut";
+import { useLive } from "@/live/live-store";
 import { NewClientDialog } from "./new-client-dialog";
 import { TokenDialog } from "./token-dialog";
 import { visibleClients } from "./visible-clients";
+
+/**
+ * One grid row: the client plus its live facts and call count. The table caches values per row
+ * object, so live changes must produce new row objects instead of changing the columns.
+ */
+type ClientRow = Client & {
+  /** Presence value: `active`, `idle`, or `offline`. */
+  presence: string;
+  /** Agent name, empty when unknown. */
+  agentName: string;
+  /** Agent version, empty when unknown. */
+  agentVersion: string;
+  /** Protocol era, empty when unknown. */
+  era: string;
+  /** RFC 3339 time of the last request, or undefined when the client has no live data. */
+  lastSeen: string | undefined;
+  /** Calls of the last 24 hours. */
+  calls24h: number;
+};
 
 /** Clients page: the client grid with search, the New client dialog, and the one-time token dialog. */
 export function ClientsPage() {
@@ -19,6 +48,10 @@ export function ClientsPage() {
   const clients = useListClients();
   /** Profiles, for the Profile column. */
   const profiles = useListProfiles();
+  /** Live facts of each client by ID: presence, agent, era, and last seen. */
+  const liveClients = useLive((state) => state.clients);
+  /** Call totals of the last 24 hours per client. */
+  const summary = useGetCallSummary({ window: "24h", groupBy: "client" });
   /** Settings; the anonymous client shows only in auth mode `none`. */
   const settings = useGetSettings();
   /** Navigation function for row clicks. */
@@ -30,16 +63,21 @@ export function ClientsPage() {
   const [search, setSearch] = useState("");
   /** True while the New client dialog is open. */
   const [creating, setCreating] = useState(false);
-  /** Token of the client just created, or undefined when the token dialog is closed. */
-  const [token, setToken] = useState<string>();
+  /** ID and token of the client just created, or undefined when the token dialog is closed. */
+  const [created, setCreated] = useState<{ id: string; token: string }>();
 
   /** Profile names by ID. */
   const profileNames = useMemo(
     () => new Map((profiles.data ?? []).map((profile) => [profile.id, profile.name])),
     [profiles.data],
   );
+  /** Call count of the last 24 hours by client ID; a client without calls has no entry. */
+  const calls24h = useMemo(
+    () => new Map((summary.data?.items ?? []).map((item) => [item.clientId, item.calls])),
+    [summary.data],
+  );
   /** Grid columns. */
-  const columns = useMemo<DataColumn<Client>[]>(
+  const columns = useMemo<DataColumn<ClientRow>[]>(
     () => [
       {
         id: "name",
@@ -81,11 +119,37 @@ export function ClientsPage() {
           ),
       },
       {
+        id: "presence",
+        header: "Presence",
+        accessorFn: (row) => row.presence,
+        sortFn: "text",
+        cell: ({ row }) => <PresenceDot presence={row.original.presence} />,
+      },
+      {
+        id: "agent",
+        header: "Agent",
+        accessorFn: (row) => agentLabel(row.agentName, row.agentVersion),
+        sortFn: "text",
+      },
+      {
+        id: "era",
+        header: "Era",
+        accessorFn: (row) => row.era,
+        sortFn: "text",
+        cell: ({ row }) => <EraBadge era={row.original.era} />,
+      },
+      {
         id: "lastSeen",
         header: "Last seen",
-        accessorFn: (row) => row.lastSeenAt ?? "",
+        accessorFn: (row) => row.lastSeen ?? "",
         sortFn: "text",
-        cell: ({ row }) => <RelativeTime iso={row.original.lastSeenAt} />,
+        cell: ({ row }) => <RelativeTime iso={row.original.lastSeen} />,
+      },
+      {
+        id: "calls24h",
+        header: "Calls 24h",
+        accessorFn: (row) => row.calls24h,
+        sortFn: "basic",
       },
       {
         id: "created",
@@ -98,17 +162,31 @@ export function ClientsPage() {
     [profileNames],
   );
 
-  /** Rows after the anonymous rule and the search. */
-  const rows = useMemo(() => {
+  /** Rows after the anonymous rule and the search, with live facts and call counts added. */
+  const rows = useMemo<ClientRow[]>(() => {
     /** Lower-case search text. */
     const needle = search.trim().toLowerCase();
-    return visibleClients(clients.data ?? [], settings.data?.clientAuthMode).filter(
-      (client) =>
-        needle === "" ||
-        client.name.toLowerCase().includes(needle) ||
-        client.description.toLowerCase().includes(needle),
-    );
-  }, [clients.data, settings.data, search]);
+    return visibleClients(clients.data ?? [], settings.data?.clientAuthMode)
+      .filter(
+        (client) =>
+          needle === "" ||
+          client.name.toLowerCase().includes(needle) ||
+          client.description.toLowerCase().includes(needle),
+      )
+      .map((client) => {
+        /** Live facts of the client; undefined until the gateway has seen a request. */
+        const live = liveClients[client.id];
+        return {
+          ...client,
+          presence: live?.presence ?? "offline",
+          agentName: live?.agentName ?? "",
+          agentVersion: live?.agentVersion ?? "",
+          era: live?.era ?? "",
+          lastSeen: live?.lastSeen,
+          calls24h: calls24h.get(client.id) ?? 0,
+        };
+      });
+  }, [clients.data, settings.data, search, liveClients, calls24h]);
 
   if (!clients.data || !settings.data) {
     return <Skeleton className="h-64" />;
@@ -163,9 +241,15 @@ export function ClientsPage() {
         }
       />
       {creating ? (
-        <NewClientDialog onCreated={setToken} onClose={() => setCreating(false)} />
+        <NewClientDialog onCreated={setCreated} onClose={() => setCreating(false)} />
       ) : null}
-      {token ? <TokenDialog token={token} onClose={() => setToken(undefined)} /> : null}
+      {created ? (
+        <TokenDialog
+          clientId={created.id}
+          token={created.token}
+          onClose={() => setCreated(undefined)}
+        />
+      ) : null}
     </div>
   );
 }

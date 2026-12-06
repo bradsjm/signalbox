@@ -202,7 +202,9 @@ function ClientPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      {token ? <TokenDialog token={token} onClose={() => setToken(undefined)} /> : null}
+      {token ? (
+        <TokenDialog clientId={data.id} token={token} onClose={() => setToken(undefined)} />
+      ) : null}
     </div>
   );
 }

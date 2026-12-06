@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, Container, Copy, LogOut, User, XCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useGetDockerStatus, useGetSettings, useGetSystem, useLogout } from "@/api/gen/signalbox";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatUptime } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { reconnectLive } from "@/live/live-provider";
+import { type LiveStatus, useLiveStatus } from "@/live/live-store";
 import { ThemeMenu } from "./theme-menu";
 
 /** Protocol label of the gateway. */
@@ -98,6 +101,79 @@ function Uptime() {
   );
 }
 
+/** Dot color and label of each stream status. */
+const LIVE_DISPLAY: Record<LiveStatus, { label: string; dot: string }> = {
+  live: { label: "Live", dot: "bg-success" },
+  connecting: { label: "Connecting", dot: "bg-warning" },
+  reconnecting: { label: "Reconnecting", dot: "bg-warning" },
+  offline: { label: "Offline", dot: "bg-destructive" },
+};
+
+/** Text that the screen reader region announces for each status after the first connect. */
+const LIVE_ANNOUNCEMENT: Record<LiveStatus, string> = {
+  live: "Live data connected",
+  connecting: "Live data reconnecting",
+  reconnecting: "Live data reconnecting",
+  offline: "Live data stopped",
+};
+
+/**
+ * Chip with the status of the live stream. While offline it is a button that retries now. A
+ * hidden polite region announces later status changes, but not the first connect.
+ */
+function LiveChip() {
+  /** Status of the live stream. */
+  const status = useLiveStatus();
+  /** True once the stream has been live; announcements start after the first connect. */
+  const connectedOnce = useRef(false);
+  /** Text of the screen reader region. */
+  const [announcement, setAnnouncement] = useState("");
+  useEffect(() => {
+    if (connectedOnce.current) {
+      setAnnouncement(LIVE_ANNOUNCEMENT[status]);
+    } else if (status === "live") {
+      connectedOnce.current = true;
+    }
+  }, [status]);
+  /** Dot color and label of the status. */
+  const display = LIVE_DISPLAY[status];
+  /** Dot and label. */
+  const content = (
+    <>
+      <span aria-hidden="true" className={cn("size-2 rounded-full", display.dot)} />
+      {display.label}
+    </>
+  );
+  return (
+    <>
+      {status === "offline" ? (
+        <button
+          type="button"
+          aria-label="Offline, reconnect live data"
+          title="Reconnect live data"
+          data-testid="live-chip"
+          data-status={status}
+          onClick={reconnectLive}
+          className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs hover:bg-accent"
+        >
+          {content}
+        </button>
+      ) : (
+        <span
+          data-testid="live-chip"
+          data-status={status}
+          className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs"
+        >
+          {content}
+        </span>
+      )}
+      <span aria-live="polite" className="sr-only">
+        {announcement}
+      </span>
+    </>
+  );
+}
+
 /** Menu of the signed-in admin with the log out action. */
 function UserMenu() {
   /** Navigation function of the router. */
@@ -129,7 +205,7 @@ function UserMenu() {
   );
 }
 
-/** Top bar: MCP endpoint, protocol label, Docker chip, uptime, theme menu, and user menu. */
+/** Top bar: MCP endpoint, protocol label, Docker chip, uptime, live chip, theme menu, and user menu. */
 export function TopBar() {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
@@ -138,6 +214,7 @@ export function TopBar() {
       <div className="ml-auto flex items-center gap-3">
         <DockerChip />
         <Uptime />
+        <LiveChip />
         <ThemeMenu />
         <UserMenu />
       </div>

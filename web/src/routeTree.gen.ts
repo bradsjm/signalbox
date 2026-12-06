@@ -13,7 +13,9 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppActivityRouteImport } from './routes/_app/activity'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AppTopologyRouteImport } from './routes/_app/topology'
 import { Route as AppClientsIndexRouteImport } from './routes/_app/clients/index'
 import { Route as AppClientsClientIdRouteImport } from './routes/_app/clients/$clientId'
 import { Route as AppProfilesIndexRouteImport } from './routes/_app/profiles/index'
@@ -41,9 +43,19 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppActivityRoute = AppActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppSettingsRoute = AppSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppTopologyRoute = AppTopologyRouteImport.update({
+  id: '/topology',
+  path: '/topology',
   getParentRoute: () => AppRoute,
 } as any)
 const AppClientsIndexRoute = AppClientsIndexRouteImport.update({
@@ -86,7 +98,9 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
+  '/activity': typeof AppActivityRoute
   '/settings': typeof AppSettingsRoute
+  '/topology': typeof AppTopologyRoute
   '/clients/$clientId': typeof AppClientsClientIdRoute
   '/profiles/$profileId': typeof AppProfilesProfileIdRoute
   '/profiles/new': typeof AppProfilesNewRoute
@@ -98,7 +112,9 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
+  '/activity': typeof AppActivityRoute
   '/settings': typeof AppSettingsRoute
+  '/topology': typeof AppTopologyRoute
   '/': typeof AppIndexRoute
   '/clients/$clientId': typeof AppClientsClientIdRoute
   '/profiles/$profileId': typeof AppProfilesProfileIdRoute
@@ -113,7 +129,9 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
+  '/_app/activity': typeof AppActivityRoute
   '/_app/settings': typeof AppSettingsRoute
+  '/_app/topology': typeof AppTopologyRoute
   '/_app/': typeof AppIndexRoute
   '/_app/clients/$clientId': typeof AppClientsClientIdRoute
   '/_app/profiles/$profileId': typeof AppProfilesProfileIdRoute
@@ -129,7 +147,9 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/setup'
+    | '/activity'
     | '/settings'
+    | '/topology'
     | '/clients/$clientId'
     | '/profiles/$profileId'
     | '/profiles/new'
@@ -141,7 +161,9 @@ export interface FileRouteTypes {
   to:
     | '/login'
     | '/setup'
+    | '/activity'
     | '/settings'
+    | '/topology'
     | '/'
     | '/clients/$clientId'
     | '/profiles/$profileId'
@@ -155,7 +177,9 @@ export interface FileRouteTypes {
     | '/_app'
     | '/login'
     | '/setup'
+    | '/_app/activity'
     | '/_app/settings'
+    | '/_app/topology'
     | '/_app/'
     | '/_app/clients/$clientId'
     | '/_app/profiles/$profileId'
@@ -202,11 +226,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/activity': {
+      id: '/_app/activity'
+      path: '/activity'
+      fullPath: '/activity'
+      preLoaderRoute: typeof AppActivityRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/settings': {
       id: '/_app/settings'
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/topology': {
+      id: '/_app/topology'
+      path: '/topology'
+      fullPath: '/topology'
+      preLoaderRoute: typeof AppTopologyRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/clients/': {
@@ -262,7 +300,9 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
+  AppActivityRoute: typeof AppActivityRoute
   AppSettingsRoute: typeof AppSettingsRoute
+  AppTopologyRoute: typeof AppTopologyRoute
   AppIndexRoute: typeof AppIndexRoute
   AppClientsClientIdRoute: typeof AppClientsClientIdRoute
   AppProfilesProfileIdRoute: typeof AppProfilesProfileIdRoute
@@ -274,7 +314,9 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppActivityRoute: AppActivityRoute,
   AppSettingsRoute: AppSettingsRoute,
+  AppTopologyRoute: AppTopologyRoute,
   AppIndexRoute: AppIndexRoute,
   AppClientsClientIdRoute: AppClientsClientIdRoute,
   AppProfilesProfileIdRoute: AppProfilesProfileIdRoute,

@@ -8,10 +8,14 @@ import {
   useGetProfile,
   useUpdateClient,
 } from "@/api/gen/signalbox";
+import { EraBadge } from "@/components/era-badge";
+import { PresenceDot } from "@/components/presence-dot";
 import { RelativeTime } from "@/components/relative-time";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConnectPanel } from "@/features/connect/connect-panel";
 import { useProfilePreview } from "@/features/profiles/use-profile-preview";
+import { agentLabel } from "@/lib/agent";
+import { useLive } from "@/live/live-store";
 import { ClientForm } from "./client-form";
 
 /** Props of every client detail tab. */
@@ -26,6 +30,8 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
   const queryClient = useQueryClient();
   /** Mutation that saves the name, description, and profile. */
   const update = useUpdateClient();
+  /** Live facts of the client; undefined until the gateway has seen a request from it. */
+  const live = useLive((state) => state.clients[client.id]);
   return (
     <section className="grid gap-4" aria-labelledby="client-overview-heading">
       <h2 id="client-overview-heading" className="text-lg font-medium">
@@ -34,10 +40,22 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
       <dl className="grid max-w-xl grid-cols-[10rem_1fr] gap-x-4 gap-y-2 text-sm">
         <dt className="text-muted-foreground">Token prefix</dt>
         <dd className="font-mono">{client.tokenPrefix ? `${client.tokenPrefix}…` : "-"}</dd>
+        <dt className="text-muted-foreground">Presence</dt>
+        <dd>
+          <PresenceDot presence={live?.presence} />
+        </dd>
+        <dt className="text-muted-foreground">Agent</dt>
+        <dd>{agentLabel(live?.agentName, live?.agentVersion)}</dd>
+        <dt className="text-muted-foreground">Era</dt>
+        <dd>
+          <EraBadge era={live?.era} />
+        </dd>
         <dt className="text-muted-foreground">Last seen</dt>
         <dd>
-          <RelativeTime iso={client.lastSeenAt} />
+          <RelativeTime iso={live?.lastSeen} />
         </dd>
+        <dt className="text-muted-foreground">Open sessions</dt>
+        <dd>{live?.openSessions ?? 0}</dd>
         <dt className="text-muted-foreground">Created</dt>
         <dd>
           <RelativeTime iso={client.createdAt} />

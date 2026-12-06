@@ -11,8 +11,8 @@ import { ClientForm, DEFAULT_PROFILE_ID } from "./client-form";
 
 /** Props of `NewClientDialog`. */
 type NewClientDialogProps = {
-  /** Called with the one-time token after the client is created; the dialog closes itself first. */
-  onCreated: (token: string) => void;
+  /** Called with the ID and one-time token after the client is created; the dialog closes itself first. */
+  onCreated: (created: { id: string; token: string }) => void;
   /** Closes the dialog. */
   onClose: () => void;
 };
@@ -42,7 +42,7 @@ export function NewClientDialog({ onCreated, onClose }: NewClientDialogProps) {
             create.reset();
             await queryClient.invalidateQueries({ queryKey: getListClientsQueryKey() });
             onClose();
-            onCreated(created.token);
+            onCreated({ id: created.id, token: created.token });
           }}
         />
       </DialogContent>

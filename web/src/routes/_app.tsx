@@ -3,6 +3,7 @@ import { ApiError } from "@/api/errors";
 import { getSetupStatus, me } from "@/api/gen/signalbox";
 import { Sidebar } from "@/features/shell/sidebar";
 import { TopBar } from "@/features/shell/top-bar";
+import { LiveProvider } from "@/live/live-provider";
 
 /**
  * Pathless layout of every signed-in page. Its `beforeLoad` checks the session: without one it
@@ -29,10 +30,11 @@ export const Route = createFileRoute("/_app")({
   component: AppLayout,
 });
 
-/** Shell with the sidebar, the top bar, and the page content. */
+/** Shell with the live stream, the sidebar, the top bar, and the page content. */
 function AppLayout() {
   return (
     <div className="flex min-h-svh">
+      <LiveProvider />
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />

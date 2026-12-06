@@ -45,3 +45,13 @@ export function formatRelative(iso: string, now: number = Date.now()): string {
   }
   return formatter.format(seconds, "second");
 }
+
+/** Formats an error share as a percent with one decimal, or a hyphen when there were no calls. */
+export function formatErrorRate(calls: number, errors: number): string {
+  return calls === 0 ? "-" : `${((errors / calls) * 100).toFixed(1)}%`;
+}
+
+/** Formats a latency in milliseconds as `<n> ms`, or as `<n.n> s` from 1000 ms. */
+export function formatLatency(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
+}

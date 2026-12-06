@@ -1,6 +1,7 @@
 // Contract (TDS 6.7): the main screens have no WCAG 2.2 AA axe violations in the light and the dark
 // color scheme: login, Dashboard, Servers, every server tab, every wizard step, Clients, every
-// client tab, Profiles, the profile editor, and every Settings tab.
+// client tab, Profiles, the profile editor, every Settings tab, Topology, Activity, and the top
+// bar live chip in the states Live, Reconnecting, and Offline.
 // Defect it catches: a missing label, heading, landmark, or accessible name, a low-contrast token,
 // or a keyboard trap that axe detects on a real, populated page.
 // Why no stronger test covers it: Vitest runs in Node without a browser; axe needs real layout,
@@ -80,6 +81,33 @@ for (const scheme of SCHEMES) {
       await open(page, "/profiles", "Profiles");
       await expect(page.getByRole("link", { name: LIMITED.profile, exact: true })).toBeVisible();
       await audit(page, "profiles");
+    });
+
+    test("Topology and Activity", async ({ page }) => {
+      await login(page);
+      await open(page, "/topology", "Topology");
+      await audit(page, "topology");
+      await open(page, "/activity", "Activity");
+      await audit(page, "activity");
+    });
+
+    test("top bar live chip", async ({ page }) => {
+      await login(page);
+      await open(page, "/", "Dashboard");
+      const chip = page.getByTestId("live-chip");
+      await expect(chip).toHaveAttribute("data-status", "live");
+      await audit(page, "live chip live");
+
+      // A blocked stream keeps the app reconnecting; the fake clock then passes the 30 s limit.
+      await page.route("**/api/v1/live", (route) => route.abort());
+      await page.clock.install();
+      await open(page, "/", "Dashboard");
+      await expect(chip).toHaveAttribute("data-status", "reconnecting");
+      await audit(page, "live chip reconnecting");
+      await page.clock.fastForward(31_000);
+      await expect(chip).toHaveAttribute("data-status", "offline");
+      await expect(page.getByRole("button", { name: "Reconnect live data" })).toBeVisible();
+      await audit(page, "live chip offline");
     });
 
     test("server detail tabs", async ({ page }) => {

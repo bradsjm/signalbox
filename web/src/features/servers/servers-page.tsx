@@ -1,7 +1,13 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { FileText, Pencil, Play, Plus, RefreshCw, RotateCw, Square, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { type Server, useGetServerCapabilities, useListServers } from "@/api/gen/signalbox";
+import {
+  type CallSummaryItem,
+  type Server,
+  useGetCallSummary,
+  useGetServerCapabilities,
+  useListServers,
+} from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { StatePill } from "@/components/state-pill";
 import {
@@ -27,6 +33,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { AddServerWizard } from "@/features/wizard/add-server-wizard";
 import { KIND_FILTERS, kindLabel } from "@/features/wizard/server-form";
+import { formatErrorRate, formatLatency } from "@/lib/format";
 import { stateDisplay } from "@/lib/state-display";
 import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { ServerIcon } from "./server-icon";
@@ -44,8 +51,19 @@ const STATE_FILTERS = [
   "Stopping",
 ];
 
-/** Milliseconds between list refreshes; slice 7 replaces polling with live data. */
-const POLL_MS = 5000;
+/**
+ * One grid row: the server plus its hour totals. The table caches values per row object, so a
+ * change of the totals must produce new row objects instead of changing the columns.
+ */
+type ServerRow = Server & {
+  /** Hour totals of the server; zero when it had no calls. */
+  totals: CallSummaryItem;
+};
+
+/** Returns hour totals of a server that had no calls. */
+function emptyTotals(serverId: string): CallSummaryItem {
+  return { serverId, clientId: "", kind: "", name: "", calls: 0, errors: 0, clients: 0, p95Ms: 0 };
+}
 
 /** Props of `ToolsCount`. */
 type ToolsCountProps = {
@@ -56,9 +74,7 @@ type ToolsCountProps = {
 /** Tools cell: enabled and total tool counts of one server, loaded from its capabilities. */
 function ToolsCount({ server }: ToolsCountProps) {
   /** Cached capabilities of the server. */
-  const capabilities = useGetServerCapabilities(server.id, {
-    query: { refetchInterval: POLL_MS },
-  });
+  const capabilities = useGetServerCapabilities(server.id);
   if (!capabilities.data || !server.capabilities.fetchedAt) {
     return <span className="text-muted-foreground">-</span>;
   }
@@ -147,8 +163,15 @@ function RowActions({ server, actions, onDelete }: RowActionsProps) {
 
 /** Servers page: the grid with search, filters, and row actions, plus the Add server wizard. */
 export function ServersPage() {
-  /** Server list; it refetches every few seconds while the page is visible. */
-  const servers = useListServers({ query: { refetchInterval: POLL_MS } });
+  /** Server list; the live stream invalidates it when a server changes. */
+  const servers = useListServers();
+  /** Call totals of the last hour per server, for the Clients, Calls 1h, Errors, and p95 columns. */
+  const summary = useGetCallSummary({ window: "1h", groupBy: "server" });
+  /** Hour totals by server ID; a server without calls has no entry. */
+  const totals = useMemo(
+    () => new Map((summary.data?.items ?? []).map((item) => [item.serverId, item])),
+    [summary.data],
+  );
   /** Lifecycle actions shared with the server header. */
   const actions = useServerActions();
   /** Navigation function for row clicks. */
@@ -168,7 +191,7 @@ export function ServersPage() {
   const [deleting, setDeleting] = useState<Server>();
 
   /** Grid columns; the cell renderers read only the row and the stable actions. */
-  const columns = useMemo<DataColumn<Server>[]>(
+  const columns = useMemo<DataColumn<ServerRow>[]>(
     () => [
       {
         id: "name",
@@ -215,6 +238,33 @@ export function ServersPage() {
         cell: ({ row }) => <ToolsCount server={row.original} />,
       },
       {
+        id: "clients",
+        header: "Clients",
+        accessorFn: (row) => row.totals.clients,
+        sortFn: "basic",
+      },
+      {
+        id: "calls",
+        header: "Calls 1h",
+        accessorFn: (row) => row.totals.calls,
+        sortFn: "basic",
+      },
+      {
+        id: "errors",
+        header: "Errors",
+        accessorFn: (row) => (row.totals.calls > 0 ? row.totals.errors / row.totals.calls : 0),
+        sortFn: "basic",
+        cell: ({ row }) => formatErrorRate(row.original.totals.calls, row.original.totals.errors),
+      },
+      {
+        id: "p95",
+        header: "p95",
+        accessorFn: (row) => row.totals.p95Ms,
+        sortFn: "basic",
+        cell: ({ row }) =>
+          row.original.totals.calls > 0 ? formatLatency(row.original.totals.p95Ms) : "-",
+      },
+      {
         id: "actions",
         header: () => <span className="sr-only">Actions</span>,
         enableSorting: false,
@@ -226,19 +276,21 @@ export function ServersPage() {
     [actions],
   );
 
-  /** Rows after the search and both filters. */
-  const rows = useMemo(() => {
+  /** Rows after the search and both filters, with the hour totals added. */
+  const rows = useMemo<ServerRow[]>(() => {
     /** Lower-case search text. */
     const needle = search.trim().toLowerCase();
-    return (servers.data ?? []).filter(
-      (server) =>
-        (stateFilter === "all" || server.status.state === stateFilter) &&
-        (kindFilter === "all" || kindLabel(server.spec) === kindFilter) &&
-        (needle === "" ||
-          server.displayName.toLowerCase().includes(needle) ||
-          server.slug.includes(needle)),
-    );
-  }, [servers.data, search, stateFilter, kindFilter]);
+    return (servers.data ?? [])
+      .filter(
+        (server) =>
+          (stateFilter === "all" || server.status.state === stateFilter) &&
+          (kindFilter === "all" || kindLabel(server.spec) === kindFilter) &&
+          (needle === "" ||
+            server.displayName.toLowerCase().includes(needle) ||
+            server.slug.includes(needle)),
+      )
+      .map((server) => ({ ...server, totals: totals.get(server.id) ?? emptyTotals(server.id) }));
+  }, [servers.data, search, stateFilter, kindFilter, totals]);
 
   if (!servers.data) {
     return <Skeleton className="h-64" />;

@@ -36,9 +36,6 @@ const TABS = [
   { id: "settings", label: "Settings" },
 ] as const;
 
-/** Milliseconds between status refreshes while the page is visible. */
-const POLL_MS = 5000;
-
 /** Server detail route; the search parameter `tab` selects the open tab. */
 export const Route = createFileRoute("/_app/servers/$serverId")({
   /** Search parameter `tab` defaults to Overview. */
@@ -59,8 +56,8 @@ function ServerPage() {
   const { tab } = Route.useSearch();
   /** Navigation function for tab changes and the redirect after delete. */
   const navigate = useNavigate({ from: Route.fullPath });
-  /** Server with status; it refetches every few seconds while the page is visible. */
-  const server = useGetServer(serverId, { query: { refetchInterval: POLL_MS } });
+  /** Server with status; the live stream invalidates it when the server changes. */
+  const server = useGetServer(serverId);
   /** Lifecycle actions shared with the Servers grid. */
   const actions = useServerActions();
   /** True while the delete confirmation is open. */

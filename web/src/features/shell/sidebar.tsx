@@ -1,8 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import {
+  Activity,
   Boxes,
   LayoutDashboard,
   type LucideIcon,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -22,17 +24,19 @@ type NavItem = {
   /** Visible label and accessible name. */
   label: string;
   /** Route path of the entry. */
-  to: "/" | "/servers" | "/clients" | "/profiles" | "/settings";
+  to: "/" | "/topology" | "/servers" | "/clients" | "/profiles" | "/activity" | "/settings";
   /** Lucide icon of the entry. */
   icon: LucideIcon;
 };
 
-/** Sidebar entries in display order; slice 7 adds Topology and Activity. */
+/** Sidebar entries in display order. */
 const ITEMS: NavItem[] = [
   { label: "Dashboard", to: "/", icon: LayoutDashboard },
+  { label: "Topology", to: "/topology", icon: Network },
   { label: "Servers", to: "/servers", icon: Boxes },
   { label: "Clients", to: "/clients", icon: Users },
   { label: "Profiles", to: "/profiles", icon: Waypoints },
+  { label: "Activity", to: "/activity", icon: Activity },
   { label: "Settings", to: "/settings", icon: Settings },
 ];
 

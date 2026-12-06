@@ -7,6 +7,7 @@ import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError } from "@/api/errors";
+import { redirectToLogin } from "@/lib/session-redirect";
 import { routeTree } from "./routeTree.gen";
 
 /** Query client whose queries do not retry client errors and retry other failures twice. */
@@ -19,12 +20,8 @@ const queryClient = new QueryClient({
      * `redirect` parameter never points at the login page itself.
      */
     onError: (error) => {
-      if (
-        error instanceof ApiError &&
-        error.status === 401 &&
-        router.state.location.pathname !== "/login"
-      ) {
-        void router.navigate({ to: "/login", search: { redirect: router.state.location.href } });
+      if (error instanceof ApiError && error.status === 401) {
+        redirectToLogin(router);
       }
     },
   }),
