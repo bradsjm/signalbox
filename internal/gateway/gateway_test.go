@@ -1229,8 +1229,8 @@ func checkProgress(t *testing.T, who string, notes []progressNote, total float64
 	}
 }
 
-// TestGateway_Close checks that Close ends the legacy session and the open
-// modern listen stream, so the test server shuts down promptly after.
+// TestGateway_Close checks that Close ends the legacy session, cancels the
+// in-flight modern call, and lets the test server shut down promptly after.
 func TestGateway_Close(t *testing.T) {
 	// env holds two echo upstreams for the notifying rule change.
 	env := newTestEnv(t, 2)
@@ -1241,6 +1241,8 @@ func TestGateway_Close(t *testing.T) {
 	}
 	// heard opens when a list_changed notification reaches a stream.
 	heard := make(chan struct{}, 16)
+	// firstProgress opens when the in-flight call relays its first update.
+	firstProgress := make(chan struct{}, 1)
 	// notifyOpts opens a notification stream for the dialed client.
 	notifyOpts := func() *mcp.ClientOptions {
 		return &mcp.ClientOptions{ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
@@ -1248,10 +1250,19 @@ func TestGateway_Close(t *testing.T) {
 		}}
 	}
 	legacy := dialLegacy(t, env.url, "token-close", notifyOpts())
-	// modern holds the open listen stream; the blank assignment marks it
-	// used because only its stream matters here, not its calls.
-	modern := dialModern(t, env.url, "token-close", notifyOpts())
-	_ = modern
+	// modern holds the open listen stream and the in-flight call.
+	modern := dialModern(t, env.url, "token-close", &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			heard <- struct{}{}
+		},
+		ProgressNotificationHandler: func(context.Context, *mcp.ProgressNotificationClientRequest) {
+			// firstProgress records the first relayed update only.
+			select {
+			case firstProgress <- struct{}{}:
+			default:
+			}
+		},
+	})
 	// Widening the profile re-syncs and broadcasts: one delivery per
 	// stream proves both streams are open and registered before Close.
 	if err := env.st.ReplaceProfileRules(env.ctx, "p", []store.ProfileRuleInput{
@@ -1265,7 +1276,30 @@ func TestGateway_Close(t *testing.T) {
 	}
 	waitForStruct(t, "legacy stream open", 20*time.Second, heard)
 	waitForStruct(t, "modern stream open", 20*time.Second, heard)
+	// inFlight runs one paced progress call that outlives Close, so only
+	// the modern cancel loop can end it with an error. Session closing
+	// alone leaves the stateless handler running to success.
+	inFlight := make(chan error, 1)
+	go func() {
+		// progressParams carries n=30, about 300 ms of paced updates.
+		progressParams := &mcp.CallToolParams{Name: "aaa__progress", Arguments: map[string]any{"n": 30}}
+		progressParams.SetProgressToken(int64(7))
+		_, err := modern.CallTool(context.Background(), progressParams)
+		inFlight <- err
+	}()
+	// the first relayed update proves the call is wired end to end.
+	waitForStruct(t, "first progress", 20*time.Second, firstProgress)
 	env.gw.Close()
+	// the cancelled in-flight call proves the modern cancel loop ran: a
+	// mere session close would let the call succeed instead.
+	select {
+	case err := <-inFlight:
+		if err == nil {
+			t.Fatalf("in-flight modern call succeeded after Close, want cancellation")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for the in-flight call to end")
+	}
 	// the legacy session is closed: the next call fails.
 	if _, err := legacy.ListTools(context.Background(), nil); err == nil {
 		t.Fatalf("legacy session still works after Close")
