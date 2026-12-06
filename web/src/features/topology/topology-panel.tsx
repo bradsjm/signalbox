@@ -164,8 +164,8 @@ export function TopologyPanel({
               </dl>
             </section>
           ) : null}
-          <section aria-labelledby="topology-tools" className="grid gap-1">
-            <h3 id="topology-tools" className="font-medium">
+          <section aria-labelledby="topology-panel-tools" className="grid gap-1">
+            <h3 id="topology-panel-tools" className="font-medium">
               Calls per tool
             </h3>
             {tools.length === 0 ? (

@@ -236,6 +236,9 @@ export function buildTopology(input: TopologyInput): Topology {
       width: NODE_WIDTH,
       height: NODE_HEIGHT,
       draggable: false,
+      focusable: false,
+      ariaRole: "group",
+      ariaLabel: `Client ${client.name}`,
       data: {
         clientId: client.id,
         name: client.name,
@@ -254,6 +257,9 @@ export function buildTopology(input: TopologyInput): Topology {
     width: NODE_WIDTH,
     height: NODE_HEIGHT,
     draggable: false,
+    focusable: false,
+    ariaRole: "group",
+    ariaLabel: `Server ${server.displayName}`,
     data: {
       serverId: server.id,
       name: server.displayName,
@@ -342,6 +348,7 @@ export function buildTopology(input: TopologyInput): Topology {
     height: rowY(rows) - (ROW_HEIGHT - NODE_HEIGHT),
     draggable: false,
     selectable: false,
+    focusable: false,
     zIndex: -1,
     data: {},
   };
@@ -415,6 +422,8 @@ function buildTools(
       width: NODE_WIDTH,
       height: NODE_HEIGHT,
       draggable: false,
+      selectable: false,
+      focusable: false,
       data: { serverId, tool },
     })),
     edges: entries.map(([tool, sum]) => ({

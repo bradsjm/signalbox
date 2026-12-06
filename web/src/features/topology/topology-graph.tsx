@@ -10,7 +10,15 @@ import {
   ReactFlow,
 } from "@xyflow/react";
 import { type Cloud, Container, Globe, Package, Server as ServerKindIcon } from "lucide-react";
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { EraBadge } from "@/components/era-badge";
 import { PresenceDot } from "@/components/presence-dot";
 import { StatePill } from "@/components/state-pill";
@@ -221,22 +229,60 @@ function RouteEdge({
   );
 }
 
+/** Props of `NodeCard`. */
+type NodeCardProps = {
+  /** Selection that a click, Enter, or Space makes. */
+  selection: TopologySelection;
+  /** Content of the card. */
+  children: ReactNode;
+};
+
+/**
+ * Card of a client or server node. With a select handler the card is one button named by its content, so the keyboard
+ * reaches it with Tab and opens the details with Enter or Space, as a click does. Without a
+ * handler (the read-only Dashboard graph) it is a plain block.
+ */
+function NodeCard({ selection, children }: NodeCardProps) {
+  /** Select handler of the graph. */
+  const onSelect = useContext(SelectContext);
+  /** Classes of the card. */
+  const className =
+    "block h-14 w-60 rounded-lg border bg-card px-3 py-1.5 text-left text-card-foreground shadow-xs";
+  if (!onSelect) {
+    return <div className={className}>{children}</div>;
+  }
+  return (
+    <button
+      type="button"
+      className={cn(
+        className,
+        "cursor-pointer hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 outline-none",
+      )}
+      onClick={() => onSelect(selection)}
+    >
+      {children}
+    </button>
+  );
+}
+
 /** Client node: name, agent label, presence, and era. */
 function ClientNode({ data }: NodeProps<TopologyNode>) {
   /** Typed data of the node. */
   const client = data as ClientNodeData;
   return (
-    <div className="h-14 w-60 rounded-lg border bg-card px-3 py-1.5 text-card-foreground shadow-xs">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate font-medium">{client.name}</span>
-        <EraBadge era={client.era} />
-      </div>
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="truncate">{agentLabel(client.agentName, client.agentVersion)}</span>
-        <PresenceDot presence={client.presence} />
-      </div>
+    <>
+      <NodeCard selection={{ kind: "client", clientId: client.clientId }}>
+        <span className="flex items-center justify-between gap-2">
+          <span className="truncate font-medium">{client.name}</span>
+          <EraBadge era={client.era} />
+        </span>
+        <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span className="truncate">{agentLabel(client.agentName, client.agentVersion)}</span>
+          <PresenceDot presence={client.presence} />
+        </span>
+      </NodeCard>
       <Handle type="source" position={Position.Right} isConnectable={false} className="opacity-0" />
-    </div>
+    </>
   );
 }
 
@@ -247,19 +293,24 @@ function ServerNode({ data }: NodeProps<TopologyNode>) {
   /** Icon of the server source kind. */
   const KindIcon = KIND_ICONS[server.kind] ?? ServerKindIcon;
   return (
-    <div className="h-14 w-60 rounded-lg border bg-card px-3 py-1.5 text-card-foreground shadow-xs">
+    <>
       <Handle type="target" position={Position.Left} isConnectable={false} className="opacity-0" />
-      <div className="flex items-center gap-2">
-        <ServerIcon name={server.icon} />
-        <span className="truncate font-medium">{server.name}</span>
-        <KindIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      </div>
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <StatePill state={server.state} healthy={server.healthy} />
-        <span>{server.tools === 1 ? "1 tool" : `${server.tools} tools`}</span>
-      </div>
+      <NodeCard selection={{ kind: "server", serverId: server.serverId }}>
+        <span className="flex items-center gap-2">
+          <ServerIcon name={server.icon} />
+          <span className="truncate font-medium">{server.name}</span>
+          <KindIcon
+            className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+        </span>
+        <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <StatePill state={server.state} healthy={server.healthy} />
+          <span>{server.tools === 1 ? "1 tool" : `${server.tools} tools`}</span>
+        </span>
+      </NodeCard>
       <Handle type="source" position={Position.Right} isConnectable={false} className="opacity-0" />
-    </div>
+    </>
   );
 }
 
@@ -347,8 +398,15 @@ export function TopologyGraph({
       }),
     [clients, servers, profiles, live, window, clientId, serverId, activeOnly, toolsOf],
   );
-  /** Key that remounts the view when the set of nodes changes, so it fits the new layout. */
-  const layoutKey = topology.nodes.map((node) => node.id).join(",");
+  /**
+   * Key that remounts the view, and so fits it again, when the shown clients, servers, or tool
+   * server change. The tool nodes are left out: they come and go with live calls, and a remount
+   * would reset the zoom of the user each time.
+   */
+  const layoutKey = `${toolsOf ?? ""}:${topology.nodes
+    .filter((node) => node.type !== "tool")
+    .map((node) => node.id)
+    .join(",")}`;
   return (
     <SelectContext.Provider value={onSelect}>
       <div className="grid gap-2">
@@ -365,20 +423,13 @@ export function TopologyGraph({
             maxZoom={compact ? 1 : 2}
             nodesDraggable={false}
             nodesConnectable={false}
-            nodesFocusable={!compact && onSelect !== undefined}
+            nodesFocusable={false}
             edgesFocusable={false}
             panOnDrag={!compact}
             zoomOnScroll={!compact}
             zoomOnPinch={!compact}
             zoomOnDoubleClick={!compact}
             preventScrolling={!compact}
-            onNodeClick={(_, node) => {
-              if (node.type === "client") {
-                onSelect?.({ kind: "client", clientId: (node.data as ClientNodeData).clientId });
-              } else if (node.type === "server") {
-                onSelect?.({ kind: "server", serverId: (node.data as ServerNodeData).serverId });
-              }
-            }}
             onEdgeClick={(_, edge: TopologyEdge) => {
               if (edge.data?.clientId) {
                 onSelect?.({

@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { LayoutGrid, Table2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { z } from "zod";
 import {
   useGetSettings,
@@ -80,6 +80,15 @@ function TopologyPage() {
   const status = useLiveStatus();
   /** Item whose details the side panel shows. */
   const [selection, setSelection] = useState<TopologySelection>();
+  /** Server whose tools the tool column shows when no server filter is set; the last server the user selected, kept after the panel closes. */
+  const [toolServer, setToolServer] = useState<string>();
+  /** Opens the panel for an item; selecting a server also makes it the server of the tool column. */
+  const select = useCallback((next: TopologySelection) => {
+    if (next.kind === "server") {
+      setToolServer(next.serverId);
+    }
+    setSelection(next);
+  }, []);
   /** Clients that the UI shows. */
   const shown = useMemo(
     () => visibleClients(clients.data ?? [], settings.data?.clientAuthMode),
@@ -93,10 +102,8 @@ function TopologyPage() {
   if (!clients.data || !servers.data || !profiles.data || !settings.data) {
     return <Skeleton className="h-64" />;
   }
-  /** Server of the tool column: the server filter, or the server that the user selected. */
-  const toolsOf = search.tools
-    ? (search.server ?? (selection?.kind === "server" ? selection.serverId : undefined))
-    : undefined;
+  /** Server of the tool column: the server filter, or the server that the user selected last. */
+  const toolsOf = search.tools ? (search.server ?? toolServer) : undefined;
   /** Input that the graph and the table share. */
   const input = {
     clients: shown,
@@ -203,9 +210,9 @@ function TopologyPage() {
         </p>
       ) : null}
       {search.view === "graph" ? (
-        <TopologyGraph {...input} compact={false} height={560} onSelect={setSelection} />
+        <TopologyGraph {...input} compact={false} height={560} onSelect={select} />
       ) : (
-        <TopologyTable {...input} onSelect={setSelection} />
+        <TopologyTable {...input} onSelect={select} />
       )}
       <TopologyPanel
         selection={selection}

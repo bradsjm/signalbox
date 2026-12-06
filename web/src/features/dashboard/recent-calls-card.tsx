@@ -63,16 +63,15 @@ export function RecentCallsCard({ clients }: RecentCallsCardProps) {
   const loaded = useListCalls({ limit: ROWS });
   /** Calls that the live stream delivered, newest first. */
   const liveCalls = useLive((state) => state.recentCalls);
-  /** True while new calls enter the list. */
-  const [stream, setStream] = useState(true);
   /** List at the moment the user froze the stream, or undefined while it streams. */
   const [frozen, setFrozen] = useState<CallSummary[]>();
-  /** Live calls first, then the loaded ones, without repeats by ID. */
+  /** Live and loaded calls without repeats by ID, newest start time first; the sort covers a gap in the stream. */
   const merged = useMemo(() => {
     /** IDs that the list already holds. */
     const seen = new Set<string>();
     return [...liveCalls, ...(loaded.data?.items ?? [])]
       .filter((call) => !seen.has(call.id) && seen.add(call.id))
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
       .slice(0, ROWS);
   }, [liveCalls, loaded.data]);
   /** Name of each client by ID. */
@@ -87,11 +86,8 @@ export function RecentCallsCard({ clients }: RecentCallsCardProps) {
         <div className="flex items-center gap-2">
           <Switch
             id="dashboard-stream"
-            checked={stream}
-            onCheckedChange={(checked) => {
-              setStream(checked);
-              setFrozen(checked ? undefined : merged);
-            }}
+            checked={frozen === undefined}
+            onCheckedChange={(checked) => setFrozen(checked ? undefined : merged)}
           />
           <Label htmlFor="dashboard-stream">Stream</Label>
         </div>
