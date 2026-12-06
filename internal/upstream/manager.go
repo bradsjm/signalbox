@@ -185,6 +185,8 @@ type supervisor struct {
 	cleanup func(context.Context)
 	// lastCapsHash is the last stored capability hash for change detection.
 	lastCapsHash string
+	// refreshActive marks one in-flight on-demand refresh for this server.
+	refreshActive bool
 	// serverInfo is the upstream server info JSON for the capability row.
 	serverInfo string
 	// refreshGen debounces list-changed bursts into one refresh.
@@ -541,6 +543,13 @@ func (m *Manager) supervise(id string) {
 			}
 			return
 		}
+		// drainWake discards a stale wake before the reload so a disable
+		// or spec change that arrived earlier cannot be lost, while a
+		// wake that arrives during or after the reload still aborts the
+		// dial or restarts the loop below.
+		m.mu.Lock()
+		m.drainWakeLocked(sup)
+		m.mu.Unlock()
 		m.mu.Lock()
 		// row holds the reloaded row; rowErr reports load failures.
 		row, rowErr := m.loadRowLocked(id)
@@ -595,10 +604,10 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 	m.mu.Lock()
 	m.setStateLocked(sup, StateStarting, false, "", "", "")
 	sup.revision = row.revision
-	// A stale eviction or wake from the torn-down cycle must not abort the
-	// new dial or restart it right away.
+	// A stale eviction from the torn-down cycle must not restart the new
+	// dial right away. Stale wakes drain at the top of the supervise
+	// loop instead, before the row reload.
 	sup.evicted = false
-	m.drainWakeLocked(sup)
 	m.mu.Unlock()
 	// res holds the established connection; derr holds the dial failure;
 	// aborted reports disable or Stop during the dial. Image pulls and
@@ -986,11 +995,17 @@ func backoffFor(n int) time.Duration {
 	return d
 }
 
-// compactError renders one error on a single line for status reasons.
+// compactError trims a status reason to readable text. Multi-line bodies
+// survive (the stderr tail is already capped at 50 lines), so a dial
+// failure keeps every stderr line; only surrounding whitespace and a total
+// byte cap apply.
 func compactError(err error) string {
-	// first holds the first error line.
-	first := strings.SplitN(err.Error(), "\n", 2)[0]
-	return strings.TrimSpace(first)
+	// text holds the trimmed reason.
+	text := strings.TrimSpace(err.Error())
+	if len(text) > maxReasonBytes {
+		text = text[len(text)-maxReasonBytes:]
+	}
+	return text
 }
 
 // dialRes carries one completed dial from the dial goroutine.
@@ -1138,13 +1153,32 @@ func (m *Manager) refreshFor(id string, sess *mcp.ClientSession, retry bool) {
 		go m.refreshWithRetry(sup, sess, fetch)
 		return
 	}
-	// ctx bounds one on-demand fetch to the current Ready service.
-	ctx := m.refreshCtx(id)
-	if err := m.fetchAndStore(ctx, id, sess); err != nil {
-		if ctx.Err() == nil {
+	// Claim the single on-demand flight so a hung fetch cannot pile up
+	// behind bursts and ticks; runReady never blocks on the fetch.
+	m.mu.Lock()
+	sup, ok := m.sups[id]
+	if !ok || sup.refreshActive {
+		m.mu.Unlock()
+		return
+	}
+	sup.refreshActive = true
+	m.mu.Unlock()
+	go func() {
+		// done clears the in-flight flag when the fetch settles.
+		defer func() {
+			m.mu.Lock()
+			if sup, ok := m.sups[id]; ok {
+				sup.refreshActive = false
+			}
+			m.mu.Unlock()
+		}()
+		// ctx bounds one on-demand fetch to the current Ready service.
+		ctx, cancel := context.WithTimeout(m.refreshCtx(id), 60*time.Second)
+		defer cancel()
+		if err := m.fetchAndStore(ctx, id, sess); err != nil && ctx.Err() == nil {
 			slog.Warn("upstream refresh capabilities", "server", id, "error", err)
 		}
-	}
+	}()
 }
 
 // refreshCtx returns the Ready-scoped context for on-demand fetches,
@@ -1188,9 +1222,22 @@ func (m *Manager) refreshWithRetry(sup *supervisor, sess *mcp.ClientSession, fet
 		// alive reports the same session serving the same Ready.
 		alive := sup.session == sess && sup.readyCtx == loopCtx
 		m.mu.Unlock()
-		if !alive || !m.sleepOrWake(sup, backoffFor(n)) {
+		// sleepCtx avoids sup.wake: the retry loop must never steal a
+		// wake meant for runReady (disable, delete, Apply, Retry, die).
+		if !alive || !m.sleepCtx(loopCtx, backoffFor(n)) {
 			return
 		}
+	}
+}
+
+// sleepCtx waits d or until ctx ends, without touching the supervisor
+// wake channel.
+func (m *Manager) sleepCtx(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-m.after(d):
+		return true
 	}
 }
 
@@ -1209,26 +1256,70 @@ func (m *Manager) cancelReady(sup *supervisor) {
 // hash, era, protocol version, and server info. Era and metadata update
 // even when the lists are unchanged; the callback fires only on hash
 // change. The caller logs the returned error.
+// declaredLists reports which list methods the server declares in its
+// capabilities, so undeclared lists are skipped instead of fetched. A
+// tools-only upstream would otherwise fail prompts/list with -32601 and
+// never cache anything. Templates ride on the resources capability.
+func declaredLists(ctx context.Context, sess *mcp.ClientSession) (tools, prompts, resources bool) {
+	// init holds the legacy initialize result when present.
+	if init := sess.InitializeResult(); init != nil && init.Capabilities != nil {
+		// caps holds the declared server capabilities.
+		caps := init.Capabilities
+		return caps.Tools != nil, caps.Prompts != nil, caps.Resources != nil
+	}
+	// Modern sessions discover capabilities once per fetch; on failure
+	// fall back to fetching everything, as before.
+	discovered, err := sess.Discover(ctx, &mcp.DiscoverParams{})
+	if err != nil || discovered.Capabilities == nil {
+		return true, true, true
+	}
+	// caps holds the discovered server capabilities.
+	caps := discovered.Capabilities
+	return caps.Tools != nil, caps.Prompts != nil, caps.Resources != nil
+}
+
 func (m *Manager) fetchAndStore(ctx context.Context, id string, sess *mcp.ClientSession) error {
+	// wantTools, wantPrompts and wantResources select the declared lists.
+	wantTools, wantPrompts, wantResources := declaredLists(ctx, sess)
 	// tools holds every tool page.
-	tools, err := fetchAllTools(ctx, sess)
-	if err != nil {
-		return err
+	var tools []*mcp.Tool
+	if wantTools {
+		// err holds the tool list failure.
+		var err error
+		tools, err = fetchAllTools(ctx, sess)
+		if err != nil {
+			return err
+		}
 	}
 	// prompts holds every prompt page.
-	prompts, err := fetchAllPrompts(ctx, sess)
-	if err != nil {
-		return err
+	var prompts []*mcp.Prompt
+	if wantPrompts {
+		// err holds the prompt list failure.
+		var err error
+		prompts, err = fetchAllPrompts(ctx, sess)
+		if err != nil {
+			return err
+		}
 	}
 	// resources holds every resource page.
-	resources, err := fetchAllResources(ctx, sess)
-	if err != nil {
-		return err
+	var resources []*mcp.Resource
+	if wantResources {
+		// err holds the resource list failure.
+		var err error
+		resources, err = fetchAllResources(ctx, sess)
+		if err != nil {
+			return err
+		}
 	}
 	// templates holds every template page.
-	templates, err := fetchAllTemplates(ctx, sess)
-	if err != nil {
-		return err
+	var templates []*mcp.ResourceTemplate
+	if wantResources {
+		// err holds the template list failure.
+		var err error
+		templates, err = fetchAllTemplates(ctx, sess)
+		if err != nil {
+			return err
+		}
 	}
 	// Sort the lists so the content hash ignores upstream list order.
 	sort.Slice(tools, func(i, j int) bool { return toolName(tools[i]) < toolName(tools[j]) })
@@ -1243,8 +1334,11 @@ func (m *Manager) fetchAndStore(ctx context.Context, id string, sess *mcp.Client
 	m.mu.Lock()
 	// sup holds the supervisor for the change check.
 	sup, ok := m.sups[id]
+	// current reports the fetch still belongs to the live session; a
+	// concurrent restart must not store stale lists.
+	current := ok && (sess == nil || sup.session == sess)
 	// changed reports a new hash since the last store.
-	changed := ok && hash != sup.lastCapsHash
+	changed := current && hash != sup.lastCapsHash
 	// era holds the cached era for the store row.
 	era := ""
 	// version holds the cached protocol version for the store row.
@@ -1259,6 +1353,9 @@ func (m *Manager) fetchAndStore(ctx context.Context, id string, sess *mcp.Client
 		}
 	}
 	m.mu.Unlock()
+	if !current {
+		return nil
+	}
 	if err := m.store.UpsertServerCapabilities(ctx, db.UpsertServerCapabilitiesParams{
 		ServerID: id, Tools: toolsJSON, Prompts: promptsJSON,
 		Resources: resourcesJSON, Templates: templatesJSON, Hash: hash,

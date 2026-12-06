@@ -10,6 +10,7 @@ package upstream
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -854,6 +855,68 @@ func TestRefreshRetryBackoff(t *testing.T) {
 	}
 }
 
+func TestRetryBackoffYieldsWake(t *testing.T) {
+	// fx holds the manager with a stable connection.
+	fx := newTestFixture(t)
+	// done stays open for the test.
+	done := make(chan struct{})
+	// dummy stands in for the live session.
+	dummy := &mcp.ClientSession{}
+	fx.manager.dialFn = func(context.Context, serverRow, *supervisor) (dialResult, error) {
+		fx.dials <- 1
+		return dialResult{session: dummy, done: done, cleanup: func(context.Context) {}}, nil
+	}
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	<-fx.refreshes
+	// started carries retry loop fetch attempts.
+	started := make(chan struct{}, 8)
+	// fetch always fails so the loop backs off with the fake clock stopped.
+	fetch := func(context.Context) error {
+		started <- struct{}{}
+		return errTestBoom
+	}
+	// sup holds the supervisor that owns the retry loop.
+	fx.manager.mu.Lock()
+	sup := fx.manager.sups["s1"]
+	fx.manager.mu.Unlock()
+	// finished closes when the retry loop returns.
+	finished := make(chan struct{})
+	go func() {
+		fx.manager.refreshWithRetry(sup, dummy, fetch)
+		close(finished)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("retry fetch did not start")
+	}
+	// Disable while the retry loop backs off: the wake must reach
+	// runReady so the server goes Stopping to Disabled. The loop must
+	// not consume the wake from its backoff wait.
+	if err := fx.store.SetServerEnabled(ctx, "s1", false); err != nil {
+		t.Fatalf("SetServerEnabled() = %v", err)
+	}
+	fx.manager.Apply("s1")
+	fx.waitState(t, StateDisabled)
+	// The runReady exit cancels the Ready context, which ends the loop
+	// without another fetch.
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("retry loop did not stop after disable")
+	}
+}
+
 func TestLatchResetOnSpecChange(t *testing.T) {
 	// fx holds the manager with always-failing dials.
 	fx := newTestFixture(t)
@@ -973,6 +1036,79 @@ func TestFetchAndStoreUpdatesMetadata(t *testing.T) {
 	case id := <-fx.caps:
 		t.Fatalf("capability notification for %q on unchanged lists, want none", id)
 	default:
+	}
+}
+
+func TestFetchSkipsUndeclaredLists(t *testing.T) {
+	// fx holds a manager without the refresh stub so the production fetch runs.
+	fx := newTestFixture(t)
+	fx.manager.refreshFn = nil
+	// srv holds a tools-only server: no prompts, resources, or templates.
+	srv := mcp.NewServer(&mcp.Implementation{Name: "tools-only", Version: "1"}, &mcp.ServerOptions{
+		SupportedProtocolVersions: []string{"2025-11-25", "2025-06-18"},
+	})
+	srv.AddTool(&mcp.Tool{Name: "solo", Description: "The only tool.", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "solo"}}}, nil
+		})
+	// ts serves the tools-only server with legacy sessions.
+	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	defer ts.Close()
+	fx.manager.dialFn = func(ctx context.Context, row serverRow, sup *supervisor) (dialResult, error) {
+		fx.dials <- 1
+		// mc holds the upstream client.
+		mc := mcp.NewClient(&mcp.Implementation{Name: "it", Version: "1"}, nil)
+		// connectedSess holds the established legacy session.
+		connectedSess, err := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ts.URL},
+			&mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+		if err != nil {
+			return dialResult{}, err
+		}
+		return dialResult{
+			session:         connectedSess,
+			modern:          false,
+			era:             EraLegacy,
+			protocolVersion: "2025-11-25",
+			serverInfo:      "{}",
+			done:            make(chan struct{}),
+			cleanup:         func(context.Context) { _ = connectedSess.Close() },
+		}, nil
+	}
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	// caps holds the initial capability notification; a tools-only
+	// server must not fail prompts/list with -32601 and retry forever.
+	select {
+	case <-fx.caps:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("no capability notification from tools-only server")
+	}
+	// stored holds the cached row: the tool plus empty other lists.
+	stored, err := fx.store.GetServerCapabilities(ctx, "s1")
+	if err != nil {
+		t.Fatalf("GetServerCapabilities() = %v", err)
+	}
+	// tools holds the decoded cached tools.
+	tools, err := store.UnmarshalLists(stored.Tools, stored.Prompts, stored.Resources, stored.Templates)
+	if err != nil {
+		t.Fatalf("UnmarshalLists() = %v", err)
+	}
+	if len(tools.Tools) != 1 || tools.Tools[0].Name != "solo" {
+		t.Fatalf("tools = %+v, want the solo tool", tools.Tools)
+	}
+	for _, column := range []string{stored.Prompts, stored.Resources, stored.Templates} {
+		if column != "[]" {
+			t.Fatalf("undeclared list column = %q, want []", column)
+		}
 	}
 }
 

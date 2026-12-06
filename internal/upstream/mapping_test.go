@@ -14,6 +14,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // staticResolver returns literal values for known IDs and fails otherwise.
@@ -200,6 +203,44 @@ func TestResolveHeaders(t *testing.T) {
 	}
 }
 
+// errDiscoverBoom is the scripted non-timeout discovery failure.
+var errDiscoverBoom = errors.New("boom: connection refused")
+
+// TestDiscoverLoopReportsRealError prefers the last real discovery error
+// over attempt timeouts when the readiness window expires, and surfaces
+// the attempt timeout when every attempt timed out.
+func TestDiscoverLoopReportsRealError(t *testing.T) {
+	// connect fails twice with a real error, then hangs until cancelled.
+	calls := 0
+	connect := func(ctx context.Context) (*mcp.ClientSession, error) {
+		calls++
+		if calls <= 2 {
+			return nil, errDiscoverBoom
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	// readyCtx bounds the window short for the test.
+	readyCtx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	_, err := discoverLoop(context.Background(), readyCtx, "http://x/mcp", 20*time.Millisecond, 5*time.Millisecond, connect)
+	if !errors.Is(err, errDiscoverBoom) {
+		t.Fatalf("discoverLoop() = %v, want the real error", err)
+	}
+	// connectHangs always blocks until the attempt times out.
+	connectHangs := func(ctx context.Context) (*mcp.ClientSession, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	// timeoutCtx bounds the all-timeout window.
+	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer timeoutCancel()
+	_, err = discoverLoop(context.Background(), timeoutCtx, "http://x/mcp", 20*time.Millisecond, 5*time.Millisecond, connectHangs)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("discoverLoop() = %v, want the attempt timeout", err)
+	}
+}
+
 // TestStderrTail keeps the last 50 lines capped at 4096 bytes.
 func TestStderrTail(t *testing.T) {
 	// lines holds 60 numbered lines; only the last 50 survive.
@@ -230,3 +271,35 @@ type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 // RoundTrip calls the adapted function.
 func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestDialFailureKeepsMultilineReason stores the full stderr tail in the
+// status reason instead of only its first line.
+func TestDialFailureKeepsMultilineReason(t *testing.T) {
+	// fx holds the manager with a failing dial.
+	fx := newTestFixture(t)
+	fx.manager.dialFn = func(context.Context, serverRow, *supervisor) (dialResult, error) {
+		fx.dials <- 1
+		return dialResult{}, errors.New("upstream: connect \"x\": boom (stderr: line1\nline2\nline3)")
+	}
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateFailed)
+	// got holds the Failed status with the full stderr tail.
+	got, ok := fx.manager.Status("s1")
+	if !ok {
+		t.Fatalf("Status(s1) missing")
+	}
+	for _, line := range []string{"line1", "line2", "line3"} {
+		if !strings.Contains(got.Reason, line) {
+			t.Fatalf("Status.Reason = %q, want it to contain %q", got.Reason, line)
+		}
+	}
+}

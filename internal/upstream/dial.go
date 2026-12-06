@@ -5,6 +5,7 @@ package upstream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -190,44 +191,71 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 	// any handshake timeout.
 	readyCtx, readyCancel := context.WithDeadline(ctx, time.Now().Add(httpReadinessWindow))
 	defer readyCancel()
+	// connect runs one discovery attempt with the given context.
+	connect := func(attemptCtx context.Context) (*mcp.ClientSession, error) {
+		return m.newUpstreamClient(row.id).Connect(attemptCtx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
+	}
+	// sess holds the session when one attempt connects.
+	sess, err := discoverLoop(ctx, readyCtx, endpoint, httpAttemptTimeout, httpAttemptInterval, connect)
+	if err != nil {
+		cleanup()
+		return dialResult{}, err
+	}
+	// version holds the negotiated protocol version.
+	version, info, modern, changed := sessionFacts(sess)
+	return dialResult{
+		session:         sess,
+		modern:          modern,
+		era:             eraOf(version),
+		protocolVersion: version,
+		serverInfo:      info,
+		listChanged:     changed,
+		containerName:   hc.Name,
+		done:            waitChan(sess),
+		cleanup: func(ctx context.Context) {
+			_ = sess.Close()
+			_ = hc.Stop(ctx)
+		},
+	}, nil
+}
+
+// discoverLoop runs short discovery attempts until one connects, the
+// parent context ends, or the readiness window expires. On window expiry
+// it reports the last real (non-timeout) error when one exists, else the
+// final attempt error. Timeouts and gaps are parameters for testing.
+func discoverLoop(ctx, readyCtx context.Context, endpoint string, attemptTimeout, gap time.Duration, connect func(context.Context) (*mcp.ClientSession, error)) (*mcp.ClientSession, error) {
 	// attemptErr holds the last discovery failure for the timeout reason.
 	var attemptErr error
+	// realErr holds the last non-timeout discovery failure.
+	var realErr error
 	for {
 		// attemptCtx bounds one discovery attempt.
-		attemptCtx, cancel := context.WithTimeout(readyCtx, httpAttemptTimeout)
+		attemptCtx, cancel := context.WithTimeout(readyCtx, attemptTimeout)
 		// sess holds the session when one attempt connects.
-		sess, err := m.newUpstreamClient(row.id).Connect(attemptCtx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
+		sess, err := connect(attemptCtx)
 		cancel()
 		if err == nil {
-			// version holds the negotiated protocol version.
-			version, info, modern, changed := sessionFacts(sess)
-			return dialResult{
-				session:         sess,
-				modern:          modern,
-				era:             eraOf(version),
-				protocolVersion: version,
-				serverInfo:      info,
-				listChanged:     changed,
-				containerName:   hc.Name,
-				done:            waitChan(sess),
-				cleanup: func(ctx context.Context) {
-					_ = sess.Close()
-					_ = hc.Stop(ctx)
-				},
-			}, nil
+			return sess, nil
 		}
 		attemptErr = err
+		if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+			realErr = err
+		}
 		if ctx.Err() != nil {
-			cleanup()
-			return dialResult{}, ctx.Err()
+			return nil, ctx.Err()
 		}
 		if readyCtx.Err() != nil {
-			cleanup()
-			return dialResult{}, fmt.Errorf("upstream: discover %q: %v", endpoint, attemptErr)
+			// report holds the last real error when one exists, else
+			// the final attempt timeout.
+			report := attemptErr
+			if realErr != nil {
+				report = realErr
+			}
+			return nil, fmt.Errorf("upstream: discover %q: %w", endpoint, report)
 		}
-		// gap waits 500 ms between readiness attempts, bounded by the window.
-		gap, gcancel := context.WithTimeout(readyCtx, httpAttemptInterval)
-		<-gap.Done()
+		// gapCtx spaces attempts, bounded by the window.
+		gapCtx, gcancel := context.WithTimeout(readyCtx, gap)
+		<-gapCtx.Done()
 		gcancel()
 	}
 }
