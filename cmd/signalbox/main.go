@@ -40,28 +40,35 @@ type config struct {
 
 // parseConfig reads the SIGNALBOX_* environment variables.
 func parseConfig() (config, error) {
+	// cfg holds the defaults overridden by the environment.
 	cfg := config{
 		publicURL: "http://localhost:8080",
 		port:      8080,
 		dataDir:   "/data",
 		logLevel:  "info",
 	}
+	// raw holds the raw public URL value when set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_PUBLIC_URL"); ok && strings.TrimSpace(raw) != "" {
 		cfg.publicURL = strings.TrimSpace(raw)
 	}
+	// checkErr reports whether the public URL is absolute http or https.
 	if err := checkPublicURL(cfg.publicURL); err != nil {
 		return config{}, err
 	}
+	// raw holds the raw port value when set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_PORT"); ok && strings.TrimSpace(raw) != "" {
+		// port holds the parsed listen port.
 		port, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err != nil || port < 1 || port > 65535 {
 			return config{}, fmt.Errorf("invalid SIGNALBOX_PORT %q: need 1-65535", raw)
 		}
 		cfg.port = port
 	}
+	// raw holds the raw data directory value when set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_DATA_DIR"); ok && strings.TrimSpace(raw) != "" {
 		cfg.dataDir = strings.TrimSpace(raw)
 	}
+	// raw holds the raw log level value when set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_LOG_LEVEL"); ok && strings.TrimSpace(raw) != "" {
 		cfg.logLevel = strings.ToLower(strings.TrimSpace(raw))
 	}
@@ -70,6 +77,7 @@ func parseConfig() (config, error) {
 
 // checkPublicURL requires an absolute http or https URL.
 func checkPublicURL(raw string) error {
+	// u holds the parsed public URL.
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("invalid SIGNALBOX_PUBLIC_URL %q: %w", raw, err)
@@ -82,6 +90,7 @@ func checkPublicURL(raw string) error {
 
 // setupLogger installs the JSON slog handler on stderr.
 func setupLogger(level string) {
+	// lv holds the parsed slog level, defaulting to info.
 	var lv slog.Level
 	switch level {
 	case "debug":
@@ -96,7 +105,9 @@ func setupLogger(level string) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: lv})))
 }
 
+// main runs the selected subcommand and exits non-zero on failure.
 func main() {
+	// runErr reports whether the subcommand failed.
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -105,6 +116,7 @@ func main() {
 
 // run dispatches the serve and healthcheck subcommands.
 func run(args []string) error {
+	// name holds the requested subcommand, defaulting to serve.
 	name := "serve"
 	if len(args) > 0 {
 		name = args[0]
@@ -121,19 +133,26 @@ func run(args []string) error {
 
 // runHealthcheck exits 0 when the local /healthz endpoint answers 200.
 func runHealthcheck() error {
+	// port holds the local probe port from the environment.
 	port := 8080
+	// raw holds the raw port value when set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_PORT"); ok && strings.TrimSpace(raw) != "" {
+		// p holds the parsed probe port, keeping 8080 when invalid.
 		p, err := strconv.Atoi(strings.TrimSpace(raw))
 		if err == nil {
 			port = p
 		}
 	}
+	// ctx bounds the probe with a 3 s timeout.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// cancel releases the probe timeout resources.
 	defer cancel()
+	// req holds the local healthz request.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/healthz", port), nil)
 	if err != nil {
 		return err
 	}
+	// resp holds the probe response for the status check.
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
@@ -147,12 +166,15 @@ func runHealthcheck() error {
 
 // runServe opens the store and serves HTTP until SIGTERM or SIGINT.
 func runServe() error {
+	// cfg holds the parsed environment configuration.
 	cfg, err := parseConfig()
 	if err != nil {
 		return err
 	}
 	setupLogger(cfg.logLevel)
+	// ctx carries the background lifetime of the serve process.
 	ctx := context.Background()
+	// st holds the opened database store.
 	st, err := store.Open(ctx, cfg.dataDir)
 	if err != nil {
 		return err
@@ -162,17 +184,21 @@ func runServe() error {
 	if st.KeyMismatch() {
 		slog.Warn("master key does not match stored secrets; secret values stay unreadable")
 	}
+	// setupDone stays true once an admin user exists and never resets.
 	var setupDone atomic.Bool
+	// hasAdmin reports whether first-run setup already completed.
 	if hasAdmin, err := st.HasAdmin(ctx); err != nil {
 		return fmt.Errorf("check admin users: %w", err)
 	} else if hasAdmin {
 		setupDone.Store(true)
 	}
+	// handler holds the mux with Host check and cross-origin protection.
 	handler := httpserver.New(
 		httpserver.Config{PublicURL: cfg.publicURL},
 		httpserver.Deps{
 			SetupDone: setupDone.Load,
 			ExtraAllowedHosts: func(ctx context.Context) []string {
+				// raw holds the stored extra hosts JSON value.
 				raw, err := st.GetSetting(ctx, store.SettingExtraAllowedHosts)
 				if err != nil {
 					if !errors.Is(err, sql.ErrNoRows) {
@@ -185,10 +211,12 @@ func runServe() error {
 			Ping: st.Ping,
 		},
 	)
+	// server holds the HTTP listener with the gateway handler.
 	server := &http.Server{
 		Addr:    net.JoinHostPort("", strconv.Itoa(cfg.port)),
 		Handler: handler,
 	}
+	// stopped carries the listener outcome to the signal wait.
 	stopped := make(chan error, 1)
 	go func() {
 		slog.Info("listening", "port", cfg.port)
@@ -198,14 +226,18 @@ func runServe() error {
 		}
 		stopped <- nil
 	}()
+	// signals receives SIGTERM and SIGINT for graceful shutdown.
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
 	select {
+	// serveErr carries the listener failure when it stops first.
 	case err := <-stopped:
 		return err
 	case <-signals:
 	}
+	// shutdownCtx bounds graceful shutdown to 15 s.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// cancel releases the shutdown timeout resources.
 	defer cancel()
 	return server.Shutdown(shutdownCtx)
 }

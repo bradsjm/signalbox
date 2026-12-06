@@ -19,7 +19,7 @@ import (
 // openVaultTest opens a store in a temp dir with an isolated master key.
 func openVaultTest(t *testing.T, ctx context.Context, key string) *Store {
 	t.Helper()
-	t.Setenv(masterKeyEnv, key)
+	t.Setenv("SIGNALBOX_MASTER_KEY", key)
 	st, err := Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -143,7 +143,7 @@ func TestVaultAADBinding(t *testing.T) {
 func TestVaultWrongMasterKey(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	t.Setenv(masterKeyEnv, freshKey(t))
+	t.Setenv("SIGNALBOX_MASTER_KEY", freshKey(t))
 	first, err := Open(ctx, dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -155,7 +155,7 @@ func TestVaultWrongMasterKey(t *testing.T) {
 	if err := first.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	t.Setenv(masterKeyEnv, freshKey(t))
+	t.Setenv("SIGNALBOX_MASTER_KEY", freshKey(t))
 	second, err := Open(ctx, dir)
 	if err != nil {
 		t.Fatalf("reopen with a different key: %v", err)
@@ -178,13 +178,11 @@ func TestVaultWrongMasterKey(t *testing.T) {
 func TestVaultKeyFileCreatedAndReused(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	saved, hadEnv := os.LookupEnv(masterKeyEnv)
-	_ = os.Unsetenv(masterKeyEnv)
-	t.Cleanup(func() {
-		if hadEnv {
-			_ = os.Setenv(masterKeyEnv, saved)
-		}
-	})
+	// saveEnv registers a restore with the test runner before clearing the variable.
+	t.Setenv("SIGNALBOX_MASTER_KEY", "")
+	if err := os.Unsetenv("SIGNALBOX_MASTER_KEY"); err != nil {
+		t.Fatalf("Unsetenv: %v", err)
+	}
 	first, err := Open(ctx, dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -196,7 +194,7 @@ func TestVaultKeyFileCreatedAndReused(t *testing.T) {
 	if err := first.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	info, err := os.Stat(filepath.Join(dir, keyFileName))
+	info, err := os.Stat(filepath.Join(dir, "master.key"))
 	if err != nil {
 		t.Fatalf("stat master key file: %v", err)
 	}
@@ -223,7 +221,7 @@ func TestVaultKeyFileCreatedAndReused(t *testing.T) {
 func TestVaultInvalidEnvKey(t *testing.T) {
 	ctx := context.Background()
 	for _, key := range []string{"short", base64.StdEncoding.EncodeToString([]byte("only-16-bytes!!"))} {
-		t.Setenv(masterKeyEnv, key)
+		t.Setenv("SIGNALBOX_MASTER_KEY", key)
 		st, err := Open(ctx, t.TempDir())
 		if err == nil {
 			_ = st.Close()

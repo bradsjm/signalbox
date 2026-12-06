@@ -45,8 +45,6 @@ type Store struct {
 	writes *db.Queries
 	// reads runs generated queries against the read pool.
 	reads *db.Queries
-	// dataDir is the directory that holds the database and master key files.
-	dataDir string
 	// installID is the stable installation identifier from the settings table.
 	installID string
 	// masterKey encrypts secret values with AES-256-GCM.
@@ -59,33 +57,38 @@ type Store struct {
 // It creates the directory, resolves the master key, and initializes
 // the install ID and vault check value on first boot.
 func Open(ctx context.Context, dataDir string) (*Store, error) {
+	// mkdirErr reports whether the data directory could be created.
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
+	// masterKey holds the resolved 32-byte vault key.
 	masterKey, err := loadMasterKey(dataDir)
 	if err != nil {
 		return nil, err
 	}
+	// writeDB serializes writes on a single connection.
 	writeDB, err := openPool(filepath.Join(dataDir, "signalbox.db"), 1)
 	if err != nil {
 		return nil, err
 	}
+	// readDB serves concurrent reads from the same file.
 	readDB, err := openPool(filepath.Join(dataDir, "signalbox.db"), 8)
 	if err != nil {
 		_ = writeDB.Close()
 		return nil, err
 	}
+	// s holds the partially opened store for cleanup on failure.
 	s := &Store{
 		writeDB: writeDB,
 		readDB:  readDB,
 		writes:  db.New(writeDB),
 		reads:   db.New(readDB),
-		dataDir: dataDir,
 	}
 	if err := runMigrations(ctx, writeDB); err != nil {
 		_ = s.Close()
 		return nil, err
 	}
+	// installID holds the stable identifier created or loaded at open.
 	installID, err := s.ensureInstallID(ctx)
 	if err != nil {
 		_ = s.Close()
@@ -101,7 +104,9 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 
 // openPool opens one SQLite pool with the M1 pragmas on every connection.
 func openPool(path string, maxOpen int) (*sql.DB, error) {
+	// dsn holds the file path with the M1 pragmas.
 	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
+	// pool holds the new database pool before the first ping.
 	pool, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -116,6 +121,7 @@ func openPool(path string, maxOpen int) (*sql.DB, error) {
 
 // runMigrations applies the embedded goose migrations to the write pool.
 func runMigrations(ctx context.Context, writeDB *sql.DB) error {
+	// Register the embedded migration files with goose.
 	goose.SetBaseFS(migrationsFS)
 	if err := goose.SetDialect("sqlite3"); err != nil {
 		return fmt.Errorf("set goose dialect: %w", err)
@@ -128,6 +134,7 @@ func runMigrations(ctx context.Context, writeDB *sql.DB) error {
 
 // ensureInstallID returns the stored install ID, creating one on first boot.
 func (s *Store) ensureInstallID(ctx context.Context) (string, error) {
+	// value holds the stored install ID when present.
 	value, err := s.writes.GetSetting(ctx, SettingInstallID)
 	if err == nil {
 		return value, nil
@@ -135,6 +142,7 @@ func (s *Store) ensureInstallID(ctx context.Context) (string, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", fmt.Errorf("read install id: %w", err)
 	}
+	// id holds the fresh install ID for first boot.
 	id := ulid.Make().String()
 	if err := s.setSetting(ctx, SettingInstallID, id); err != nil {
 		return "", err
@@ -149,13 +157,16 @@ func (s *Store) setSetting(ctx context.Context, key, value string) error {
 
 // GetSetting returns the value stored under key, or sql.ErrNoRows when absent.
 func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
+	// q runs the read against the read pool.
 	q := db.New(s.readDB)
 	return q.GetSetting(ctx, key)
 }
 
 // Close closes both database pools.
 func (s *Store) Close() error {
+	// writeErr records the write pool close result.
 	writeErr := s.writeDB.Close()
+	// readErr records the read pool close result.
 	readErr := s.readDB.Close()
 	if writeErr != nil {
 		return writeErr
@@ -178,6 +189,7 @@ func (s *Store) InstallID() string {
 
 // HasAdmin reports whether at least one admin user exists.
 func (s *Store) HasAdmin(ctx context.Context) (bool, error) {
+	// count holds the number of admin user rows.
 	count, err := s.reads.CountAdminUsers(ctx)
 	if err != nil {
 		return false, err

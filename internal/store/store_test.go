@@ -16,7 +16,7 @@ import (
 
 func TestStoreMigrationSeeds(t *testing.T) {
 	ctx := context.Background()
-	t.Setenv(masterKeyEnv, freshKey(t))
+	t.Setenv("SIGNALBOX_MASTER_KEY", freshKey(t))
 	st, err := Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -67,6 +67,26 @@ func TestStoreMigrationSeeds(t *testing.T) {
 	if foreignKeys != 1 {
 		t.Fatalf("foreign_keys = %d, want 1", foreignKeys)
 	}
+	// writeJournalMode holds the write pool journal mode.
+	var writeJournalMode, writeSynchronous string
+	// writeBusyTimeout holds the write pool busy timeout.
+	var writeBusyTimeout, writeForeignKeys int
+	_ = st.writeDB.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&writeJournalMode)
+	_ = st.writeDB.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&writeSynchronous)
+	_ = st.writeDB.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&writeBusyTimeout)
+	_ = st.writeDB.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&writeForeignKeys)
+	if writeJournalMode != "wal" {
+		t.Fatalf("write journal_mode = %q, want wal", writeJournalMode)
+	}
+	if writeSynchronous != "1" && writeSynchronous != "NORMAL" {
+		t.Fatalf("write synchronous = %q, want NORMAL", writeSynchronous)
+	}
+	if writeBusyTimeout != 5000 {
+		t.Fatalf("write busy_timeout = %d, want 5000", writeBusyTimeout)
+	}
+	if writeForeignKeys != 1 {
+		t.Fatalf("write foreign_keys = %d, want 1", writeForeignKeys)
+	}
 	hasAdmin, err := st.HasAdmin(ctx)
 	if err != nil {
 		t.Fatalf("HasAdmin: %v", err)
@@ -79,7 +99,7 @@ func TestStoreMigrationSeeds(t *testing.T) {
 func TestStoreInstallIDStable(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	t.Setenv(masterKeyEnv, freshKey(t))
+	t.Setenv("SIGNALBOX_MASTER_KEY", freshKey(t))
 	first, err := Open(ctx, dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -99,7 +119,7 @@ func TestStoreInstallIDStable(t *testing.T) {
 	if second.InstallID() != id {
 		t.Fatalf("InstallID changed across reopen: %q vs %q", id, second.InstallID())
 	}
-	stored, err := second.GetSetting(ctx, SettingInstallID)
+	stored, err := second.GetSetting(ctx, "install_id")
 	if err != nil {
 		t.Fatalf("GetSetting: %v", err)
 	}
@@ -113,7 +133,7 @@ func TestStoreInstallIDStable(t *testing.T) {
 
 func TestStoreConcurrentSecrets(t *testing.T) {
 	ctx := context.Background()
-	t.Setenv(masterKeyEnv, freshKey(t))
+	t.Setenv("SIGNALBOX_MASTER_KEY", freshKey(t))
 	st, err := Open(ctx, t.TempDir())
 	if err != nil {
 		t.Fatalf("Open: %v", err)

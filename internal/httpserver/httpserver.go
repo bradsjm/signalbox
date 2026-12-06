@@ -33,12 +33,16 @@ type Deps struct {
 
 // New returns the gateway HTTP handler.
 func New(cfg Config, deps Deps) http.Handler {
+	// mux routes health endpoints and later-slice mounts.
 	mux := http.NewServeMux()
+	// Register the liveness endpoint served while the process runs.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	// Register the readiness endpoint backed by the database ping.
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		// Reject with 503 when the database ping fails.
 		if deps.Ping != nil {
 			if err := deps.Ping(r.Context()); err != nil {
 				http.Error(w, "not ready", http.StatusServiceUnavailable)
@@ -51,13 +55,16 @@ func New(cfg Config, deps Deps) http.Handler {
 	if deps.Mount != nil {
 		deps.Mount(mux)
 	}
+	// allowed holds the lower-cased public host name.
 	allowed := allowedHosts(cfg.PublicURL)
+	// handler chains the Host check inside cross-origin protection.
 	handler := hostCheck(mux, deps, allowed)
 	return http.NewCrossOriginProtection().Handler(handler)
 }
 
 // allowedHosts returns the lower-cased host name of the public URL.
 func allowedHosts(publicURL string) []string {
+	// u holds the parsed public URL.
 	u, err := url.Parse(publicURL)
 	if err != nil {
 		return nil
@@ -81,12 +88,14 @@ func hostCheck(next http.Handler, deps Deps, allowed []string) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// host holds the normalized request host for the allow-list check.
 		host := requestHost(r)
 		if hostAllowed(host, allowed) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		if deps.ExtraAllowedHosts != nil {
+			// extraLists holds the additional allowed host names from settings.
 			for _, extra := range deps.ExtraAllowedHosts(r.Context()) {
 				if host == strings.ToLower(strings.TrimSpace(extra)) {
 					next.ServeHTTP(w, r)
@@ -100,7 +109,9 @@ func hostCheck(next http.Handler, deps Deps, allowed []string) http.Handler {
 
 // requestHost returns the request host name without port, lower-cased.
 func requestHost(r *http.Request) string {
+	// host holds the raw Host header value.
 	host := r.Host
+	// bare holds the host without any port suffix.
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
@@ -109,6 +120,7 @@ func requestHost(r *http.Request) string {
 
 // hostAllowed reports whether host matches one of the allowed host names.
 func hostAllowed(host string, allowed []string) bool {
+	// a holds one candidate allowed host name.
 	for _, a := range allowed {
 		if host == a {
 			return true
@@ -124,11 +136,15 @@ func ParseExtraHosts(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return nil
 	}
+	// hosts holds the decoded extra host names.
 	var hosts []string
+	// unmarshalErr reports whether the setting value is a JSON string array.
 	if err := json.Unmarshal([]byte(raw), &hosts); err != nil {
 		return nil
 	}
+	// out holds the normalized non-empty host names.
 	out := make([]string, 0, len(hosts))
+	// h holds one normalized candidate host name.
 	for _, h := range hosts {
 		h = strings.ToLower(strings.TrimSpace(h))
 		if h != "" {
