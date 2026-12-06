@@ -34,7 +34,7 @@ Main differences from mcpx:
 | Engine | Node.js (Express) | Go, one static binary |
 | Local servers | `npx`, `uvx`, `node`, `docker` processes in the gateway image | All local servers run as hardened containers |
 | Docker | `dockerd` inside the privileged gateway container | External daemon: socket proxy or `docker:dind` sidecar |
-| Configuration | `app.yaml`, `mcp.json`, JSON in Monaco editors | SQLite, typed forms, wizards, export and import |
+| Configuration | `app.yaml`, `mcp.json`, JSON in Monaco editors | SQLite, typed forms, wizards. Export and import in M2. |
 | Access control | consumer tags, allow/block lists, tool groups | Client tokens and profiles |
 | Live data | socket.io system state | Server-Sent Events (SSE) with snapshots and deltas |
 | Removed | catalog, registry browser, hub, skills, LLM tool unlocking, saved setups | n/a |
@@ -104,10 +104,10 @@ mcpx is a Node.js monorepo: `mcpx-server` (Express, MCP SDK `1.32.2`), `ui` (Rea
 | Upstream OAuth (DCR, CIMD, device flow, static client) | `packages/mcpx-server/src/oauth-providers/` | Keep in M2 with SDK auth. Prefer CIMD. |
 | Live UI over socket.io | `packages/mcpx-server/src/server/ws-ui.ts`, `packages/ui/src/store/socket.ts` | Replace with SSE. |
 | Catalog, MCP registry page, strict mode | `server/catalog.ts`, `ui/src/pages/Catalog.tsx`, `ui/src/pages/McpRegistry.tsx`, `server/admin.ts` | Remove. |
-| Hub connection, saved setups, usage stats to hub | `services/hub.ts`, `services/saved-setups-client.ts`, `services/usage-stats-sender.ts` | Remove. Export and import replace saved setups. |
+| Hub connection, saved setups, usage stats to hub | `services/hub.ts`, `services/saved-setups-client.ts`, `services/usage-stats-sender.ts` | Remove. Configuration export and import (M2) replace saved setups. |
 | Skills | `server/skills.ts`, `services/skills/` | Remove. |
 | Dynamic capabilities (an LLM unlocks tools for a session) | `internal-tools/dynamic-capabilities.ts` | Remove. Per-connection tool lists conflict with MCP `2026-07-28` (section 3.4). |
-| Config files `config/app.yaml` and `config/mcp.json` | `packages/mcpx-server/src/env.ts:108-109` | Replace with SQLite plus export and import. |
+| Config files `config/app.yaml` and `config/mcp.json` | `packages/mcpx-server/src/env.ts:108-109` | Replace with SQLite. Export and import in M2. |
 
 ### 3.2 mcpx UI observations
 
@@ -283,9 +283,9 @@ Process model: one Go process and one gateway instance. Durable state lives in S
 #### 5.2.1 Request routing
 
 1. Accept `POST`, `GET`, and `DELETE` on `/mcp`.
-2. Validate the `Host` header in gateway middleware. One standard library `http.CrossOriginProtection` middleware checks cross-origin requests for both `/mcp` and `/api/v1` (the go-sdk option of the same name is deprecated). The Host allow list contains the host of the public base URL and the hosts in the "Extra allowed hostnames" setting (for example `signalbox` for agents on the same Compose network, or a LAN IP address).
+2. Validate the `Host` header in gateway middleware (except before first-run setup, section 6.4.10). One standard library `http.CrossOriginProtection` middleware checks cross-origin requests for both `/mcp` and `/api/v1` (the go-sdk option of the same name is deprecated). The Host allow list contains the host of the public base URL and the hosts in the "Extra allowed hostnames" setting (for example `signalbox` for agents on the same Compose network, or a LAN IP address).
 3. Authenticate the request (section 5.2.2). The result is a principal: one client record.
-4. If the `MCP-Protocol-Version` header is `2026-07-28` or later, send the request to the modern handler.
+4. If the request is a `POST` and the `MCP-Protocol-Version` header matches `^\d{4}-\d{2}-\d{2}$` and is `2026-07-28` or later, send the request to the modern handler.
 5. Else, send the request to the legacy handler. This covers `initialize`, requests with `Mcp-Session-Id`, and the legacy `GET` and `DELETE` requests.
 
 Reason for two handlers: in go-sdk `v1.9.0`, the Streamable HTTP handler accepts `2026-07-28` only when `Stateless` is true, and a stateless handler cannot keep legacy sessions. A stateful handler rejects modern requests with `UnsupportedProtocolVersionError`. Legacy clients need sessions, because they receive `list_changed` notifications on the GET stream and `elicitation/create` as a server-to-client request. The spec requires the header on every modern POST, and a server may treat a request without it as legacy (M0 spike 4). M0 spike 2 ran this router with real go-sdk clients of both eras.
@@ -296,9 +296,13 @@ Legacy sessions:
 
 - The SDK binds each session to `TokenInfo.UserID`, which is the client ID. A request on the session with another client's token fails.
 - A session stays on the profile server that it started with. When the admin moves a client to another profile, revokes its token, or rotates its token, the gateway closes the client's legacy sessions. The gateway finds them through `Server.Sessions()` and a session-to-client map that a receiving middleware fills. The client then sends `initialize` again.
-- The gateway closes a session after 30 min without traffic (`StreamableHTTPOptions.SessionTimeout`). It allows a maximum of 20 sessions for each client (setting).
+- The gateway closes a session after 30 min without traffic (`StreamableHTTPOptions.SessionTimeout`). It allows a maximum of 20 sessions for each client.
 
-Modern requests select the profile server on each request, so a profile move takes effect on the next request. On a profile move, the gateway also closes the client's open `subscriptions/listen` streams. The client opens them again.
+Modern requests select the profile server on each request, so a profile move takes effect on the next request. Open `subscriptions/listen` streams stay on the old profile server, so the gateway must close them:
+
+- The router wraps the context of each modern request in a cancellable context and registers the cancel function under the client ID. The entry ends with the request.
+- `gateway.DisconnectClient(clientID)` cancels all registered modern requests of the client and closes its legacy sessions. The admin API calls it on a profile move, token rotation, token revocation, and client deletion.
+- The client opens its listen streams again. M1 tests this case (M0 spike 2 tested only legacy sessions).
 
 #### 5.2.2 Client authentication and identity
 
@@ -315,23 +319,22 @@ The exposed set for a principal is:
 exposed = union(profile rules) ∩ enabled servers ∩ enabled tools ∩ servers with a cached capability list
 ```
 
-Profiles also filter prompts, resources, resource templates, and completions by server. A client sees the prompts and resources of a server only if its profile includes at least one tool rule or server rule for that server. `resources/read`, `prompts/get`, and `completion/complete` check this rule after the gateway resolves the owner server.
+Profiles also filter prompts, resources, and resource templates by server. A client sees the prompts and resources of a server only if its profile includes at least one tool rule or server rule for that server. A server rule is allowed for a server with no tools, so its prompts and resources stay available. The profile server contains only the allowed items, so the SDK lookup enforces this rule for `prompts/get` and `resources/read`.
 
 | Capability | Rule |
 | --- | --- |
 | Tools | Exposed name = `<slug><separator><upstream name>`. Default separator `__`. Definitions (`title`, `description`, `inputSchema`, `outputSchema`, `annotations`, `icons`) pass through unchanged. M2 adds alias and description overrides. |
 | Prompts | Same prefix rule as tools. |
 | Resources and templates | URIs pass through unchanged. A routing table maps each URI to its server. Sources: `resources/list` results and resource template matches. If two servers list the same URI, the first slug in sort order wins, and the server page shows the conflict. |
-| Completions | Route by prompt name prefix or by the owner of the resource template. |
 | Server info | `server/discover` and `initialize` return name `signalbox` and the gateway version. The gateway does not combine upstream `instructions`: no goal needs it, and go-sdk fixes `instructions` when it creates a server. |
-| Declared capabilities | `tools`, `prompts`, and `resources` with `listChanged: true`, and `completions`. The gateway does not declare `logging` or the tasks extension (M3). |
+| Declared capabilities | `tools`, `prompts`, and `resources` with `listChanged: true`. Completions are M2. The gateway does not declare `logging` or the tasks extension (M3). |
 | Order | Sort by exposed name. The order is deterministic, as the spec recommends. |
-| Caching fields | `ttlMs` = 60 000 (setting). `cacheScope: "private"`. Set through `ServerOptions.SetCacheable`. |
+| Caching fields | `ttlMs` = 60 000. `cacheScope: "private"`. Set through `ServerOptions.SetCacheable`. |
 | Pagination | None. Each list returns all items in one result. Pagination is optional for servers, and 500 tool definitions fit in one response. |
 
 Tool name length: the MCP spec allows up to 128 characters. Many LLM provider APIs limit function names to 64 characters (inference, not verified for each provider). The Anthropic API requires tool names to match `^[a-zA-Z0-9_-]{1,128}$`, and OpenAI does not allow `.`. Thus the separator setting allows only `__` and `-`, and the gateway rejects slugs with other characters. The wizard warns when `slug + separator + tool name` is longer than 64 characters.
 
-Sync into the profile server: when a `ProfileView` changes, the aggregator compares it with the previous view. It calls `AddTool` for new or changed tools and `RemoveTools` for removed tools, and does the same for prompts, resources, and templates. Each tool handler is a closure that forwards to the upstream (section 5.2.4). The SDK passes `inputSchema` and `outputSchema` through as raw JSON and does not validate arguments for tools added with `Server.AddTool`. The upstream validates them.
+Sync into the profile server: when a `ProfileView` changes, the aggregator compares it with the previous view. It calls `AddTool` for new or changed tools and `RemoveTools` for removed tools, and does the same for prompts, resources, and templates. The SDK waits 10 ms after a change before it notifies (`notificationDelay`, `mcp/server.go:764`), so a sync of many tools sends one `list_changed` notification. Each tool handler is a closure that forwards to the upstream (section 5.2.4). The SDK passes `inputSchema` and `outputSchema` through as raw JSON and does not validate arguments for tools added with `Server.AddTool`. The upstream validates them.
 
 Upstream definitions are not trusted (section 5.10). `AddTool`, `AddResource`, and `AddResourceTemplate` panic on bad input, and the sync runs outside a request handler, so a panic would stop the gateway. Before each call, the aggregator checks each definition with the SDK rules: `inputSchema` is a JSON object with `type: "object"`, both schemas marshal, header annotations are valid, and URIs and URI templates parse. It skips a bad item, and the server page lists it with the reason. A `recover` around each call is the second guard. The sync logs and skips any item that still panics.
 
@@ -355,16 +358,16 @@ sequenceDiagram
   G-->>C: result
 ```
 
-1. The SDK finds the tool in the profile server. If the name is not there, the SDK returns JSON-RPC error `-32602` ("Unknown tool"). A receiving middleware records outcome `denied` if the tool exists in another profile. Else, it records `unknown`. The tool handler knows its `(serverId, upstreamName)` from its closure.
+1. The SDK finds the tool in the profile server. If the name is not there, the SDK returns JSON-RPC error `-32602` ("Unknown tool"). A receiving middleware classifies this case before the SDK lookup: if the name is not in the principal's `ProfileView` but exists in another profile, it records `denied`; if it exists nowhere, it records `unknown`. An upstream `-32602` (bad arguments) is never classified as `denied`. The tool handler knows its `(serverId, upstreamName)` from its closure.
 2. If the server is not `Ready`, return a tool result with `isError: true` and the text `Server "<display name>" is <state>.` The model can read this text.
-3. Forward the request with the SDK client. Pass the arguments, a new progress token, and the trace keys `traceparent`, `tracestate`, and `baggage`. Pass the downstream request context, so that cancellation reaches the upstream call. Apply the server call timeout (default 120 s, setting for each server).
+3. Forward the request with the SDK client. Pass the arguments, a new progress token (only if the downstream request has one), and the trace keys `traceparent`, `tracestate`, and `baggage`. Pass the downstream request context, so that cancellation reaches the upstream call. Apply the server call timeout (default 120 s, setting for each server).
    - Progress tokens: all clients share one upstream session for each server, and go-sdk delivers its progress notifications to one `ProgressNotificationHandler`. Two clients can use the same token, for example `1`. Thus the gateway sends a gateway-unique token upstream and keeps a map from that token to the downstream request and its original token. The map entry ends with the call.
 4. Relay progress notifications to the downstream request stream.
 5. If the result is `complete`, pass `content`, `structuredContent`, and `isError` through unchanged. 
 6. If the result is `input_required`, apply section 5.2.5.
 7. Emit a `call.finished` event.
 
-An upstream JSON-RPC error passes through with the same code. The gateway adds the server slug to the start of the message.
+An upstream JSON-RPC error passes through as a `*jsonrpc.Error` with the same code and data. The gateway adds `<slug>: ` to the start of the message. It never wraps the error with `fmt.Errorf`, because the SDK would then return `-32603`.
 
 Cancellation: a modern client cancels a request when it closes the request stream. A legacy client sends `notifications/cancelled`. In both cases, the SDK cancels the handler context, and the upstream call stops. For modern clients, this needs `StreamableHTTPOptions.PropagateRequestCancellation: true` on the stateless handler. The default is false.
 
@@ -409,7 +412,7 @@ Forwarding of resource subscriptions (`resourceSubscriptions`) is in M3.
 | --- | --- | --- |
 | `container-stdio` | Docker attach transport (section 5.4.4) | User image, for example `mcp/github` |
 | `container-http` | SDK Streamable HTTP client to the container (section 5.4.5) | User image that serves Streamable HTTP |
-| `package` | Docker attach transport | Runner image. npm: `npx -y <package>@<version> <args>` in the Node.js LTS image. PyPI: `uvx <package>@<version> <args>` in the official uv image. Shared cache volumes. |
+| `package` | Docker attach transport | Runner image with a cache volume for this server (section 5.4.2), mounted at `/cache`, and `HOME=/tmp`. npm (`node:26-slim`): `npx --yes --silent <package>@<version> <args>` with `NPM_CONFIG_CACHE=/cache/npm`, `NPM_CONFIG_LOGLEVEL=silent`, `NPM_CONFIG_UPDATE_NOTIFIER=false`. PyPI (uv image): `uvx --quiet <package>[==<version>] <args>` with `UV_CACHE_DIR=/cache/uv`, `UV_TOOL_DIR=/cache/uv-tools`, `UV_NO_PROGRESS=1`. These settings keep installer output off stdout. |
 | `remote` | SDK Streamable HTTP client. Legacy HTTP+SSE as an advanced option (deprecated). | None |
 
 #### 5.3.2 Era detection
@@ -418,7 +421,7 @@ Each upstream connection uses a go-sdk `Client`. The first handshake depends on 
 
 - HTTP kinds (`container-http`, `remote`): modern first. `Client.Connect` sends `server/discover` and falls back to `initialize` when the server returns an HTTP or JSON-RPC error.
 - Stdio kinds (`container-stdio`, `package`): legacy first (`ClientSessionOptions.ProtocolVersion = "2025-11-25"`). M0 spike 1 showed that an older stdio server ignores `server/discover` before `initialize`, so a modern-first `Connect` waits until its timeout. If `initialize` fails with a JSON-RPC error, the gateway restarts the container and connects modern first.
-- Each handshake has a 20 s timeout (setting for each server).
+- Handshake timeout: 120 s for `package` servers, because the first start downloads the package. 20 s for the other kinds.
 
  The client sets `MultiRoundTrip.Disabled = true` (section 5.2.5) and the list-changed handlers (`ToolListChangedHandler` and the matching prompt and resource handlers). The gateway caches the era for each server revision and shows the era and protocol version on the server page.
 
@@ -473,8 +476,9 @@ When an upstream cannot send list-change notifications, the gateway refreshes it
 
 | Object | Name | Notes |
 | --- | --- | --- |
-| Networks | `sb-net-<slug>` (bridge), one for each server with network access | Created if absent. Servers cannot reach each other. In socket modes, the gateway connects its own container to the network of each `container-http` server. It finds its own container by hostname, which Docker sets to the short container ID. |
-| Volumes | `sb-cache-<slug>` | Package cache for one `package` server. Not shared, so one package cannot change the code of another server. |
+| Networks | `sb-net-<slug>` (bridge), one for each `container-http` server | Created when the server starts. Removed when the server is deleted or disabled. Other servers cannot reach this server, which has no authentication. In socket modes, the gateway connects its own container to the network once. It finds its own container by hostname, which Docker sets to the short container ID. If the gateway does not run in a container (local development), the server publishes its port on `127.0.0.1` instead. |
+| Default network | Docker `bridge` | `container-stdio` and `package` servers with network access use it. They need internet access only, because the gateway talks to them over the attach stream. |
+| Volumes | `sb-cache-<slug>` | Package cache for one `package` server. Not shared, so one package cannot change the code of another server. Removed when the server is deleted. |
 | Containers | `sb-<slug>-<revision>` | One container for each enabled local server. |
 
 Labels on each container:
@@ -490,7 +494,7 @@ Labels on each container:
 
 | Setting | Default | User control |
 | --- | --- | --- |
-| Network | `sb-net-<slug>` with internet access | "Network access" or "No network". `container-http` requires a network. For `package`, "No network" shows the warning "The runner cannot download the package without a network." |
+| Network | Network access: `sb-net-<slug>` for `container-http`, Docker `bridge` for the other kinds | "Network access" or "No network". `container-http` requires a network. For `package`, "No network" shows the warning "The runner cannot download the package without a network." |
 | CPU limit | 1.0 CPU | 0.25 to 8 |
 | Memory limit | 1024 MiB | 128 MiB to 16 GiB |
 | PID limit | 512 | none |
@@ -520,7 +524,7 @@ Start:
 
 Stop: close the client session (this ends stdin), stop the container with a 10 s grace period, then remove it.
 
-If the stream ends or fails, the client session ends, and the state machine restarts the server. `IOTransport.MaxLineLength` is 16 MiB (setting). A longer line is a protocol error and causes a restart.
+If the stream ends or fails, the client session ends, and the state machine restarts the server. `IOTransport.MaxLineLength` is 16 MiB. A longer line is a protocol error and causes a restart.
 
 Stream format (Docker Engine API, attach endpoint): with `Tty: false`, each frame has an 8-byte header `[STREAM_TYPE, 0, 0, 0, SIZE1, SIZE2, SIZE3, SIZE4]`, where the size is a big-endian `uint32` and the stream type is 1 for stdout and 2 for stderr.
 
@@ -529,6 +533,7 @@ M0 spike 1 ran this flow through a direct socket, the Tecnativa proxy (HAProxy i
 #### 5.4.5 HTTP containers
 
 - Socket modes: the gateway connects to `http://sb-<slug>-<revision>:<port><path>` on `sb-net-<slug>`. Container DNS resolves the name.
+- Limit: Docker's default address pools allow about 30 bridge networks on a host, shared with other Compose projects. A network create failure puts the server in `Failed` with the Docker message.
 - `dind` mode: the gateway is outside the inner daemon and cannot use its DNS. The container publishes its port to an ephemeral port on the dind host. The gateway reads the mapping with `inspect` and connects to `http://dind:<published port><path>`.
 - Readiness: the gateway tries `server/discover` (or `initialize`) every 500 ms, for a maximum of 60 s.
 
@@ -543,7 +548,8 @@ M0 spike 1 ran this flow through a direct socket, the Tecnativa proxy (HAProxy i
 1. At startup, list containers with label `dev.signalbox.install=<install ID>` and remove them.
 2. Start all enabled servers.
 3. Every 5 min, remove labeled containers that have exited, and containers whose server is deleted or disabled. Wizard test containers have the label `dev.signalbox.role=test`. The gateway removes them when the test ends, and the sweep removes them after 10 min.
-4. Settings → Docker has a "Remove orphaned containers" action.
+4. Settings → Docker has a "Remove orphaned containers" action. It also removes `sb-net-*` networks without containers.
+5. Shutdown: on `SIGTERM` or `SIGINT`, the gateway stops the HTTP listener, then stops and removes all its containers in parallel (10 s grace each, 15 s total), flushes the call recorder, and closes SQLite. Thus `docker compose down` leaves no MCP containers on the host daemon. Startup cleanup (step 1) catches containers that a crash leaves.
 
 The gateway recreates containers instead of reattaching. A legacy upstream keeps session state that a gateway restart loses.
 
@@ -571,10 +577,12 @@ A client has a name, a description, one profile, and one active token. The UI sh
 A profile is a list of rules:
 
 - All-servers rule: include all tools of all servers, including servers and tools added later.
-- Server rule: include all tools of a server. Option "Include new tools" adds tools that the server adds later.
-- Tool rule: include one tool.
+- Server rule: include all tools, prompts, and resources of a server, including tools that the server adds later.
+- Tool rule: include one tool. A profile with only tool rules for a server does not get new tools of that server.
 
-The built-in profile "Default" has the all-servers rule. New clients and the "Anonymous" client use it. The user can edit it but cannot delete it.
+The editor stores a fully checked server as one server rule, and a partly checked server as tool rules.
+
+The built-in profile "Default" (ID `default`) has the all-servers rule. The built-in client "Anonymous" (ID `anonymous`) uses it. Migration 1 creates both. The Clients grid shows "Anonymous" only in auth mode `none` or when it has calls. New clients and the "Anonymous" client use it. The user can edit it but cannot delete it.
 
 Evaluation is deny by default. A tool is exposed only if a rule includes it, its server is enabled, and the tool is enabled.
 
@@ -604,7 +612,7 @@ The in-process event bus carries typed events:
 
 #### 5.6.2 Call records
 
-The gateway records each `tools/call`, `prompts/get`, `resources/read`, and `completion/complete` request.
+The gateway records each `tools/call`, `prompts/get`, and `resources/read` request.
 
 | Field | Content |
 | --- | --- |
@@ -614,7 +622,6 @@ The gateway records each `tools/call`, `prompts/get`, `resources/read`, and `com
 | `server_id`, `kind`, `name` | Target |
 | `outcome` | `ok`, `tool_error`, `protocol_error`, `denied`, `unknown`, `not_ready`, `timeout`, `cancelled`, `input_required` |
 | `error` | Short error text |
-| `request_bytes`, `response_bytes` | Sizes |
 | `payload` | Arguments and result. Stored only if payload capture is on (default off). |
 
 The recorder inserts rows in batches every 1 s or every 200 rows. List requests update live state but do not create call records.
@@ -625,7 +632,7 @@ Memory model:
 
 - Clients: last seen time, agent labels, open listen streams and legacy sessions, era.
 - Servers: state, in-flight call count.
-- Edges (client to server): in-flight count, calls and errors in a ring buffer of 60 one-second slots and 60 one-minute slots, last tool, last call time.
+- Edges (client to server): in-flight count, calls and errors in a ring buffer of 60 one-second slots and 60 one-minute slots, the last 64 durations (for the p95 on hover), last tool, last call time.
 - Tool edges (client, server, tool): the same counters. The UI receives the top 50.
 
 Client presence:
@@ -645,7 +652,7 @@ SSE protocol (`GET /api/v1/live`):
 #### 5.6.4 Charts and retention
 
 - Charts for 1 h, 24 h, and 7 d query `call_records` with indexes on `(started_at)`, `(client_id, started_at)`, and `(server_id, started_at)`. The p95 comes from a sorted query.
-- Retention (settings): call records 14 d, activity 90 d. A cleanup job runs every hour.
+- Retention: call records 14 d, activity 90 d. A cleanup job runs every hour.
 
 #### 5.6.5 Metrics and tracing
 
@@ -655,14 +662,14 @@ SSE protocol (`GET /api/v1/live`):
 
 ### 5.7 Persistence
 
-- File: `/data/signalbox.db`. WAL mode, `synchronous=NORMAL`.
+- File: `/data/signalbox.db`. WAL mode, `synchronous=NORMAL`, `busy_timeout=5000`, `foreign_keys=ON`. One writer connection (`SetMaxOpenConns(1)` on the write pool) serializes writes from the call recorder and the admin API. A second pool serves reads.
 - Driver `modernc.org/sqlite` (pure Go, no cgo). goose migrations, embedded in the binary, run at startup. sqlc generates type-safe query code from SQL files.
 
 | Table | Content |
 | --- | --- |
 | `servers` | `id`, `slug` (unique), `display_name`, `description`, `icon`, `kind`, `enabled`, `spec` (JSON, validated by the Go `ServerSpec` type), `revision`, timestamps |
-| `server_capabilities` | `server_id`, tools, prompts, resources, templates, `hash`, `era`, `protocol_version`, `server_info`, `instructions`, `fetched_at` |
-| `tool_settings` | `server_id`, `tool_name`, `enabled`, `alias`, `description_override`, `presets` |
+| `server_capabilities` | `server_id`, tools, prompts, resources, templates, `hash`, `era`, `protocol_version`, `server_info`, `fetched_at` |
+| `tool_settings` | `server_id`, `tool_name`, `enabled`. M2 adds alias, description override, and presets. |
 | `profiles`, `profile_rules` | Profile metadata and rules (section 5.5.2) |
 | `clients` | `id`, `name`, `description`, `profile_id`, `token_hash`, `token_prefix`, `last_seen_at`, `revoked_at` |
 | `secrets` | `id`, `name` (unique), `ciphertext`, `nonce`, timestamps |
@@ -670,7 +677,6 @@ SSE protocol (`GET /api/v1/live`):
 | `admin_users`, `admin_sessions` | One admin user in M1. Session records allow logout and revocation. |
 | `activity_events` | `ts`, `actor` (`admin`, `system`, `client`), `type`, `subject_type`, `subject_id`, `summary`, `details` |
 | `call_records` | Section 5.6 |
-| `oauth_credentials` | Upstream OAuth tokens and client registrations, keyed by issuer (M2) |
 
 Server spec contract. The Go types are the source. Huma publishes them as OpenAPI 3.1, and Orval generates the TypeScript types and Zod form schemas for the UI (section 7.2).
 
@@ -702,26 +708,32 @@ type PackageSource struct {
 	Args      []string `json:"args"`
 }
 
-// RemoteSource is a remote MCP server. Auth type "oauth" is M2.
+// RemoteSource is a remote MCP server. M2 adds OAuth to RemoteAuth.
 type RemoteSource struct {
-	URL       string     `json:"url" format:"uri"`
-	Transport string     `json:"transport" enum:"auto,streamable-http,sse"`
-	Headers   []EnvVar   `json:"headers"`
-	Auth      RemoteAuth `json:"auth"`
+	URL       string      `json:"url" format:"uri"`
+	Transport string      `json:"transport" enum:"auto,streamable-http,sse"`
+	Headers   []HeaderVar `json:"headers"`
+	Auth      RemoteAuth  `json:"auth"`
 }
 
-// EnvVar is a name with a literal value or a secret reference. Headers use the same type.
+// EnvVar is an environment variable with a literal value or a secret reference.
 type EnvVar struct {
-	Name     string `json:"name"`
+	Name     string `json:"name" pattern:"^[A-Za-z_][A-Za-z0-9_]*$"`
+	Literal  string `json:"literal,omitempty"`
+	SecretID string `json:"secretId,omitempty"`
+}
+
+// HeaderVar is an HTTP header with a literal value or a secret reference.
+type HeaderVar struct {
+	Name     string `json:"name" pattern:"^[A-Za-z0-9-]+$"`
 	Literal  string `json:"literal,omitempty"`
 	SecretID string `json:"secretId,omitempty"`
 }
 
 // RemoteAuth selects how the gateway authenticates to a remote server.
 type RemoteAuth struct {
-	Type     string `json:"type" enum:"none,bearer,oauth"`
+	Type     string `json:"type" enum:"none,bearer"`
 	SecretID string `json:"secretId,omitempty"` // bearer
-	ClientID string `json:"clientId,omitempty"` // oauth, optional
 }
 
 // ContainerRuntime holds container limits and options (section 5.4.3).
@@ -744,7 +756,42 @@ type Mount struct {
 }
 ```
 
-`ServerSpec` implements the Huma `Resolver` interface. It checks that the source field matches `Kind`, that exactly one of `Literal` and `SecretID` is set, and the rules in section 6.4.5. Rules that a struct tag can express (`enum`, `pattern`, `format`, `minimum`, `maximum`, `minLength`) use tags, so the generated Zod schemas enforce them in the browser too.
+`ServerSpec` implements the Huma `Resolver` interface. It checks only cross-field rules, because tags already cover single fields:
+
+- The source field matches `Kind`. `Env` and `Runtime` are empty for `remote`.
+- Each `EnvVar` and `HeaderVar` has exactly one of `Literal` and `SecretID`. `RemoteAuth` type `bearer` has a `SecretID`.
+- `container-http` has `Port` 1 to 65535 and network access.
+- `Runtime.CPUs` is 0.25 to 8. `Runtime.MemoryMiB` is 128 to 16384.
+- No mount source is the Docker socket (`/var/run/docker.sock` or `/run/docker.sock`).
+- Header names are not `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Authorization` (use `RemoteAuth`), or `Mcp-*`.
+
+Defaults that the API applies: `Container.Path` = `/mcp`; `Runtime` = 1.0 CPU, 1024 MiB, network access.
+
+Request types around the spec:
+
+```go
+// CreateServerRequest creates a server. Slug cannot change later, because tool names and volumes use it.
+type CreateServerRequest struct {
+	Slug          string     `json:"slug" pattern:"^[a-z0-9][a-z0-9-]{0,31}$"`
+	DisplayName   string     `json:"displayName" minLength:"1"`
+	Description   string     `json:"description,omitempty"`
+	Icon          string     `json:"icon,omitempty"`
+	Enabled       bool       `json:"enabled"`
+	CallTimeoutMs int        `json:"callTimeoutMs,omitempty" minimum:"1000"`
+	ProfileIDs    []string   `json:"profileIds"`
+	Spec          ServerSpec `json:"spec"`
+}
+
+// UpdateServerRequest changes a server. Profile membership changes in the profile editor.
+type UpdateServerRequest struct {
+	DisplayName   string     `json:"displayName" minLength:"1"`
+	Description   string     `json:"description,omitempty"`
+	Icon          string     `json:"icon,omitempty"`
+	Enabled       bool       `json:"enabled"`
+	CallTimeoutMs int        `json:"callTimeoutMs,omitempty" minimum:"1000"`
+	Spec          ServerSpec `json:"spec"`
+}
+``` Rules that a struct tag can express (`enum`, `pattern`, `format`, `minimum`, `maximum`, `minLength`) use tags, so the generated Zod schemas enforce them in the browser too.
 
 Contract rules from M0 spike 5:
 
@@ -756,7 +803,7 @@ Contract rules from M0 spike 5:
 
 Common fields on every server: `slug`, `displayName`, `description`, `icon`, `enabled`, and `callTimeoutMs`.
 
-Concurrency: each resource has a `revision`. `PUT` and `PATCH` require `If-Match: <revision>`. A mismatch returns `409`. The UI then shows "Changed in another session. Reload to see the latest version."
+Concurrency: one admin user, so the last write wins. `servers.revision` increases on each spec change. Container names and the era cache use it.
 
 ### 5.8 Secrets
 
@@ -773,21 +820,21 @@ Concurrency: each resource has a `revision`. `PUT` and `PATCH` require `If-Match
 
 - Base path `/api/v1`. Huma `v2` on the standard library router (`humago` adapter). Huma validates request bodies against the schemas of the Go types and returns RFC 9457 problem details with the field path of each error.
 - Huma serves the OpenAPI 3.1 document at `/api/v1/openapi.json`. The web build generates its client and Zod schemas from this document. The UI form errors use the field paths.
+- SSE payload types (`LiveSnapshot`, `LiveDelta`, `TestStreamEvent`, `LogLine`) are registered as OpenAPI components, so Orval generates their TypeScript types. A small `streamSSE()` helper in the web app reads SSE responses.
 
 | Resource | Operations |
 | --- | --- |
 | `/auth` | `POST /login`, `POST /logout`, `GET /me`, `POST /setup` (first run only) |
 | `/servers` | list, create, get, update, delete. Actions: `start`, `stop`, `restart`, `pull`, `test`. Sub-resources: `capabilities`, `tools/{name}/settings`, `logs` (SSE) |
-| `/servers/test` | Test an unsaved spec. SSE stream of steps. Used by the wizard. |
+| `/servers/test` | `POST` with `{slug, callTimeoutMs, spec}`. The response is an SSE stream with typed events: `step`, `pull_progress`, `result`, `error`. The wizard and the server Settings tab use it. The browser reads it with `fetch` (`EventSource` cannot send `POST`). |
 | `/profiles` | list, create, get, update, delete. `preview` returns the exposed tool set and a token estimate. |
 | `/clients` | list, create (returns the token once), get, update, delete, `rotate` |
 | `/secrets` | list (metadata only), create, update value, rename, delete |
-| `/activity` | Query with filters and cursor paging |
-| `/calls` | Query with filters, get one record, statistics |
+| `/activity` | System events. Query with filters and cursor paging. |
+| `/calls` | Tool calls. Query with filters and cursor paging, get one record, statistics. |
 | `/live` | SSE (section 5.6.3) |
 | `/docker` | status, `prune-orphans` |
 | `/settings` | get, update |
-| `/config` | `export` (JSON download), `import/preview` (diff), `import/apply` |
 
 Admin authentication:
 
@@ -820,7 +867,7 @@ The gateway never logs environment values, header values, or tokens. Code review
 3. Dense and easy to scan: data grids, chips, and status pills.
 4. Each destructive action has a confirmation that states the consequence.
 5. Each long operation (pull, start, discover) shows its steps and progress.
-6. Keyboard access: `⌘K` command palette, `/` focuses the page search, and all dialogs and grids work with the keyboard.
+6. Keyboard access: `/` focuses the page search, and all dialogs and grids work with the keyboard. M2 adds a `⌘K` command palette.
 
 ### 6.2 Visual language
 
@@ -839,7 +886,7 @@ The gateway never logs environment values, header values, or tokens. Code review
 - Type: Inter Variable for UI text. JetBrains Mono for identifiers, tool names, timestamps, and numbers in tables. Base size 14 px. Table row height 36 px.
 - Shape: 8 px radius on controls, 12 px radius on cards.
 - Icons: Lucide, 16 px in tables, 20 px in headers.
-- Motion: 150 ms transitions. Edge pulses for calls. All motion stops when `prefers-reduced-motion` is set.
+- Motion: 150 ms CSS transitions. Edge pulses for calls use CSS animation on SVG paths. All motion stops when `prefers-reduced-motion` is set.
 - Themes: Dark, Light, and System.
 
 Server state display:
@@ -860,8 +907,8 @@ The pill always shows the state label, so color is never the only signal.
 
 ```text
 ┌───────────┬──────────────────────────────────────────────────────────────────────────────┐
-│ ◆ Switch- │ https://mcp.home.lan/mcp ⧉ │ MCP 2026-07-28 + legacy │ 🐳 socket-proxy · Engine   │
-│   yard    │ 29.10.1 · 9 containers │ ⏱ 3d 4h │ ● Live │        [⌕ Search  ⌘K] [◐] [admin ▾] │
+│ ◆ Signal- │ https://mcp.home.lan/mcp ⧉ │ MCP 2026-07-28 + legacy │ 🐳 socket-proxy · Engine  │
+│   box     │ 29.10.1 · 9 containers │ ⏱ 3d 4h │ ● Live │            [⌕ Search] [◐] [admin ▾] │
 ├───────────┼──────────────────────────────────────────────────────────────────────────────┤
 │ ▦ Dash-   │                                                                              │
 │   board   │                          page content                                        │
@@ -915,12 +962,14 @@ Purpose: show health and current usage on one page.
 
 Purpose: show which clients use which servers and tools, live.
 
-- Layout: three columns from left to right: clients, the gateway, servers. ELK layered layout. Optional fourth column: tools of the selected server.
+- Layout: three columns from left to right: clients, the gateway, servers. Fixed column positions, sorted by name, so nodes never move when traffic changes. Optional fourth column: tools of the selected server.
+- Edges: a muted baseline edge for each route that the client's profile allows, so the graph is not empty when idle. Live traffic draws on top. An "Active only" toggle hides idle routes.
+- If the live connection is `Offline`, a banner says "Live data stopped. Reconnecting..." with a "Reconnect" button.
 - Client node: client name, agent labels (for example "Claude Code 2.4"), presence dot, era badge (`modern` or `legacy`).
 - Server node: icon, display name, kind icon, state pill, tool count.
 - Edge: width scales with calls per minute. The edge is dashed and animated while a call is in flight. A pulse runs once for each finished call, with a maximum of 4 pulses per second on an edge. Red marks an edge with errors in the last minute.
 - Hover on an edge: calls, errors, p95, last tool, last call time.
-- Select a node: a side panel shows details and links to the client page or server page.
+- Select a node or an edge: a side panel shows details, per-tool call counts on that path, and recent calls, with links to the client page or server page.
 - Controls: time window (1 min, 5 min, 1 h), client filter, server filter, "Show tools", zoom, fit, and a legend.
 - "View as table" shows the same edges in a data grid for screen reader users.
 
@@ -938,7 +987,6 @@ Purpose: show which clients use which servers and tools, live.
 
 - Row actions: Logs, Restart, Stop or Start, Edit, Delete.
 - A row selection opens the server detail page.
-- Bulk actions for selected rows: Start, Stop, Restart.
 
 #### 6.4.4 Server detail
 
@@ -946,8 +994,8 @@ Tabs:
 
 | Tab | Content |
 | --- | --- |
-| Overview | State timeline (last 24 h), connection facts (era, protocol version, server info, URL or image digest, container ID), resource limits, call and latency charts, last failure reason with stderr lines |
-| Tools | Grid: name, title, annotation chips (read-only, destructive, idempotent, open world), enabled switch, profiles that include the tool, calls 24 h. An expanded row shows the input and output schema as a parameter table. "View JSON" opens a read-only view. M2: "Try tool" form generated from `inputSchema`. |
+| Overview | Current state and last state change, connection facts (era, protocol version, server info, URL or image digest, container ID), resource limits, call and latency charts, last failure reason with stderr lines |
+| Tools | Grid: name, title, annotation chips (read-only, destructive, idempotent, open world), enabled switch, profiles that include the tool, calls 24 h. An expanded row shows the input and output schema as a parameter table. "View JSON" opens a read-only, formatted `<pre>` view with a copy button. M2: "Try tool" form generated from `inputSchema`. |
 | Prompts | Grid: name, arguments, calls |
 | Resources | Grid: URI, name, MIME type. Templates in a second section. URI conflicts at the top. |
 | Logs | Live log viewer: ANSI colors, search, follow toggle, pause, download |
@@ -956,16 +1004,16 @@ Tabs:
 
 #### 6.4.5 Add server wizard
 
-The wizard is a full-height dialog with a step list on the left. "Next" validates the current step with the Zod schema that Orval generates from the API contract. The server validates again on save. "Back" keeps the entered values.
+The wizard is a full-height dialog with a step list on the left. It has four steps for every kind, so no step is empty. "Next" validates the current step with the Zod schema that Orval generates from the API contract. The server validates again on save. "Back" keeps the entered values.
 
 ```text
 ┌ Add server ─────────────────────────────────────────────────────────────────────── ✕ ┐
 │ ① Source           │  How does this server run?                                      │
-│ ② Details          │  ┌───────────────┐ ┌───────────────┐ ┌───────────────┐           │
-│ ③ Environment      │  │ 🐳 Docker     │ │ 🐳 Docker     │ │ ⬢ npm package │           │
-│ ④ Runtime          │  │ image (stdio) │ │ image (HTTP)  │ │ runs with npx │           │
-│ ⑤ Identity, access │  └───────────────┘ └───────────────┘ └───────────────┘           │
-│ ⑥ Test and create  │  ┌───────────────┐ ┌───────────────┐                             │
+│ ② Configuration    │  ┌───────────────┐ ┌───────────────┐ ┌───────────────┐           │
+│ ③ Identity, access │  │ 🐳 Docker     │ │ 🐳 Docker     │ │ ⬢ npm package │           │
+│ ④ Test and create  │  │ image (stdio) │ │ image (HTTP)  │ │ runs with npx │           │
+│                    │  └───────────────┘ └───────────────┘ └───────────────┘           │
+│                    │  ┌───────────────┐ ┌───────────────┐                             │
 │                    │  │ 🐍 PyPI       │ │ 🌐 Remote     │                             │
 │                    │  │ runs with uvx │ │ server (URL)  │                             │
 │                    │  └───────────────┘ └───────────────┘                             │
@@ -977,19 +1025,17 @@ The wizard is a full-height dialog with a step list on the left. "Next" validate
 | Step | Fields and behavior |
 | --- | --- |
 | 1 Source | Five kind cards. In Docker mode `none`, the three container kinds are disabled with the hint "Requires Docker access". M2: "Paste a command or config snippet" fills the later steps from an `mcpServers` entry, a `docker run` line, or an `npx` or `uvx` line. |
-| 2 Details | Docker kinds: image reference, "Pull now" with a progress bar, command override and arguments as a token list (add, edit, drag to reorder). HTTP image: container port and MCP path (default `/mcp`). Package kinds: package name, version (default `latest`, M2 resolves the exact version), arguments. Remote: URL, transport (Auto, Streamable HTTP, Legacy SSE), authentication (None, Bearer token from a secret, OAuth in M2), custom headers. |
-| 3 Environment | Key-value editor (Dockhand pattern): name, value, secret toggle. The secret toggle replaces the value with a secret picker ("Use existing" or "Create secret"). Status icon on each row: set, missing, or invalid name. "Load .env" imports `KEY=value` lines as rows. Name rule: `^[A-Za-z_][A-Za-z0-9_]*$`. |
-| 4 Runtime | Container kinds only. CPU limit, memory limit, network ("Network access" or "No network", with the rules in section 5.4.3), mounts (type, source, target, read-only switch, with the path rule for the current Docker mode), user, read-only root filesystem, "Keep default capabilities". |
-| 5 Identity, access | Slug (generated from the image or package name, editable, unique, `^[a-z0-9][a-z0-9-]{0,31}$`), display name, icon (from the server `icons` after the test, a Lucide picker, or an upload), description, profiles that include this server (profiles with the all-servers rule show as included and locked), call timeout. |
-| 6 Test and create | Runs pull, start, connect, discover, and list as visible steps. Shows era, protocol version, server info, and the discovered tools, prompts, and resources. Warns about tool names longer than 64 characters with the prefix. Buttons: Back, "Create disabled", and "Create and start". |
+| 2 Configuration | Only the fields of the selected kind. Docker kinds: image reference, command override and arguments as a token list (add, edit, drag to reorder). HTTP image: container port and MCP path (default `/mcp`). Package kinds: package name, version (default `latest`), arguments. Remote: URL, transport (Auto, Streamable HTTP, Legacy SSE), authentication (None, or Bearer token from a secret), custom headers. Below the source fields: the environment editor for container kinds, or the header editor for remote servers (Dockhand pattern: name, value, secret toggle, status icon for set, missing, or invalid name). The secret toggle replaces the value with a picker that has "Create secret" inline, so the user does not leave the wizard. "Load .env" imports `KEY=value` lines. Container kinds also have a collapsed "Advanced" section with the defaults filled in: CPU, memory, network (rules in section 5.4.3), mounts (with the path rule for the current Docker mode), user, read-only root filesystem, "Keep default capabilities". |
+| 3 Identity, access | Slug (generated from the image or package name, editable, unique, `^[a-z0-9][a-z0-9-]{0,31}$`, cannot change after create), display name, icon (from the server `icons` after the test, or a Lucide picker), description, profiles that include this server (profiles with the all-servers rule show as included and locked), call timeout. |
+| 4 Test and create | Runs pull (with progress), start, connect, discover, and list as a vertical checklist. Shows era, protocol version, server info, and the discovered tools, prompts, and resources. Warns about tool names longer than 64 characters with the prefix. Buttons: Back, "Create disabled", and "Create and start". |
 
-A test failure shows the failed step, the reason, and the last stderr lines. The user can go back, change a field, and run the test again.
+A test failure shows the failed step, the reason, and the last stderr lines, with a "Fix configuration" button that opens step 2. The user changes a field and runs the test again.
 
 #### 6.4.6 Clients
 
 - Grid: name, profile, token prefix, presence, agent labels, era, last seen, calls 24 h.
 - "New client" dialog: name, description, profile. On create, a second dialog shows the token once and the "Connect" panel.
-- Connect panel: copyable setup snippets for Claude Code (`.mcp.json` or `claude mcp add --transport http ... --header`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), and a generic HTTP client, plus steps for a Claude Desktop custom connector ("Request headers"). All five clients accept a static `Authorization: Bearer` header (M0 spike 4). The gateway generates each snippet from a template with the endpoint URL and token. The templates live in code and need a check against each client release.
+- Connect panel: a permanent "Connect" tab on the client page, and the dialog after create or rotation. After the dialog closes, snippets show `<YOUR_TOKEN>`. A toggle selects "Include token" or "Use environment variable". The dialog shows "Waiting for the first request...", which changes to the agent label and era when the `client.seen` event arrives. Snippets: copyable setup snippets for Claude Code (`.mcp.json` or `claude mcp add --transport http ... --header`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), and a generic HTTP client, plus steps for a Claude Desktop custom connector ("Request headers"). All five clients accept a static `Authorization: Bearer` header (M0 spike 4). The gateway generates each snippet from a template with the endpoint URL and token. The templates live in code and need a check against each client release.
 - Client detail tabs:
   - Overview: presence, agent labels with versions, era, protocol version, source IP, open streams or sessions.
   - Access: the exposed tool list from the profile, with a link to the profile editor.
@@ -1002,7 +1048,7 @@ A test failure shows the failed step, the reason, and the last stderr lines. The
 ```text
 ┌ Profile: Coding agents ────────────────────────────────── [Cancel] [Save profile] ┐
 │ ┌ Servers and tools ─────────────── [⌕ Filter tools] [Read-only only ☐] ┐ ┌ Summary ──────┐ │
-│ │ ☑ github            41/41  ☑ Include new tools                       │ │ 58 tools      │ │
+│ │ ☑ github            41/41  (new tools included)                      │ │ 58 tools      │ │
 │ │   ☑ search_code     read-only                                        │ │ ≈ 9.4k tokens │ │
 │ │   ☑ create_issue    destructive                                      │ │ 2 clients     │ │
 │ │ ◩ postgres          5/12                                             │ │ Cursor, n8n   │ │
@@ -1013,13 +1059,15 @@ A test failure shows the failed step, the reason, and the last stderr lines. The
 └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Tree with three-state checkboxes for servers and tools. Search and annotation filters.
+- Tree with three-state checkboxes for servers and tools. A fully checked server includes its new tools. Search and annotation filters. "Select all read-only" checks every tool with the read-only annotation. Servers with no tools show "0 tools · N resources".
+- Saving a profile with connected clients shows "Connected clients reconnect to get the new tools." only when legacy sessions or listen streams exist.
 - Summary: tool count, estimated context tokens of the tool definitions (characters divided by 4), and the clients that use the profile. mcpx has a similar estimator (`services/tool-token-estimator.ts`).
 
 #### 6.4.8 Activity
 
+- Two tabs: "Tool calls" (from `/calls`) and "System events" (from `/activity`). Each tab reads one table, so paging stays simple.
 - Streaming table (Dockhand pattern): time (monospace), type icon, actor, subject, summary, outcome.
-- Filters: type (calls, configuration, lifecycle), client, server, outcome, time range.
+- Filters: client, server, outcome, and time range on "Tool calls"; type (configuration, lifecycle) and time range on "System events".
 - "Stream" toggle. When the user scrolls away from the top, the table pauses and shows "N new events".
 - The details drawer for a call shows client, agent, server, tool, duration, outcome, and error. If payload capture was on, it also shows arguments and result in a read-only JSON view.
 
@@ -1028,19 +1076,19 @@ A test failure shows the failed step, the reason, and the last stderr lines. The
 | Section | Content |
 | --- | --- |
 | General | Public base URL, tool name separator (`__` or `-`), extra allowed hostnames, default call timeout |
-| Security | Admin password, client auth mode (`token` or `none`), session lifetime |
-| Docker | Mode and status (read-only), network name, runner images (npm and PyPI, pinned by digest), "Remove orphaned containers", registry credentials (M2) |
+| Security | Admin password, client auth mode (`token` or `none`) |
+| Docker | Mode, engine version, and status (read-only), "Remove orphaned containers", registry credentials (M2) |
 | Secrets | Name, used by, updated time. Create, update value, rename, delete. |
-| Data | Retention periods, payload capture (with the hint "Stores tool arguments and results in the database."), export configuration, import configuration with a diff preview |
+| Data | Payload capture (with the hint "Stores tool arguments and results in the database."). Backup note: copy the `/data` volume, and keep `SIGNALBOX_MASTER_KEY` separate. |
 | About | Version, build, SDK versions, license notices |
 
-Export format: a versioned JSON document (`apiVersion: signalbox/v1`, `kind: Config`). It contains servers, profiles, tool settings, client names and profiles (without tokens), and secret names (without values). Import shows a diff and asks for the missing secret values before it applies the changes.
+Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min, 20 sessions for each client, list `ttlMs` 60 000, stdio line limit 16 MiB, retention (calls 14 d, events 90 d), runner images (pinned by digest in the build). Configuration export and import is M2.
 
 #### 6.4.10 First run
 
-1. Set the admin password.
+1. Set the admin password and confirm the public base URL. The field is prefilled from the browser address (`window.location.origin`). Until setup completes, the gateway accepts any `Host` header, so a user who opens `http://192.168.1.50:8080` is not locked out. After setup, the Host allow list applies. The setup endpoint works only while no admin user exists.
 2. Show the Docker status and mode, with a link to the deployment documentation when the mode is `none`.
-3. Show the MCP endpoint URL and offer "Add server" and "New client".
+3. Show the MCP endpoint URL. The empty Dashboard then shows a checklist: "Add a server", "Create a client", "Connect your client". Each item gets a check when it is done.
 
 ### 6.5 JSON surfaces in mcpx and their replacements
 
@@ -1048,7 +1096,7 @@ Export format: a versioned JSON document (`apiVersion: signalbox/v1`, `kind: Con
 | --- | --- | --- |
 | Add server, "custom" tab: `mcpServers` JSON in Monaco | `AddServerModal.tsx`, `McpJsonForm.tsx` | Add server wizard (section 6.4.5) |
 | Edit server JSON | `EditServerModal.tsx` | Server Settings tab |
-| Add server, "migrate" tab: JSON paste or upload of many servers | `AddServerModal.tsx`, `components/ui/json-upload.tsx` | Configuration import with diff (M1). Snippet prefill in the wizard (M2). |
+| Add server, "migrate" tab: JSON paste or upload of many servers | `AddServerModal.tsx`, `components/ui/json-upload.tsx` | Snippet prefill in the wizard (M2). Configuration import (M2). |
 | `app.yaml`: permissions, tool groups, tool extensions, auth | `packages/mcpx-server/src/config.ts`, `env.ts:108` | Profiles editor, client editor, tool settings, Security settings |
 | `mcp.json` server list | `env.ts:109` | Server records in SQLite |
 | Env value objects `{ fromEnv }` and `{ fromSecret }` | `request-schemas.ts` (`envValueSchema`) | Environment editor with secret toggle and secret picker |
@@ -1157,13 +1205,9 @@ Accepted costs:
 | `@tanstack/react-form` | 1.33.6 | Wizard and settings forms with the generated Zod schemas |
 | `zod` | 4.6.7 | Runtime for the generated form schemas |
 | `@xyflow/react` | 13.0.3 | Topology graph |
-| `elkjs` | 0.12.2 | Graph layout |
 | `recharts` | 3.11.3 | Charts through the shadcn chart component |
 | `lucide-react` | 1.88.0 | Icons |
 | `sonner` | 2.0.8 | Toasts |
-| `cmdk` | 1.1.1 | Command palette |
-| `motion` | 15.0.1 | Edge and layout animation |
-| `@uiw/react-codemirror` | 4.25.14 | Read-only JSON views |
 | `ansi_up` | 6.0.6 | ANSI colors in the log viewer |
 
 ### 7.4 Images
@@ -1184,7 +1228,6 @@ Accepted costs:
 
 ```text
 .
-├── apps/
 ├── go.mod                       Go module for the gateway and the test fixture
 ├── cmd/
 │   └── signalbox/               main.go: startup, wiring, shutdown; subcommands serve, healthcheck, openapi
@@ -1212,8 +1255,22 @@ Accepted costs:
 │   ├── compose.socket-proxy.yaml
 │   └── compose.dind.yaml
 └── docs/
-    └── TDS.md
+    ├── TDS.md
+    └── spikes/                  M0 results
 ```
+
+Package dependencies (acyclic; an arrow means "imports"):
+
+| Package | Imports | Owns |
+| --- | --- | --- |
+| `store` | none | SQLite pools, migrations, sqlc queries, secrets vault |
+| `docker` | none | Docker client with connect retry, container spec and policy, attach transport, networks, pulls, log ring buffers, reconciler |
+| `telemetry` | `store` | Event bus, live state, edge buffers, call recorder, retention |
+| `policy` | `store` | Token cache, profile rules, pure `BuildProfileView` function |
+| `upstream` | `store`, `docker`, `telemetry` | One supervisor for each server: era detection, state machine, health checks, capability cache, `OnCapabilitiesChanged` callback |
+| `gateway` | `policy`, `upstream`, `telemetry` | Aggregator (`SyncProfile`), profile servers, era router, both handlers, MRTR codec, `DisconnectClient` |
+| `api` | all of the above | Huma operations, SSE endpoints |
+| `httpserver` | `gateway`, `api` | Mux, Host check, `CrossOriginProtection`, embedded UI, health endpoints |
 
 ---
 
@@ -1282,9 +1339,14 @@ services:
     volumes:
       - signalbox-data:/data
       - dind-certs-client:/certs/client:ro
-    depends_on: [dind]
+    depends_on:
+      dind: { condition: service_healthy }
   dind:
     image: docker:29.10.1-dind
+    healthcheck:   # The client certificates exist and the daemon answers.
+      test: ["CMD-SHELL", "test -f /certs/client/cert.pem && docker info >/dev/null"]
+      interval: 2s
+      retries: 30
     privileged: true          # With Sysbox: remove this line and set runtime: sysbox-runc.
     environment:
       DOCKER_TLS_CERTDIR: /certs
@@ -1327,6 +1389,8 @@ All other settings live in the database and in the UI.
 | Container exits at start | `die` event, attach stream end | Restart with backoff, then `Failed` | Last 50 stderr lines on the server page |
 | Upstream hangs | Call timeout | Tool error `timeout`. Health checks can mark the server `unhealthy`. | Call row with outcome `timeout` |
 | Invalid JSON on stdout | Parse error in the transport | Log the line, restart the server | Log line and state change |
+| Gateway stop (`SIGTERM`) | Signal | Stop and remove all MCP containers, flush call records (section 5.4.7) | n/a |
+| `dind` not ready at startup | Docker client error | The Compose health check delays the gateway. The gateway also retries the Docker connection with backoff. | Docker chip red until connected |
 | Gateway restart | Startup | Remove orphaned containers. Start enabled servers. Legacy sessions end: the SDK returns `404` for an unknown session, and the client sends `initialize` again. Modern clients lose only in-flight requests. | Short `Starting` states |
 | SSE drops | EventSource error | Browser reconnects. The server sends a snapshot. | Live indicator amber, then green |
 | Wrong master key | Decryption failure | Affected servers `NeedsConfig` | Banner "Master key does not match stored secrets." |
@@ -1381,13 +1445,26 @@ Exit: each spike has a pass result or a recorded design change.
 
 ### M1: Core
 
-- Downstream: dual-era endpoint, token auth, profiles, tools, prompts, resources, completions, change notifications, MRTR for modern upstreams.
+- Downstream: dual-era endpoint, token auth, profiles, tools, prompts, resources, change notifications, MRTR for modern upstreams.
 - Upstream: all four kinds, era detection, state machine, health checks, capability cache.
 - Docker: `socket-proxy`, `socket`, `dind`, and `none` modes, container policy, reconciliation, logs, image pull progress.
 - UI: shell, Dashboard, Topology, Servers, Server detail (without "Try tool"), Add server wizard (without snippet prefill), Clients, Profiles, Activity, Settings, first run.
-- Data: SQLite, secrets, call records, retention, export and import.
+- Data: SQLite, secrets, call records, retention.
 
 Exit: acceptance criteria A1 to A8 pass in CI. A9 passes for modern upstreams.
+
+M1 build order. Each slice ends in a working, tested state.
+
+| Slice | Scope | Verification |
+| --- | --- | --- |
+| 1 Store and shell | `cmd/signalbox` (`serve`, `healthcheck`, `openapi`), `store` (migration 1 with the `default` profile and `anonymous` client, vault), `httpserver` (health, Host check) | `go test` for vault round trip, wrong master key, Host check; `signalbox healthcheck` |
+| 2 Docker and fixture | `test/fixtures/echo-mcp`; `docker` package | Unit tests for container policy; integration test that runs `echo-mcp` stdio and HTTP containers and cleans up orphans |
+| 3 Upstream and policy | `upstream` (four kinds, handshake rules, state machine, health checks, cache); `policy` (`BuildProfileView`, URI conflicts) | Unit tests for the state machine and `BuildProfileView`; integration tests against modern and legacy `echo-mcp` |
+| 4 Gateway and telemetry | `gateway` (profile sync with validation and `recover`, era router, both handlers, auth, `DisconnectClient`, progress token map, error passthrough, `denied`/`unknown`, MRTR codec with name-binding test and fuzz test); `telemetry` | Integration suite for A1, A2, A4, A6, A7, A9; MCP Inspector CLI smoke test |
+| 5 Admin API and contract | `api` (setup and login, servers with `Resolve`, `/servers/test` SSE, `/live`, logs); `web/` scaffold with Orval | `go test ./internal/api/...` (422 locations, no secret in any response); CI drift check (`signalbox openapi`, `orval`, `tsc --noEmit`) |
+| 6 Configuration UI | Shell, first run, Servers and detail, wizard, Clients with Connect, Profiles, Settings | Playwright for A3, A4, A6; axe-core |
+| 7 Live UI | Live cache, Dashboard, Topology, Activity | Playwright for A5; axe-core |
+| 8 Packaging | Dockerfile, both Compose files, shutdown, load script | A1 to A9 against both Compose stacks; load smoke |
 
 ### M2: Depth
 
@@ -1398,6 +1475,9 @@ Exit: acceptance criteria A1 to A8 pass in CI. A9 passes for modern upstreams.
 - Snippet prefill in the wizard.
 - Private registry credentials. Container CPU and memory statistics on server cards.
 - Master key rotation.
+- Configuration export and import (JSON, with a diff preview and prompts for missing secret values).
+- Completions (`completion/complete`) routing.
+- `⌘K` command palette (`cmdk`).
 - Prometheus `/metrics` endpoint (mcpx parity).
 
 ### M3: Reach
