@@ -1,0 +1,206 @@
+// Contract: ServerSpec maps onto the docker container spec and remote HTTP
+// transports exactly per TDS section 5.3.1, with secrets resolved through
+// the resolver and a missing secret reported as NeedsConfig.
+// Defect: a wrong image, command line, cache volume, or header would start
+// a broken container or leak a request without auth.
+// No stronger test covers this: docker unit tests cover the policy, not the
+// ServerSpec mapping.
+package upstream
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// staticResolver returns literal values for known IDs and fails otherwise.
+func staticResolver(ctx context.Context, id string) (string, error) {
+	switch id {
+	case "sec-bearer":
+		return "bearer-token", nil
+	case "sec-env":
+		return "env-value", nil
+	default:
+		return "", errors.New("no such secret")
+	}
+}
+
+func TestMapToContainerKinds(t *testing.T) {
+	// env holds resolved environment entries for the container kinds.
+	env := []string{"PLAIN=yes"}
+	// cases holds kind, spec, and the expected container fields.
+	cases := []struct {
+		// name identifies the kind under test.
+		name string
+		// spec is the validated ServerSpec.
+		spec ServerSpec
+		// wantImage is the expected container image.
+		wantImage string
+		// wantCmd is the expected container command line.
+		wantCmd []string
+		// wantCache is the expected cache volume, empty for none.
+		wantCache string
+		// wantPort is the expected HTTP port.
+		wantPort int
+		// wantEnv holds expected KEY=value entries in order.
+		wantEnv []string
+	}{
+		{
+			name: "stdio",
+			spec: ServerSpec{Kind: KindContainerStdio,
+				Container: &ContainerSource{Image: "example.com/mcp:1", Command: []string{"/bin/run"}, Args: []string{"--x"}},
+				Runtime:   &ContainerRuntime{CPUs: 2, MemoryMiB: 512, Network: NetworkFull}},
+			wantImage: "example.com/mcp:1",
+			wantCmd:   []string{"/bin/run", "--x"},
+			wantEnv:   []string{"PLAIN=yes"},
+		},
+		{
+			name: "http",
+			spec: ServerSpec{Kind: KindContainerHTTP,
+				Container: &ContainerSource{Image: "example.com/mcp:1", Port: 8080},
+				Runtime:   &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "example.com/mcp:1",
+			wantPort:  8080,
+			wantEnv:   []string{"PLAIN=yes"},
+		},
+		{
+			name: "npm",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemNPM, Name: "pkg", Version: "2.0.0", Args: []string{"--x"}},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "node:26-slim",
+			wantCmd:   []string{"npx", "--yes", "--silent", "pkg@2.0.0", "--x"},
+			wantCache: "sb-cache-slug",
+			wantEnv: []string{"PLAIN=yes", "HOME=/tmp",
+				"NPM_CONFIG_CACHE=/cache/npm", "NPM_CONFIG_LOGLEVEL=silent", "NPM_CONFIG_UPDATE_NOTIFIER=false"},
+		},
+		{
+			name: "npm latest",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemNPM, Name: "pkg"},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "node:26-slim",
+			wantCmd:   []string{"npx", "--yes", "--silent", "pkg"},
+			wantCache: "sb-cache-slug",
+		},
+		{
+			name: "pypi",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg", Version: "3.1.4"},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "ghcr.io/astral-sh/uv:python3.13-bookworm-slim",
+			wantCmd:   []string{"uvx", "--quiet", "pkg==3.1.4"},
+			wantCache: "sb-cache-slug",
+			wantEnv: []string{"PLAIN=yes", "HOME=/tmp",
+				"UV_CACHE_DIR=/cache/uv", "UV_TOOL_DIR=/cache/uv-tools", "UV_NO_PROGRESS=1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// got holds the mapped container spec.
+			got := mapToContainer("slug", "1", tc.spec, env)
+			if got.Image != tc.wantImage {
+				t.Fatalf("Image = %q, want %q", got.Image, tc.wantImage)
+			}
+			if tc.wantCmd != nil && strings.Join(got.Cmd, " ") != strings.Join(tc.wantCmd, " ") {
+				t.Fatalf("Cmd = %q, want %q", got.Cmd, tc.wantCmd)
+			}
+			if got.CacheVolume != tc.wantCache {
+				t.Fatalf("CacheVolume = %q, want %q", got.CacheVolume, tc.wantCache)
+			}
+			if got.HTTPPort != tc.wantPort {
+				t.Fatalf("HTTPPort = %d, want %d", got.HTTPPort, tc.wantPort)
+			}
+			if tc.wantEnv != nil && strings.Join(got.Env, "\n") != strings.Join(tc.wantEnv, "\n") {
+				t.Fatalf("Env = %q, want %q", got.Env, tc.wantEnv)
+			}
+			if got.Slug != "slug" || got.Revision != "1" {
+				t.Fatalf("Slug/Revision = %q/%q, want slug/1", got.Slug, got.Revision)
+			}
+		})
+	}
+}
+
+func TestResolveEnvSecret(t *testing.T) {
+	// ctx bounds the resolution.
+	ctx := context.Background()
+	// spec holds env with one literal and one secret reference.
+	spec := []EnvVar{{Name: "A", Literal: "1"}, {Name: "B", SecretID: "sec-env"}}
+	// got holds the resolved entries.
+	got, err := resolveEnv(ctx, spec, staticResolver)
+	if err != nil {
+		t.Fatalf("resolveEnv() = %v, want nil", err)
+	}
+	if strings.Join(got, "\n") != "A=1\nB=env-value" {
+		t.Fatalf("resolveEnv() = %q, want A=1 and B=env-value", got)
+	}
+	// missing holds env with an unknown secret.
+	missing := []EnvVar{{Name: "B", SecretID: "no-such"}}
+	// err holds the resolution outcome for the missing secret.
+	_, err = resolveEnv(ctx, missing, staticResolver)
+	// ncfg reports the NeedsConfig classification.
+	var ncfg *errNeedsConfig
+	if !errors.As(err, &ncfg) {
+		t.Fatalf("resolveEnv() = %v, want *errNeedsConfig", err)
+	}
+}
+
+func TestResolveHeaders(t *testing.T) {
+	// ctx bounds the resolution.
+	ctx := context.Background()
+	// remote holds headers with a literal and a bearer secret.
+	remote := &RemoteSource{
+		URL: "https://mcp.example.com/mcp", Transport: TransportAuto,
+		Headers: []HeaderVar{{Name: "X-Tenant", Literal: "t"}, {Name: "X-Key", SecretID: "sec-env"}},
+		Auth:    RemoteAuth{Type: AuthTypeBearer, SecretID: "sec-bearer"},
+	}
+	// header holds the resolved headers; bearer holds the token value.
+	header, bearer, err := resolveHeaders(ctx, remote, staticResolver)
+	if err != nil {
+		t.Fatalf("resolveHeaders() = %v, want nil", err)
+	}
+	if bearer != "bearer-token" {
+		t.Fatalf("bearer = %q, want bearer-token", bearer)
+	}
+	if header.Get("X-Tenant") != "t" || header.Get("X-Key") != "env-value" {
+		t.Fatalf("headers = %v, want X-Tenant t and X-Key env-value", header)
+	}
+	// rt holds the transport with the resolved credentials.
+	rt := &headerTransport{header: header, bearer: bearer}
+	// req holds a request to an upstream endpoint.
+	req, _ := http.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", nil)
+	// out holds the cloned request after RoundTrip preparation.
+	out := req.Clone(req.Context())
+	out.Header = make(http.Header)
+	// Send through the transport with a stub base that records the request.
+	var seen http.Header
+	stub := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		seen = r.Header
+		return &http.Response{StatusCode: 200, Header: make(http.Header)}, nil
+	})
+	rt.base = stub
+	_, _ = rt.RoundTrip(out)
+	if seen.Get("Authorization") != "Bearer bearer-token" {
+		t.Fatalf("Authorization = %q, want Bearer bearer-token", seen.Get("Authorization"))
+	}
+	if seen.Get("X-Key") != "env-value" {
+		t.Fatalf("X-Key = %q, want env-value", seen.Get("X-Key"))
+	}
+	// bad holds a remote with a missing bearer secret.
+	bad := &RemoteSource{URL: "https://mcp.example.com/mcp", Transport: TransportAuto, Auth: RemoteAuth{Type: AuthTypeBearer, SecretID: "no-such"}}
+	// err holds the resolution outcome for the missing secret.
+	_, _, err = resolveHeaders(ctx, bad, staticResolver)
+	// ncfg reports the NeedsConfig classification.
+	var ncfg *errNeedsConfig
+	if !errors.As(err, &ncfg) {
+		t.Fatalf("resolveHeaders() = %v, want *errNeedsConfig", err)
+	}
+}
+
+// roundTripperFunc adapts a function to http.RoundTripper.
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+// RoundTrip calls the adapted function.
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

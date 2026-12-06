@@ -24,7 +24,9 @@ import (
 
 	"signalbox/internal/docker"
 	"signalbox/internal/httpserver"
+	"signalbox/internal/policy"
 	"signalbox/internal/store"
+	"signalbox/internal/upstream"
 )
 
 // config holds the gateway settings parsed from the environment.
@@ -196,16 +198,42 @@ func runServe() error {
 	} else {
 		slog.Info("docker disabled; only remote servers run")
 	}
-	// teardownDocker stops containers on every exit path after the runtime exists.
-	// The defer runs before the store closes because it registers after it.
+	// policyCache holds the client token map for downstream auth (slice 4).
+	policyCache := policy.NewCache(st)
+	if err := policyCache.Reload(ctx); err != nil {
+		slog.Warn("policy reload", "error", err)
+	} else {
+		slog.Info("policy loaded")
+	}
+	// upstreamMgr supervises one connection per enabled server.
+	upstreamMgr := upstream.New(st, dockerRT, st.RevealSecret,
+		func(serverID string) {
+			slog.Info("upstream capabilities changed", "server", serverID)
+		},
+		func(serverID string, state upstream.State) {
+			slog.Info("upstream state", "server", serverID, "state", string(state))
+		},
+	)
+	if err := upstreamMgr.Start(ctx); err != nil {
+		return fmt.Errorf("start upstream manager: %w", err)
+	}
+	// teardownDocker stops the manager and containers on every exit path after
+	// the runtime exists. The defer runs before the store closes because it
+	// registers after it.
 	defer func() {
 		stopDocker()
+		// stopCtx bounds supervisor and container teardown to 15 s.
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stopCancel()
+		// stopErr reports the supervisor teardown outcome.
+		if stopErr := upstreamMgr.Stop(stopCtx); stopErr != nil {
+			slog.Warn("upstream stop", "error", stopErr)
+		} else {
+			slog.Info("upstream manager stopped")
+		}
 		if dockerRT == nil {
 			return
 		}
-		// stopCtx bounds container teardown to 15 s before the store closes.
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer stopCancel()
 		// stopErr reports the container teardown outcome.
 		if stopErr := dockerRT.StopAll(stopCtx); stopErr != nil {
 			slog.Warn("docker stop", "error", stopErr)

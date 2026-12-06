@@ -1,0 +1,1239 @@
+// Upstream connection supervision: one supervisor goroutine per enabled
+// server with era detection, the TDS section 5.3.3 state machine, health
+// checks, debounced capability refreshes, and Docker event restarts.
+package upstream
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"signalbox/internal/docker"
+	"signalbox/internal/policy"
+	"signalbox/internal/store"
+	"signalbox/internal/store/db"
+)
+
+// Server states from TDS section 5.3.3. Ready carries a Healthy bool.
+type State string
+
+// Server states.
+const (
+	// StateDisabled parks a server until it is enabled.
+	StateDisabled State = "Disabled"
+	// StateStarting pulls the image and creates the container.
+	StateStarting State = "Starting"
+	// StateNeedsConfig waits for a missing secret or config fix.
+	StateNeedsConfig State = "NeedsConfig"
+	// StateConnecting runs the MCP handshake.
+	StateConnecting State = "Connecting"
+	// StateReady serves traffic; Healthy reports the health flag.
+	StateReady State = "Ready"
+	// StateNeedsAuth waits for credentials after an HTTP 401 from a remote.
+	StateNeedsAuth State = "NeedsAuth"
+	// StateFailed parks a server after consecutive failures until Retry.
+	StateFailed State = "Failed"
+	// StateStopping tears a connection down before Disabled.
+	StateStopping State = "Stopping"
+)
+
+// Eras for the capability cache.
+const (
+	// EraModern is MCP 2026-07-28 and later.
+	EraModern = "modern"
+	// EraLegacy is MCP 2025-11-25 and earlier.
+	EraLegacy = "legacy"
+)
+
+// Supervisor timing from TDS sections 5.3.3, 5.3.4, and 5.2.6.
+const (
+	// healthInterval spaces idle health checks; it stays below the 10 min proxy limit.
+	healthInterval = 30 * time.Second
+	// healthTimeout bounds one health check.
+	healthTimeout = 10 * time.Second
+	// debounceInterval coalesces list-changed bursts into one refresh.
+	debounceInterval = 500 * time.Millisecond
+	// maxConsecutiveFailures parks a server in Failed until Retry.
+	maxConsecutiveFailures = 5
+	// readyResetAfter clears the failure counter after a long stable Ready.
+	readyResetAfter = 5 * time.Minute
+	// maxLineLength caps one stdio JSON-RPC frame at 16 MiB.
+	maxLineLength = 16 * 1024 * 1024
+	// httpReadinessWindow bounds the container HTTP discovery attempts.
+	httpReadinessWindow = 60 * time.Second
+	// httpAttemptInterval spaces the HTTP discovery attempts.
+	httpAttemptInterval = 500 * time.Millisecond
+	// httpAttemptTimeout bounds one HTTP discovery attempt.
+	httpAttemptTimeout = 5 * time.Second
+	// packageHandshakeTimeout allows package runners to download on first start.
+	packageHandshakeTimeout = 120 * time.Second
+	// defaultHandshakeTimeout bounds other handshakes.
+	defaultHandshakeTimeout = 20 * time.Second
+)
+
+// stateUpdate is one queued state notification for the dispatcher.
+type stateUpdate struct {
+	// id is the server ID.
+	id string
+	// st is the new state.
+	st State
+}
+
+// Status is a point-in-time snapshot of one supervised server.
+type Status struct {
+	// ServerID is the server row ID.
+	ServerID string
+	// Slug is the server slug.
+	Slug string
+	// State is the supervisor state.
+	State State
+	// Healthy is the health flag; meaningful only in Ready.
+	Healthy bool
+	// Reason is the last failure or wait reason.
+	Reason string
+	// Era is modern or legacy, set once Ready.
+	Era string
+	// ProtocolVersion is the negotiated MCP version, set once Ready.
+	ProtocolVersion string
+	// ChangedAt is the last state change time.
+	ChangedAt time.Time
+}
+
+// serverRow is one server row with its parsed spec for the supervisor loop.
+type serverRow struct {
+	// id is the server row ID.
+	id string
+	// slug is the server slug.
+	slug string
+	// enabled selects whether the supervisor runs the server.
+	enabled bool
+	// revision is the server configuration revision.
+	revision int64
+	// spec is the validated server spec with defaults applied.
+	spec ServerSpec
+	// callTimeout bounds one upstream call for slice 4.
+	callTimeout time.Duration
+}
+
+// dialResult is one established upstream connection with its teardown.
+type dialResult struct {
+	// session is the connected MCP session.
+	session *mcp.ClientSession
+	// modern selects server/discover health checks over ping.
+	modern bool
+	// era is modern or legacy.
+	era string
+	// protocolVersion is the negotiated MCP version.
+	protocolVersion string
+	// serverInfo is the upstream server info JSON.
+	serverInfo string
+	// containerName identifies the container for docker event restarts.
+	containerName string
+	// done closes when the connection is lost.
+	done <-chan struct{}
+	// cleanup closes the session and stops the container.
+	cleanup func(context.Context)
+}
+
+// supervisor holds the mutable state of one supervised server.
+// All fields are guarded by the manager mutex.
+type supervisor struct {
+	// id is the server row ID.
+	id string
+	// slug is the server slug for List ordering.
+	slug string
+	// revision is the last started configuration revision.
+	revision int64
+	// removed is true after the server row was deleted.
+	removed bool
+	// evicted is true after a docker die or oom event for the container.
+	evicted bool
+	// failures counts consecutive failures for backoff and the Failed latch.
+	failures int
+	// healthFails counts consecutive failed health checks.
+	healthFails int
+	// readySince marks the last Ready entry for the 5 min reset rule.
+	readySince time.Time
+	// lastActivity marks the last downstream call for idle health checks.
+	lastActivity time.Time
+	// status is the last published status.
+	status Status
+	// session is the live session, non-nil only in Ready.
+	session *mcp.ClientSession
+	// modern selects server/discover health checks over ping.
+	modern bool
+	// containerName identifies the container for docker event restarts.
+	containerName string
+	// cleanup closes the session and stops the container.
+	cleanup func(context.Context)
+	// lastCapsHash is the last stored capability hash for change detection.
+	lastCapsHash string
+	// serverInfo is the upstream server info JSON for the capability row.
+	serverInfo string
+	// refreshGen debounces list-changed bursts into one refresh.
+	refreshGen int
+	// wake signals Apply, Retry, enable, and disable; buffered cap 1.
+	wake chan struct{}
+}
+
+// Manager supervises one connection per enabled server.
+type Manager struct {
+	// mu guards the supervisor map and every supervisor field.
+	mu sync.Mutex
+	// store loads server rows and stores capability lists.
+	store *store.Store
+	// rt runs containers; nil when Docker mode is none.
+	rt *docker.Runtime
+	// resolve decrypts secret values for environment and headers.
+	resolve SecretResolver
+	// onCaps fires when a server capability hash changes.
+	onCaps func(serverID string)
+	// onState fires on every supervisor state change.
+	onState func(serverID string, st State)
+	// sups holds one supervisor per known server.
+	sups map[string]*supervisor
+	// emitCh carries state notifications to the dispatcher in order.
+	emitCh chan stateUpdate
+	// runCtx ends every supervisor on Stop.
+	runCtx context.Context
+	// runCancel ends every supervisor on Stop.
+	runCancel context.CancelFunc
+	// wg waits for supervisor goroutines on Stop.
+	wg sync.WaitGroup
+	// now returns the current time; tests inject a fake clock.
+	now func() time.Time
+	// after waits a duration; tests inject a fake clock.
+	after func(time.Duration) <-chan time.Time
+	// dialFn establishes one connection; tests script failures with it.
+	dialFn func(context.Context, serverRow, *supervisor) (dialResult, error)
+	// refreshFn stores capability lists; tests count calls with it.
+	// Nil selects refreshCapabilitiesFor.
+	refreshFn func(string, *mcp.ClientSession)
+	// healthFn runs one health check; tests script health outcomes with it.
+	healthFn func(context.Context, *mcp.ClientSession, bool) error
+}
+
+// New creates an upstream manager. rt may be nil when Docker mode is none;
+// container kinds then fail with a clear reason.
+func New(st *store.Store, rt *docker.Runtime, resolve SecretResolver, onCaps func(string), onState func(string, State)) *Manager {
+	return &Manager{
+		store:   st,
+		rt:      rt,
+		resolve: resolve,
+		onCaps:  onCaps,
+		onState: onState,
+		sups:    map[string]*supervisor{},
+		emitCh:  make(chan stateUpdate, 256),
+		now:     time.Now,
+		after:   time.After,
+	}
+}
+
+// Start loads every server row, starts a supervisor for each enabled server,
+// and subscribes to Docker events. Supervisors run until Stop. Starting
+// twice reports an error instead of dispatching twice.
+func (m *Manager) Start(ctx context.Context) error {
+	m.mu.Lock()
+	if m.runCtx != nil {
+		m.mu.Unlock()
+		return errors.New("upstream: already started")
+	}
+	m.runCtx, m.runCancel = context.WithCancel(ctx)
+	m.mu.Unlock()
+	go m.dispatch()
+	// rows holds every server row for supervisor startup.
+	rows, err := m.store.ListServers(ctx)
+	if err != nil {
+		return err
+	}
+	// row holds one server row for supervisor startup.
+	for _, row := range rows {
+		if row.Enabled == 0 {
+			continue
+		}
+		m.ensureSup(row.ID, row.Slug)
+	}
+	if m.rt != nil {
+		go m.watchEvents()
+	}
+	return nil
+}
+
+// Stop ends every supervisor and stops every container, then waits for the
+// goroutines or ctx. Serve calls docker StopAll after Stop returns.
+func (m *Manager) Stop(ctx context.Context) error {
+	m.mu.Lock()
+	// cancel ends every supervisor loop.
+	cancel := m.runCancel
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	// done closes when every supervisor goroutine exits.
+	done := make(chan struct{})
+	go func() {
+		m.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return nil
+	}
+}
+
+// Apply reloads one server row after create, update, delete, enable, or
+// disable, and restarts its supervisor as needed.
+func (m *Manager) Apply(serverID string) {
+	m.mu.Lock()
+	// row holds the reloaded row; a missing row means deletion.
+	row, err := m.loadRowLocked(serverID)
+	if err != nil {
+		// sup holds the supervisor to remove after a delete.
+		if sup, ok := m.sups[serverID]; ok {
+			sup.removed = true
+			m.pokeLocked(sup)
+		}
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Unlock()
+	m.ensureSup(row.id, row.slug)
+	m.mu.Lock()
+	// sup holds the supervisor to wake for the reload.
+	if sup, ok := m.sups[serverID]; ok {
+		m.pokeLocked(sup)
+	}
+	m.mu.Unlock()
+}
+
+// Retry clears the failure counters of one server and wakes its supervisor,
+// restarting it from Failed, NeedsConfig, or NeedsAuth.
+func (m *Manager) Retry(serverID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup holds the supervisor to reset.
+	sup, ok := m.sups[serverID]
+	if !ok {
+		return
+	}
+	sup.failures = 0
+	sup.healthFails = 0
+	sup.evicted = false
+	m.pokeLocked(sup)
+}
+
+// Status returns a copy of one server status, or false when unknown.
+func (m *Manager) Status(serverID string) (Status, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup holds the supervisor for the status copy.
+	sup, ok := m.sups[serverID]
+	if !ok {
+		return Status{}, false
+	}
+	return sup.status, true
+}
+
+// List returns a copy of every known server status ordered by slug.
+func (m *Manager) List() []Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// out holds the copied statuses.
+	out := make([]Status, 0, len(m.sups))
+	// sup holds one supervisor for the status copy.
+	for _, sup := range m.sups {
+		out = append(out, sup.status)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Slug != out[j].Slug {
+			return out[i].Slug < out[j].Slug
+		}
+		return out[i].ServerID < out[j].ServerID
+	})
+	return out
+}
+
+// Session returns the live session for one server, only when Ready.
+func (m *Manager) Session(serverID string) (*mcp.ClientSession, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup holds the supervisor for the session check.
+	sup, ok := m.sups[serverID]
+	if !ok || sup.status.State != StateReady || sup.session == nil {
+		return nil, false
+	}
+	return sup.session, true
+}
+
+// MarkActivity records downstream traffic for one server so health checks
+// skip busy servers. Slice 4 calls it on every forwarded request.
+func (m *Manager) MarkActivity(serverID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup holds the supervisor for the activity timestamp.
+	if sup, ok := m.sups[serverID]; ok {
+		sup.lastActivity = m.now()
+	}
+}
+
+// dispatch delivers state notifications in send order until Stop.
+// Per-server order holds because each supervisor transitions sequentially.
+func (m *Manager) dispatch() {
+	for {
+		select {
+		case <-m.runCtx.Done():
+			return
+		case u := <-m.emitCh:
+			if m.onState != nil {
+				m.onState(u.id, u.st)
+			}
+		}
+	}
+}
+
+// ensureSup creates and starts the supervisor goroutine for one server.
+func (m *Manager) ensureSup(id, slug string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.sups[id]; ok {
+		return
+	}
+	// sup holds the new supervisor starting Disabled.
+	sup := &supervisor{
+		id:   id,
+		slug: slug,
+		wake: make(chan struct{}, 1),
+		status: Status{
+			ServerID:  id,
+			Slug:      slug,
+			State:     StateDisabled,
+			ChangedAt: m.now(),
+		},
+	}
+	m.sups[id] = sup
+	m.wg.Add(1)
+	go m.supervise(id)
+}
+
+// dropSup removes a deleted server supervisor from the map.
+func (m *Manager) dropSup(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.sups, id)
+}
+
+// pokeLocked wakes a supervisor without blocking; the caller holds m.mu.
+func (m *Manager) pokeLocked(sup *supervisor) {
+	select {
+	case sup.wake <- struct{}{}:
+	default:
+	}
+}
+
+// drainWakeLocked empties a supervisor wake channel; the caller holds m.mu.
+func (m *Manager) drainWakeLocked(sup *supervisor) {
+	select {
+	case <-sup.wake:
+	default:
+	}
+}
+
+// loadRowLocked reads and parses one server row; the caller holds m.mu.
+// The caller must not hold m.mu across slow calls; loadRowLocked only reads.
+func (m *Manager) loadRowLocked(id string) (serverRow, error) {
+	// row holds the raw server row.
+	row, err := m.store.GetServer(m.runCtx, id)
+	if err != nil {
+		return serverRow{}, err
+	}
+	// spec holds the parsed server spec with defaults applied.
+	var spec ServerSpec
+	if err := json.Unmarshal([]byte(row.Spec), &spec); err != nil {
+		return serverRow{}, fmt.Errorf("parse spec: %w", err)
+	}
+	spec.ApplyDefaults()
+	// timeout holds the per-call bound, defaulting to 120 s.
+	timeout := time.Duration(row.CallTimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	return serverRow{
+		id: row.ID, slug: row.Slug, enabled: row.Enabled != 0,
+		revision: row.Revision, spec: spec, callTimeout: timeout,
+	}, nil
+}
+
+// setStateLocked records one state change and fires OnStateChanged outside
+// the lock; the caller holds m.mu.
+func (m *Manager) setStateLocked(sup *supervisor, st State, healthy bool, reason, era, version string) {
+	if sup.status.State == st && sup.status.Healthy == healthy && sup.status.Reason == reason &&
+		sup.status.Era == era && sup.status.ProtocolVersion == version {
+		return
+	}
+	sup.status.State = st
+	sup.status.Healthy = healthy
+	sup.status.Reason = reason
+	sup.status.Era = era
+	sup.status.ProtocolVersion = version
+	sup.status.ChangedAt = m.now()
+	// Queue the notification for the dispatcher, which preserves per-server
+	// order. The dispatcher never takes the manager lock, so the blocking
+	// send below cannot deadlock; it drops only on manager shutdown.
+	select {
+	case m.emitCh <- stateUpdate{id: sup.id, st: st}:
+	case <-m.runCtx.Done():
+	}
+}
+
+// supervise is the per-server supervisor loop: enable, backoff retries,
+// Ready service, and teardown on disable, delete, or Stop.
+func (m *Manager) supervise(id string) {
+	defer m.wg.Done()
+	// sup holds this loop supervisor, created by ensureSup.
+	m.mu.Lock()
+	sup, ok := m.sups[id]
+	m.mu.Unlock()
+	if !ok {
+		return
+	}
+	for {
+		m.mu.Lock()
+		// done reports manager shutdown.
+		done := m.runCtx.Err() != nil
+		// removed reports server deletion.
+		removed := sup.removed
+		m.mu.Unlock()
+		if done || removed {
+			m.shutdownSup(sup)
+			if removed {
+				m.dropSup(id)
+			}
+			return
+		}
+		m.mu.Lock()
+		// row holds the reloaded row; rowErr reports load failures.
+		row, rowErr := m.loadRowLocked(id)
+		m.mu.Unlock()
+		if rowErr != nil {
+			if errors.Is(rowErr, sql.ErrNoRows) {
+				m.shutdownSup(sup)
+				m.dropSup(id)
+				return
+			}
+			slog.Warn("upstream load server", "server", id, "error", rowErr)
+			if !m.sleepOrWake(sup, 5*time.Second) {
+				m.shutdownSup(sup)
+				return
+			}
+			continue
+		}
+		m.mu.Lock()
+		sup.slug = row.slug
+		sup.status.Slug = row.slug
+		// disabled reports the enabled flag flip.
+		disabled := !row.enabled
+		// latched reports five consecutive failures.
+		latched := sup.failures >= maxConsecutiveFailures
+		m.mu.Unlock()
+		if disabled {
+			m.parkDisabled(sup)
+			continue
+		}
+		if latched {
+			m.waitWake(sup)
+			continue
+		}
+		if err := row.spec.Validate(); err != nil {
+			m.mu.Lock()
+			m.setStateLocked(sup, StateFailed, false, "invalid spec: "+compactError(err), "", "")
+			sup.failures = maxConsecutiveFailures
+			m.mu.Unlock()
+			m.waitWake(sup)
+			continue
+		}
+		if m.attempt(row, sup) {
+			m.shutdownSup(sup)
+			return
+		}
+	}
+}
+
+// attempt runs one Starting to Connecting cycle and, on success, serves
+// Ready until the connection ends. It reports true on manager shutdown.
+func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
+	m.mu.Lock()
+	m.setStateLocked(sup, StateStarting, false, "", "", "")
+	sup.revision = row.revision
+	m.mu.Unlock()
+	// dialCtx bounds the handshake: 120 s for package, 20 s otherwise.
+	timeout := defaultHandshakeTimeout
+	if row.spec.Kind == KindPackage {
+		timeout = packageHandshakeTimeout
+	}
+	// dialCtx bounds one connection attempt.
+	dialCtx, cancel := context.WithTimeout(m.runCtx, timeout)
+	// cancel releases the handshake timeout resources.
+	defer cancel()
+	// res holds the established connection; derr holds the dial failure;
+	// aborted reports disable or Stop during the dial.
+	res, derr, aborted := m.dialWatch(dialCtx, cancel, row, sup)
+	if aborted {
+		return m.runCtx.Err() != nil
+	}
+	// err holds the dial failure for NeedsConfig, NeedsAuth, and backoff.
+	err := derr
+	if err != nil {
+		// ncfg reports a missing or undecryptable secret.
+		var ncfg *errNeedsConfig
+		if errors.As(err, &ncfg) {
+			m.mu.Lock()
+			m.setStateLocked(sup, StateNeedsConfig, false, compactError(ncfg.err), "", "")
+			m.mu.Unlock()
+			return !m.waitWake(sup)
+		}
+		if row.spec.Kind == KindRemote && isUnauthorized(err) {
+			m.mu.Lock()
+			m.setStateLocked(sup, StateNeedsAuth, false, compactError(err), "", "")
+			m.mu.Unlock()
+			return !m.waitWake(sup)
+		}
+		m.recordFailure(sup, compactError(err))
+		return !m.sleepOrWake(sup, backoffFor(m.failureCount(sup)))
+	}
+	m.mu.Lock()
+	sup.session = res.session
+	sup.modern = res.modern
+	sup.containerName = res.containerName
+	sup.cleanup = res.cleanup
+	sup.serverInfo = res.serverInfo
+	sup.lastCapsHash = m.storedCapsHashLocked(sup.id)
+	sup.lastActivity = m.now()
+	sup.readySince = m.now()
+	sup.healthFails = 0
+	m.setStateLocked(sup, StateReady, true, "", res.era, res.protocolVersion)
+	m.mu.Unlock()
+	m.refreshCapabilities(sup)
+	return m.runReady(row, sup, res)
+}
+
+// runReady serves Ready until the connection ends, the config changes, or
+// the manager stops. It reports true on manager shutdown.
+func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shutdown bool) {
+	// healthWait re-arms the idle health check each loop pass.
+	healthWait := m.after(healthInterval)
+	for {
+		m.mu.Lock()
+		// sess holds the live session for the health check.
+		sess := sup.session
+		// modern selects server/discover over ping.
+		modern := sup.modern
+		// idle reports no downstream call in the last health interval.
+		idle := m.now().Sub(sup.lastActivity) >= healthInterval
+		m.mu.Unlock()
+		select {
+		case <-m.runCtx.Done():
+			m.teardownRes(res)
+			m.mu.Lock()
+			m.clearSessionLocked(sup, res)
+			m.setStateLocked(sup, StateStopping, false, "", "", "")
+			m.setStateLocked(sup, StateDisabled, false, "", "", "")
+			m.mu.Unlock()
+			return true
+		case <-res.done:
+			m.teardownRes(res)
+			m.mu.Lock()
+			m.clearSessionLocked(sup, res)
+			m.noteReadyExitLocked(sup)
+			// latched reports five consecutive failures after the exit.
+			latched := sup.failures >= maxConsecutiveFailures
+			if latched {
+				m.setStateLocked(sup, StateFailed, false, "connection lost", "", "")
+			}
+			m.mu.Unlock()
+			return false
+		case <-sup.wake:
+			m.mu.Lock()
+			m.drainWakeLocked(sup)
+			// nrow holds the reloaded row for the wake cause.
+			nrow, nerr := m.loadRowLocked(row.id)
+			// gone reports deletion, disable, or a docker event eviction.
+			gone := nerr != nil || !nrow.enabled
+			// changed reports a spec revision change.
+			changed := nerr == nil && nrow.enabled && nrow.revision != sup.revision
+			// evicted reports a docker die or oom event.
+			evicted := sup.evicted
+			sup.evicted = false
+			m.mu.Unlock()
+			if nerr != nil && !errors.Is(nerr, sql.ErrNoRows) {
+				continue
+			}
+			if !gone && !evicted && !changed {
+				continue
+			}
+			m.teardownRes(res)
+			m.mu.Lock()
+			m.clearSessionLocked(sup, res)
+			m.mu.Unlock()
+			if evicted {
+				m.mu.Lock()
+				m.noteReadyExitLocked(sup)
+				m.mu.Unlock()
+			}
+			return false
+		case <-healthWait:
+			healthWait = m.after(healthInterval)
+			m.mu.Lock()
+			// idle recomputes here because the parked wait can span
+			// activity that the loop-top read predates.
+			idle = m.now().Sub(sup.lastActivity) >= healthInterval
+			sess = sup.session
+			modern = sup.modern
+			m.mu.Unlock()
+			if !idle || sess == nil {
+				continue
+			}
+			if m.checkHealth(sess, modern) {
+				continue
+			}
+			m.mu.Lock()
+			sup.healthFails++
+			// fails holds the consecutive health failures.
+			fails := sup.healthFails
+			if fails >= 3 {
+				m.mu.Unlock()
+				m.teardownRes(res)
+				m.mu.Lock()
+				m.clearSessionLocked(sup, res)
+				m.noteReadyExitLocked(sup)
+				m.setStateLocked(sup, StateFailed, false, sup.status.Reason, "", "")
+				m.mu.Unlock()
+				return false
+			}
+			m.setStateLocked(sup, StateReady, false, sup.status.Reason, sup.status.Era, sup.status.ProtocolVersion)
+			m.mu.Unlock()
+		}
+	}
+}
+
+// checkHealth runs one health check with a 10 s timeout: server/discover
+// for modern upstreams, ping for legacy ones. It reports success.
+func (m *Manager) checkHealth(sess *mcp.ClientSession, modern bool) bool {
+	// check holds the health function, overridden by unit tests.
+	check := m.healthFn
+	if check == nil {
+		check = defaultHealthCheck
+	}
+	// ctx bounds one health check.
+	ctx, cancel := context.WithTimeout(m.runCtx, healthTimeout)
+	defer cancel()
+	if err := check(ctx, sess, modern); err != nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup holds the supervisor that owns the checked session.
+	for _, sup := range m.sups {
+		if sup.session == sess {
+			sup.healthFails = 0
+			if !sup.status.Healthy {
+				m.setStateLocked(sup, StateReady, true, "", sup.status.Era, sup.status.ProtocolVersion)
+			}
+			break
+		}
+	}
+	return true
+}
+
+// defaultHealthCheck runs server/discover for modern upstreams and ping for
+// legacy ones.
+func defaultHealthCheck(ctx context.Context, sess *mcp.ClientSession, modern bool) error {
+	if modern {
+		_, err := sess.Discover(ctx, &mcp.DiscoverParams{})
+		return err
+	}
+	return sess.Ping(ctx, &mcp.PingParams{})
+}
+
+// noteReadyExitLocked counts a Ready exit as a failure unless the server
+// stayed Ready for 5 min; the caller holds m.mu.
+func (m *Manager) noteReadyExitLocked(sup *supervisor) {
+	if m.now().Sub(sup.readySince) >= readyResetAfter {
+		sup.failures = 0
+		return
+	}
+	sup.failures++
+}
+
+// recordFailure counts one dial failure, enters Failed, and keeps the last
+// reason for the server page.
+func (m *Manager) recordFailure(sup *supervisor, reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sup.failures++
+	m.setStateLocked(sup, StateFailed, false, reason, "", "")
+}
+
+// failureCount returns the consecutive failure count for backoff.
+func (m *Manager) failureCount(sup *supervisor) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return sup.failures
+}
+
+// parkDisabled moves a supervisor through Stopping to Disabled and waits.
+func (m *Manager) parkDisabled(sup *supervisor) {
+	m.mu.Lock()
+	// stopping reports whether a teardown runs below.
+	stopping := sup.status.State != StateDisabled
+	if stopping {
+		m.setStateLocked(sup, StateStopping, false, "", "", "")
+	}
+	// cleanup holds the connection teardown.
+	cleanup := sup.cleanup
+	m.mu.Unlock()
+	if stopping {
+		// ctx bounds the container stop.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if cleanup != nil {
+			cleanup(ctx)
+		}
+	}
+	m.mu.Lock()
+	sup.session = nil
+	sup.cleanup = nil
+	sup.containerName = ""
+	m.setStateLocked(sup, StateDisabled, false, "", "", "")
+	m.mu.Unlock()
+	m.waitWake(sup)
+}
+
+// shutdownSup tears a supervisor connection down on manager Stop or delete.
+func (m *Manager) shutdownSup(sup *supervisor) {
+	m.mu.Lock()
+	// cleanup holds the connection teardown.
+	cleanup := sup.cleanup
+	m.setStateLocked(sup, StateStopping, false, "", "", "")
+	m.mu.Unlock()
+	if cleanup != nil {
+		// ctx bounds the container stop.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cleanup(ctx)
+	}
+	m.mu.Lock()
+	sup.session = nil
+	sup.cleanup = nil
+	sup.containerName = ""
+	m.setStateLocked(sup, StateDisabled, false, "", "", "")
+	m.mu.Unlock()
+}
+
+// teardownRes stops one connection without touching supervisor status.
+func (m *Manager) teardownRes(res dialResult) {
+	if res.cleanup == nil {
+		return
+	}
+	// ctx bounds the container stop.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res.cleanup(ctx)
+}
+
+// clearSessionLocked drops a torn-down session; the caller holds m.mu.
+func (m *Manager) clearSessionLocked(sup *supervisor, res dialResult) {
+	if sup.session == res.session {
+		sup.session = nil
+		sup.cleanup = nil
+		sup.containerName = ""
+	}
+}
+
+// storedCapsHashLocked returns the last stored capability hash for change
+// detection across restarts; the caller holds m.mu.
+func (m *Manager) storedCapsHashLocked(id string) string {
+	// row holds the cached capability row; a missing row means no lists yet.
+	row, err := m.store.GetServerCapabilities(m.runCtx, id)
+	if err != nil {
+		return ""
+	}
+	return row.Hash
+}
+
+// sleepOrWake waits d or until Apply, Retry, or Stop; it reports false on Stop.
+func (m *Manager) sleepOrWake(sup *supervisor, d time.Duration) bool {
+	select {
+	case <-m.runCtx.Done():
+		return false
+	case <-sup.wake:
+		return true
+	case <-m.after(d):
+		return true
+	}
+}
+
+// waitWake blocks until Apply, Retry, enable, or Stop; it reports false on Stop.
+func (m *Manager) waitWake(sup *supervisor) bool {
+	select {
+	case <-m.runCtx.Done():
+		return false
+	case <-sup.wake:
+		return true
+	}
+}
+
+// backoffFor returns the wait after n consecutive failures: 1 s doubling to
+// a 60 s cap.
+func backoffFor(n int) time.Duration {
+	if n < 1 {
+		n = 1
+	}
+	// d holds 1 s shifted by the failure count.
+	d := time.Second << (n - 1)
+	if d > 60*time.Second || d <= 0 {
+		return 60 * time.Second
+	}
+	return d
+}
+
+// compactError renders one error on a single line for status reasons.
+func compactError(err error) string {
+	// first holds the first error line.
+	first := strings.SplitN(err.Error(), "\n", 2)[0]
+	return strings.TrimSpace(first)
+}
+
+// dialRes carries one completed dial from the dial goroutine.
+type dialRes struct {
+	// res holds the established connection.
+	res dialResult
+	// err holds the dial failure.
+	err error
+}
+
+// dialWatch runs one dial, aborting it on disable, Apply, Retry, or Stop so
+// that disable moves from any state to Stopping without waiting out the
+// handshake. An abandoned success is torn down immediately to avoid leaks;
+// the Docker StopAll sweep is the second guard on shutdown.
+func (m *Manager) dialWatch(dialCtx context.Context, cancel context.CancelFunc, row serverRow, sup *supervisor) (dialResult, error, bool) {
+	// dial holds the connection function, overridden by unit tests.
+	dial := m.dialFn
+	if dial == nil {
+		dial = m.dialServer
+	}
+	// ch carries the completed dial.
+	ch := make(chan dialRes, 1)
+	go func() {
+		// res holds the established connection; err holds the dial failure.
+		res, err := dial(dialCtx, row, sup)
+		ch <- dialRes{res: res, err: err}
+	}()
+	select {
+	case <-m.runCtx.Done():
+		cancel()
+		// out holds the abandoned dial for immediate teardown on success.
+		select {
+		case out := <-ch:
+			if out.err == nil {
+				m.teardownRes(out.res)
+			}
+		case <-m.after(10 * time.Second):
+		}
+		return dialResult{}, m.runCtx.Err(), true
+	case <-sup.wake:
+		cancel()
+		// out holds the abandoned dial for immediate teardown on success.
+		select {
+		case out := <-ch:
+			if out.err == nil {
+				m.teardownRes(out.res)
+			}
+		case <-m.after(10 * time.Second):
+		}
+		return dialResult{}, nil, true
+	case out := <-ch:
+		return out.res, out.err, false
+	}
+}
+
+// setConnState records a handshake state change from inside dial.
+func (m *Manager) setConnState(sup *supervisor, st State) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.setStateLocked(sup, st, false, "", "", "")
+}
+
+// scheduleRefresh debounces list-changed bursts into one capability refresh
+// 500 ms after the last notification of a server.
+func (m *Manager) scheduleRefresh(id string) {
+	m.mu.Lock()
+	// sup holds the supervisor for the generation bump.
+	sup, ok := m.sups[id]
+	if !ok {
+		m.mu.Unlock()
+		return
+	}
+	sup.refreshGen++
+	// gen holds this notification generation.
+	gen := sup.refreshGen
+	m.mu.Unlock()
+	go func() {
+		select {
+		case <-m.runCtx.Done():
+			return
+		case <-m.after(debounceInterval):
+		}
+		m.mu.Lock()
+		// cur holds the supervisor for the staleness check.
+		cur, ok := m.sups[id]
+		// fresh reports the latest generation on a Ready server.
+		fresh := ok && cur.refreshGen == gen && cur.status.State == StateReady
+		// sess holds the live session for the refresh.
+		var sess *mcp.ClientSession
+		if ok {
+			sess = cur.session
+		}
+		m.mu.Unlock()
+		if !fresh {
+			return
+		}
+		m.refreshFor(id, sess)
+	}()
+}
+
+// refreshCapabilities fetches and stores one server capability list at Ready
+// entry, firing OnCapabilitiesChanged only when the hash changed.
+func (m *Manager) refreshCapabilities(sup *supervisor) {
+	m.mu.Lock()
+	// sess holds the live session for the fetch.
+	sess := sup.session
+	m.mu.Unlock()
+	m.refreshFor(sup.id, sess)
+}
+
+// refreshFor stores capability lists through the test seam when set.
+func (m *Manager) refreshFor(id string, sess *mcp.ClientSession) {
+	if m.refreshFn != nil {
+		m.refreshFn(id, sess)
+		return
+	}
+	if sess == nil {
+		return
+	}
+	m.refreshCapabilitiesFor(id, sess)
+}
+
+// refreshCapabilitiesFor fetches all list pages and stores them with a
+// content hash, era, protocol version, and server info.
+func (m *Manager) refreshCapabilitiesFor(id string, sess *mcp.ClientSession) {
+	// ctx bounds the full list fetch.
+	ctx, cancel := context.WithTimeout(m.runCtx, 60*time.Second)
+	defer cancel()
+	// tools holds every tool page.
+	tools, err := fetchAllTools(ctx, sess)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("upstream list tools", "server", id, "error", err)
+		}
+		return
+	}
+	// prompts holds every prompt page.
+	prompts, err := fetchAllPrompts(ctx, sess)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("upstream list prompts", "server", id, "error", err)
+		}
+		return
+	}
+	// resources holds every resource page.
+	resources, err := fetchAllResources(ctx, sess)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("upstream list resources", "server", id, "error", err)
+		}
+		return
+	}
+	// templates holds every template page.
+	templates, err := fetchAllTemplates(ctx, sess)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("upstream list templates", "server", id, "error", err)
+		}
+		return
+	}
+	// toolsJSON and friends hold the encoded capability columns.
+	toolsJSON, promptsJSON, resourcesJSON, templatesJSON, hash, err := policy.MarshalLists(tools, prompts, resources, templates)
+	if err != nil {
+		slog.Warn("upstream marshal capabilities", "server", id, "error", err)
+		return
+	}
+	m.mu.Lock()
+	// sup holds the supervisor for the change check.
+	sup, ok := m.sups[id]
+	// changed reports a new hash since the last store.
+	changed := ok && hash != sup.lastCapsHash
+	// era holds the cached era for the store row.
+	era := ""
+	// version holds the cached protocol version for the store row.
+	version := ""
+	if ok {
+		era = sup.status.Era
+		version = sup.status.ProtocolVersion
+	}
+	m.mu.Unlock()
+	if !changed {
+		return
+	}
+	// info holds the cached server info JSON.
+	info := "{}"
+	m.mu.Lock()
+	if sup, ok := m.sups[id]; ok && sup.serverInfo != "" {
+		info = sup.serverInfo
+	}
+	m.mu.Unlock()
+	if err := m.store.UpsertServerCapabilities(ctx, db.UpsertServerCapabilitiesParams{
+		ServerID: id, Tools: toolsJSON, Prompts: promptsJSON,
+		Resources: resourcesJSON, Templates: templatesJSON, Hash: hash,
+		Era: era, ProtocolVersion: version, ServerInfo: info,
+		FetchedAt: m.now().UnixMilli(),
+	}); err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("upstream store capabilities", "server", id, "error", err)
+		}
+		return
+	}
+	m.mu.Lock()
+	if sup, ok := m.sups[id]; ok {
+		sup.lastCapsHash = hash
+	}
+	// cb holds the capability callback fired outside the lock.
+	cb := m.onCaps
+	m.mu.Unlock()
+	if cb != nil {
+		cb(id)
+	}
+}
+
+// fetchAllTools returns every tool across list pages.
+func fetchAllTools(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Tool, error) {
+	// out holds the accumulated tools.
+	var out []*mcp.Tool
+	// cursor holds the pagination position.
+	cursor := ""
+	for {
+		// page holds one tool list page.
+		page, err := sess.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page.Tools...)
+		if page.NextCursor == "" {
+			return out, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+// fetchAllPrompts returns every prompt across list pages.
+func fetchAllPrompts(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Prompt, error) {
+	// out holds the accumulated prompts.
+	var out []*mcp.Prompt
+	// cursor holds the pagination position.
+	cursor := ""
+	for {
+		// page holds one prompt list page.
+		page, err := sess.ListPrompts(ctx, &mcp.ListPromptsParams{Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page.Prompts...)
+		if page.NextCursor == "" {
+			return out, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+// fetchAllResources returns every resource across list pages.
+func fetchAllResources(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Resource, error) {
+	// out holds the accumulated resources.
+	var out []*mcp.Resource
+	// cursor holds the pagination position.
+	cursor := ""
+	for {
+		// page holds one resource list page.
+		page, err := sess.ListResources(ctx, &mcp.ListResourcesParams{Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page.Resources...)
+		if page.NextCursor == "" {
+			return out, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+// fetchAllTemplates returns every resource template across list pages.
+func fetchAllTemplates(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.ResourceTemplate, error) {
+	// out holds the accumulated templates.
+	var out []*mcp.ResourceTemplate
+	// cursor holds the pagination position.
+	cursor := ""
+	for {
+		// page holds one template list page.
+		page, err := sess.ListResourceTemplates(ctx, &mcp.ListResourceTemplatesParams{Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page.ResourceTemplates...)
+		if page.NextCursor == "" {
+			return out, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+// watchEvents restarts servers whose containers die or run out of memory.
+func (m *Manager) watchEvents() {
+	if m.rt == nil {
+		return
+	}
+	// events carries die and oom events for this installation.
+	events := m.rt.Events(m.runCtx)
+	for {
+		select {
+		case <-m.runCtx.Done():
+			return
+		case ev, ok := <-events:
+			if !ok {
+				return
+			}
+			m.mu.Lock()
+			// sup holds the supervisor that owns the event container.
+			var sup *supervisor
+			for _, s := range m.sups {
+				if s.containerName != "" && s.containerName == ev.Container {
+					sup = s
+					break
+				}
+			}
+			if sup != nil {
+				sup.evicted = true
+				m.pokeLocked(sup)
+			}
+			m.mu.Unlock()
+		}
+	}
+}

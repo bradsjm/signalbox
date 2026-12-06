@@ -1,0 +1,341 @@
+// Contract: BuildProfileView exposes exactly the tools, prompts, resources,
+// and templates the profile rules allow, with deterministic names and order
+// and a revision hash that tracks the exposed set; Authenticate maps tokens
+// to clients through the reloaded cache.
+// Defect: a wrong rule evaluation leaks tools to another profile or hides
+// allowed tools; an unstable revision causes endless downstream resyncs.
+// No stronger test covers this: no earlier test exercises profile evaluation.
+package policy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"signalbox/internal/store"
+)
+
+// toolDef builds a cached tool with a valid object input schema.
+func toolDef(name string) *mcp.Tool {
+	return &mcp.Tool{Name: name, Description: "d " + name, InputSchema: map[string]any{"type": "object"}}
+}
+
+// badTool builds a cached tool with an invalid input schema.
+func badTool(name string) *mcp.Tool {
+	return &mcp.Tool{Name: name, Description: "bad " + name, InputSchema: map[string]any{"type": "array"}}
+}
+
+// promptDef builds a cached prompt.
+func promptDef(name string) *mcp.Prompt {
+	return &mcp.Prompt{Name: name, Description: "p " + name}
+}
+
+// resourceDef builds a cached resource.
+func resourceDef(name, uri string) *mcp.Resource {
+	return &mcp.Resource{Name: name, URI: uri, MIMEType: "text/plain"}
+}
+
+// templateDef builds a cached resource template.
+func templateDef(name, template string) *mcp.ResourceTemplate {
+	return &mcp.ResourceTemplate{Name: name, URITemplate: template}
+}
+
+// caps builds server input with the given slug and tools.
+func caps(id, slug string, tools ...*mcp.Tool) ServerCaps {
+	return ServerCaps{
+		ServerID: id, Slug: slug, Enabled: true,
+		Cached: &CachedLists{Tools: tools},
+	}
+}
+
+// exposedNames returns the exposed tool names in order.
+func exposedNames(view ProfileView) []string {
+	// out holds the names in view order.
+	out := make([]string, 0, len(view.Tools))
+	for _, t := range view.Tools {
+		out = append(out, t.Name)
+	}
+	return out
+}
+
+func TestBuildProfileViewRules(t *testing.T) {
+	// github holds a server with two tools, one prompt, and one resource.
+	github := caps("s1", "github", toolDef("search"), toolDef("create"))
+	github.Cached.Prompts = []*mcp.Prompt{promptDef("review")}
+	github.Cached.Resources = []*mcp.Resource{resourceDef("docs", "doc://readme")}
+	github.Cached.Templates = []*mcp.ResourceTemplate{templateDef("item", "doc://item/{id}")}
+	// pg holds a second server with one tool.
+	pg := caps("s2", "pg", toolDef("query"))
+
+	t.Run("all rule exposes all sorted", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// view holds the exposed set.
+		view := BuildProfileView(profile, []ServerCaps{pg, github}, "__")
+		// want holds the sorted exposed names.
+		want := []string{"github__create", "github__search", "pg__query"}
+		if got := exposedNames(view); stringsJoin(got) != stringsJoin(want) {
+			t.Fatalf("tools = %v, want %v", got, want)
+		}
+		if len(view.Prompts) != 1 || view.Prompts[0].Name != "github__review" {
+			t.Fatalf("prompts = %+v, want [github__review]", view.Prompts)
+		}
+		if len(view.Resources) != 1 || view.Resources[0].URI != "doc://readme" {
+			t.Fatalf("resources = %+v, want [doc://readme]", view.Resources)
+		}
+		if len(view.Templates) != 1 || view.Templates[0].URITemplate != "doc://item/{id}" {
+			t.Fatalf("templates = %+v, want [doc://item/{id}]", view.Templates)
+		}
+		if len(view.Skipped) != 0 {
+			t.Fatalf("skipped = %+v, want none", view.Skipped)
+		}
+	})
+
+	t.Run("server rule includes later tools", func(t *testing.T) {
+		// profile holds a server rule for github only.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleServer, ServerID: "s1"}}}
+		// view holds the first exposure.
+		view := BuildProfileView(profile, []ServerCaps{github}, "__")
+		if got := exposedNames(view); stringsJoin(got) != "github__create,github__search" {
+			t.Fatalf("tools = %v, want both github tools", got)
+		}
+		// later holds the same server with a tool added upstream.
+		later := caps("s1", "github", toolDef("search"), toolDef("create"), toolDef("close"))
+		// next holds the exposure after the upstream adds a tool.
+		next := BuildProfileView(profile, []ServerCaps{later}, "__")
+		if got := exposedNames(next); stringsJoin(got) != "github__close,github__create,github__search" {
+			t.Fatalf("tools = %v, want the new tool included", got)
+		}
+	})
+
+	t.Run("tool rule excludes new tools but shows prompts", func(t *testing.T) {
+		// profile holds a single tool rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleTool, ServerID: "s1", ToolName: "search"}}}
+		// wider holds the server with a tool added upstream.
+		wider := caps("s1", "github", toolDef("search"), toolDef("create"))
+		wider.Cached.Prompts = []*mcp.Prompt{promptDef("review")}
+		wider.Cached.Resources = []*mcp.Resource{resourceDef("docs", "doc://readme")}
+		// view holds the exposure.
+		view := BuildProfileView(profile, []ServerCaps{wider}, "__")
+		if got := exposedNames(view); stringsJoin(got) != "github__search" {
+			t.Fatalf("tools = %v, want only github__search", got)
+		}
+		if len(view.Prompts) != 1 || view.Prompts[0].Name != "github__review" {
+			t.Fatalf("prompts = %+v, want [github__review]", view.Prompts)
+		}
+		if len(view.Resources) != 1 || view.Resources[0].URI != "doc://readme" {
+			t.Fatalf("resources = %+v, want [doc://readme]", view.Resources)
+		}
+	})
+
+	t.Run("disabled server excluded", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// off holds a disabled server.
+		off := caps("s1", "github", toolDef("search"))
+		off.Enabled = false
+		// view holds the exposure.
+		view := BuildProfileView(profile, []ServerCaps{off}, "__")
+		if len(view.Tools) != 0 {
+			t.Fatalf("tools = %+v, want none", view.Tools)
+		}
+	})
+
+	t.Run("disabled tool excluded", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// srv holds a server with one disabled tool.
+		srv := caps("s1", "github", toolDef("search"), toolDef("create"))
+		srv.ToolsEnabled = map[string]bool{"create": false}
+		// view holds the exposure.
+		view := BuildProfileView(profile, []ServerCaps{srv}, "__")
+		if got := exposedNames(view); stringsJoin(got) != "github__search" {
+			t.Fatalf("tools = %v, want only github__search", got)
+		}
+	})
+
+	t.Run("server without cache contributes nothing", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// view holds the exposure for a cacheless server.
+		view := BuildProfileView(profile, []ServerCaps{{ServerID: "s1", Slug: "github", Enabled: true}}, "__")
+		if len(view.Tools) != 0 || len(view.Prompts) != 0 || len(view.Resources) != 0 {
+			t.Fatalf("view = %+v, want empty", view)
+		}
+	})
+
+	t.Run("uri conflict first slug wins", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// a holds the later slug, b the earlier slug, both listing one URI.
+		a := caps("sa", "zzz", toolDef("t"))
+		a.Cached.Resources = []*mcp.Resource{resourceDef("r", "doc://same")}
+		b := caps("sb", "aaa", toolDef("t"))
+		b.Cached.Resources = []*mcp.Resource{resourceDef("r", "doc://same")}
+		// view holds the routed exposure.
+		view := BuildProfileView(profile, []ServerCaps{a, b}, "__")
+		if len(view.Resources) != 1 || view.Resources[0].ServerID != "sb" {
+			t.Fatalf("resources = %+v, want the aaa server to win", view.Resources)
+		}
+		if len(view.Conflicts) != 1 || view.Conflicts[0].URI != "doc://same" || view.Conflicts[0].WinnerServerID != "sb" ||
+			stringsJoin(view.Conflicts[0].LoserServerIDs) != "sa" {
+			t.Fatalf("conflicts = %+v, want doc://same won by sb", view.Conflicts)
+		}
+	})
+
+	t.Run("invalid definitions skipped with reasons", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// srv holds invalid tool, resource, and template definitions.
+		srv := caps("s1", "github", toolDef("ok"), badTool("bad"))
+		srv.Cached.Resources = []*mcp.Resource{resourceDef("r", "http://exa mple.com")}
+		srv.Cached.Templates = []*mcp.ResourceTemplate{templateDef("t", "doc://{unclosed")}
+		// view holds the exposure.
+		view := BuildProfileView(profile, []ServerCaps{srv}, "__")
+		if got := exposedNames(view); stringsJoin(got) != "github__ok" {
+			t.Fatalf("tools = %v, want only github__ok", got)
+		}
+		// reasons maps skipped names to reason codes.
+		reasons := map[string]string{}
+		for _, s := range view.Skipped {
+			reasons[s.Name] = s.Reason
+		}
+		if reasons["bad"] != ReasonBadInputSchema {
+			t.Fatalf("bad tool reason = %q, want %q", reasons["bad"], ReasonBadInputSchema)
+		}
+		if reasons["r"] != ReasonBadURI {
+			t.Fatalf("bad resource reason = %q, want %q", reasons["r"], ReasonBadURI)
+		}
+		if reasons["t"] != ReasonBadURITemplate {
+			t.Fatalf("bad template reason = %q, want %q", reasons["t"], ReasonBadURITemplate)
+		}
+	})
+
+	t.Run("dash separator", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// view holds the exposure with the dash separator.
+		view := BuildProfileView(profile, []ServerCaps{pg}, "-")
+		if got := exposedNames(view); stringsJoin(got) != "pg-query" {
+			t.Fatalf("tools = %v, want [pg-query]", got)
+		}
+	})
+
+	t.Run("deny by default", func(t *testing.T) {
+		// view holds the exposure with no rules.
+		view := BuildProfileView(Profile{ID: "p"}, []ServerCaps{github, pg}, "__")
+		if len(view.Tools) != 0 || len(view.Prompts) != 0 || len(view.Resources) != 0 {
+			t.Fatalf("view = %+v, want empty", view)
+		}
+	})
+}
+
+// stringsJoin joins names for literal comparison.
+func stringsJoin(names []string) string {
+	// out accumulates the comma-joined names.
+	out := ""
+	for i, n := range names {
+		if i > 0 {
+			out += ","
+		}
+		out += n
+	}
+	return out
+}
+
+func TestBuildProfileViewRevision(t *testing.T) {
+	// github holds two tools and one prompt.
+	github := caps("s1", "github", toolDef("b"), toolDef("a"))
+	github.Cached.Prompts = []*mcp.Prompt{promptDef("p")}
+	github.Cached.Resources = []*mcp.Resource{resourceDef("r", "doc://r")}
+	// pg holds one tool.
+	pg := caps("s2", "pg", toolDef("q"))
+	// profile holds the all-servers rule.
+	profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+	// base holds the revision for the canonical input order.
+	base := BuildProfileView(profile, []ServerCaps{github, pg}, "__").Revision
+	if base == "" {
+		t.Fatalf("revision is empty")
+	}
+	// permutations holds input orders of the same exposed set.
+	permutations := [][]ServerCaps{
+		{pg, github},
+		{github, pg},
+		{{ServerID: "s2", Slug: "pg", Enabled: true, Cached: &CachedLists{Tools: []*mcp.Tool{toolDef("q")}}},
+			{ServerID: "s1", Slug: "github", Enabled: true, Cached: &CachedLists{
+				Tools:     []*mcp.Tool{toolDef("a"), toolDef("b")},
+				Prompts:   []*mcp.Prompt{promptDef("p")},
+				Resources: []*mcp.Resource{resourceDef("r", "doc://r")},
+			}}},
+	}
+	for i, in := range permutations {
+		if got := BuildProfileView(profile, in, "__").Revision; got != base {
+			t.Fatalf("permutation %d revision = %q, want %q", i, got, base)
+		}
+	}
+	// changed holds a server with one more tool.
+	changed := caps("s1", "github", toolDef("b"), toolDef("a"), toolDef("c"))
+	changed.Cached.Prompts = []*mcp.Prompt{promptDef("p")}
+	changed.Cached.Resources = []*mcp.Resource{resourceDef("r", "doc://r")}
+	if got := BuildProfileView(profile, []ServerCaps{changed, pg}, "__").Revision; got == base {
+		t.Fatalf("changed set revision = %q, want a different revision", got)
+	}
+	// disabled holds the same set with one tool disabled.
+	disabled := caps("s1", "github", toolDef("b"), toolDef("a"))
+	disabled.Cached.Prompts = []*mcp.Prompt{promptDef("p")}
+	disabled.Cached.Resources = []*mcp.Resource{resourceDef("r", "doc://r")}
+	disabled.ToolsEnabled = map[string]bool{"a": false}
+	if got := BuildProfileView(profile, []ServerCaps{disabled, pg}, "__").Revision; got == base {
+		t.Fatalf("disabled tool revision = %q, want a different revision", got)
+	}
+}
+
+func TestAuthenticate(t *testing.T) {
+	// ctx bounds the store calls.
+	ctx := context.Background()
+	t.Setenv("SIGNALBOX_MASTER_KEY", freshMasterKey(t))
+	// st holds a store with the seeded default profile.
+	st, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatalf("Open() = %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	// raw holds the token bytes; sum holds the SHA-256 digest.
+	raw := "sb_test-token-value"
+	sum := sha256.Sum256([]byte(raw))
+	if err := st.CreateClient(ctx, store.CreateClientParams{
+		ID: "c1", Name: "cursor", ProfileID: "default", TokenHash: sum[:], TokenPrefix: "sb_t",
+	}); err != nil {
+		t.Fatalf("CreateClient() = %v", err)
+	}
+	// cache holds the reloaded token map.
+	cache := NewCache(st)
+	if err := cache.Reload(ctx); err != nil {
+		t.Fatalf("Reload() = %v", err)
+	}
+	// clientID holds the authenticated client; profileID holds its profile.
+	clientID, profileID, ok := cache.Authenticate(raw)
+	if !ok || clientID != "c1" || profileID != "default" {
+		t.Fatalf("Authenticate() = (%q, %q, %v), want (c1, default, true)", clientID, profileID, ok)
+	}
+	if _, _, ok := cache.Authenticate("sb_wrong"); ok {
+		t.Fatalf("Authenticate(wrong) = true, want false")
+	}
+	if _, _, ok := cache.Authenticate(""); ok {
+		t.Fatalf("Authenticate(empty) = true, want false")
+	}
+	// want holds the known SHA-256 hex of "abc".
+	want := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	if got := HashToken("abc"); got != want {
+		t.Fatalf("HashToken(abc) = %q, want %q", got, want)
+	}
+}
+
+// freshMasterKey returns a base64 32-byte zero key for store tests.
+func freshMasterKey(t *testing.T) string {
+	t.Helper()
+	return base64.StdEncoding.EncodeToString(make([]byte, 32))
+}
