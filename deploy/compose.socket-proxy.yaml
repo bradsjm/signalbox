@@ -1,0 +1,39 @@
+# Signalbox with the host Docker socket behind a filtering proxy ("socket-proxy" mode).
+services:
+  # The gateway. It reaches the Docker API only through docker-proxy.
+  signalbox:
+    image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
+    init: true
+    restart: unless-stopped
+    # The gateway stops its containers on SIGTERM (up to 15 s) and flushes telemetry (up to 15 s).
+    # Docker's default of 10 s would kill it first.
+    stop_grace_period: 40s
+    ports: ["127.0.0.1:${SIGNALBOX_HOST_PORT:-8080}:8080"]
+    environment:
+      SIGNALBOX_PUBLIC_URL: ${SIGNALBOX_PUBLIC_URL:-http://localhost:8080}
+      DOCKER_HOST: tcp://docker-proxy:2375
+    volumes: ["signalbox-data:/data"]
+    networks: [default, docker-api]
+    depends_on: [docker-proxy]
+  # The Docker socket proxy. The flags below decide which API groups the gateway can use.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:3.4@sha256:176254e4ac5b6d95baa498748b832b7473708154724c5208fbb788efa38a5c28
+    restart: unless-stopped
+    environment:
+      # M0 spike 1 checked this list. EXEC=0 blocks /exec/{id}/start (403).
+      INFO: 1
+      CONTAINERS: 1
+      IMAGES: 1
+      NETWORKS: 1
+      VOLUMES: 1
+      EVENTS: 1
+      POST: 1
+      EXEC: 0
+    # The :ro flag does not make the API read-only. The proxy flags control the API.
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    networks: [docker-api]
+networks:
+  default: {}
+  docker-api: { internal: true }
+volumes:
+  signalbox-data: {}

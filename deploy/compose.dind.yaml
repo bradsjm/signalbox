@@ -1,0 +1,44 @@
+# Signalbox with a private Docker daemon in a sidecar container ("dind" mode).
+services:
+  # The gateway. It talks to the dind daemon over TLS.
+  signalbox:
+    image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
+    init: true
+    restart: unless-stopped
+    # The gateway stops its containers on SIGTERM (up to 15 s) and flushes telemetry (up to 15 s).
+    # Docker's default of 10 s would kill it first.
+    stop_grace_period: 40s
+    ports: ["127.0.0.1:${SIGNALBOX_HOST_PORT:-8080}:8080"]
+    environment:
+      SIGNALBOX_PUBLIC_URL: ${SIGNALBOX_PUBLIC_URL:-http://localhost:8080}
+      DOCKER_HOST: tcp://dind:2376
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
+    volumes:
+      - signalbox-data:/data
+      - dind-certs-client:/certs/client:ro
+    depends_on:
+      dind: { condition: service_healthy }
+  # The private Docker daemon that runs the MCP server containers.
+  dind:
+    image: docker:29.10.1-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679
+    restart: unless-stopped
+    healthcheck:   # The client certificates exist and the daemon answers.
+      test: ["CMD-SHELL", "test -f /certs/client/cert.pem && docker info >/dev/null"]
+      interval: 2s
+      retries: 30
+    privileged: true          # With Sysbox: remove this line and set runtime: sysbox-runc.
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+      DOCKER_TLS_SAN: DNS:dind   # The server certificate must be valid for the name in DOCKER_HOST.
+    volumes:
+      - dind-certs-ca:/certs/ca
+      - dind-certs-client:/certs/client
+      - dind-data:/var/lib/docker
+      - signalbox-workspace:/workspace
+volumes:
+  signalbox-data: {}
+  dind-certs-ca: {}
+  dind-certs-client: {}
+  dind-data: {}
+  signalbox-workspace: {}
