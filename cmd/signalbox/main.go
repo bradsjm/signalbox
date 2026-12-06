@@ -29,6 +29,7 @@ import (
 	"signalbox/internal/httpserver"
 	"signalbox/internal/policy"
 	"signalbox/internal/store"
+	"signalbox/internal/telemetry"
 	"signalbox/internal/upstream"
 )
 
@@ -191,6 +192,28 @@ func runServe() error {
 	}
 	defer st.Close()
 	slog.Info("store opened", "install_id", st.InstallID())
+	// tel records finished calls and keeps the live state.
+	tel := telemetry.New(st)
+	// telCtx bounds the telemetry background loops.
+	telCtx, stopTel := context.WithCancel(ctx)
+	go tel.Run(telCtx)
+	// The defer registers after the store close and before the teardown
+	// defer below, so it runs after the gateway and upstream manager stop
+	// and before the store closes.
+	defer func() {
+		stopTel()
+		// closeCtx bounds the final call flush to 15 s.
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer closeCancel()
+		// closeErr reports the final flush failure.
+		if closeErr := tel.Close(closeCtx); closeErr != nil {
+			slog.Warn("telemetry close", "error", closeErr)
+		}
+		// n is the number of call records lost this run.
+		if n := tel.Dropped(); n > 0 {
+			slog.Warn("telemetry dropped call records", "count", n)
+		}
+	}()
 	// dockerCtx bounds the runtime connection lifetime.
 	dockerCtx, stopDocker := context.WithCancel(context.Background())
 	// stopDocker releases the runtime connection on every exit path.
@@ -215,7 +238,8 @@ func runServe() error {
 	// once it exists after the manager starts.
 	var gw *gateway.Gateway
 	// upstreamMgr supervises one connection per enabled server.
-	upstreamMgr := upstream.New(st, dockerRT, st.RevealSecret,
+	var upstreamMgr *upstream.Manager
+	upstreamMgr = upstream.New(st, dockerRT, st.RevealSecret,
 		func(serverID string) {
 			slog.Info("upstream capabilities changed", "server", serverID)
 			if gw != nil {
@@ -230,6 +254,9 @@ func runServe() error {
 		},
 		func(serverID string, state upstream.State) {
 			slog.Info("upstream state", "server", serverID, "state", string(state))
+			// status holds the health flag; the dispatcher runs after upstreamMgr is set.
+			status, _ := upstreamMgr.Status(serverID)
+			tel.ServerState(serverID, string(state), status.Healthy)
 		},
 		upstream.WithProgressHandler(func(serverID string, pctx context.Context, req *mcp.ProgressNotificationClientRequest) {
 			if gw != nil {
@@ -281,10 +308,12 @@ func runServe() error {
 	// era routing, and bearer auth over the policy cache.
 	gw = gateway.New(st, policyCache, upstreamMgr, version,
 		gateway.WithOnCall(func(ev gateway.CallEvent) {
-			slog.Debug("downstream call", "client", ev.ClientID, "agent", ev.AgentName,
-				"era", ev.Era, "server", ev.ServerID, "kind", ev.Kind,
-				"name", ev.Name, "outcome", ev.Outcome, "error", ev.Error,
-				"duration_ms", ev.Duration.Milliseconds())
+			tel.Record(telemetry.Call{
+				Started: ev.Started, Duration: ev.Duration, ClientID: ev.ClientID,
+				AgentName: ev.AgentName, AgentVersion: ev.AgentVersion, Era: ev.Era,
+				ServerID: ev.ServerID, Kind: ev.Kind, Name: ev.Name,
+				Outcome: ev.Outcome, Error: ev.Error,
+			})
 		}),
 	)
 	if err := upstreamMgr.Start(ctx); err != nil {
