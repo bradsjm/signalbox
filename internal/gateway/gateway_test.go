@@ -1317,6 +1317,55 @@ func TestGateway_Close(t *testing.T) {
 	}
 }
 
+// TestGateway_CloseCancelsLegacyCall checks that Close does not wait for a
+// running legacy tool call: the SDK session close waits for in-flight
+// requests and does not cancel them, so a 30 s call held shutdown for 30 s.
+func TestGateway_CloseCancelsLegacyCall(t *testing.T) {
+	env := newTestEnv(t, 1)
+	env.addProfile(t, "p", "P", "srv-aaa")
+	env.addClient(t, "c1", "p", "token-close-legacy")
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	firstProgress := make(chan struct{}, 1)
+	legacy := dialLegacy(t, env.url, "token-close-legacy", &mcp.ClientOptions{
+		ProgressNotificationHandler: func(context.Context, *mcp.ProgressNotificationClientRequest) {
+			select {
+			case firstProgress <- struct{}{}:
+			default:
+			}
+		},
+	})
+	inFlight := make(chan error, 1)
+	go func() {
+		// n=3000 paces updates for about 30 s, far longer than the bound below.
+		params := &mcp.CallToolParams{Name: "aaa__progress", Arguments: map[string]any{"n": 3000}}
+		params.SetProgressToken(int64(9))
+		_, err := legacy.CallTool(context.Background(), params)
+		inFlight <- err
+	}()
+	// The first relayed update proves the legacy call is running in the gateway.
+	waitForStruct(t, "first legacy progress", 20*time.Second, firstProgress)
+	closed := make(chan struct{})
+	go func() {
+		env.gw.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("Close waited for the running legacy call")
+	}
+	select {
+	case err := <-inFlight:
+		if err == nil {
+			t.Fatalf("legacy call succeeded after Close, want an error")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("legacy call did not end after Close")
+	}
+}
+
 // TestGateway_CacheScope checks that list results advertise the private
 // cache ttl while resources/read carries no list ttl.
 func TestGateway_CacheScope(t *testing.T) {

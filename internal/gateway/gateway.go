@@ -178,6 +178,12 @@ type Gateway struct {
 	modern map[string]map[uint64]context.CancelFunc
 	// modernSeq numbers in-flight modern requests for the cancel map.
 	modernSeq atomic.Uint64
+	// callsMu guards calls.
+	callsMu sync.Mutex
+	// calls holds the cancel function of every handler call in flight, legacy
+	// and modern. Close cancels them, because the SDK session close waits for
+	// running calls and does not cancel them.
+	calls map[uint64]context.CancelFunc
 	// progressMu guards progress.
 	progressMu sync.Mutex
 	// progress maps gateway-unique upstream tokens to downstream routes.
@@ -284,6 +290,15 @@ func (g *Gateway) Close() {
 	pending := g.modern
 	g.modern = map[string]map[uint64]context.CancelFunc{}
 	g.modernMu.Unlock()
+	g.callsMu.Lock()
+	// running holds the handler calls in flight for shutdown.
+	running := g.calls
+	g.calls = map[uint64]context.CancelFunc{}
+	g.callsMu.Unlock()
+	// cancel ends one running handler call, so the session close below does not wait for it.
+	for _, cancel := range running {
+		cancel()
+	}
 	// cancels holds one in-flight modern request for shutdown.
 	for _, cancels := range pending {
 		// cancel ends one in-flight modern request.

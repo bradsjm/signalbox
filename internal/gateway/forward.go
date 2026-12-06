@@ -26,6 +26,10 @@ import (
 func (g *Gateway) receiveMiddleware() mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			// callCtx is the handler context that Close cancels on shutdown.
+			callCtx, untrack := g.trackCall(ctx)
+			defer untrack()
+			ctx = callCtx
 			// clientID holds the authenticated downstream client.
 			clientID := requestClient(req)
 			g.recordSession(req, clientID)
@@ -46,6 +50,28 @@ func (g *Gateway) receiveMiddleware() mcp.Middleware {
 			}
 			return res, callErr
 		}
+	}
+}
+
+// trackCall registers a cancellable context for one handler call so Close
+// can end it. It returns the child context and a function that cancels and
+// unregisters it.
+func (g *Gateway) trackCall(ctx context.Context) (context.Context, func()) {
+	// child is the cancellable handler context.
+	child, cancel := context.WithCancel(ctx)
+	// id numbers this call in the cancel map.
+	id := g.modernSeq.Add(1)
+	g.callsMu.Lock()
+	if g.calls == nil {
+		g.calls = map[uint64]context.CancelFunc{}
+	}
+	g.calls[id] = cancel
+	g.callsMu.Unlock()
+	return child, func() {
+		g.callsMu.Lock()
+		delete(g.calls, id)
+		g.callsMu.Unlock()
+		cancel()
 	}
 }
 
