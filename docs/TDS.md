@@ -224,7 +224,7 @@ Facts from the Docker research:
 - `docker:dind` generates TLS certificates and listens on port 2376 when `DOCKER_TLS_CERTDIR` is set. Current stable tag: `29.10.1-dind` (2026-11-24).
 - Rootless dind (`docker:dind-rootless`) still requires `--privileged`, per the Docker rootless documentation.
 - Sysbox runs Docker in a container without `--privileged`. The host must have Sysbox installed.
-- Tecnativa `docker-socket-proxy` (release `v0.6.0`) allows API sections with environment flags. It controls `/exec` separately from container endpoints. `/info` needs `INFO=1`, which is off by default.
+- Tecnativa `docker-socket-proxy` (Docker Hub tag `3.4`; the GitHub release `v0.6.0` is not a Docker Hub tag) allows API sections with environment flags. It controls `/exec` separately from container endpoints. `/info` needs `INFO=1`, which is off by default.
 
 ---
 
@@ -288,7 +288,7 @@ Process model: one Go process and one gateway instance. Durable state lives in S
 4. If the `MCP-Protocol-Version` header is `2026-07-28` or later, send the request to the modern handler.
 5. Else, send the request to the legacy handler. This covers `initialize`, requests with `Mcp-Session-Id`, and the legacy `GET` and `DELETE` requests.
 
-Reason for two handlers: in go-sdk `v1.9.0`, the Streamable HTTP handler accepts `2026-07-28` only when `Stateless` is true, and a stateless handler cannot keep legacy sessions. A stateful handler rejects modern requests with `UnsupportedProtocolVersionError`. Legacy clients need sessions, because they receive `list_changed` notifications on the GET stream and `elicitation/create` as a server-to-client request. M0 spike 2 confirms that modern clients send the header on every request.
+Reason for two handlers: in go-sdk `v1.9.0`, the Streamable HTTP handler accepts `2026-07-28` only when `Stateless` is true, and a stateless handler cannot keep legacy sessions. A stateful handler rejects modern requests with `UnsupportedProtocolVersionError`. Legacy clients need sessions, because they receive `list_changed` notifications on the GET stream and `elicitation/create` as a server-to-client request. The spec requires the header on every modern POST, and a server may treat a request without it as legacy (M0 spike 4). M0 spike 2 ran this router with real go-sdk clients of both eras.
 
 Both handlers use the same `getServer(request)` function. It returns the profile server of the principal's profile. Thus no MCP server is built for each request.
 
@@ -391,7 +391,7 @@ Era combinations:
 | Legacy with session | Modern | The gateway handler returns the input-required result. The SDK server middleware for legacy clients sends `elicitation/create` to the client and runs the handler again with the responses. |
 | Any | Legacy | M1: the gateway client sets no elicitation, sampling, or roots handlers, so it does not declare these capabilities in its `initialize` request. The upstream must work without them. M2: the gateway sets `ClientOptions.ElicitationHandler` and bridges an upstream `elicitation/create` request to MRTR with a pending-call registry in memory (timeout 10 min). |
 
-Capabilities: on each forwarded request to a modern upstream, the gateway sets `_meta["io.modelcontextprotocol/clientCapabilities"]` to the elicitation modes (form, URL) that the downstream client declared. M0 spike 3 confirms that the go-sdk client lets request `_meta` keys replace the keys that it adds. Thus an upstream sends only input requests that the client can answer, and it can use its own fallback for clients without elicitation. Legacy downstream sessions declare their capabilities in `initialize`, and the gateway uses those.
+Capabilities: on each forwarded request to a modern upstream, the gateway sets `_meta["io.modelcontextprotocol/clientCapabilities"]` to the elicitation modes (form, URL) that the downstream client declared. M0 spike 3 confirmed that the go-sdk client lets request `_meta` keys replace the keys that it adds. Thus an upstream sends only input requests that the client can answer, and it can use its own fallback for clients without elicitation. Legacy downstream sessions declare their capabilities in `initialize`, and the gateway uses those.
 
 #### 5.2.6 Change notifications
 
@@ -414,7 +414,13 @@ Forwarding of resource subscriptions (`resourceSubscriptions`) is in M3.
 
 #### 5.3.2 Era detection
 
-Each upstream connection uses a go-sdk `Client`. `Client.Connect` probes with `server/discover` and falls back to `initialize`. The client sets `MultiRoundTrip.Disabled = true` (section 5.2.5) and the list-changed handlers (`ToolListChangedHandler` and the matching prompt and resource handlers). The gateway caches the era for each server revision and shows the era and protocol version on the server page.
+Each upstream connection uses a go-sdk `Client`. The first handshake depends on the transport:
+
+- HTTP kinds (`container-http`, `remote`): modern first. `Client.Connect` sends `server/discover` and falls back to `initialize` when the server returns an HTTP or JSON-RPC error.
+- Stdio kinds (`container-stdio`, `package`): legacy first (`ClientSessionOptions.ProtocolVersion = "2025-11-25"`). M0 spike 1 showed that an older stdio server ignores `server/discover` before `initialize`, so a modern-first `Connect` waits until its timeout. If `initialize` fails with a JSON-RPC error, the gateway restarts the container and connects modern first.
+- Each handshake has a 20 s timeout (setting for each server).
+
+ The client sets `MultiRoundTrip.Disabled = true` (section 5.2.5) and the list-changed handlers (`ToolListChangedHandler` and the matching prompt and resource handlers). The gateway caches the era for each server revision and shows the era and protocol version on the server page.
 
 #### 5.3.3 State machine
 
@@ -445,6 +451,7 @@ stateDiagram-v2
 #### 5.3.4 Health checks
 
 - Modern upstream: `server/discover` every 30 s when the server had no traffic in the last 30 s. Timeout 10 s.
+- The interval must stay below 10 min. The socket proxy cuts an attach stream after 10 min without traffic (HAProxy `timeout client` and `timeout server`, M0 spike 1).
 - Legacy upstream: `ping` on the same schedule.
 - Container upstream: Docker `die` and `oom` events cause an immediate state change.
 
@@ -517,7 +524,7 @@ If the stream ends or fails, the client session ends, and the state machine rest
 
 Stream format (Docker Engine API, attach endpoint): with `Tty: false`, each frame has an 8-byte header `[STREAM_TYPE, 0, 0, 0, SIZE1, SIZE2, SIZE3, SIZE4]`, where the size is a big-endian `uint32` and the stream type is 1 for stdout and 2 for stderr.
 
-Open item (M0 spike): confirm that the hijacked attach connection passes through the socket proxy. Tecnativa's proxy is HAProxy in HTTP mode. If it does not pass, the fallback is the `socket` mode.
+M0 spike 1 ran this flow through a direct socket, the Tecnativa proxy (HAProxy in HTTP mode), and `docker:dind`. The hijacked attach connection passes in all three modes, including a 1 MiB message. Some servers keep running after stdin closes, so the stop step is required.
 
 #### 5.4.5 HTTP containers
 
@@ -737,7 +744,15 @@ type Mount struct {
 }
 ```
 
-`ServerSpec` implements the Huma `Resolver` interface. It checks that the source field matches `Kind`, that exactly one of `Literal` and `SecretID` is set, and the rules in section 6.4.5.
+`ServerSpec` implements the Huma `Resolver` interface. It checks that the source field matches `Kind`, that exactly one of `Literal` and `SecretID` is set, and the rules in section 6.4.5. Rules that a struct tag can express (`enum`, `pattern`, `format`, `minimum`, `maximum`, `minLength`) use tags, so the generated Zod schemas enforce them in the browser too.
+
+Contract rules from M0 spike 5:
+
+- The generated Zod schema has no discriminated union for `kind`. The wizard shows only the source section of the selected kind. The `kind`-to-source rule and the literal-or-secret rule run only on the server.
+- Required slices (`env`, `headers`, `mounts`, `args`) are nullable in the generated schema. The UI always sends `[]`, never `null` or an omitted key.
+- A missing nested required field reports its parent path (for example `body.package`, not `body.package.name`). The form shows such an error on the section.
+- The form strips the `body.` prefix from Huma error locations to get TanStack Form field names.
+- Orval generates one Zod schema for each operation body. The web app exports the create body schema as the `ServerSpec` form schema.
 
 Common fields on every server: `slug`, `displayName`, `description`, `icon`, `enabled`, and `callTimeoutMs`.
 
@@ -974,7 +989,7 @@ A test failure shows the failed step, the reason, and the last stderr lines. The
 
 - Grid: name, profile, token prefix, presence, agent labels, era, last seen, calls 24 h.
 - "New client" dialog: name, description, profile. On create, a second dialog shows the token once and the "Connect" panel.
-- Connect panel: copyable setup snippets for Claude Code, Cursor, VS Code, and a generic HTTP client. The gateway generates each snippet from a template with the endpoint URL and token. The templates live in code and need a check against each client release.
+- Connect panel: copyable setup snippets for Claude Code (`.mcp.json` or `claude mcp add --transport http ... --header`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), and a generic HTTP client, plus steps for a Claude Desktop custom connector ("Request headers"). All five clients accept a static `Authorization: Bearer` header (M0 spike 4). The gateway generates each snippet from a template with the endpoint URL and token. The templates live in code and need a check against each client release.
 - Client detail tabs:
   - Overview: presence, agent labels with versions, era, protocol version, source IP, open streams or sessions.
   - Access: the exposed tool list from the profile, with a link to the profile editor.
@@ -1160,7 +1175,7 @@ Accepted costs:
 | `gcr.io/distroless/static-debian13` | `nonroot`, pinned by digest | Gateway runtime base |
 | `node` | `26-slim` (Node.js 26.14.0 LTS), pinned by digest | npm runner for `package` servers |
 | `docker` | `29.10.1-dind` | `dind` sidecar |
-| `tecnativa/docker-socket-proxy` | release `v0.6.0`. Confirm the Docker Hub tag name in M0. | Socket proxy |
+| `tecnativa/docker-socket-proxy` | `3.4`, pinned by digest | Socket proxy |
 | `ghcr.io/astral-sh/uv` | Python variant, pinned by digest | PyPI runner |
 
 ---
@@ -1229,9 +1244,9 @@ services:
     networks: [default, docker-api]
     depends_on: [docker-proxy]
   docker-proxy:
-    image: tecnativa/docker-socket-proxy:PINNED_TAG
+    image: tecnativa/docker-socket-proxy:3.4   # Pin by digest in the release Compose file.
     environment:
-      # Validate this list against the pinned image in M0.
+      # M0 spike 1 checked this list. EXEC=0 blocks /exec/{id}/start (403).
       INFO: 1
       CONTAINERS: 1
       IMAGES: 1
@@ -1344,7 +1359,17 @@ The `echo-mcp` fixture is a small MCP server in this repository. It is written i
 
 ### M0: Spikes
 
-Each spike ends with a short written result in `docs/spikes/`.
+Status: done on 2026-12-05. Each spike has a written result in `docs/spikes/` and its code in `spikes/`.
+
+| Spike | Result | Design change |
+| --- | --- | --- |
+| 1 Attach transport (`01-attach.md`) | Pass in all three modes | Stdio upstreams connect legacy first (section 5.3.2). Proxy tag `3.4`. 10 min proxy idle limit (section 5.3.4). |
+| 2 go-sdk serving (`02-serving.md`) | Pass, 26 checks. 500 tools sync in 17 ms. | None |
+| 3 go-sdk MRTR (`03-mrtr.md`) | Pass, 9 checks | None. The name binding needs an M1 unit test. |
+| 4 Client matrix (`04-client-matrix.md`) | Cursor and VS Code use only the legacy era. Claude Code uses the modern era. All clients accept static bearer headers. | None. Confirms sessionful legacy serving in M1 and downstream OAuth in M3. |
+| 5 Huma to Orval (`05-huma-orval.md`) | Pass with changes | Contract rules in section 5.7 |
+
+Spike plan:
 
 1. Attach transport through the Tecnativa proxy, a direct socket, and `dind`.
 2. go-sdk serving: the header-based era router, the two handlers with one `getServer`, profile server sync with 500 tools, and `list_changed` delivery to legacy sessions and modern listen streams. Also confirm that modern clients send `MCP-Protocol-Version` on every request.
@@ -1389,13 +1414,12 @@ Exit: acceptance criteria A1 to A8 pass in CI. A9 passes for modern upstreams.
 
 | Risk | Effect | Mitigation |
 | --- | --- | --- |
-| Popular clients still use the legacy era | Legacy path carries most traffic | Sessionful legacy serving in M1. M0 spike 4 measures the actual mix. |
-| Socket proxy breaks the attach hijack | Stdio containers fail in `socket-proxy` mode | M0 spike 1. Fallback to `socket` mode with a documented risk. |
+| Popular clients still use the legacy era (confirmed: Cursor and VS Code, M0 spike 4) | Legacy path carries much of the traffic | Sessionful legacy serving in M1 |
+| Older stdio servers ignore `server/discover` (observed in M0 spike 1) | Connect hangs | Stdio kinds connect legacy first (section 5.3.2) |
 | Docker API access is equal to host root | A gateway compromise takes the host | `socket-proxy` limits API sections. `dind` with Sysbox isolates containers. Container policy blocks privileged options. |
 | go-sdk changes between minor versions (it uses `mcpgodebug` flags to phase out old behavior) | Rework | Pin exact versions. Read the release notes and upgrade with the integration suite. |
 | go-sdk gets new MCP features later than the TypeScript SDK | Some spec features wait | The design uses only features that go-sdk `v1.9.0` has. |
-| Clients that require OAuth (for example, remote connectors in some desktop apps) cannot use static tokens | These clients cannot connect before M3 | M3 adds the authorization server. M0 spike 4 confirms which clients need it. |
-| Profile server sync is slow with many tools | Slow configuration changes | M0 spike 2 measures sync with 500 tools. Syncs only the diff. |
+| A future client requires OAuth | That client cannot connect before M3 | M3 adds the authorization server. M0 spike 4 found that all five main clients accept static headers. |
 | Long prefixed tool names break LLM APIs with a 64-character limit | Some clients reject tools | Wizard warning. Alias in M2. Separator `-` saves one character. |
 | Third-party MCP images contain malicious code | Data loss or exfiltration from mounts and network | Read-only mounts by default, "No network" option, no host environment, capability drop |
 
@@ -1406,7 +1430,7 @@ Exit: acceptance criteria A1 to A8 pass in CI. A9 passes for modern upstreams.
 | Product name | Decided: Signalbox | n/a |
 | Engine language | Decided: Go (section 7.0) | n/a |
 | Default Docker mode | Decided: `socket-proxy` | n/a |
-| Downstream OAuth timing | M1 or M3 | M3, unless M0 spike 4 shows that a primary client needs OAuth. |
+| Downstream OAuth timing | Decided: M3. M0 spike 4 found no primary client that needs OAuth. | n/a |
 | UI framework | Decided: React | n/a |
 
 ---
