@@ -1007,6 +1007,37 @@ Export format: a versioned YAML document (`apiVersion: switchyard/v1`, `kind: Co
 
 Versions are the latest stable releases on npm on 2026-12-05. Pin exact versions in `package.json` and commit the lockfile.
 
+### 7.0 Engine language options
+
+The UI is React in all options. The engine (MCP processing, Docker control, store, admin API) can use Node.js, Go, or Rust. The MCP SDK page lists the TypeScript, Go, and Rust SDKs as Tier 1. Sections 7.1 and 7.2 describe the Node.js option. The workload is I/O-bound with few clients, so raw speed does not decide the choice.
+
+| Factor | Node.js (TypeScript SDK `2.4.0`) | Go (go-sdk `v1.9.0`, Go 1.27.4) | Rust (`rmcp` 3.12.1) |
+| --- | --- | --- | --- |
+| Modern and legacy serving | `createMcpHandler` for modern, sessionful transport for legacy, `isLegacyRequest` router | Streamable HTTP serves `2026-07-28` only with `Stateless: true`. Stateful mode serves legacy only. Thus two handlers and a router, as in Node.js. | One Streamable HTTP server: modern requests are stateless, and `legacy_session_mode` (default on) keeps `initialize` sessions |
+| Upstream era detection | `versionNegotiation: { mode: 'auto' }` | `Client.Connect` tries `server/discover`, then falls back to `initialize` | `ClientLifecycleMode::Auto` |
+| MRTR pass-through | Verified: `autoFulfill: false`, `allowInputRequired`, `createRequestStateCodec` | Supported. The pass-through API is not verified. | Manual rounds with the `*_once` client methods. State codec not verified. |
+| Legacy HTTP+SSE upstream client | `SSEClientTransport` | `SSEClientTransport` (`mcp/sse.go`) | Not provided. Drop the option or write it. |
+| Custom stdio-over-Docker transport | `Transport` interface | `Transport` interface | `Transport` trait |
+| Docker client | dockerode `5.0.1` (community). Types target v4. | Official `github.com/moby/moby/client` `v0.6.3`, the same code as the Docker CLI attach | bollard `0.22.0` (community, mature) |
+| Reference implementation | none | Docker MCP Gateway (Go) does container-per-server aggregation | none |
+| SQLite | better-sqlite3 (native module, ABI check in build) | `modernc.org/sqlite` `v1.64.0` (pure Go, no cgo) | rusqlite or sqlx (bundled C) |
+| Shared contracts with the React UI | Same Zod schemas in API and forms | Huma `v2.41.0` makes OpenAPI 3.1 from Go types. Orval `8.52.0` makes the TS client and Zod form schemas. | utoipa OpenAPI, then Orval (same as Go) |
+| Image | `node:26-slim` plus app, about 250 MB | Static binary on distroless, about 30 MB | Static binary on distroless, about 20 MB |
+| Build and iteration speed | Fast | Fast | Slow compiles, steeper language |
+| Languages in the repository | One | Two | Two |
+
+Image sizes are estimates, not measurements.
+
+Recommendation: **Go**.
+
+- The engine is mostly Docker control and stream relay. The official Docker client and the Docker MCP Gateway source give a proven base for the riskiest part (attach transport, section 5.4.4).
+- One static binary with no native modules removes the better-sqlite3 build step and gives a small image.
+- The cost is a second language and generated contracts instead of shared Zod schemas. Orval generates the Zod schemas for forms, so the wizard keeps client-side validation.
+- Rust gives the simplest dual-era server, but has no legacy SSE client and has slower iteration. Its speed gain does not matter at this load.
+- Node.js is the lowest-effort choice for one person (one language, and the SDK that gets features first). Choose it if one language matters more than the Docker fit.
+
+If the choice is Go, M0 spike 3 also verifies MRTR pass-through in go-sdk, and sections 7.1, 7.2, 8, and 9.1 change to the Go stack.
+
 ### 7.1 Runtime and tooling
 
 | Item | Version | Reason |
@@ -1308,9 +1339,10 @@ Exit: acceptance criteria A1 to A8 pass in CI. A9 passes for modern upstreams.
 | Decision | Options | Recommendation |
 | --- | --- | --- |
 | Product name | Switchyard or another name | Choose before M1, because the name appears in labels, environment variables, and the image name. |
-| Default Docker mode | `socket-proxy` or `dind` | `socket-proxy`: no privileged container and a shared image cache. Use `dind` when host isolation matters more than cache sharing. |
+| Engine language | Node.js, Go, or Rust (section 7.0) | Go |
+| Default Docker mode | Decided: `socket-proxy` | n/a |
 | Downstream OAuth timing | M1 or M3 | M3, unless M0 spike 4 shows that a primary client needs OAuth. |
-| UI framework | React (this design) or SvelteKit (Dockhand stack) | React: React Flow, TanStack, and shadcn give the needed graph, grid, and form parts. mcpx is also React. |
+| UI framework | Decided: React | n/a |
 
 ---
 
