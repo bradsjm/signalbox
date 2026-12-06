@@ -22,6 +22,7 @@ import (
 
 	"database/sql"
 
+	"signalbox/internal/docker"
 	"signalbox/internal/httpserver"
 	"signalbox/internal/store"
 )
@@ -181,6 +182,19 @@ func runServe() error {
 	}
 	defer st.Close()
 	slog.Info("store opened", "install_id", st.InstallID())
+	// dockerCtx bounds the runtime connection lifetime.
+	dockerCtx, stopDocker := context.WithCancel(context.Background())
+	// stopDocker releases the runtime connection on every exit path.
+	defer stopDocker()
+	// dockerRT holds the container runtime, nil when Docker is not configured.
+	var dockerRT *docker.Runtime
+	if mode := docker.DetectMode(); mode != docker.ModeNone {
+		slog.Info("docker mode detected", "mode", string(mode))
+		dockerRT = docker.New(st.InstallID())
+		go runDocker(dockerCtx, dockerRT)
+	} else {
+		slog.Info("docker disabled; only remote servers run")
+	}
 	if st.KeyMismatch() {
 		slog.Warn("master key does not match stored secrets; secret values stay unreadable")
 	}
@@ -239,5 +253,62 @@ func runServe() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	// cancel releases the shutdown timeout resources.
 	defer cancel()
-	return server.Shutdown(shutdownCtx)
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		return err
+	}
+	stopDocker()
+	if dockerRT != nil {
+		// stopCtx bounds container teardown to 15 s before the store closes.
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stopCancel()
+		if err := dockerRT.StopAll(stopCtx); err != nil {
+			slog.Warn("docker stop", "error", err)
+		} else {
+			slog.Info("docker containers stopped")
+		}
+		_ = dockerRT.Close()
+	}
+	return nil
+}
+
+// runDocker connects the runtime, removes orphans once connected, and logs status changes.
+func runDocker(ctx context.Context, rt *docker.Runtime) {
+	// last holds the previously logged runtime status.
+	last := rt.Status()
+	// timer polls the runtime status for change logging.
+	timer := time.NewTicker(5 * time.Second)
+	defer timer.Stop()
+	// connected reports the Connect outcome.
+	connected := make(chan error, 1)
+	go func() { connected <- rt.Connect(ctx) }()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case err := <-connected:
+			connected = nil
+			if err != nil {
+				if !errors.Is(err, context.Canceled) {
+					slog.Warn("docker connect ended", "error", err)
+				}
+				return
+			}
+			// st holds the connected status for the log line.
+			st := rt.Status()
+			last = st
+			slog.Info("docker connected", "mode", string(st.Mode), "engine", st.EngineVersion, "api", st.APIVersion)
+			if err := rt.RemoveOrphans(ctx); err != nil {
+				slog.Warn("docker remove orphans", "error", err)
+			} else {
+				slog.Info("docker orphans removed")
+			}
+		case <-timer.C:
+			// cur holds the current status for change detection.
+			cur := rt.Status()
+			if cur.Connected != last.Connected || cur.EngineVersion != last.EngineVersion {
+				slog.Info("docker status", "connected", cur.Connected, "engine", cur.EngineVersion, "api", cur.APIVersion)
+				last = cur
+			}
+		}
+	}
 }

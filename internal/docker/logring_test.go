@@ -1,0 +1,52 @@
+// Contract: LogRing keeps the newest 5000 lines, copies on read, and never
+// blocks the producer when a subscriber is slow.
+// Defect: an unbounded buffer would grow with container output, and a
+// blocking fan-out would stall the attach demux goroutine behind one slow
+// SSE reader. No stronger test covers this: integration tests only check
+// that lines arrive, never the capacity bound or the drop behavior.
+package docker
+
+import (
+	"fmt"
+	"testing"
+	"time"
+)
+
+// TestLogRingCapacity checks that overflow keeps the newest 5000 lines.
+func TestLogRingCapacity(t *testing.T) {
+	// ring holds the buffer under test.
+	ring := NewLogRing()
+	for i := range 5100 {
+		ring.Push(fmt.Sprintf("line-%d", i))
+	}
+	// lines holds the retained copy.
+	lines := ring.Lines()
+	if len(lines) != 5000 {
+		t.Fatalf("len(Lines()) = %d, want 5000", len(lines))
+	}
+	if lines[0] != "line-100" || lines[4999] != "line-5099" {
+		t.Fatalf("Lines() bounds = %q..%q, want line-100..line-5099", lines[0], lines[4999])
+	}
+}
+
+// TestLogRingSlowSubscriber checks that a slow subscriber never blocks Push.
+func TestLogRingSlowSubscriber(t *testing.T) {
+	// ring holds the buffer under test.
+	ring := NewLogRing()
+	// sub holds a subscribed channel that is never read.
+	sub, cancel := ring.Subscribe()
+	defer cancel()
+	// finished closes when the producer push loop completes.
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for i := range 500 {
+			ring.Push(fmt.Sprintf("line-%d", i))
+		}
+	}()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("producer blocked by a slow subscriber; sub buffered %d", len(sub))
+	}
+}

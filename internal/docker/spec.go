@@ -1,0 +1,215 @@
+package docker
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
+)
+
+// Container policy bounds from TDS section 5.4.3.
+const (
+	// MinCPUs is the smallest allowed CPU limit.
+	MinCPUs = 0.25
+	// MaxCPUs is the largest allowed CPU limit.
+	MaxCPUs = 8
+	// MinMemoryMiB is the smallest allowed memory limit in MiB.
+	MinMemoryMiB = 128
+	// MaxMemoryMiB is the largest allowed memory limit in MiB.
+	MaxMemoryMiB = 16384
+	// stopGraceSeconds is the SIGTERM grace period before SIGKILL.
+	stopGraceSeconds = 10
+)
+
+// Sentinel validation errors usable with errors.Is.
+var (
+	// ErrSocketMount reports a mount source that exposes the Docker socket.
+	ErrSocketMount = errors.New("docker: mount source must not be the docker socket")
+	// ErrCPUsOutOfRange reports a CPU limit outside 0.25-8.
+	ErrCPUsOutOfRange = errors.New("docker: cpus outside 0.25-8")
+	// ErrMemoryOutOfRange reports a memory limit outside 128-16384 MiB.
+	ErrMemoryOutOfRange = errors.New("docker: memory_mib outside 128-16384")
+	// ErrHTTPNoNetwork reports an HTTP port combined with no network.
+	ErrHTTPNoNetwork = errors.New("docker: http_port requires network access")
+)
+
+// Mount is one container filesystem mount in runtime input terms.
+type Mount struct {
+	// Type is bind or volume.
+	Type string
+	// Source is the host path or volume name.
+	Source string
+	// Target is the container path.
+	Target string
+	// ReadOnly mounts the source read-only when true.
+	ReadOnly bool
+}
+
+// ContainerSpec is the runtime's own container input; slice 3 maps ServerSpec onto it.
+type ContainerSpec struct {
+	// Slug identifies the server that owns the container.
+	Slug string
+	// Revision is the server configuration revision.
+	Revision string
+	// Image is the container image reference.
+	Image string
+	// Cmd is the container command line.
+	Cmd []string
+	// Env holds resolved K=V environment entries.
+	Env []string
+	// CPUs is the CPU limit between 0.25 and 8.
+	CPUs float64
+	// MemoryMiB is the memory limit between 128 and 16384.
+	MemoryMiB int
+	// Network is network or none.
+	Network string
+	// Mounts holds extra filesystem mounts.
+	Mounts []Mount
+	// ReadOnlyRootFS mounts the root filesystem read-only with a tmpfs /tmp.
+	ReadOnlyRootFS bool
+	// User is the container user, empty for the image default.
+	User string
+	// KeepDefaultCapabilities keeps default capabilities instead of dropping ALL.
+	KeepDefaultCapabilities bool
+	// HTTPPort is the container HTTP port, 0 for stdio kinds.
+	HTTPPort int
+	// CacheVolume is an optional volume mounted at /cache.
+	CacheVolume string
+	// Test marks wizard test containers for timed sweeping.
+	Test bool
+}
+
+// Validate checks the spec against the container policy.
+func Validate(spec ContainerSpec) error {
+	for _, m := range spec.Mounts {
+		// cleaned holds the mount source without . and .. elements.
+		cleaned := path.Clean(m.Source)
+		if cleaned == "/var/run/docker.sock" || cleaned == "/run/docker.sock" {
+			return fmt.Errorf("%w: %q", ErrSocketMount, m.Source)
+		}
+	}
+	if spec.CPUs < MinCPUs || spec.CPUs > MaxCPUs {
+		return fmt.Errorf("%w: got %v", ErrCPUsOutOfRange, spec.CPUs)
+	}
+	if spec.MemoryMiB < MinMemoryMiB || spec.MemoryMiB > MaxMemoryMiB {
+		return fmt.Errorf("%w: got %d", ErrMemoryOutOfRange, spec.MemoryMiB)
+	}
+	if spec.HTTPPort < 0 || spec.HTTPPort > 65535 || (spec.HTTPPort != 0 && spec.Network == "none") {
+		return fmt.Errorf("%w: port %d with network %q", ErrHTTPNoNetwork, spec.HTTPPort, spec.Network)
+	}
+	return nil
+}
+
+// containerName returns the container name for a spec.
+func containerName(spec ContainerSpec) string {
+	if spec.Test {
+		// suffix randomizes wizard test container names.
+		var raw [4]byte
+		_, _ = rand.Read(raw[:])
+		return "sb-test-" + spec.Slug + "-" + hex.EncodeToString(raw[:])
+	}
+	return "sb-" + spec.Slug + "-" + spec.Revision
+}
+
+// containerLabels returns the gateway labels for a container or network.
+func (r *Runtime) containerLabels(spec ContainerSpec) map[string]string {
+	// labels holds the managed, install, server, and revision labels.
+	labels := map[string]string{
+		LabelManaged:  LabelValueTrue,
+		LabelInstall:  r.installID,
+		LabelServer:   spec.Slug,
+		LabelRevision: spec.Revision,
+	}
+	if spec.Test {
+		labels[LabelRole] = LabelValueTest
+	}
+	return labels
+}
+
+// buildCreate converts a spec into Docker create arguments.
+func (r *Runtime) buildCreate(spec ContainerSpec, stdio bool, name string) (*container.Config, *container.HostConfig, *network.NetworkingConfig, error) {
+	// cfg holds the portable container configuration.
+	cfg := &container.Config{
+		Image:  spec.Image,
+		Cmd:    spec.Cmd,
+		Env:    spec.Env,
+		User:   spec.User,
+		Labels: r.containerLabels(spec),
+	}
+	// hostCfg holds the host-specific container configuration.
+	hostCfg := &container.HostConfig{
+		Init:        new(true),
+		SecurityOpt: []string{"no-new-privileges"},
+		RestartPolicy: container.RestartPolicy{
+			Name: container.RestartPolicyDisabled,
+		},
+		LogConfig: container.LogConfig{
+			Type:   "json-file",
+			Config: map[string]string{"max-size": "10m", "max-file": "3"},
+		},
+		Privileged: false,
+	}
+	if !spec.KeepDefaultCapabilities {
+		hostCfg.CapDrop = []string{"ALL"}
+	}
+	if spec.ReadOnlyRootFS {
+		hostCfg.ReadonlyRootfs = true
+		hostCfg.Tmpfs = map[string]string{"/tmp": "rw,noexec,nosuid,size=100m"}
+	}
+	for _, m := range spec.Mounts {
+		// mnt holds one converted mount entry.
+		mnt := mount.Mount{Target: m.Target, ReadOnly: m.ReadOnly}
+		switch strings.ToLower(m.Type) {
+		case "volume":
+			mnt.Type = mount.TypeVolume
+		default:
+			mnt.Type = mount.TypeBind
+		}
+		mnt.Source = m.Source
+		hostCfg.Mounts = append(hostCfg.Mounts, mnt)
+	}
+	if spec.CacheVolume != "" {
+		hostCfg.Mounts = append(hostCfg.Mounts, mount.Mount{
+			Type:   mount.TypeVolume,
+			Source: spec.CacheVolume,
+			Target: "/cache",
+		})
+	}
+	if stdio {
+		cfg.OpenStdin = true
+		cfg.StdinOnce = false
+		cfg.AttachStdin = true
+		cfg.AttachStdout = true
+		cfg.AttachStderr = true
+		cfg.Tty = false
+	}
+	hostCfg.PidsLimit = new(int64(512))
+	hostCfg.NanoCPUs = int64(spec.CPUs * 1e9)
+	hostCfg.Memory = int64(spec.MemoryMiB) * 1024 * 1024
+	if spec.HTTPPort > 0 {
+		// port holds the exposed container port for HTTP servers.
+		port, err := network.ParsePort(fmt.Sprintf("%d/tcp", spec.HTTPPort))
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("%w: port %d", ErrHTTPNoNetwork, spec.HTTPPort)
+		}
+		cfg.ExposedPorts = network.PortSet{port: {}}
+	}
+	// netCfg holds the container network attachment, nil for the default.
+	var netCfg *network.NetworkingConfig
+	switch spec.Network {
+	case "none":
+		hostCfg.NetworkMode = "none"
+	case "network":
+		hostCfg.NetworkMode = "default"
+	default:
+		hostCfg.NetworkMode = "default"
+	}
+	_ = name
+	return cfg, hostCfg, netCfg, nil
+}
