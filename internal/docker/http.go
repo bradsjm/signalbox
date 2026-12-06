@@ -74,6 +74,10 @@ func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPConta
 	if buildErr != nil {
 		return nil, buildErr
 	}
+	// volErr reports the labeled cache volume create failure.
+	if volErr := r.ensureCacheVolume(ctx, cli, spec); volErr != nil {
+		return nil, volErr
+	}
 	if r.mode == ModeDind {
 		// port holds the container port published on an ephemeral host port.
 		// portErr reports an unparsable validated port, unreachable in practice.

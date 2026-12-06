@@ -30,7 +30,7 @@ export function DockerTab() {
   const queryClient = useQueryClient();
   /** Container runtime status. */
   const docker = useGetDockerStatus();
-  /** Mutation that removes orphaned containers and networks. */
+  /** Mutation that removes orphaned containers, networks, and cache volumes. */
   const prune = usePruneDockerOrphans();
   if (!docker.data) {
     return <Skeleton className="h-40 max-w-xl" />;
@@ -74,7 +74,8 @@ export function DockerTab() {
             <AlertDialogHeader>
               <AlertDialogTitle>Remove orphaned containers?</AlertDialogTitle>
               <AlertDialogDescription>
-                Stopped Signalbox containers and empty networks are removed.
+                Stopped Signalbox containers, empty networks, and cache volumes of deleted servers
+                are removed.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -85,7 +86,7 @@ export function DockerTab() {
                     /** Counts of the removed objects. */
                     const removed = await prune.mutateAsync();
                     toast.success(
-                      `Removed ${removed.containers} containers and ${removed.networks} networks.`,
+                      `Removed ${removed.containers} containers, ${removed.networks} networks, and ${removed.volumes} volumes.`,
                     );
                     await queryClient.invalidateQueries({ queryKey: getGetDockerStatusQueryKey() });
                   } catch (error) {

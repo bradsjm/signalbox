@@ -1150,11 +1150,16 @@
           "networks": {
             "format": "int64",
             "type": "integer"
+          },
+          "volumes": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
           "containers",
-          "networks"
+          "networks",
+          "volumes"
         ],
         "type": "object"
       },

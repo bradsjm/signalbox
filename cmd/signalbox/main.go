@@ -322,7 +322,7 @@ func runServe() error {
 			slog.Info("docker orphans removed")
 		}
 		bootCancel()
-		go runDocker(dockerCtx, dockerRT, upstreamMgr.OwnsContainer)
+		go runDocker(dockerCtx, dockerRT, upstreamMgr.OwnsContainer, st.ServerSlugs)
 	}
 	// gw terminates the downstream endpoint: one profile server per profile,
 	// era routing, and bearer auth over the policy cache.
@@ -452,9 +452,10 @@ const sweepInterval = 5 * time.Minute
 
 // runDocker retries a failed boot connect with backoff, sweeps orphans on a
 // late connect, logs status changes, and sweeps exited containers, stale
-// test containers, and empty networks every 5 min. owns reports the
-// containers that a running server still uses.
-func runDocker(ctx context.Context, rt *docker.Runtime, owns func(name string) bool) {
+// test containers, empty networks, and cache volumes of deleted servers
+// every 5 min. owns reports the containers that a running server still uses;
+// slugs returns the slugs of the stored servers.
+func runDocker(ctx context.Context, rt *docker.Runtime, owns func(name string) bool, slugs func(context.Context) (map[string]bool, error)) {
 	// last holds the previously logged runtime status.
 	last := rt.Status()
 	// timer polls the runtime status for change logging.
@@ -499,12 +500,18 @@ func runDocker(ctx context.Context, rt *docker.Runtime, owns func(name string) b
 			}
 			// swept counts the removed objects, also when the sweep failed in part;
 			// sweepErr reports the failures.
-			swept, sweepErr := rt.Sweep(ctx, owns)
+			// existing holds the stored server slugs; without it the sweep cannot tell which volumes to keep.
+			existing, slugsErr := slugs(ctx)
+			if slugsErr != nil {
+				slog.Warn("docker sweep skipped: list servers", "error", slugsErr)
+				continue
+			}
+			swept, sweepErr := rt.Sweep(ctx, owns, func(slug string) bool { return existing[slug] })
 			if sweepErr != nil {
 				slog.Warn("docker sweep", "error", sweepErr)
 			}
-			if swept.Containers+swept.Networks > 0 {
-				slog.Info("docker sweep removed objects", "containers", swept.Containers, "networks", swept.Networks)
+			if swept.Containers+swept.Networks+swept.Volumes > 0 {
+				slog.Info("docker sweep removed objects", "containers", swept.Containers, "networks", swept.Networks, "volumes", swept.Volumes)
 			}
 		case <-timer.C:
 			// cur holds the current status for change detection.

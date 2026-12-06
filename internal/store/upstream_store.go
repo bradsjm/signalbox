@@ -74,6 +74,23 @@ func (s *Store) ListServers(ctx context.Context) ([]db.Server, error) {
 	return s.reads.ListServers(ctx)
 }
 
+// ServerSlugs returns the set of slugs of all stored servers. The Docker sweep
+// uses it to keep the cache volumes of servers that still exist.
+func (s *Store) ServerSlugs(ctx context.Context) (map[string]bool, error) {
+	// rows holds every server row.
+	rows, err := s.reads.ListServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// slugs holds one entry per stored server.
+	slugs := make(map[string]bool, len(rows))
+	// row holds one server row for the slug set.
+	for _, row := range rows {
+		slugs[row.Slug] = true
+	}
+	return slugs, nil
+}
+
 // UpdateServerParams holds editable server fields.
 type UpdateServerParams struct {
 	// DisplayName is the human-readable server name.

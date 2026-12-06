@@ -488,6 +488,7 @@ export interface PromptInfo {
 export interface PruneResult {
   containers: number;
   networks: number;
+  volumes: number;
 }
 
 export interface ResourceInfo {

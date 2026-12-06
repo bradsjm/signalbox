@@ -8,8 +8,12 @@
 // Defect: a broken attach flow, URL rule, or label filter would strand or
 // misroute server containers while unit tests still pass; failure cleanup
 // that reuses the cancelled start context leaves an untracked test
-// container behind. No stronger test covers this: unit tests never touch
-// the daemon, so the cancelled-context removal is unreachable there.
+// container behind. A package cache volume must carry the install and
+// server labels, and removing the volumes of one server must leave the
+// same-named server of another installation alone; an unlabeled volume
+// would leak on every server delete. No stronger test covers this: unit
+// tests never touch the daemon, so the cancelled-context removal and the
+// volume labels are unreachable there.
 // Requires SIGNALBOX_IT=1 with DOCKER_HOST pointed at a daemon or proxy.
 package docker
 
@@ -446,5 +450,66 @@ func TestIntegrationCancelledStartLeavesNoContainer(t *testing.T) {
 				t.Fatalf("containers left after a cancelled start: %d, want 0", len(found.Items))
 			}
 		})
+	}
+}
+
+// TestIntegrationCacheVolumeLifecycle starts a stdio container with a cache
+// volume, checks the volume labels, and removes the volumes of the server
+// while a same-slug volume of another installation stays.
+func TestIntegrationCacheVolumeLifecycle(t *testing.T) {
+	if os.Getenv("SIGNALBOX_IT") != "1" {
+		t.Skip("set SIGNALBOX_IT=1 to run daemon integration tests")
+	}
+	ctx := context.Background()
+	r := itRuntime(t, ctx, "it-volume")
+	r.preStartHook = itHook(t, itBinary(t))
+	other := itRuntime(t, ctx, "it-volume-other")
+	cli, _ := r.client()
+	spec := itSpec("volume", []string{"/echo-mcp"}, 0)
+	spec.CacheVolume = "sb-cache-it-volume-" + fmt.Sprint(time.Now().UnixNano())
+	t.Cleanup(func() {
+		// A failed test can leave the container running; it must go before its volume.
+		_ = r.StopAll(context.Background())
+		_, _ = cli.VolumeRemove(context.Background(), spec.CacheVolume, client.VolumeRemoveOptions{Force: true})
+	})
+	// The other installation owns a volume for the same server slug.
+	foreign := spec.CacheVolume + "-other"
+	if _, err := cli.VolumeCreate(ctx, client.VolumeCreateOptions{Name: foreign, Labels: other.volumeLabels(spec.Slug)}); err != nil {
+		t.Fatalf("VolumeCreate(other) = %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = cli.VolumeRemove(context.Background(), foreign, client.VolumeRemoveOptions{Force: true})
+	})
+
+	c, err := r.StartStdio(ctx, spec)
+	if err != nil {
+		t.Fatalf("StartStdio() = %v", err)
+	}
+	insp, err := cli.VolumeInspect(ctx, spec.CacheVolume, client.VolumeInspectOptions{})
+	if err != nil {
+		t.Fatalf("VolumeInspect() = %v", err)
+	}
+	want := map[string]string{
+		LabelManaged: "true",
+		LabelInstall: "it-volume",
+		LabelServer:  "itvolume",
+	}
+	for key, value := range want {
+		if got := insp.Volume.Labels[key]; got != value {
+			t.Fatalf("volume label %s = %q, want %q", key, got, value)
+		}
+	}
+
+	if err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop() = %v", err)
+	}
+	if err := r.RemoveServerVolumes(ctx, spec.Slug); err != nil {
+		t.Fatalf("RemoveServerVolumes() = %v", err)
+	}
+	if _, err := cli.VolumeInspect(ctx, spec.CacheVolume, client.VolumeInspectOptions{}); err == nil {
+		t.Fatalf("volume %s still exists after RemoveServerVolumes", spec.CacheVolume)
+	}
+	if _, err := cli.VolumeInspect(ctx, foreign, client.VolumeInspectOptions{}); err != nil {
+		t.Fatalf("volume of the other installation was removed: %v", err)
 	}
 }

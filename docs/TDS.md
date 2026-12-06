@@ -478,17 +478,17 @@ When an upstream cannot send list-change notifications, the gateway refreshes it
 | --- | --- | --- |
 | Networks | `sb-net-<slug>` (bridge), one for each `container-http` server | Created when the server starts. Removed when the server is deleted or disabled. Other servers cannot reach this server, which has no authentication. In socket modes, the gateway connects its own container to the network once. It finds its own container by hostname, which Docker sets to the short container ID. If the gateway does not run in a container (local development), it dials the container IP on that network. This works on Linux hosts and OrbStack. It does not work with Docker Desktop on macOS or a remote daemon; run the gateway in a container there. |
 | Default network | Docker `bridge` | `container-stdio` and `package` servers with network access use it. They need internet access only, because the gateway talks to them over the attach stream. |
-| Volumes | `sb-cache-<slug>` | Package cache for one `package` server. Not shared, so one package cannot change the code of another server. Removed when the server is deleted. |
+| Volumes | `sb-cache-<slug>` | Package cache for one `package` server. Not shared, so one package cannot change the code of another server. The gateway creates it with the labels below (no revision label) before the container, so the daemon never creates it unlabeled. It stays across gateway restarts and server revisions. Removed when the server is deleted; the sweep (section 5.4.7) removes any that a deleted server leaves. |
 | Containers | `sb-<slug>-<revision>` | One container for each enabled local server. |
 
-Labels on each container:
+Labels on each container, network, and volume:
 
 | Label | Value |
 | --- | --- |
 | `dev.signalbox.managed` | `true` |
 | `dev.signalbox.install` | Install ID, generated on first boot |
-| `dev.signalbox.server` | Server ID |
-| `dev.signalbox.revision` | Server configuration revision |
+| `dev.signalbox.server` | Server slug |
+| `dev.signalbox.revision` | Server configuration revision (containers and networks only) |
 
 #### 5.4.3 Container policy
 
@@ -548,8 +548,9 @@ M0 spike 1 ran this flow through a direct socket, the Tecnativa proxy (HAProxy i
 1. At startup, list containers with label `dev.signalbox.install=<install ID>` and remove them.
 2. Start all enabled servers.
 3. Every 5 min, remove labeled containers that have exited, and containers whose server is deleted or disabled. Wizard test containers have the label `dev.signalbox.role=test`. The gateway removes them when the test ends, and the sweep removes them after 10 min.
-4. Settings → Docker has a "Remove orphaned containers" action. It also removes `sb-net-*` networks without containers.
-5. Shutdown: on `SIGTERM` or `SIGINT`, the gateway stops the HTTP listener, then stops and removes all its containers in parallel (10 s grace each, 15 s total), flushes the call recorder, and closes SQLite. Thus `docker compose down` leaves no MCP containers on the host daemon. Startup cleanup (step 1) catches containers that a crash leaves.
+4. The same sweep removes `sb-cache-*` volumes of this install whose server no longer exists and that are older than 10 min. The age limit keeps the cache of a wizard test until the user creates the server. The daemon refuses to remove a volume in use; the next sweep tries again.
+5. Settings → Docker has a "Remove orphaned containers" action that runs the sweep now. It also removes `sb-net-*` networks without containers and the volumes of step 4.
+6. Shutdown: on `SIGTERM` or `SIGINT`, the gateway stops the HTTP listener, then stops and removes all its containers in parallel (10 s grace each, 15 s total), flushes the call recorder, and closes SQLite. Thus `docker compose down` leaves no MCP containers on the host daemon. Startup cleanup (step 1) catches containers that a crash leaves.
 
 The gateway recreates containers instead of reattaching. A legacy upstream keeps session state that a gateway restart loses.
 

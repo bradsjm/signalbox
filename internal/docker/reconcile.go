@@ -60,13 +60,17 @@ type SweepResult struct {
 	Containers int
 	// Networks is the number of removed networks.
 	Networks int
+	// Volumes is the number of removed cache volumes.
+	Volumes int
 }
 
 // Sweep removes exited and dead labeled containers, test containers older
-// than 10 min, and empty managed sb-net-* networks of this installation.
-// live reports containers the caller still wants. The result counts what
-// was removed, also when an error reports other failures.
-func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) (SweepResult, error) {
+// than 10 min, empty managed sb-net-* networks, and cache volumes older than
+// 10 min whose server no longer exists, all of this installation. live
+// reports containers the caller still wants; keepServer reports server slugs
+// that still exist. The result counts what was removed, also when an error
+// reports other failures.
+func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool, keepServer func(slug string) bool) (SweepResult, error) {
 	// res counts the removed containers and networks.
 	var res SweepResult
 	// cli holds the connected engine client.
@@ -145,6 +149,12 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) (Sweep
 		} else if removed {
 			res.Networks++
 		}
+	}
+	// volErr reports the volume list or removal failures.
+	var volErr error
+	res.Volumes, volErr = r.sweepVolumes(ctx, cli, keepServer)
+	if volErr != nil {
+		errs = append(errs, volErr)
 	}
 	return res, errors.Join(errs...)
 }

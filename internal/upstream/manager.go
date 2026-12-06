@@ -624,6 +624,7 @@ func (m *Manager) supervise(id string) {
 		if done || removed {
 			m.shutdownSup(sup)
 			if removed {
+				m.removeVolumes(sup)
 				m.dropSup(id)
 			}
 			return
@@ -642,6 +643,7 @@ func (m *Manager) supervise(id string) {
 		if rowErr != nil {
 			if errors.Is(rowErr, sql.ErrNoRows) {
 				m.shutdownSup(sup)
+				m.removeVolumes(sup)
 				m.dropSup(id)
 				return
 			}
@@ -1013,6 +1015,24 @@ func (m *Manager) shutdownSup(sup *supervisor) {
 	sup.logs = nil
 	m.setStateLocked(sup, StateDisabled, false, "", "", "")
 	m.mu.Unlock()
+}
+
+// removeVolumes removes the cache volumes of a deleted server after its
+// container is gone. A failure is logged; the periodic sweep retries it.
+func (m *Manager) removeVolumes(sup *supervisor) {
+	if m.rt == nil {
+		return
+	}
+	m.mu.Lock()
+	// slug holds the server slug that labels its volumes.
+	slug := sup.slug
+	m.mu.Unlock()
+	// ctx bounds the volume removal.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := m.rt.RemoveServerVolumes(ctx, slug); err != nil {
+		slog.Warn("upstream remove server volumes", "server", sup.id, "slug", slug, "error", err)
+	}
 }
 
 // teardownRes stops one connection without touching supervisor status.

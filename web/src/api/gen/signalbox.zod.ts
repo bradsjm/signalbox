@@ -339,7 +339,8 @@ export const GetDockerStatusResponse = zod.object({
  */
 export const PruneDockerOrphansResponse = zod.object({
   "containers": zod.int(),
-  "networks": zod.int()
+  "networks": zod.int(),
+  "volumes": zod.int()
 })
 
 

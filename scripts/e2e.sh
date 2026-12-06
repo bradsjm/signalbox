@@ -4,10 +4,9 @@
 # It builds the web app, the gateway, and the echo fixture image, starts a
 # Docker socket proxy, a remote echo MCP server, and the gateway on a fresh
 # data directory, runs `bunx playwright test` in web/, and removes everything
-# it started. It touches only its own processes, its own proxy, the cache
-# volumes of the servers that the suite creates, and Docker objects labeled
-# with the install ID of its own gateway. Other Signalbox installs on the same
-# host and unrelated containers stay untouched.
+# it started. It touches only its own processes, its own proxy, and Docker
+# objects labeled with the install ID of its own gateway. Other Signalbox
+# installs on the same host and unrelated containers stay untouched.
 #
 # Requirements: bun, go, and a docker CLI that can reach the engine.
 # Chromium comes from `bunx playwright install chromium` (run once). If that
@@ -26,9 +25,6 @@ proxy_name="sb-e2e-proxy"
 gateway_port=18180
 echo_port=18199
 label="dev.signalbox.install"
-# Cache volumes of the package servers that the A3 spec creates (web/e2e/data.ts).
-# The gateway creates them without labels, so the script removes them by name.
-cache_volumes=(sb-cache-e2e-npm sb-cache-e2e-pypi)
 
 # Temporary directory for binaries, the data directory, and logs.
 work="$(mktemp -d)"
@@ -62,8 +58,10 @@ labeled() {
   esac
 }
 
-# Removes everything the script started, then verifies that no labeled Docker object remains.
-# It runs on every exit; a leftover labeled object turns a passing run into a failure.
+# Removes everything the script started, then verifies that no labeled container or network
+# remains. It runs on every exit; a leftover container or network turns a passing run into a
+# failure. Cache volumes are removed too, but the gateway keeps them across restarts by design,
+# so they do not fail the run.
 cleanup() {
   local status=$?
   trap - EXIT
@@ -84,18 +82,19 @@ cleanup() {
   for kind in container network volume; do
     [ -n "$id" ] || break
     ids="$(labeled "$kind" "$id")"
+    if [ "$kind" = volume ]; then
+      [ -z "$ids" ] || echo "$ids" | xargs docker volume rm >/dev/null 2>&1
+      continue
+    fi
     if [ -n "$ids" ]; then
       echo "e2e: labeled $kind left behind: $ids" >&2
       leftovers=1
       case "$kind" in
         container) echo "$ids" | xargs docker rm -f >/dev/null 2>&1 ;;
         network) echo "$ids" | xargs docker network rm >/dev/null 2>&1 ;;
-        volume) echo "$ids" | xargs docker volume rm >/dev/null 2>&1 ;;
       esac
     fi
   done
-  # The cache volumes are expected leftovers (the gateway keeps them across restarts), so they do not fail the run.
-  docker volume rm "${cache_volumes[@]}" >/dev/null 2>&1
   rm -rf "$work"
   if [ "$status" -eq 0 ] && [ "$leftovers" -ne 0 ]; then
     status=1

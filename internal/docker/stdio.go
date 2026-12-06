@@ -67,6 +67,10 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 	if buildErr != nil {
 		return nil, buildErr
 	}
+	// volErr reports the labeled cache volume create failure.
+	if volErr := r.ensureCacheVolume(ctx, cli, spec); volErr != nil {
+		return nil, volErr
+	}
 	_, _ = cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
 	// created holds the new container ID.
 	// createErr reports the daemon create failure.

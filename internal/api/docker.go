@@ -37,6 +37,8 @@ type PruneResult struct {
 	Containers int `json:"containers"`
 	// Networks is the number of removed networks.
 	Networks int `json:"networks"`
+	// Volumes is the number of removed cache volumes of deleted servers.
+	Volumes int `json:"volumes"`
 }
 
 // PruneOutput wraps the prune result.
@@ -76,7 +78,7 @@ func (s *service) dockerStatus(_ context.Context, _ *struct{}) (*DockerStatusOut
 	return &DockerStatusOutput{Body: out}, nil
 }
 
-// pruneOrphans sweeps the containers and networks that no server owns.
+// pruneOrphans sweeps the containers, networks, and cache volumes that no server owns.
 func (s *service) pruneOrphans(ctx context.Context, _ *struct{}) (*PruneOutput, error) {
 	if s.Docker == nil || s.Docker.Mode() == docker.ModeNone {
 		return nil, huma.Error409Conflict("docker is not configured")
@@ -85,10 +87,15 @@ func (s *service) pruneOrphans(ctx context.Context, _ *struct{}) (*PruneOutput, 
 		return nil, huma.Error409Conflict("docker is not connected")
 	}
 	// res counts what the sweep removed, also when it failed in part; err reports the failures.
-	res, err := s.Docker.Sweep(ctx, s.Upstream.OwnsContainer)
+	// slugs holds the stored server slugs, whose cache volumes the sweep keeps.
+	slugs, err := s.Store.ServerSlugs(ctx)
 	if err != nil {
-		return nil, huma.Error502BadGateway("sweep removed " + strconv.Itoa(res.Containers) + " containers and " + strconv.Itoa(res.Networks) + " networks, then failed: " + err.Error())
+		return nil, huma.Error500InternalServerError("list servers", err)
+	}
+	res, err := s.Docker.Sweep(ctx, s.Upstream.OwnsContainer, func(slug string) bool { return slugs[slug] })
+	if err != nil {
+		return nil, huma.Error502BadGateway("sweep removed " + strconv.Itoa(res.Containers) + " containers, " + strconv.Itoa(res.Networks) + " networks, and " + strconv.Itoa(res.Volumes) + " volumes, then failed: " + err.Error())
 	}
 	s.audit(ctx, "docker.pruned", "docker", "", "Docker orphans pruned")
-	return &PruneOutput{Body: PruneResult{Containers: res.Containers, Networks: res.Networks}}, nil
+	return &PruneOutput{Body: PruneResult{Containers: res.Containers, Networks: res.Networks, Volumes: res.Volumes}}, nil
 }
