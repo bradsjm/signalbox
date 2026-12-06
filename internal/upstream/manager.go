@@ -1159,35 +1159,36 @@ func (m *Manager) refreshCtx(id string) context.Context {
 	return m.runCtx
 }
 
-// refreshWithRetry fetches capability lists until success or the session
-// changes, backing off between attempts while staying Ready.
+// refreshWithRetry fetches capability lists until success or the Ready
+// generation ends, backing off between attempts. The loop observes the
+// Ready context captured at start: a rotation (new Ready) or a clear
+// (disable, delete, Stop) ends it without another fetch.
 func (m *Manager) refreshWithRetry(sup *supervisor, sess *mcp.ClientSession, fetch func(context.Context) error) {
 	// id holds the server ID for fetch and backoff.
 	id := sup.id
+	m.mu.Lock()
+	// loopCtx carries the Ready lifetime for fetch cancellation.
+	loopCtx := sup.readyCtx
+	m.mu.Unlock()
+	if loopCtx == nil {
+		loopCtx = m.runCtx
+	}
 	for n := 1; ; n++ {
-		m.mu.Lock()
-		// live reports the session still serving this supervisor.
-		live := sup.session == sess && sup.status.State == StateReady
-		// fetchCtx carries the Ready lifetime for fetch cancellation.
-		fetchCtx := sup.readyCtx
-		m.mu.Unlock()
-		if !live {
-			return
-		}
-		if fetchCtx == nil {
-			fetchCtx = m.runCtx
-		}
 		// ctx bounds one fetch attempt.
-		ctx, cancel := context.WithTimeout(fetchCtx, 60*time.Second)
+		ctx, cancel := context.WithTimeout(loopCtx, 60*time.Second)
 		err := fetch(ctx)
 		cancel()
 		if err == nil {
 			return
 		}
-		if fetchCtx.Err() == nil {
+		if loopCtx.Err() == nil {
 			slog.Warn("upstream refresh capabilities", "server", id, "error", err)
 		}
-		if !m.sleepOrWake(sup, backoffFor(n)) {
+		m.mu.Lock()
+		// alive reports the same session serving the same Ready.
+		alive := sup.session == sess && sup.readyCtx == loopCtx
+		m.mu.Unlock()
+		if !alive || !m.sleepOrWake(sup, backoffFor(n)) {
 			return
 		}
 	}
@@ -1403,20 +1404,25 @@ func (m *Manager) watchEvents() {
 		select {
 		case <-m.runCtx.Done():
 			return
-		// ev carries one docker container event for this installation.
 		case ev, ok := <-events:
 			if !ok {
 				return
 			}
-			// sup holds the supervisor that owns the event container.
-			sup := m.supForContainer(ev.Container)
-			if sup == nil {
-				continue
-			}
-			m.mu.Lock()
-			sup.evicted = true
-			m.pokeLocked(sup)
-			m.mu.Unlock()
+			m.handleDockerEvent(ev.Container)
 		}
 	}
+}
+
+// handleDockerEvent marks the owner of a dead container for restart.
+// Unknown or already-removed container names are ignored.
+func (m *Manager) handleDockerEvent(container string) {
+	// sup holds the supervisor that owns the event container.
+	sup := m.supForContainer(container)
+	if sup == nil {
+		return
+	}
+	m.mu.Lock()
+	sup.evicted = true
+	m.pokeLocked(sup)
+	m.mu.Unlock()
 }

@@ -20,6 +20,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"signalbox/internal/store"
+	"signalbox/internal/store/db"
+	"signalbox/test/fixtures/echoserver"
 )
 
 // fakeClock is a manual clock for the manager after hook.
@@ -612,6 +614,26 @@ func TestStaleDieEventIgnored(t *testing.T) {
 	if sup := fx.manager.supForContainer("c-old"); sup != nil {
 		t.Fatalf("supForContainer(c-old) found a supervisor, want nil")
 	}
+	// A die event for the removed container is ignored: no eviction flag
+	// and no restart. The non-blocking drain is sound because an ignored
+	// event schedules nothing that could dial later.
+	fx.manager.handleDockerEvent("c-old")
+	fx.manager.mu.Lock()
+	evicted := fx.manager.sups["s1"].evicted
+	fx.manager.mu.Unlock()
+	if evicted {
+		t.Fatalf("stale die event for c-old set evicted")
+	}
+	select {
+	case n := <-fx.dials:
+		t.Fatalf("dial %d after ignored die event, want no restart", n)
+	default:
+	}
+	// A die event for the live container restarts it through the same path.
+	fx.manager.handleDockerEvent("c-new")
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	<-fx.refreshes
 	// Advance past health and TTL ticks. No timer can dial: health skips
 	// the nil session and TTL only refreshes, so a non-blocking drain
 	// proves no spurious restart without waiting.
@@ -787,12 +809,18 @@ func TestRefreshRetryBackoff(t *testing.T) {
 	}
 	// A session change stops the loop: a new loop with failing fetches
 	// returns after the backoff instead of retrying forever.
-	// n2 counts the second loop attempts.
+	// n2 counts the second loop attempts; fetchErr records how its
+	// blocked fetch ended.
 	n2 := 0
-	fetch2 := func(context.Context) error {
+	var fetchErr error
+	fetchStarted := make(chan struct{})
+	fetch2 := func(ctx context.Context) error {
 		n2++
 		calls <- 100 + n2
-		return errTestBoom
+		close(fetchStarted)
+		<-ctx.Done()
+		fetchErr = ctx.Err()
+		return fetchErr
 	}
 	// finished2 closes when the second loop returns.
 	finished2 := make(chan struct{})
@@ -801,15 +829,18 @@ func TestRefreshRetryBackoff(t *testing.T) {
 		close(finished2)
 	}()
 	advanceUntil(t, fx, time.Second, "refresh attempt", calls)
-	// Replace the session. The two entry arms, the two phase-1 backoff
-	// arms, and this loop's backoff arm are the only timers so far; once
-	// all five arrived, advancing fires the backoff and the session
-	// mismatch ends the loop.
+	// End the Ready generation the way runReady exit does: replace the
+	// session and cancel its fetch context. The blocked fetch must
+	// observe cancellation and the loop must stop without another fetch.
+	select {
+	case <-fetchStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("second loop fetch did not start")
+	}
 	fx.manager.mu.Lock()
 	sup.session = &mcp.ClientSession{}
 	fx.manager.mu.Unlock()
-	fx.waitArmsTotal(t, 5)
-	fx.clock.Advance(time.Hour)
+	fx.manager.cancelReady(sup)
 	select {
 	case <-finished2:
 	case <-time.After(5 * time.Second):
@@ -817,6 +848,9 @@ func TestRefreshRetryBackoff(t *testing.T) {
 	}
 	if n2 != 1 {
 		t.Fatalf("second loop fetch calls = %d, want 1", n2)
+	}
+	if fetchErr == nil {
+		t.Fatalf("blocked fetch did not observe cancellation")
 	}
 }
 
@@ -851,6 +885,95 @@ func TestLatchResetOnSpecChange(t *testing.T) {
 	fx.manager.Apply("s1")
 	fx.waitState(t, StateStarting)
 	fx.waitDial(t)
+}
+
+func TestFetchAndStoreUpdatesMetadata(t *testing.T) {
+	// fx holds a manager without the refresh stub so the production fetch runs.
+	fx := newTestFixture(t)
+	fx.manager.refreshFn = nil
+	// mux routes the MCP endpoint path to the fixture era router.
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", echoserver.Handler(echoserver.New("both"), "both"))
+	// ts serves the echo fixture in-process.
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	// sess holds the live session for the fetch.
+	var sess *mcp.ClientSession
+	fx.manager.dialFn = func(ctx context.Context, row serverRow, sup *supervisor) (dialResult, error) {
+		fx.dials <- 1
+		// mc holds the upstream client.
+		mc := mcp.NewClient(&mcp.Implementation{Name: "it", Version: "1"}, nil)
+		// connectedSess holds the established session.
+		connectedSess, err := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp"}, nil)
+		if err != nil {
+			return dialResult{}, err
+		}
+		sess = connectedSess
+		return dialResult{
+			session:         connectedSess,
+			modern:          true,
+			era:             EraModern,
+			protocolVersion: "2026-07-28",
+			serverInfo:      "{}",
+			done:            make(chan struct{}),
+			cleanup:         func(context.Context) { _ = connectedSess.Close() },
+		}, nil
+	}
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	// caps holds the initial capability notification.
+	select {
+	case <-fx.caps:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("no initial capability notification")
+	}
+	// stored holds the cached row with its content hash.
+	stored, err := fx.store.GetServerCapabilities(ctx, "s1")
+	if err != nil {
+		t.Fatalf("GetServerCapabilities() = %v", err)
+	}
+	if stored.Hash == "" || stored.Era == "" {
+		t.Fatalf("capabilities = %+v, want hash and era", stored)
+	}
+	// Overwrite the row with a wrong era but the identical hash and lists.
+	if err := fx.store.UpsertServerCapabilities(ctx, db.UpsertServerCapabilitiesParams{
+		ServerID: stored.ServerID, Tools: stored.Tools, Prompts: stored.Prompts,
+		Resources: stored.Resources, Templates: stored.Templates, Hash: stored.Hash,
+		Era: "WRONG", ProtocolVersion: "WRONG", ServerInfo: stored.ServerInfo,
+		FetchedAt: stored.FetchedAt,
+	}); err != nil {
+		t.Fatalf("UpsertServerCapabilities() = %v", err)
+	}
+	// A refresh with unchanged lists repairs the metadata without firing
+	// the callback; the callback would already have been sent above.
+	if err := fx.manager.fetchAndStore(ctx, "s1", sess); err != nil {
+		t.Fatalf("fetchAndStore() = %v", err)
+	}
+	// repaired holds the row after the refresh.
+	repaired, err := fx.store.GetServerCapabilities(ctx, "s1")
+	if err != nil {
+		t.Fatalf("GetServerCapabilities() = %v", err)
+	}
+	if repaired.Era == "WRONG" || repaired.ProtocolVersion == "WRONG" {
+		t.Fatalf("capabilities = %+v, want repaired era", repaired)
+	}
+	if repaired.Hash != stored.Hash {
+		t.Fatalf("hash changed = %q, want unchanged %q", repaired.Hash, stored.Hash)
+	}
+	select {
+	case id := <-fx.caps:
+		t.Fatalf("capability notification for %q on unchanged lists, want none", id)
+	default:
+	}
 }
 
 func TestClientDeclaresNoRoots(t *testing.T) {
