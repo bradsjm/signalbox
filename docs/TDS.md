@@ -631,23 +631,24 @@ The recorder inserts rows in batches every 1 s or every 200 rows. List requests 
 
 Memory model:
 
-- Clients: last seen time, agent labels, open listen streams and legacy sessions, era.
-- Servers: state, in-flight call count.
-- Edges (client to server): in-flight count, calls and errors in a ring buffer of 60 one-second slots and 60 one-minute slots, the last 64 durations (for the p95 on hover), last tool, last call time.
-- Tool edges (client, server, tool): the same counters. The UI receives the top 50.
+- Clients: last seen time, agent label (`clientInfo` name and version), era, and open legacy sessions. The gateway marks a client as seen on every MCP request and notification, including `initialize` and list requests, not only on finished calls. A request without `clientInfo` keeps the stored label. The flush loop writes changed last seen time, agent label, and era to the `clients` table every 1 s (migration 3), and the gateway loads them at startup, so presence survives a restart.
+- Servers: state and health flag.
+- Edges (client to server): in-flight count (the forwarding handlers add 1 at start and subtract 1 on return), calls and errors in a ring buffer of 60 one-second slots and 60 one-minute slots, with sums for 60 s, 5 min, and 60 min, the last 64 durations (for the p95 on hover), last tool, last call time.
+- Tool edges (client, server, tool): the same counters. The snapshot holds the top 50 with calls in the last 60 min; deltas hold the changed ones.
+- Each call gets its ULID when it is recorded, so a streamed call has the same `id` as its stored record.
 
 Client presence:
 
 | Presence | Condition |
 | --- | --- |
-| Active | A request in the last 60 s, or an open listen stream or legacy session |
+| Active | A request in the last 60 s, or an open legacy session. M1 has no listen streams. |
 | Idle | Last request within 24 h |
 | Offline | No request within 24 h |
 
 SSE protocol (`GET /api/v1/live`):
 
 1. On connect, the server sends a `snapshot` event with the full live state.
-2. The server sends deltas in batches every 250 ms: `calls` (finished call summaries), `edges` (changed counters), `servers`, `clients`, and `activity`.
+2. The server sends deltas in batches every 250 ms, only when something changed: `calls` (finished calls with the fields of a call record), `edges` and `toolEdges` (changed counters), `servers`, `clients`, and `activity` (new activity events). Empty lists are `null`. Each delta has a `seq`; the UI ignores a delta whose `seq` is not newer than its state.
 3. After a reconnect, the server sends a new snapshot. SSE event IDs are not used.
 
 #### 5.6.4 Charts and retention
@@ -832,8 +833,8 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | `/profiles` | list, create, get, update, delete. `preview` returns the exposed tool set and a token estimate. |
 | `/clients` | list, create (returns the token once), get, update, delete, `rotate` |
 | `/secrets` | list (metadata only), create, update value, rename, delete |
-| `/activity` | System events. Query with filters and cursor paging. |
-| `/calls` | Tool calls. Query with filters and cursor paging, get one record, statistics. |
+| `/activity` | System events. Query with filters (`type`, `actor`, `subjectId`, time range) and cursor paging. Admin actions have actor `admin`. Server state changes (`server.ready`, `server.unhealthy`, `server.failed`, `server.needs_config`, `server.needs_auth`) have actor `system`, one event for each change of type. |
+| `/calls` | Tool calls. Query with filters and cursor paging, get one record, statistics (`/calls/stats`: 60 buckets with calls, errors, and p95), and totals (`/calls/summary`: calls, errors, p95, and distinct clients for 1 h, 24 h, or 7 d, grouped by `none`, `server`, `client`, or `name`, with server, client, and kind filters). |
 | `/live` | SSE (section 5.6.3) |
 | `/docker` | status, `prune-orphans` |
 | `/settings` | get, update. Settings: `publicURL`, `toolSeparator`, `extraAllowedHosts`, `clientAuthMode`, `payloadCapture`, `defaultCallTimeoutMs` (1 000 to 600 000, default 120 000; applies to servers whose `callTimeoutMs` is 0, read at each call) |
@@ -927,7 +928,7 @@ The pill always shows the state label, so color is never the only signal.
 
 - Sidebar items: Dashboard, Topology, Servers, Clients, Profiles, Activity, Settings. The footer shows the version and the collapse button.
 - Top bar: the MCP endpoint URL with a copy button, the protocol revisions served, a Docker chip (mode and engine version; red when not connected), uptime, the live connection indicator (slice 7), the theme menu (System, Light, Dark), and the user menu. M1 has no global search: list pages have a page search field that `/` focuses. Global search (`⌘K`) is M2.
-- Live indicator states: "Live" (green), "Reconnecting" (amber), "Offline" (red).
+- Live indicator states: "Connecting" (amber, until the first snapshot), "Live" (green), "Reconnecting" (amber, retries after 1, 2, 4, 8, then every 15 s), "Offline" (red, after 30 s without a stream). The chip is one button in every state; it acts only while offline, where it retries at once (accessible name "Offline, reconnect live data").
 
 ### 6.4 Screens
 
@@ -1039,7 +1040,7 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 - "New client" dialog: name, description, profile. On create, a second dialog shows the token once and the "Connect" panel.
 - Connect panel: a permanent "Connect" tab on the client page, and the dialog after create or rotation. After the dialog closes, snippets show `<YOUR_TOKEN>`. A toggle selects "Include token" or "Use environment variable". The dialog shows "Waiting for the first request...", which changes to the agent label and era when the `client.seen` event arrives. Snippets: copyable setup snippets for Claude Code (`.mcp.json` or `claude mcp add --transport http ... --header`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), and a generic HTTP client, plus steps for a Claude Desktop custom connector ("Request headers"). All five clients accept a static `Authorization: Bearer` header (M0 spike 4). The gateway generates each snippet from a template with the endpoint URL and token. The templates live in code and need a check against each client release.
 - Client detail tabs:
-  - Overview: presence, agent labels with versions, era, protocol version, source IP, open streams or sessions.
+  - Overview: presence, agent label with version, era, last seen, open legacy sessions. The client protocol version and source IP are not recorded in M1.
   - Access: the exposed tool list from the profile, with a link to the profile editor.
   - Usage: calls by server and by tool over time.
   - Activity: activity events for this client.
@@ -1069,9 +1070,9 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 
 - Two tabs: "Tool calls" (from `/calls`) and "System events" (from `/activity`). Each tab reads one table, so paging stays simple.
 - Streaming table (Dockhand pattern): time (monospace), type icon, actor, subject, summary, outcome.
-- Filters: client, server, outcome, and time range on "Tool calls"; type (configuration, lifecycle) and time range on "System events".
+- Filters: client, server, outcome, and time range on "Tool calls"; type and time range on "System events". The type "Configuration" lists actor `admin`, and "Lifecycle" lists actor `system` (server state events).
 - "Stream" toggle. When the user scrolls away from the top, the table pauses and shows "N new events".
-- The details drawer for a call shows client, agent, server, tool, duration, outcome, and error. If payload capture was on, it also shows arguments and result in a read-only JSON view.
+- The details drawer for a call shows client, agent, server, tool, start time, duration, outcome, and error. M1 does not store payloads: the `payloadCapture` setting exists, but `call_records` has no payload column, so the drawer has no arguments or result view. Payload storage moves to M2.
 
 #### 6.4.9 Settings
 
@@ -1106,7 +1107,7 @@ Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min
 
 ### 6.6 Real-time behavior
 
-- The UI opens one SSE connection after login. The handler writes snapshot and delta data into the TanStack Query cache, so all views read one source.
+- The UI opens one SSE connection after login. A small external store (`web/src/live`, read with `useSyncExternalStore`) applies the snapshot and deltas, so all views read one source. It is not part of the TanStack Query cache, because the live state is a stream, not a fetched resource. Deltas invalidate the REST queries that they affect: `/servers` on server changes, `/calls` and `/activity` at most every 5 s. A reconnect snapshot invalidates all three.
 - On reconnect, the UI applies the new snapshot without notifications.
 - New rows in live tables show a highlight for 1 s.
 - Above 4 pulses per second on one edge, the graph shows a steady glow and the call rate instead of single pulses.
@@ -1212,7 +1213,7 @@ Accepted costs:
 | `@tanstack/react-form` | 1.33.6 | Wizard and settings forms with the generated Zod schemas |
 | `zod` | 4.6.7 | Runtime for the generated form schemas |
 | `@xyflow/react` | 13.0.3 | Topology graph |
-| `recharts` | 3.11.3 | Charts through the shadcn chart component |
+| `recharts`, `react-is` | 3.11.3, 19.3.1 | Charts through the shadcn chart component (`react-is` is a peer dependency of recharts) |
 | `lucide-react` | 1.88.0 | Icons |
 | `sonner` | 2.0.8 | Toasts |
 | `ansi_up` | 6.0.6 | ANSI colors in the log viewer |
@@ -1471,7 +1472,7 @@ M1 build order. Each slice ends in a working, tested state.
 | 4 Gateway and telemetry (split: 4a `gateway` (done), which reports calls through an `OnCall` callback; 4b `telemetry` (done), which consumes it) | `gateway` (profile sync with validation and `recover`, era router, both handlers, auth, `DisconnectClient`, progress token map, error passthrough, `denied`/`unknown`, MRTR codec with name-binding test and fuzz test); `telemetry` | Integration suite for A1, A2, A4, A6, A7, A9; MCP Inspector CLI smoke test |
 | 5 Admin API and contract (split: 5a (done) auth, secrets, settings, profiles, clients, servers CRUD and actions, activity writes, `openapi`; 5b (done) `/live`, logs, `/servers/test` SSE, `/calls`, `/activity`, `/docker`; 5c (done) `web/` scaffold, Orval, drift check in `scripts/check.sh`) | `signalbox openapi` subcommand; `api` (setup and login, servers with `Resolve`, `/servers/test` SSE, `/live`, logs); `web/` scaffold with Orval | `go test ./internal/api/...` (422 locations, no secret in any response); CI drift check (`signalbox openapi`, `orval`, `tsc --noEmit`) |
 | 6 Configuration UI (done; split into 6a shell, auth, settings; 6b servers, wizard, server detail; 6c clients, Connect, profiles; 6d end-to-end) | Shell, first run, Servers and detail, wizard, Clients with Connect, Profiles, Settings | Playwright for A3, A4, A6; axe-core (`scripts/e2e.sh`) |
-| 7 Live UI | Live cache, live indicator, Dashboard KPIs and topology card, Topology page, Activity page, Topology and Activity sidebar items. Live columns deferred from slice 6: server list Clients, Calls 1h, Errors, p95; server Overview charts and Activity tab; client presence, agent labels, era, calls 24 h, client Usage and Activity tabs; Connect panel "Waiting for the first request..." | Playwright for A5; axe-core |
+| 7 Live UI (done; split into 7a backend: seen and in-flight hooks, client persistence, `/calls/summary`, lifecycle events; 7b live store, live chip, list columns, Connect; 7c Topology and Dashboard; 7d Activity, charts, usage tabs, A5 test) | Live cache, live indicator, Dashboard KPIs and topology card, Topology page, Activity page, Topology and Activity sidebar items. Live columns deferred from slice 6: server list Clients, Calls 1h, Errors, p95; server Overview charts and Activity tab; client presence, agent labels, era, calls 24 h, client Usage and Activity tabs; Connect panel "Waiting for the first request..." | Playwright for A5; axe-core |
 | 8 Packaging | Dockerfile, both Compose files, shutdown, load script | A1 to A9 against both Compose stacks; load smoke |
 
 ### M2: Depth
@@ -1487,6 +1488,8 @@ M1 build order. Each slice ends in a working, tested state.
 - Completions (`completion/complete`) routing.
 - `⌘K` command palette (`cmdk`).
 - Prometheus `/metrics` endpoint (mcpx parity).
+- Payload capture storage: a payload column on `call_records` written when `payloadCapture` is on, and the arguments and result view in the call details drawer.
+- Client source IP and protocol version on the client Overview tab.
 
 ### M3: Reach
 
