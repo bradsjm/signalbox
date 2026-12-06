@@ -1,14 +1,18 @@
 // Contract: DetectMode maps DOCKER_HOST and DOCKER_TLS_VERIFY to the
-// gateway Docker mode, and Validate rejects unsafe or out-of-policy specs.
-// Defect: a wrong mode would route Docker traffic to the wrong daemon, and a
-// missed socket mount would hand the container host root. No stronger test
-// covers this: integration tests run against one fixed daemon and never vary
-// the environment mapping or the policy bounds.
+// gateway Docker mode, Validate rejects unsafe or out-of-policy specs, and
+// networkOnlySelf reports networks used only by the gateway itself.
+// Defect: a wrong mode would route Docker traffic to the wrong daemon, a
+// missed socket mount would hand the container host root, and a wrong
+// self-only decision would strand server networks or remove shared ones.
+// No stronger test covers this: integration tests run against one fixed
+// daemon and never vary the environment mapping or the policy bounds.
 package docker
 
 import (
 	"errors"
 	"testing"
+
+	"github.com/moby/moby/api/types/network"
 )
 
 // TestDetectMode checks the environment-to-mode mapping with literal modes.
@@ -44,6 +48,7 @@ func TestValidate(t *testing.T) {
 	// cases maps a spec mutation to the expected sentinel error.
 	cases := []struct {
 		name   string
+		host   string
 		mutate func(*ContainerSpec)
 		want   error
 	}{
@@ -57,6 +62,30 @@ func TestValidate(t *testing.T) {
 		{name: "socket mount trailing slash", mutate: func(s *ContainerSpec) {
 			s.Mounts = []Mount{{Type: "bind", Source: "/run/docker.sock/", Target: "/sock"}}
 		}, want: ErrSocketMount},
+		{name: "mount root refused", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/", Target: "/host"}}
+		}, want: ErrSocketMount},
+		{name: "mount run refused", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/run", Target: "/host"}}
+		}, want: ErrSocketMount},
+		{name: "mount var refused", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/var", Target: "/host"}}
+		}, want: ErrSocketMount},
+		{name: "mount var run refused", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/var/run", Target: "/host"}}
+		}, want: ErrSocketMount},
+		{name: "mount run sibling allowed", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/run/other", Target: "/host"}}
+		}, want: nil},
+		{name: "mount var lib allowed", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/var/lib/data", Target: "/host"}}
+		}, want: nil},
+		{name: "mount var run sibling allowed", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/var/run/other", Target: "/host"}}
+		}, want: nil},
+		{name: "volume mount skips socket check", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "volume", Source: "data", Target: "/data"}}
+		}, want: nil},
 		{name: "ordinary mount passes", mutate: func(s *ContainerSpec) {
 			s.Mounts = []Mount{{Type: "bind", Source: "/data/files", Target: "/data"}}
 		}, want: nil},
@@ -71,9 +100,19 @@ func TestValidate(t *testing.T) {
 			s.Network = "none"
 		}, want: ErrHTTPNoNetwork},
 		{name: "http with network passes", mutate: func(s *ContainerSpec) { s.HTTPPort = 8080 }, want: nil},
+		{name: "docker host unix socket refused", host: "unix:///tmp/docker.sock", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/tmp/docker.sock", Target: "/sock"}}
+		}, want: ErrSocketMount},
+		{name: "docker host unix ancestor refused", host: "unix:///tmp/docker.sock", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/tmp", Target: "/host"}}
+		}, want: ErrSocketMount},
+		{name: "docker host unix sibling allowed", host: "unix:///tmp/docker.sock", mutate: func(s *ContainerSpec) {
+			s.Mounts = []Mount{{Type: "bind", Source: "/tmp/other", Target: "/host"}}
+		}, want: nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DOCKER_HOST", tc.host)
 			// spec holds the mutated input for this case.
 			spec := base()
 			tc.mutate(&spec)
@@ -87,6 +126,30 @@ func TestValidate(t *testing.T) {
 			}
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("Validate() = %v, want sentinel %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestNetworkOnlySelf checks the self-only network decision with literals.
+func TestNetworkOnlySelf(t *testing.T) {
+	// cases maps a member set to the expected self-only verdict.
+	cases := []struct {
+		name       string
+		members    map[string]network.EndpointResource
+		selfID     string
+		wantUnused bool
+	}{
+		{name: "empty network", members: map[string]network.EndpointResource{}, selfID: "", wantUnused: true},
+		{name: "only self", members: map[string]network.EndpointResource{"gw": {}}, selfID: "gw", wantUnused: true},
+		{name: "self plus server", members: map[string]network.EndpointResource{"gw": {}, "srv": {}}, selfID: "gw", wantUnused: false},
+		{name: "only another", members: map[string]network.EndpointResource{"srv": {}}, selfID: "gw", wantUnused: false},
+		{name: "only another no self", members: map[string]network.EndpointResource{"srv": {}}, selfID: "", wantUnused: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := networkOnlySelf(tc.members, tc.selfID); got != tc.wantUnused {
+				t.Fatalf("networkOnlySelf() = %v, want %v", got, tc.wantUnused)
 			}
 		})
 	}

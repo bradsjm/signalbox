@@ -27,7 +27,7 @@ func TestBuildCreate(t *testing.T) {
 		ReadOnlyRootFS: true, HTTPPort: 8080, CacheVolume: "sb-cache-github",
 	}
 	// cfg, hostCfg hold the translated create arguments.
-	cfg, hostCfg, _, err := r.buildCreate(spec, false, "sb-github-7")
+	cfg, hostCfg, err := r.buildCreate(spec, false)
 	if err != nil {
 		t.Fatalf("buildCreate() error = %v", err)
 	}
@@ -114,7 +114,7 @@ func TestBuildCreateStdio(t *testing.T) {
 	// spec holds a minimal stdio spec.
 	spec := ContainerSpec{Slug: "s", Revision: "1", Image: "img", CPUs: 2, MemoryMiB: 512, Network: "network"}
 	// cfg, hostCfg hold the stdio create arguments.
-	cfg, hostCfg, _, err := r.buildCreate(spec, true, containerName(spec))
+	cfg, hostCfg, err := r.buildCreate(spec, true)
 	if err != nil {
 		t.Fatalf("buildCreate() error = %v", err)
 	}
@@ -136,7 +136,7 @@ func TestBuildCreateStdio(t *testing.T) {
 		t.Errorf("test containerName() = %q, want sb-test-s- prefix", name)
 	}
 	// testCfg holds the create config for the test spec label check.
-	testCfg, _, _, err := r.buildCreate(testSpec, true, "sb-test-s-x")
+	testCfg, _, err := r.buildCreate(testSpec, true)
 	if err != nil {
 		t.Fatalf("buildCreate() error = %v", err)
 	}
@@ -147,7 +147,7 @@ func TestBuildCreateStdio(t *testing.T) {
 	keepSpec := spec
 	keepSpec.KeepDefaultCapabilities = true
 	// keepCfg holds the create config without the capability drop.
-	_, keepHost, _, kerr := r.buildCreate(keepSpec, true, "sb-s-1")
+	_, keepHost, kerr := r.buildCreate(keepSpec, true)
 	if kerr != nil {
 		t.Fatalf("buildCreate() error = %v", kerr)
 	}

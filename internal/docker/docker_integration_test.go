@@ -14,7 +14,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -130,29 +129,6 @@ func waitReadyLine(t *testing.T, ctx context.Context, logs *LogRing) {
 	}
 }
 
-// primeHTTP dials the container address until one dial succeeds, proving the
-// data path to a freshly started container before the single handshake.
-// Fresh containers on a recycled IP sometimes lose the first SYN to a stale
-// neighbor entry; a blocking client connect would then pay kernel retransmit
-// backoff, while a fresh dial right after succeeds. Attempts are gated only
-// by their own dial timeouts and the TDS 5.4.5 deadline, with no fixed delay.
-func primeHTTP(t *testing.T, ctx context.Context, addr string, deadline time.Duration) {
-	t.Helper()
-	// giveUp bounds priming to the TDS 5.4.5 readiness maximum.
-	giveUp := time.Now().Add(deadline)
-	for {
-		// conn holds the short-timeout dial probe result.
-		conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
-		if err == nil {
-			_ = conn.Close()
-			return
-		}
-		if time.Now().After(giveUp) || ctx.Err() != nil {
-			t.Fatalf("dial(%s): %v", addr, err)
-		}
-	}
-}
-
 // toolNames returns the sorted tool names of a session.
 func toolNames(t *testing.T, ctx context.Context, sess *mcp.ClientSession) []string {
 	t.Helper()
@@ -253,12 +229,13 @@ func TestIntegrationDockerModes(t *testing.T) {
 		readyCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		waitReadyLine(t, readyCtx, c.Logs)
 		cancel()
-		// primeHTTP proves the data path before the single handshake.
-		primeHTTP(t, ctx, strings.TrimPrefix(c.URL, "http://"), 60*time.Second)
 		// mc holds the modern-first upstream client.
 		mc := mcp.NewClient(&mcp.Implementation{Name: "it", Version: "1"}, nil)
+		// connectCtx bounds the single handshake.
+		connectCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
 		// sess holds the modern session from the single handshake.
-		sess, err := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: c.URL + "/mcp"}, nil)
+		sess, err := mc.Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: c.URL + "/mcp"}, nil)
 		if err != nil {
 			t.Fatalf("Connect() = %v", err)
 		}

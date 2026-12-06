@@ -43,8 +43,9 @@ type pullLine struct {
 func parsePullLine(line []byte) (PullProgress, bool, error) {
 	// pl holds the decoded pull stream line.
 	var pl pullLine
-	if err := json.Unmarshal(line, &pl); err != nil {
-		return PullProgress{}, false, fmt.Errorf("docker: parse pull progress: %w", err)
+	// unmarshalErr reports malformed pull stream JSON.
+	if unmarshalErr := json.Unmarshal(line, &pl); unmarshalErr != nil {
+		return PullProgress{}, false, fmt.Errorf("docker: parse pull progress: %w", unmarshalErr)
 	}
 	if pl.Error != "" {
 		return PullProgress{}, false, fmt.Errorf("docker: image pull failed: %s", pl.Error)
@@ -76,16 +77,19 @@ func (r *Runtime) EnsureImage(ctx context.Context, ref string, progress func(Pul
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		// update holds one parsed progress update.
-		update, report, err := parsePullLine(scanner.Bytes())
-		if err != nil {
-			return err
+		// report tells whether the line carries a progress update.
+		// lineErr reports a pull error message from the daemon.
+		update, report, lineErr := parsePullLine(scanner.Bytes())
+		if lineErr != nil {
+			return lineErr
 		}
 		if report && progress != nil {
 			progress(update)
 		}
 	}
-	if err := scanner.Err(); err != nil && err != io.EOF {
-		return fmt.Errorf("docker: read pull stream for %q: %w", ref, err)
+	// scanErr reports the pull stream read failure.
+	if scanErr := scanner.Err(); scanErr != nil && scanErr != io.EOF {
+		return fmt.Errorf("docker: read pull stream for %q: %w", ref, scanErr)
 	}
 	return nil
 }

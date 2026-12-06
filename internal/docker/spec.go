@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"strings"
 
@@ -85,12 +86,49 @@ type ContainerSpec struct {
 	Test bool
 }
 
+// socketGuardPaths returns daemon socket paths that mounts must avoid,
+// plus the DOCKER_HOST unix socket path when DOCKER_HOST is a unix:// URL.
+func socketGuardPaths() []string {
+	// guarded holds the known daemon socket paths.
+	guarded := []string{"/var/run/docker.sock", "/run/docker.sock"}
+	// raw holds the raw DOCKER_HOST value for unix socket extraction.
+	raw := strings.TrimSpace(os.Getenv("DOCKER_HOST"))
+	if strings.HasPrefix(raw, "unix://") {
+		// sockPath holds the DOCKER_HOST socket path when present.
+		sockPath := strings.TrimPrefix(raw, "unix://")
+		if sockPath != "" {
+			guarded = append(guarded, path.Clean(sockPath))
+		}
+	}
+	return guarded
+}
+
+// isSocketMount reports a bind source equal to a socket path or one of its
+// ancestors, after path cleaning. Mounting an ancestor exposes the socket.
+func isSocketMount(source string) bool {
+	// cleaned holds the mount source without . and .. elements.
+	cleaned := path.Clean(source)
+	if cleaned == "/" {
+		return true
+	}
+	// sock holds one guarded socket path for the ancestor check.
+	for _, sock := range socketGuardPaths() {
+		if cleaned == sock || strings.HasPrefix(sock, cleaned+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // Validate checks the spec against the container policy.
 func Validate(spec ContainerSpec) error {
+	// m holds one mount entry for the socket and policy checks.
 	for _, m := range spec.Mounts {
-		// cleaned holds the mount source without . and .. elements.
-		cleaned := path.Clean(m.Source)
-		if cleaned == "/var/run/docker.sock" || cleaned == "/run/docker.sock" {
+		// bind reports whether the mount resolves to a host path.
+		if bind := strings.ToLower(m.Type); bind != "" && bind != "bind" {
+			continue
+		}
+		if isSocketMount(m.Source) {
 			return fmt.Errorf("%w: %q", ErrSocketMount, m.Source)
 		}
 	}
@@ -109,8 +147,8 @@ func Validate(spec ContainerSpec) error {
 // containerName returns the container name for a spec.
 func containerName(spec ContainerSpec) string {
 	if spec.Test {
-		// suffix randomizes wizard test container names.
-		var raw [4]byte
+		// raw holds random bytes for wizard test container names.
+		raw := [4]byte{}
 		_, _ = rand.Read(raw[:])
 		return "sb-test-" + spec.Slug + "-" + hex.EncodeToString(raw[:])
 	}
@@ -133,7 +171,7 @@ func (r *Runtime) containerLabels(spec ContainerSpec) map[string]string {
 }
 
 // buildCreate converts a spec into Docker create arguments.
-func (r *Runtime) buildCreate(spec ContainerSpec, stdio bool, name string) (*container.Config, *container.HostConfig, *network.NetworkingConfig, error) {
+func (r *Runtime) buildCreate(spec ContainerSpec, stdio bool) (*container.Config, *container.HostConfig, error) {
 	// cfg holds the portable container configuration.
 	cfg := &container.Config{
 		Image:  spec.Image,
@@ -162,6 +200,7 @@ func (r *Runtime) buildCreate(spec ContainerSpec, stdio bool, name string) (*con
 		hostCfg.ReadonlyRootfs = true
 		hostCfg.Tmpfs = map[string]string{"/tmp": "rw,noexec,nosuid,size=100m"}
 	}
+	// m holds one mount entry for conversion to daemon mounts.
 	for _, m := range spec.Mounts {
 		// mnt holds one converted mount entry.
 		mnt := mount.Mount{Target: m.Target, ReadOnly: m.ReadOnly}
@@ -194,22 +233,17 @@ func (r *Runtime) buildCreate(spec ContainerSpec, stdio bool, name string) (*con
 	hostCfg.Memory = int64(spec.MemoryMiB) * 1024 * 1024
 	if spec.HTTPPort > 0 {
 		// port holds the exposed container port for HTTP servers.
-		port, err := network.ParsePort(fmt.Sprintf("%d/tcp", spec.HTTPPort))
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("%w: port %d", ErrHTTPNoNetwork, spec.HTTPPort)
+		// portErr reports an unparsable validated port, unreachable in practice.
+		port, portErr := network.ParsePort(fmt.Sprintf("%d/tcp", spec.HTTPPort))
+		if portErr != nil {
+			return nil, nil, fmt.Errorf("%w: port %d", ErrHTTPNoNetwork, spec.HTTPPort)
 		}
 		cfg.ExposedPorts = network.PortSet{port: {}}
 	}
-	// netCfg holds the container network attachment, nil for the default.
-	var netCfg *network.NetworkingConfig
-	switch spec.Network {
-	case "none":
+	if spec.Network == "none" {
 		hostCfg.NetworkMode = "none"
-	case "network":
-		hostCfg.NetworkMode = "default"
-	default:
+	} else {
 		hostCfg.NetworkMode = "default"
 	}
-	_ = name
-	return cfg, hostCfg, netCfg, nil
+	return cfg, hostCfg, nil
 }

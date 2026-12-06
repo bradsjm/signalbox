@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
@@ -29,10 +30,12 @@ type HTTPContainer struct {
 	stop func(ctx context.Context) error
 	// untrack removes the container from StopAll tracking.
 	untrack func()
-	// stopOnce makes Stop idempotent.
-	stopOnce sync.Once
-	// stopErr holds the first Stop outcome.
-	stopErr error
+	// logsCancel stops the runtime-owned log pump for this container.
+	logsCancel context.CancelFunc
+	// stopMu serializes Stop and records success for idempotence.
+	stopMu sync.Mutex
+	// stopped is true after a successful Stop.
+	stopped bool
 }
 
 // networkName returns the bridge network name for a server slug.
@@ -43,104 +46,132 @@ func networkName(slug string) string {
 // StartHTTP creates the server network, runs the container on it, and
 // resolves the reachable base URL for the current Docker mode.
 func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPContainer, error) {
-	if err := Validate(spec); err != nil {
-		return nil, err
+	// specErr reports a policy validation failure for the input spec.
+	if specErr := Validate(spec); specErr != nil {
+		return nil, specErr
 	}
 	if spec.HTTPPort == 0 {
 		return nil, fmt.Errorf("%w: stdio spec cannot start HTTP", ErrHTTPNoNetwork)
 	}
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return nil, fmt.Errorf("docker: not connected")
 	}
 	// name holds the container name for create and force-remove.
 	name := containerName(spec)
 	// netName holds the dedicated bridge network for this server.
 	netName := networkName(spec.Slug)
-	if err := r.ensureNetwork(ctx, netName, spec); err != nil {
-		return nil, err
+	// netErr reports the bridge network setup failure.
+	if netErr := r.ensureNetwork(ctx, netName, spec); netErr != nil {
+		return nil, netErr
 	}
 	// cfg, hostCfg hold the create arguments for an HTTP container.
-	cfg, hostCfg, _, berr := r.buildCreate(spec, false, name)
-	if berr != nil {
-		return nil, berr
+	// buildErr reports a spec translation failure.
+	cfg, hostCfg, buildErr := r.buildCreate(spec, false)
+	if buildErr != nil {
+		return nil, buildErr
 	}
 	if r.mode == ModeDind {
 		// port holds the container port published on an ephemeral host port.
-		port, perr := network.ParsePort(fmt.Sprintf("%d/tcp", spec.HTTPPort))
-		if perr != nil {
+		// portErr reports an unparsable validated port, unreachable in practice.
+		port, portErr := network.ParsePort(fmt.Sprintf("%d/tcp", spec.HTTPPort))
+		if portErr != nil {
 			return nil, fmt.Errorf("%w: port %d", ErrHTTPNoNetwork, spec.HTTPPort)
 		}
 		hostCfg.PortBindings = network.PortMap{port: {{HostPort: ""}}}
 	}
 	_, _ = cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
 	// created holds the new container ID.
-	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	// createErr reports the daemon create failure.
+	created, createErr := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: name, Config: cfg, HostConfig: hostCfg,
 		NetworkingConfig: &network.NetworkingConfig{
 			EndpointsConfig: map[string]*network.EndpointSettings{netName: {}},
 		},
 	})
-	if err != nil {
-		return nil, fmt.Errorf("docker: create %q: %w", name, err)
+	if createErr != nil {
+		return nil, fmt.Errorf("docker: create %q: %w", name, createErr)
 	}
 	if r.preStartHook != nil {
-		if err := r.preStartHook(ctx, cli, created.ID); err != nil {
+		// hookErr reports the test hook failure before start.
+		if hookErr := r.preStartHook(ctx, cli, created.ID); hookErr != nil {
 			_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
-			return nil, err
+			return nil, hookErr
 		}
 	}
-	if _, err := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+	// startErr reports the daemon start failure.
+	if _, startErr := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); startErr != nil {
 		_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
-		return nil, fmt.Errorf("docker: start %q: %w", name, err)
+		return nil, fmt.Errorf("docker: start %q: %w", name, startErr)
 	}
 	// logs holds stdout and stderr lines from the log stream.
 	logs := NewLogRing()
 	// done closes when the log stream ends.
 	done := make(chan struct{})
-	go r.followLogs(ctx, created.ID, logs, done)
+	// logCtx carries the runtime-owned log pump context for this container.
+	// logsCancel stops the log pump when this container stops.
+	logCtx, logsCancel := context.WithCancel(r.bgCtx)
+	go r.followLogs(logCtx, created.ID, logs, done)
 	// baseURL holds the reachable container URL for the current mode.
-	baseURL, err := r.httpURL(ctx, created.ID, name, netName, spec.HTTPPort)
-	if err != nil {
+	// urlErr reports the URL resolution failure for the current mode.
+	baseURL, urlErr := r.httpURL(ctx, created.ID, name, netName, spec.HTTPPort)
+	if urlErr != nil {
+		logsCancel()
 		_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
-		return nil, err
+		return nil, urlErr
 	}
 	// c holds the running HTTP container handle.
 	c := &HTTPContainer{
 		ID: created.ID, Name: name, URL: baseURL,
-		Logs: logs,
-		Done: done,
-		stop: func(stopCtx context.Context) error { return r.stopHTTP(stopCtx, created.ID, netName) },
+		Logs:       logs,
+		Done:       done,
+		stop:       func(stopCtx context.Context) error { return r.stopHTTP(stopCtx, created.ID, netName) },
+		logsCancel: logsCancel,
 	}
 	c.untrack = r.track(created.ID, func(stopCtx context.Context) error { return c.Stop(stopCtx) })
 	return c, nil
 }
 
 // Stop stops the container and removes its network when unused.
+// A failed Stop leaves tracking in place so a later Stop retries.
 func (c *HTTPContainer) Stop(ctx context.Context) error {
-	c.stopOnce.Do(func() {
-		if c.stop != nil {
-			c.stopErr = c.stop(ctx)
-		}
-		if c.untrack != nil {
-			c.untrack()
-		}
-	})
-	return c.stopErr
+	// stopMu serializes Stop and records success for idempotence.
+	c.stopMu.Lock()
+	defer c.stopMu.Unlock()
+	if c.stopped {
+		return nil
+	}
+	if c.logsCancel != nil {
+		c.logsCancel()
+	}
+	// stopErr reports the daemon stop and network cleanup outcome.
+	if stopErr := c.stop(ctx); stopErr != nil {
+		return stopErr
+	}
+	c.stopped = true
+	if c.untrack != nil {
+		c.untrack()
+		c.untrack = nil
+	}
+	return nil
 }
 
 // ensureNetwork creates the bridge network when it is not present.
 func (r *Runtime) ensureNetwork(ctx context.Context, netName string, spec ContainerSpec) error {
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return fmt.Errorf("docker: not connected")
 	}
-	if _, err := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{}); err == nil {
+	// inspectErr reports whether the network is already present.
+	if _, inspectErr := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{}); inspectErr == nil {
 		return nil
 	}
-	_, err := cli.NetworkCreate(ctx, netName, client.NetworkCreateOptions{
+	// createErr reports the daemon network create failure.
+	_, createErr := cli.NetworkCreate(ctx, netName, client.NetworkCreateOptions{
 		Driver: "bridge",
 		Labels: map[string]string{
 			LabelManaged: LabelValueTrue,
@@ -148,8 +179,8 @@ func (r *Runtime) ensureNetwork(ctx context.Context, netName string, spec Contai
 			LabelServer:  spec.Slug,
 		},
 	})
-	if err != nil && !isConflict(err) {
-		return fmt.Errorf("docker: create network %q: %w", netName, err)
+	if createErr != nil && !errdefs.IsConflict(createErr) {
+		return fmt.Errorf("docker: create network %q: %w", netName, createErr)
 	}
 	return nil
 }
@@ -157,19 +188,22 @@ func (r *Runtime) ensureNetwork(ctx context.Context, netName string, spec Contai
 // httpURL resolves the reachable base URL for an HTTP container.
 func (r *Runtime) httpURL(ctx context.Context, id string, name string, netName string, port int) (string, error) {
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return "", fmt.Errorf("docker: not connected")
 	}
 	if r.mode == ModeDind {
 		// insp holds the container details with the published port mapping.
-		insp, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
-		if err != nil {
-			return "", fmt.Errorf("docker: inspect %q: %w", name, err)
+		// inspectErr reports the daemon inspect failure for the port lookup.
+		insp, inspectErr := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+		if inspectErr != nil {
+			return "", fmt.Errorf("docker: inspect %q: %w", name, inspectErr)
 		}
 		// want holds the container port for the published port lookup.
-		want, perr := network.ParsePort(fmt.Sprintf("%d/tcp", port))
-		if perr != nil {
+		// portErr reports an unparsable validated port, unreachable in practice.
+		want, portErr := network.ParsePort(fmt.Sprintf("%d/tcp", port))
+		if portErr != nil {
 			return "", fmt.Errorf("%w: port %d", ErrHTTPNoNetwork, port)
 		}
 		// bindings holds the published host ports for the container port.
@@ -178,23 +212,28 @@ func (r *Runtime) httpURL(ctx context.Context, id string, name string, netName s
 			return "", fmt.Errorf("docker: no published port for %q", name)
 		}
 		// host holds the dind daemon host from DOCKER_HOST.
-		host, err := dockerHost()
-		if err != nil {
-			return "", err
+		// hostErr reports a missing or malformed DOCKER_HOST value.
+		host, hostErr := dockerHost()
+		if hostErr != nil {
+			return "", hostErr
 		}
 		return fmt.Sprintf("http://%s:%s", host, bindings[0].HostPort), nil
 	}
-	// ownID is non-empty when the gateway itself runs in a container.
-	if ownID, err := r.ownContainerID(ctx); err == nil && ownID != "" {
-		if err := r.connectOnce(ctx, netName, ownID); err != nil {
-			return "", err
+	// ownID holds the gateway container ID when it runs in a container.
+	// ownErr reports the gateway self-inspect failure outside a container.
+	ownID, ownErr := r.ownContainerID(ctx)
+	if ownErr == nil && ownID != "" {
+		// connectErr reports the gateway network attachment failure.
+		if connectErr := r.connectOnce(ctx, netName, ownID); connectErr != nil {
+			return "", connectErr
 		}
 		return fmt.Sprintf("http://%s:%d", name, port), nil
 	}
 	// insp holds the container details with its network IP address.
-	insp, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
-	if err != nil {
-		return "", fmt.Errorf("docker: inspect %q: %w", name, err)
+	// inspectErr reports the daemon inspect failure for the IP lookup.
+	insp, inspectErr := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if inspectErr != nil {
+		return "", fmt.Errorf("docker: inspect %q: %w", name, inspectErr)
 	}
 	// ep holds the endpoint settings on the server network.
 	ep := insp.Container.NetworkSettings.Networks[netName]
@@ -207,19 +246,22 @@ func (r *Runtime) httpURL(ctx context.Context, id string, name string, netName s
 // ownContainerID returns the gateway container ID when running in a container.
 func (r *Runtime) ownContainerID(ctx context.Context) (string, error) {
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return "", fmt.Errorf("docker: not connected")
 	}
 	// hostname holds the gateway hostname, which is the short container ID.
-	hostname, err := os.Hostname()
-	if err != nil {
-		return "", err
+	// hostnameErr reports the hostname lookup failure.
+	hostname, hostnameErr := os.Hostname()
+	if hostnameErr != nil {
+		return "", hostnameErr
 	}
 	// insp holds the gateway container details when it runs in a container.
-	insp, err := cli.ContainerInspect(ctx, hostname, client.ContainerInspectOptions{})
-	if err != nil {
-		return "", err
+	// inspectErr reports the daemon inspect failure outside a container.
+	insp, inspectErr := cli.ContainerInspect(ctx, hostname, client.ContainerInspectOptions{})
+	if inspectErr != nil {
+		return "", inspectErr
 	}
 	return insp.Container.ID, nil
 }
@@ -227,22 +269,26 @@ func (r *Runtime) ownContainerID(ctx context.Context) (string, error) {
 // connectOnce attaches the gateway container to the server network once.
 func (r *Runtime) connectOnce(ctx context.Context, netName string, ownID string) error {
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return fmt.Errorf("docker: not connected")
 	}
 	// insp holds the network details for the membership check.
-	insp, err := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{})
-	if err != nil {
-		return fmt.Errorf("docker: inspect network %q: %w", netName, err)
+	// inspectErr reports the daemon network inspect failure.
+	insp, inspectErr := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{})
+	if inspectErr != nil {
+		return fmt.Errorf("docker: inspect network %q: %w", netName, inspectErr)
 	}
+	// id holds one attached container ID for the membership check.
 	for id := range insp.Network.Containers {
 		if id == ownID {
 			return nil
 		}
 	}
-	if _, err := cli.NetworkConnect(ctx, netName, client.NetworkConnectOptions{Container: ownID}); err != nil && !isConflict(err) {
-		return fmt.Errorf("docker: connect gateway to %q: %w", netName, err)
+	// connectErr reports the gateway network attachment failure.
+	if _, connectErr := cli.NetworkConnect(ctx, netName, client.NetworkConnectOptions{Container: ownID}); connectErr != nil && !errdefs.IsConflict(connectErr) {
+		return fmt.Errorf("docker: connect gateway to %q: %w", netName, connectErr)
 	}
 	return nil
 }
@@ -255,26 +301,30 @@ func dockerHost() (string, error) {
 		return "", fmt.Errorf("docker: DOCKER_HOST is not set for dind mode")
 	}
 	// u holds the parsed daemon address.
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" {
+	// urlErr reports a malformed DOCKER_HOST value.
+	u, urlErr := url.Parse(raw)
+	if urlErr != nil || u.Hostname() == "" {
 		return "", fmt.Errorf("docker: invalid DOCKER_HOST %q", raw)
 	}
 	return u.Hostname(), nil
 }
 
 // followLogs streams container logs into the ring until ctx ends.
+// The context is runtime-owned per container and cancelled by Stop.
 func (r *Runtime) followLogs(ctx context.Context, id string, logs *LogRing, done chan struct{}) {
 	defer close(done)
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return
 	}
 	// body carries the multiplexed log stream.
-	body, err := cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{
+	// logsErr reports the daemon log stream failure.
+	body, logsErr := cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{
 		ShowStdout: true, ShowStderr: true, Follow: true, Tail: "100",
 	})
-	if err != nil {
+	if logsErr != nil {
 		return
 	}
 	defer body.Close()
@@ -285,28 +335,42 @@ func (r *Runtime) followLogs(ctx context.Context, id string, logs *LogRing, done
 	_, _ = stdcopy.StdCopy(outW, errW, body)
 }
 
-// stopHTTP stops a container, removes it, and removes its network when empty.
+// stopHTTP stops a container, disconnects the gateway, and removes the
+// network when no container besides the gateway uses it.
 func (r *Runtime) stopHTTP(ctx context.Context, id string, netName string) error {
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return fmt.Errorf("docker: not connected")
 	}
-	if err := r.stopContainer(ctx, id); err != nil {
-		return err
+	// stopErr reports the container stop and remove failure.
+	if stopErr := r.stopContainer(ctx, id); stopErr != nil {
+		return stopErr
+	}
+	// ownID holds the gateway container ID for self-disconnect, empty outside one.
+	ownID, _ := r.ownContainerID(ctx)
+	if ownID != "" {
+		// disconnectErr reports the gateway self-disconnect failure.
+		if _, disconnectErr := cli.NetworkDisconnect(ctx, netName, client.NetworkDisconnectOptions{Container: ownID, Force: true}); disconnectErr != nil && !errdefs.IsNotFound(disconnectErr) {
+			return fmt.Errorf("docker: disconnect gateway from %q: %w", netName, disconnectErr)
+		}
 	}
 	// insp holds the network details for the emptiness check.
-	insp, err := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{})
-	if err != nil {
-		if isNotFound(err) {
+	// inspectErr reports the daemon network inspect failure.
+	insp, inspectErr := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{})
+	if inspectErr != nil {
+		if errdefs.IsNotFound(inspectErr) {
 			return nil
 		}
-		return fmt.Errorf("docker: inspect network %q: %w", netName, err)
+		return fmt.Errorf("docker: inspect network %q: %w", netName, inspectErr)
 	}
-	if len(insp.Network.Containers) == 0 {
-		if _, err := cli.NetworkRemove(ctx, netName, client.NetworkRemoveOptions{}); err != nil && !isNotFound(err) {
-			return fmt.Errorf("docker: remove network %q: %w", netName, err)
-		}
+	if !networkOnlySelf(insp.Network.Containers, ownID) {
+		return nil
+	}
+	// removeErr reports the empty network removal failure.
+	if _, removeErr := cli.NetworkRemove(ctx, netName, client.NetworkRemoveOptions{}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
+		return fmt.Errorf("docker: remove network %q: %w", netName, removeErr)
 	}
 	return nil
 }
@@ -314,26 +378,30 @@ func (r *Runtime) stopHTTP(ctx context.Context, id string, netName string) error
 // stopContainer stops one container with a 10 s grace period, then removes it.
 func (r *Runtime) stopContainer(ctx context.Context, id string) error {
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return fmt.Errorf("docker: not connected")
 	}
 	_, _ = cli.ContainerStop(ctx, id, client.ContainerStopOptions{Timeout: new(stopGraceSeconds)})
-	if _, err := cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil {
-		if isNotFound(err) {
+	// removeErr reports the force-remove failure after the stop attempt.
+	if _, removeErr := cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); removeErr != nil {
+		if errdefs.IsNotFound(removeErr) {
 			return nil
 		}
-		return fmt.Errorf("docker: remove %q: %w", id, err)
+		return fmt.Errorf("docker: remove %q: %w", id, removeErr)
 	}
 	return nil
 }
 
-// isNotFound reports daemon 404 responses by message.
-func isNotFound(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "No such")
-}
-
-// isConflict reports daemon 409 responses by message.
-func isConflict(err error) bool {
-	return err != nil && (strings.Contains(err.Error(), "already exists") || strings.Contains(err.Error(), "already connected"))
+// networkOnlySelf reports whether no container besides selfID uses the network.
+// An empty network counts as self-only so plain emptiness checks stay simple.
+func networkOnlySelf(containers map[string]network.EndpointResource, selfID string) bool {
+	// id holds one attached container ID for the membership check.
+	for id := range containers {
+		if id != selfID {
+			return false
+		}
+	}
+	return true
 }

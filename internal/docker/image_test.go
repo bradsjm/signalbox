@@ -7,7 +7,6 @@
 package docker
 
 import (
-	"errors"
 	"testing"
 )
 
@@ -33,7 +32,7 @@ func TestParsePullLine(t *testing.T) {
 	}
 	// _, _, err holds the malformed JSON outcome.
 	_, _, err = parsePullLine([]byte(`not json`))
-	if err == nil || errors.Is(err, nil) {
-		t.Fatalf("parsePullLine() error = %v, want JSON failure", err)
+	if err == nil {
+		t.Fatalf("parsePullLine() error = nil, want JSON failure")
 	}
 }

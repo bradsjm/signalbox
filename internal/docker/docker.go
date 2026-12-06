@@ -53,8 +53,8 @@ func DetectMode() Mode {
 	// host holds the raw DOCKER_HOST value for scheme inspection.
 	host := strings.TrimSpace(os.Getenv("DOCKER_HOST"))
 	if host == "" {
-		// sock holds the default socket path probe result.
-		if _, err := os.Stat("/var/run/docker.sock"); err == nil {
+		// statErr reports whether the default socket path exists.
+		if _, statErr := os.Stat("/var/run/docker.sock"); statErr == nil {
 			return ModeSocket
 		}
 		return ModeNone
@@ -102,6 +102,10 @@ type Runtime struct {
 	lastErr error
 	// tracked holds containers started by this Runtime for StopAll.
 	tracked map[string]*trackedContainer
+	// bgCtx carries the runtime-owned context for background log pumps.
+	bgCtx context.Context
+	// bgCancel stops all runtime-owned background work.
+	bgCancel context.CancelFunc
 	// preStartHook copies fixture content into a container before start in tests.
 	preStartHook func(ctx context.Context, cli *client.Client, containerID string) error
 }
@@ -116,10 +120,15 @@ type trackedContainer struct {
 
 // New creates a Runtime for one gateway installation.
 func New(installID string) *Runtime {
+	// bgCtx carries the runtime-owned context for background log pumps.
+	// bgCancel stops all runtime-owned background work.
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &Runtime{
 		installID: installID,
 		mode:      DetectMode(),
 		tracked:   map[string]*trackedContainer{},
+		bgCtx:     bgCtx,
+		bgCancel:  bgCancel,
 	}
 }
 
@@ -130,7 +139,7 @@ func (r *Runtime) Mode() Mode {
 
 // Status returns a snapshot of the runtime connection state.
 func (r *Runtime) Status() Status {
-	// m guards the status field read.
+	// mu guards the status field read.
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return Status{
@@ -142,9 +151,10 @@ func (r *Runtime) Status() Status {
 	}
 }
 
-// Close releases the engine client resources.
+// Close releases the engine client resources and stops background work.
 func (r *Runtime) Close() error {
-	// m guards the client pointer swap.
+	r.bgCancel()
+	// mu guards the client pointer swap.
 	r.mu.Lock()
 	// cli holds the engine client to close outside the lock.
 	cli := r.cli
@@ -161,27 +171,30 @@ func (r *Runtime) Close() error {
 // succeeds or ctx ends. Backoff starts at 1 s and doubles to a 30 s cap.
 func (r *Runtime) Connect(ctx context.Context) error {
 	// cli is the engine client configured from the environment.
-	cli, err := client.New(client.FromEnv)
-	if err != nil {
-		// m guards the first failure report.
+	// cliErr reports a client construction failure.
+	cli, cliErr := client.New(client.FromEnv)
+	if cliErr != nil {
+		// mu guards the first failure report.
 		r.mu.Lock()
-		r.lastErr = err
+		r.lastErr = cliErr
 		r.mu.Unlock()
-		return err
+		return cliErr
 	}
 	// backoff spaces connection retries between 1 s and 30 s.
 	backoff := time.Second
 	for {
 		// ping carries the negotiated API version on success.
-		ping, err := cli.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true})
-		if err == nil {
+		// pingErr reports the ping failure for the backoff wait.
+		ping, pingErr := cli.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true})
+		if pingErr == nil {
 			// ver holds daemon facts for the status bar.
-			ver, verr := cli.ServerVersion(ctx, client.ServerVersionOptions{})
-			// m guards the connected state write.
+			// verErr reports a version fetch failure after a good ping.
+			ver, verErr := cli.ServerVersion(ctx, client.ServerVersionOptions{})
+			// mu guards the connected state write.
 			r.mu.Lock()
 			r.cli = cli
 			r.apiVersion = ping.APIVersion
-			if verr == nil {
+			if verErr == nil {
 				r.engineVersion = ver.Version
 			}
 			r.connected = true
@@ -189,9 +202,9 @@ func (r *Runtime) Connect(ctx context.Context) error {
 			r.mu.Unlock()
 			return nil
 		}
-		// m guards the failure state write.
+		// mu guards the failure state write.
 		r.mu.Lock()
-		r.lastErr = err
+		r.lastErr = pingErr
 		r.mu.Unlock()
 		// timer bounds the wait before the next ping attempt.
 		timer := time.NewTimer(backoff)
@@ -212,7 +225,7 @@ func (r *Runtime) Connect(ctx context.Context) error {
 
 // client returns the connected engine client or false when not connected.
 func (r *Runtime) client() (*client.Client, bool) {
-	// m guards the client pointer read.
+	// mu guards the client pointer read.
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cli == nil || !r.connected {
@@ -223,12 +236,12 @@ func (r *Runtime) client() (*client.Client, bool) {
 
 // track records a container for StopAll and returns its untrack function.
 func (r *Runtime) track(id string, stop func(ctx context.Context) error) func() {
-	// m guards the tracked map write.
+	// mu guards the tracked map write.
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.tracked[id] = &trackedContainer{id: id, stop: stop}
 	return func() {
-		// m guards the tracked map delete.
+		// mu guards the tracked map delete.
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		delete(r.tracked, id)

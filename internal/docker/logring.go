@@ -24,7 +24,7 @@ func NewLogRing() *LogRing {
 
 // Push appends one line, dropping the oldest beyond capacity.
 func (l *LogRing) Push(line string) {
-	// m guards the ring and subscriber fan-out.
+	// mu guards the ring and subscriber fan-out.
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.lines) == logRingCapacity {
@@ -42,7 +42,7 @@ func (l *LogRing) Push(line string) {
 
 // Lines returns a copy of the buffered lines oldest first.
 func (l *LogRing) Lines() []string {
-	// m guards the ring read.
+	// mu guards the ring read.
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// out holds the copied lines for the caller.
@@ -55,13 +55,13 @@ func (l *LogRing) Lines() []string {
 func (l *LogRing) Subscribe() (<-chan string, func()) {
 	// ch buffers live lines for one subscriber.
 	ch := make(chan string, 128)
-	// m guards the subscriber registration.
+	// mu guards the subscriber registration.
 	l.mu.Lock()
 	l.subscribers[ch] = struct{}{}
 	l.mu.Unlock()
 	// cancel removes the subscriber and drains its channel.
 	return ch, func() {
-		// m guards the subscriber removal.
+		// mu guards the subscriber removal.
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		delete(l.subscribers, ch)

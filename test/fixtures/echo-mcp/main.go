@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -37,12 +38,12 @@ func main() {
 
 	// server holds the fixture MCP server shared by both transports.
 	server := buildServer(*era)
-	fmt.Fprintln(os.Stderr, "echo-mcp ready")
 
 	// err reports the serving outcome for the selected transport.
 	var err error
 	switch *transport {
 	case "stdio":
+		fmt.Fprintln(os.Stderr, "echo-mcp ready")
 		err = server.Run(context.Background(), &mcp.StdioTransport{})
 	case "http":
 		err = serveHTTP(server, *addr, *path, *era)
@@ -91,8 +92,15 @@ func serveHTTP(server *mcp.Server, addr string, path string, era string) error {
 	// mux routes only the configured endpoint path.
 	mux := http.NewServeMux()
 	mux.Handle(path, router)
+	// listener holds the bound TCP socket established before the ready marker.
+	// listenErr reports the bind failure before the server announces readiness.
+	listener, listenErr := net.Listen("tcp", addr)
+	if listenErr != nil {
+		return listenErr
+	}
+	fmt.Fprintln(os.Stderr, "echo-mcp ready")
 	log.Printf("echo-mcp: listening on %s%s (era %s)", addr, path, era)
-	return http.ListenAndServe(addr, mux)
+	return http.Serve(listener, mux)
 }
 
 // textResult builds a single-text tool result.

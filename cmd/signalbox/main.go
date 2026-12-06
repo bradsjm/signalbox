@@ -48,15 +48,15 @@ func parseConfig() (config, error) {
 		dataDir:   "/data",
 		logLevel:  "info",
 	}
-	// raw holds the raw public URL value when set.
+	// raw holds the raw public URL value; ok reports whether it is set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_PUBLIC_URL"); ok && strings.TrimSpace(raw) != "" {
 		cfg.publicURL = strings.TrimSpace(raw)
 	}
-	// err reports whether the public URL is absolute http or https.
+	// err reports an invalid public URL value.
 	if err := checkPublicURL(cfg.publicURL); err != nil {
 		return config{}, err
 	}
-	// raw holds the raw port value when set.
+	// raw holds the raw port value; ok reports whether it is set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_PORT"); ok && strings.TrimSpace(raw) != "" {
 		// port holds the parsed listen port.
 		port, err := strconv.Atoi(strings.TrimSpace(raw))
@@ -65,11 +65,11 @@ func parseConfig() (config, error) {
 		}
 		cfg.port = port
 	}
-	// raw holds the raw data directory value when set.
+	// raw holds the raw data directory value; ok reports whether it is set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_DATA_DIR"); ok && strings.TrimSpace(raw) != "" {
 		cfg.dataDir = strings.TrimSpace(raw)
 	}
-	// raw holds the raw log level value when set.
+	// raw holds the raw log level value; ok reports whether it is set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_LOG_LEVEL"); ok && strings.TrimSpace(raw) != "" {
 		cfg.logLevel = strings.ToLower(strings.TrimSpace(raw))
 	}
@@ -108,7 +108,7 @@ func setupLogger(level string) {
 
 // main runs the selected subcommand and exits non-zero on failure.
 func main() {
-	// err reports whether the subcommand failed.
+	// err reports the subcommand failure for the exit code.
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -136,7 +136,7 @@ func run(args []string) error {
 func runHealthcheck() error {
 	// port holds the local probe port from the environment.
 	port := 8080
-	// raw holds the raw port value when set.
+	// raw holds the raw probe port value; ok reports whether it is set.
 	if raw, ok := os.LookupEnv("SIGNALBOX_PORT"); ok && strings.TrimSpace(raw) != "" {
 		// p holds the parsed probe port, keeping 8080 when invalid.
 		p, err := strconv.Atoi(strings.TrimSpace(raw))
@@ -188,6 +188,7 @@ func runServe() error {
 	defer stopDocker()
 	// dockerRT holds the container runtime, nil when Docker is not configured.
 	var dockerRT *docker.Runtime
+	// mode holds the detected Docker mode for runtime selection.
 	if mode := docker.DetectMode(); mode != docker.ModeNone {
 		slog.Info("docker mode detected", "mode", string(mode))
 		dockerRT = docker.New(st.InstallID())
@@ -195,14 +196,33 @@ func runServe() error {
 	} else {
 		slog.Info("docker disabled; only remote servers run")
 	}
+	// teardownDocker stops containers on every exit path after the runtime exists.
+	// The defer runs before the store closes because it registers after it.
+	defer func() {
+		stopDocker()
+		if dockerRT == nil {
+			return
+		}
+		// stopCtx bounds container teardown to 15 s before the store closes.
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stopCancel()
+		// stopErr reports the container teardown outcome.
+		if stopErr := dockerRT.StopAll(stopCtx); stopErr != nil {
+			slog.Warn("docker stop", "error", stopErr)
+		} else {
+			slog.Info("docker containers stopped")
+		}
+		_ = dockerRT.Close()
+	}()
 	if st.KeyMismatch() {
 		slog.Warn("master key does not match stored secrets; secret values stay unreadable")
 	}
 	// setupDone stays true once an admin user exists and never resets.
 	var setupDone atomic.Bool
 	// hasAdmin reports whether first-run setup already completed.
-	if hasAdmin, err := st.HasAdmin(ctx); err != nil {
-		return fmt.Errorf("check admin users: %w", err)
+	// adminErr reports the admin user lookup failure.
+	if hasAdmin, adminErr := st.HasAdmin(ctx); adminErr != nil {
+		return fmt.Errorf("check admin users: %w", adminErr)
 	} else if hasAdmin {
 		setupDone.Store(true)
 	}
@@ -234,8 +254,9 @@ func runServe() error {
 	stopped := make(chan error, 1)
 	go func() {
 		slog.Info("listening", "port", cfg.port)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			stopped <- err
+		// serveErr reports the listener failure outside graceful shutdown.
+		if serveErr := server.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			stopped <- serveErr
 			return
 		}
 		stopped <- nil
@@ -253,22 +274,7 @@ func runServe() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	// cancel releases the shutdown timeout resources.
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		return err
-	}
-	stopDocker()
-	if dockerRT != nil {
-		// stopCtx bounds container teardown to 15 s before the store closes.
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer stopCancel()
-		if err := dockerRT.StopAll(stopCtx); err != nil {
-			slog.Warn("docker stop", "error", err)
-		} else {
-			slog.Info("docker containers stopped")
-		}
-		_ = dockerRT.Close()
-	}
-	return nil
+	return server.Shutdown(shutdownCtx)
 }
 
 // runDocker connects the runtime, removes orphans once connected, and logs status changes.
@@ -297,8 +303,9 @@ func runDocker(ctx context.Context, rt *docker.Runtime) {
 			st := rt.Status()
 			last = st
 			slog.Info("docker connected", "mode", string(st.Mode), "engine", st.EngineVersion, "api", st.APIVersion)
-			if err := rt.RemoveOrphans(ctx); err != nil {
-				slog.Warn("docker remove orphans", "error", err)
+			// orphansErr reports the startup orphan cleanup failure.
+			if orphansErr := rt.RemoveOrphans(ctx); orphansErr != nil {
+				slog.Warn("docker remove orphans", "error", orphansErr)
 			} else {
 				slog.Info("docker orphans removed")
 			}

@@ -29,10 +29,10 @@ type StdioContainer struct {
 	stop func(ctx context.Context) error
 	// untrack removes the container from StopAll tracking.
 	untrack func()
-	// stopOnce makes Stop idempotent.
-	stopOnce sync.Once
-	// stopErr holds the first Stop outcome.
-	stopErr error
+	// stopMu serializes Stop and records success for idempotence.
+	stopMu sync.Mutex
+	// stopped is true after a successful Stop.
+	stopped bool
 }
 
 // stdinHalfCloser adapts the hijacked attach connection so Close ends stdin.
@@ -49,51 +49,59 @@ func (h stdinHalfCloser) Close() error { return h.hr.CloseWrite() }
 
 // StartStdio runs the spike-1 flow: remove, create, attach, start, demux.
 func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioContainer, error) {
-	if err := Validate(spec); err != nil {
-		return nil, err
+	// specErr reports a policy validation failure for the input spec.
+	if specErr := Validate(spec); specErr != nil {
+		return nil, specErr
 	}
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return nil, fmt.Errorf("docker: not connected")
 	}
 	// name holds the container name for create and force-remove.
 	name := containerName(spec)
 	// cfg, hostCfg hold the create arguments for a stdio container.
-	cfg, hostCfg, _, err := r.buildCreate(spec, true, name)
-	if err != nil {
-		return nil, err
+	// buildErr reports a spec translation failure.
+	cfg, hostCfg, buildErr := r.buildCreate(spec, true)
+	if buildErr != nil {
+		return nil, buildErr
 	}
 	_, _ = cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
 	// created holds the new container ID.
-	created, cerr := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+	// createErr reports the daemon create failure.
+	created, createErr := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: name, Config: cfg, HostConfig: hostCfg,
 	})
-	if cerr != nil {
-		return nil, fmt.Errorf("docker: create %q: %w", name, cerr)
+	if createErr != nil {
+		return nil, fmt.Errorf("docker: create %q: %w", name, createErr)
 	}
 	if r.preStartHook != nil {
-		if err := r.preStartHook(ctx, cli, created.ID); err != nil {
+		// hookErr reports the test hook failure before attach.
+		if hookErr := r.preStartHook(ctx, cli, created.ID); hookErr != nil {
 			_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
-			return nil, err
+			return nil, hookErr
 		}
 	}
 	// att is the hijacked attach connection opened before start.
-	att, err := cli.ContainerAttach(ctx, created.ID, client.ContainerAttachOptions{
+	// attachErr reports the daemon attach failure.
+	att, attachErr := cli.ContainerAttach(ctx, created.ID, client.ContainerAttachOptions{
 		Stream: true, Stdin: true, Stdout: true, Stderr: true,
 	})
-	if err != nil {
+	if attachErr != nil {
 		_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
-		return nil, fmt.Errorf("docker: attach %q: %w", name, err)
+		return nil, fmt.Errorf("docker: attach %q: %w", name, attachErr)
 	}
-	if _, err := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+	// startErr reports the daemon start failure.
+	if _, startErr := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); startErr != nil {
 		att.HijackedResponse.Close()
 		_, _ = cli.ContainerRemove(ctx, created.ID, client.ContainerRemoveOptions{Force: true})
-		return nil, fmt.Errorf("docker: start %q: %w", name, err)
+		return nil, fmt.Errorf("docker: start %q: %w", name, startErr)
 	}
 	// logs holds demultiplexed stderr lines.
 	logs := NewLogRing()
 	// stdoutR carries demultiplexed stdout to the MCP client.
+	// stdoutW receives demultiplexed stdout from the attach stream.
 	stdoutR, stdoutW := io.Pipe()
 	// done closes when the attach stream ends.
 	done := make(chan struct{})
@@ -119,18 +127,26 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 }
 
 // Stop stops the container with a 10 s grace period, then removes it.
+// A failed Stop leaves tracking in place so a later Stop retries.
 func (c *StdioContainer) Stop(ctx context.Context) error {
-	c.stopOnce.Do(func() {
-		if c.stop != nil {
-			c.stopErr = c.stop(ctx)
-		}
-		_ = c.Stdout.Close()
-		_ = c.Stdin.Close()
-		if c.untrack != nil {
-			c.untrack()
-		}
-	})
-	return c.stopErr
+	// stopMu serializes Stop and records success for idempotence.
+	c.stopMu.Lock()
+	defer c.stopMu.Unlock()
+	if c.stopped {
+		return nil
+	}
+	// stopErr reports the daemon stop and remove outcome.
+	if stopErr := c.stop(ctx); stopErr != nil {
+		return stopErr
+	}
+	_ = c.Stdout.Close()
+	_ = c.Stdin.Close()
+	c.stopped = true
+	if c.untrack != nil {
+		c.untrack()
+		c.untrack = nil
+	}
+	return nil
 }
 
 // logLineWriter splits a byte stream into lines for the ring buffer.
@@ -154,6 +170,7 @@ func pushLines(logs *LogRing, buf *strings.Builder, text string) {
 	buf.Reset()
 	// lines holds the split lines; the last may be partial.
 	lines := strings.Split(chunk, "\n")
+	// line holds one complete line for the ring buffer.
 	for _, line := range lines[:len(lines)-1] {
 		logs.Push(strings.TrimSuffix(line, "\r"))
 	}

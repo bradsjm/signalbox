@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
 )
 
@@ -27,54 +28,64 @@ type Event struct {
 // RemoveOrphans force-removes all labeled containers of this installation.
 func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return fmt.Errorf("docker: not connected")
 	}
 	// found holds every container with the install label.
-	found, err := cli.ContainerList(ctx, client.ContainerListOptions{
+	// listErr reports the daemon container list failure.
+	found, listErr := cli.ContainerList(ctx, client.ContainerListOptions{
 		All:     true,
 		Filters: make(client.Filters).Add("label", LabelInstall+"="+r.installID),
 	})
-	if err != nil {
-		return fmt.Errorf("docker: list orphans: %w", err)
+	if listErr != nil {
+		return fmt.Errorf("docker: list orphans: %w", listErr)
 	}
 	// errs collects per-container removal failures.
 	var errs []error
+	// item holds one listed container for the orphan removal.
 	for _, item := range found.Items {
-		if _, err := cli.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !isNotFound(err) {
-			errs = append(errs, fmt.Errorf("docker: remove orphan %q: %w", item.ID, err))
+		// removeErr reports the per-container force-remove failure.
+		if _, removeErr := cli.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
+			errs = append(errs, fmt.Errorf("docker: remove orphan %q: %w", item.ID, removeErr))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// Sweep removes exited labeled containers, stale test containers, and empty
-// managed sb-net-* networks. live reports containers the caller still wants.
+// Sweep removes exited and dead labeled containers, test containers older
+// than 10 min, and empty managed sb-net-* networks of this installation.
+// live reports containers the caller still wants.
 func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) error {
 	// cli holds the connected engine client.
-	cli, ok := r.client()
-	if !ok {
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
 		return fmt.Errorf("docker: not connected")
 	}
 	// found holds every container with the install label.
-	found, err := cli.ContainerList(ctx, client.ContainerListOptions{
+	// listErr reports the daemon container list failure.
+	found, listErr := cli.ContainerList(ctx, client.ContainerListOptions{
 		All:     true,
 		Filters: make(client.Filters).Add("label", LabelInstall+"="+r.installID),
 	})
-	if err != nil {
-		return fmt.Errorf("docker: list sweep: %w", err)
+	if listErr != nil {
+		return fmt.Errorf("docker: list sweep: %w", listErr)
 	}
 	// errs collects per-object removal failures.
 	var errs []error
+	// item holds one listed container for the sweep decision.
 	for _, item := range found.Items {
 		// names holds the container names without the leading slash.
 		names := make([]string, 0, len(item.Names))
+		// n holds one raw daemon container name for slash trimming.
 		for _, n := range item.Names {
 			names = append(names, strings.TrimPrefix(n, "/"))
 		}
 		// wanted stays true when the caller still owns any container name.
 		wanted := false
+		// n holds one trimmed container name for the liveness check.
 		for _, n := range names {
 			if live != nil && live(n) {
 				wanted = true
@@ -87,36 +98,45 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) error 
 		// staleTest is true for test containers older than 10 min.
 		staleTest := item.Labels[LabelRole] == LabelValueTest &&
 			time.Since(time.Unix(item.Created, 0)) > testContainerMaxAge
-		if string(item.State) == "exited" || string(item.State) == "dead" || string(item.State) == "created" || staleTest {
-			if _, err := cli.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true}); err != nil && !isNotFound(err) {
-				errs = append(errs, fmt.Errorf("docker: sweep %q: %w", item.ID, err))
+		if string(item.State) == "exited" || string(item.State) == "dead" || staleTest {
+			// removeErr reports the per-container force-remove failure.
+			if _, removeErr := cli.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
+				errs = append(errs, fmt.Errorf("docker: sweep %q: %w", item.ID, removeErr))
 			}
 		}
 	}
-	// nets holds every managed network for the empty-network check.
-	nets, err := cli.NetworkList(ctx, client.NetworkListOptions{
-		Filters: make(client.Filters).Add("label", LabelManaged+"="+LabelValueTrue),
+	// nets holds every managed network of this installation for the empty check.
+	// netsErr reports the daemon network list failure.
+	nets, netsErr := cli.NetworkList(ctx, client.NetworkListOptions{
+		Filters: make(client.Filters).
+			Add("label", LabelManaged+"="+LabelValueTrue).
+			Add("label", LabelInstall+"="+r.installID),
 	})
-	if err != nil {
-		return errors.Join(append(errs, fmt.Errorf("docker: list networks: %w", err))...)
+	if netsErr != nil {
+		return errors.Join(append(errs, fmt.Errorf("docker: list networks: %w", netsErr))...)
 	}
+	// ownID holds the gateway container ID, empty outside a container.
+	ownID, _ := r.ownContainerID(ctx)
+	// item holds one listed network for the empty-network check.
 	for _, item := range nets.Items {
 		if !strings.HasPrefix(item.Name, "sb-net-") {
 			continue
 		}
-		// insp holds the network details for the emptiness check.
-		insp, ierr := cli.NetworkInspect(ctx, item.ID, client.NetworkInspectOptions{})
-		if ierr != nil {
-			if !isNotFound(ierr) {
-				errs = append(errs, fmt.Errorf("docker: inspect network %q: %w", item.Name, ierr))
+		// insp holds the network details for the membership check.
+		// inspectErr reports the daemon network inspect failure.
+		insp, inspectErr := cli.NetworkInspect(ctx, item.ID, client.NetworkInspectOptions{})
+		if inspectErr != nil {
+			if !errdefs.IsNotFound(inspectErr) {
+				errs = append(errs, fmt.Errorf("docker: inspect network %q: %w", item.Name, inspectErr))
 			}
 			continue
 		}
-		if len(insp.Network.Containers) != 0 {
+		if !networkOnlySelf(insp.Network.Containers, ownID) {
 			continue
 		}
-		if _, err := cli.NetworkRemove(ctx, item.ID, client.NetworkRemoveOptions{}); err != nil && !isNotFound(err) {
-			errs = append(errs, fmt.Errorf("docker: sweep network %q: %w", item.Name, err))
+		// removeErr reports the empty network removal failure.
+		if _, removeErr := cli.NetworkRemove(ctx, item.ID, client.NetworkRemoveOptions{}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
+			errs = append(errs, fmt.Errorf("docker: sweep network %q: %w", item.Name, removeErr))
 		}
 	}
 	return errors.Join(errs...)
@@ -125,10 +145,11 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool) error 
 // StopAll stops and removes every container this Runtime started, in
 // parallel within the ctx deadline.
 func (r *Runtime) StopAll(ctx context.Context) error {
-	// m guards the tracked snapshot read.
+	// mu guards the tracked snapshot read.
 	r.mu.Lock()
 	// pending holds the containers to stop.
 	pending := make([]*trackedContainer, 0, len(r.tracked))
+	// t holds one tracked container for the stop snapshot.
 	for _, t := range r.tracked {
 		pending = append(pending, t)
 	}
@@ -139,14 +160,16 @@ func (r *Runtime) StopAll(ctx context.Context) error {
 	var errsMu sync.Mutex
 	// wg waits for every parallel stop.
 	var wg sync.WaitGroup
+	// t holds one pending container for its stop goroutine.
 	for _, t := range pending {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := t.stop(ctx); err != nil {
-				// m guards the failure list append.
+			// stopErr reports the per-container stop failure.
+			if stopErr := t.stop(ctx); stopErr != nil {
+				// errsMu guards the failure list append.
 				errsMu.Lock()
-				errs = append(errs, err)
+				errs = append(errs, stopErr)
 				errsMu.Unlock()
 			}
 		}()
@@ -155,55 +178,67 @@ func (r *Runtime) StopAll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Events streams die and oom events of labeled containers, reconnecting.
+// Events streams die and oom events of labeled containers, reconnecting
+// with backoff. The first subscription is established before Events returns,
+// so the caller can rely on the subscription being open when it arrives.
 func (r *Runtime) Events(ctx context.Context) <-chan Event {
 	// out carries container lifecycle events to the caller.
 	out := make(chan Event, 64)
-	go func() {
-		defer close(out)
-		// backoff spaces event stream reconnects between 1 s and 30 s.
-		backoff := time.Second
-		for {
-			if ctx.Err() != nil {
-				return
-			}
-			// cli holds the connected engine client.
-			cli, ok := r.client()
-			if !ok {
-				if !sleepOrDone(ctx, backoff) {
-					return
-				}
-				backoff = nextBackoff(backoff)
-				continue
-			}
-			// res carries the daemon event stream and its error.
-			res := cli.Events(ctx, client.EventsListOptions{
-				Filters: make(client.Filters).
-					Add("label", LabelInstall+"="+r.installID).
-					Add("type", "container").
-					Add("event", "die", "oom"),
-			})
-			if !drainEvents(ctx, res, out) {
-				return
-			}
-			backoff = time.Second
-		}
-	}()
+	// res holds the first subscription, established before return.
+	// subscribed reports whether the first subscription opened.
+	res, subscribed := r.subscribeEvents(ctx)
+	go r.pumpEvents(ctx, res, subscribed, out)
 	return out
 }
 
-// drainEvents forwards one event stream into out until it ends.
-func drainEvents(ctx context.Context, res client.EventsResult, out chan<- Event) bool {
+// subscribeEvents opens one daemon event stream with the install filter.
+func (r *Runtime) subscribeEvents(ctx context.Context) (client.EventsResult, bool) {
+	// cli holds the connected engine client.
+	// cliOK reports whether the runtime is connected.
+	cli, cliOK := r.client()
+	if !cliOK {
+		return client.EventsResult{}, false
+	}
+	// res carries the daemon event stream and its error.
+	res := cli.Events(ctx, client.EventsListOptions{
+		Filters: make(client.Filters).
+			Add("label", LabelInstall+"="+r.installID).
+			Add("type", "container").
+			Add("event", "die", "oom"),
+	})
+	return res, true
+}
+
+// pumpEvents forwards event streams into out, reconnecting with backoff.
+// The backoff grows after each stream error and resets on each message.
+func (r *Runtime) pumpEvents(ctx context.Context, res client.EventsResult, subscribed bool, out chan<- Event) {
+	defer close(out)
+	// backoff spaces event stream reconnects between 1 s and 30 s.
+	backoff := time.Second
 	for {
+		if !subscribed {
+			// proceed reports whether the reconnect wait survived ctx cancellation.
+			if proceed := sleepOrDone(ctx, backoff); !proceed {
+				return
+			}
+			// backoff doubles toward the 30 s cap for the next attempt.
+			backoff = nextBackoff(backoff)
+			// res, subscribed hold the new subscription attempt.
+			res, subscribed = r.subscribeEvents(ctx)
+			continue
+		}
 		select {
 		case <-ctx.Done():
-			return false
-		case msg, ok := <-res.Messages:
-			if !ok {
-				return true
+			return
+		case msg, msgOK := <-res.Messages:
+			if !msgOK {
+				subscribed = false
+				continue
 			}
-			// ev holds the translated container event for die and oom.
+			// action holds the daemon action for die and oom filtering.
 			action := string(msg.Action)
+			// backoff resets because at least one message arrived.
+			backoff = time.Second
 			if action != "die" && action != "oom" {
 				continue
 			}
@@ -215,10 +250,10 @@ func drainEvents(ctx context.Context, res client.EventsResult, out chan<- Event)
 			select {
 			case out <- Event{Container: evName, Action: action, ExitCode: exitCode}:
 			case <-ctx.Done():
-				return false
+				return
 			}
 		case <-res.Err:
-			return true
+			subscribed = false
 		}
 	}
 }
