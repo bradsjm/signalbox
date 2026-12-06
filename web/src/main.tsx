@@ -1,5 +1,6 @@
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
+import "@xyflow/react/dist/style.css";
 import "./styles.css";
 
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";

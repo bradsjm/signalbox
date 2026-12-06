@@ -1,12 +1,220 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { LayoutGrid, Table2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import { z } from "zod";
+import {
+  useGetSettings,
+  useListClients,
+  useListProfiles,
+  useListServers,
+} from "@/api/gen/signalbox";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { visibleClients } from "@/features/clients/visible-clients";
+import { TopologyGraph } from "@/features/topology/topology-graph";
+import type { TopologySelection, TopologyWindow } from "@/features/topology/topology-model";
+import { TopologyPanel } from "@/features/topology/topology-panel";
+import { TopologyTable } from "@/features/topology/topology-table";
+import { reconnectLive } from "@/live/live-provider";
+import { useLive, useLiveStatus } from "@/live/live-store";
 
-/** Topology route; the live graph arrives in a later step. */
+/** Value of the filter selects that stands for no filter. */
+const ALL = "all";
+
+/** Windows that the Window select offers, with their labels. */
+const WINDOWS: { value: TopologyWindow; label: string }[] = [
+  { value: "1m", label: "1 min" },
+  { value: "5m", label: "5 min" },
+  { value: "1h", label: "1 h" },
+];
+
+/** Topology route; the search parameters keep the filters in the URL. */
 export const Route = createFileRoute("/_app/topology")({
-  /** Renders the placeholder page. */
+  /** Search parameters: the window, the client and server filters, the two switches, and the view; a missing one means its default, so a plain link keeps a clean URL. */
+  validateSearch: z.object({
+    window: z.enum(["1m", "5m", "1h"]).optional().catch(undefined),
+    client: z.string().optional().catch(undefined),
+    server: z.string().optional().catch(undefined),
+    tools: z.boolean().optional().catch(undefined),
+    active: z.boolean().optional().catch(undefined),
+    view: z.enum(["graph", "table"]).optional().catch(undefined),
+  }),
+  /** Renders the Topology page. */
   component: TopologyPage,
 });
 
-/** Placeholder Topology page with its heading. */
+/** Topology page: filters, the graph or the table, the side panel, and the offline banner. */
 function TopologyPage() {
-  return <h1 className="text-xl font-semibold">Topology</h1>;
+  /** Search parameters as the URL holds them. */
+  const urlSearch = Route.useSearch();
+  /** Search parameters with their defaults filled in. */
+  const search = {
+    ...urlSearch,
+    window: urlSearch.window ?? "5m",
+    tools: urlSearch.tools ?? false,
+    active: urlSearch.active ?? false,
+    view: urlSearch.view ?? "graph",
+  };
+  /** Navigation function that changes the search parameters. */
+  const navigate = useNavigate({ from: Route.fullPath });
+  /** Client list. */
+  const clients = useListClients();
+  /** Server list. */
+  const servers = useListServers();
+  /** Profiles, for the routes that each client may use. */
+  const profiles = useListProfiles();
+  /** Settings; the anonymous client shows only in auth mode `none`. */
+  const settings = useGetSettings();
+  /** Live state. */
+  const live = useLive((state) => state);
+  /** Status of the live stream. */
+  const status = useLiveStatus();
+  /** Item whose details the side panel shows. */
+  const [selection, setSelection] = useState<TopologySelection>();
+  /** Clients that the UI shows. */
+  const shown = useMemo(
+    () => visibleClients(clients.data ?? [], settings.data?.clientAuthMode),
+    [clients.data, settings.data],
+  );
+
+  /** Changes search parameters and keeps the others. */
+  const update = (next: Partial<typeof search>) =>
+    void navigate({ search: (previous) => ({ ...previous, ...next }) });
+
+  if (!clients.data || !servers.data || !profiles.data || !settings.data) {
+    return <Skeleton className="h-64" />;
+  }
+  /** Server of the tool column: the server filter, or the server that the user selected. */
+  const toolsOf = search.tools
+    ? (search.server ?? (selection?.kind === "server" ? selection.serverId : undefined))
+    : undefined;
+  /** Input that the graph and the table share. */
+  const input = {
+    clients: shown,
+    servers: servers.data,
+    profiles: profiles.data,
+    live,
+    window: search.window,
+    clientId: search.client,
+    serverId: search.server,
+    activeOnly: search.active,
+    toolsOf,
+  };
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-xl font-semibold">Topology</h1>
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          <Select
+            value={search.window}
+            onValueChange={(value) => update({ window: value as TopologyWindow })}
+          >
+            <SelectTrigger aria-label="Window" className="w-28">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {WINDOWS.map((window) => (
+                <SelectItem key={window.value} value={window.value}>
+                  {window.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={search.client ?? ALL}
+            onValueChange={(value) => update({ client: value === ALL ? undefined : value })}
+          >
+            <SelectTrigger aria-label="Client filter" className="w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>All clients</SelectItem>
+              {shown.map((client) => (
+                <SelectItem key={client.id} value={client.id}>
+                  {client.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={search.server ?? ALL}
+            onValueChange={(value) => update({ server: value === ALL ? undefined : value })}
+          >
+            <SelectTrigger aria-label="Server filter" className="w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>All servers</SelectItem>
+              {servers.data.map((server) => (
+                <SelectItem key={server.id} value={server.id}>
+                  {server.displayName}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <div className="flex items-center gap-2">
+            <Switch
+              id="topology-tools"
+              checked={search.tools}
+              onCheckedChange={(checked) => update({ tools: checked })}
+            />
+            <Label htmlFor="topology-tools">Show tools</Label>
+          </div>
+          <div className="flex items-center gap-2">
+            <Switch
+              id="topology-active"
+              checked={search.active}
+              onCheckedChange={(checked) => update({ active: checked })}
+            />
+            <Label htmlFor="topology-active">Active only</Label>
+          </div>
+          <Button
+            variant="outline"
+            onClick={() => update({ view: search.view === "graph" ? "table" : "graph" })}
+          >
+            {search.view === "graph" ? <Table2 /> : <LayoutGrid />}
+            {search.view === "graph" ? "View as table" : "View as graph"}
+          </Button>
+        </div>
+      </div>
+      {status === "offline" ? (
+        <div
+          role="alert"
+          className="flex items-center gap-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2"
+        >
+          <span>Live data stopped. Reconnecting...</span>
+          <Button variant="outline" size="sm" onClick={reconnectLive}>
+            Reconnect
+          </Button>
+        </div>
+      ) : null}
+      {search.tools && toolsOf === undefined ? (
+        <p className="text-sm text-muted-foreground">
+          Choose a server in the server filter or select a server to see its tools.
+        </p>
+      ) : null}
+      {search.view === "graph" ? (
+        <TopologyGraph {...input} compact={false} height={560} onSelect={setSelection} />
+      ) : (
+        <TopologyTable {...input} onSelect={setSelection} />
+      )}
+      <TopologyPanel
+        selection={selection}
+        onClose={() => setSelection(undefined)}
+        clients={shown}
+        servers={servers.data}
+        live={live}
+        window={search.window}
+      />
+    </div>
+  );
 }

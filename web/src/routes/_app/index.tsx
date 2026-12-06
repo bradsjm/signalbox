@@ -1,14 +1,43 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, Circle } from "lucide-react";
-import { useListClients, useListServers } from "@/api/gen/signalbox";
+import { useMemo } from "react";
+import { z } from "zod";
+import {
+  type GetCallSummaryWindow,
+  useGetSettings,
+  useListClients,
+  useListProfiles,
+  useListServers,
+} from "@/api/gen/signalbox";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ANONYMOUS_CLIENT_ID, visibleClients } from "@/features/clients/visible-clients";
+import { KpiCards } from "@/features/dashboard/kpi-cards";
+import { LiveTopologyCard } from "@/features/dashboard/live-topology-card";
+import { RecentCallsCard } from "@/features/dashboard/recent-calls-card";
+import { ServerHealth } from "@/features/dashboard/server-health";
+import { TopToolsCard } from "@/features/dashboard/top-tools-card";
 
-/** ID of the built-in anonymous client, which does not count as a created client. */
-const ANONYMOUS_CLIENT_ID = "anonymous";
+/** Windows that the Window select offers, with their labels. */
+const WINDOWS: { value: GetCallSummaryWindow; label: string }[] = [
+  { value: "1h", label: "1 h" },
+  { value: "24h", label: "24 h" },
+  { value: "7d", label: "7 days" },
+];
 
-/** Dashboard route; slice 7 adds the live cards. */
+/** Dashboard route; the search parameter `window` sets the window of the totals. */
 export const Route = createFileRoute("/_app/")({
+  /** Search parameter `window` means one hour when it is missing, so a plain link keeps a clean URL. */
+  validateSearch: z.object({
+    window: z.enum(["1h", "24h", "7d"]).optional().catch(undefined),
+  }),
   /** Renders the dashboard. */
   component: Dashboard,
 });
@@ -23,12 +52,25 @@ type ChecklistItem = {
   to: "/servers" | "/clients";
 };
 
-/** Dashboard page with the heading and the first-run checklist. */
+/** Dashboard page: the first-run checklist, KPI cards, live topology, recent calls, top tools, and server health. */
 function Dashboard() {
-  /** Servers, used for the first checklist item. */
+  /** Window of the totals. */
+  const window = Route.useSearch().window ?? "1h";
+  /** Navigation function that changes the window. */
+  const navigate = useNavigate({ from: Route.fullPath });
+  /** Servers, used for the checklist and the cards. */
   const servers = useListServers();
-  /** Clients, used for the second and third checklist items. */
+  /** Clients, used for the checklist and the cards. */
   const clients = useListClients();
+  /** Profiles, for the routes of the topology card. */
+  const profiles = useListProfiles();
+  /** Settings; the anonymous client shows only in auth mode `none`. */
+  const settings = useGetSettings();
+  /** Clients that the UI shows. */
+  const shown = useMemo(
+    () => visibleClients(clients.data ?? [], settings.data?.clientAuthMode),
+    [clients.data, settings.data],
+  );
   /** Checklist items once both lists loaded. */
   const items: ChecklistItem[] | undefined =
     servers.data && clients.data
@@ -48,7 +90,26 @@ function Dashboard() {
       : undefined;
   return (
     <div className="grid gap-6">
-      <h1 className="text-xl font-semibold">Dashboard</h1>
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-xl font-semibold">Dashboard</h1>
+        <Select
+          value={window}
+          onValueChange={(value) =>
+            void navigate({ search: { window: value as GetCallSummaryWindow } })
+          }
+        >
+          <SelectTrigger aria-label="Window" className="ml-auto w-28">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {WINDOWS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
       {items === undefined ? (
         <Skeleton className="h-32 max-w-md" />
       ) : items.every((item) => item.done) ? null : (
@@ -74,6 +135,19 @@ function Dashboard() {
             </ol>
           </CardContent>
         </Card>
+      )}
+      {servers.data && clients.data && profiles.data && settings.data ? (
+        <>
+          <KpiCards servers={servers.data} clients={shown} window={window} />
+          <div className="grid gap-4 xl:grid-cols-2">
+            <LiveTopologyCard clients={shown} servers={servers.data} profiles={profiles.data} />
+            <RecentCallsCard clients={shown} />
+          </div>
+          <TopToolsCard window={window} />
+          <ServerHealth servers={servers.data} window={window} />
+        </>
+      ) : (
+        <Skeleton className="h-64" />
       )}
     </div>
   );

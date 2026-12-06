@@ -158,3 +158,23 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Topology graph: transparent canvas and a glow on a busy edge. */
+.react-flow {
+  --xy-background-color: transparent;
+}
+
+/* A new row of the Dashboard call list shows a highlight that fades in one second. */
+.row-new {
+  animation: row-new 1s ease-out;
+}
+
+@keyframes row-new {
+  from {
+    background-color: color-mix(in oklab, var(--primary) 25%, transparent);
+  }
+}
+
+.react-flow__edge-path.edge-glow {
+  filter: drop-shadow(0 0 4px var(--primary));
+}
