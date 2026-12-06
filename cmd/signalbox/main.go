@@ -51,7 +51,7 @@ func parseConfig() (config, error) {
 	if raw, ok := os.LookupEnv("SIGNALBOX_PUBLIC_URL"); ok && strings.TrimSpace(raw) != "" {
 		cfg.publicURL = strings.TrimSpace(raw)
 	}
-	// checkErr reports whether the public URL is absolute http or https.
+	// err reports whether the public URL is absolute http or https.
 	if err := checkPublicURL(cfg.publicURL); err != nil {
 		return config{}, err
 	}
@@ -107,7 +107,7 @@ func setupLogger(level string) {
 
 // main runs the selected subcommand and exits non-zero on failure.
 func main() {
-	// runErr reports whether the subcommand failed.
+	// err reports whether the subcommand failed.
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

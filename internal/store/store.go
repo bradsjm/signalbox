@@ -57,7 +57,7 @@ type Store struct {
 // It creates the directory, resolves the master key, and initializes
 // the install ID and vault check value on first boot.
 func Open(ctx context.Context, dataDir string) (*Store, error) {
-	// mkdirErr reports whether the data directory could be created.
+	// err reports whether the data directory could be created.
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
@@ -157,9 +157,7 @@ func (s *Store) setSetting(ctx context.Context, key, value string) error {
 
 // GetSetting returns the value stored under key, or sql.ErrNoRows when absent.
 func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
-	// q runs the read against the read pool.
-	q := db.New(s.readDB)
-	return q.GetSetting(ctx, key)
+	return s.reads.GetSetting(ctx, key)
 }
 
 // Close closes both database pools.

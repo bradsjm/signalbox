@@ -58,8 +58,8 @@ type SecretMeta struct {
 func loadMasterKey(dataDir string) ([32]byte, error) {
 	// key holds the returned master key bytes.
 	var key [32]byte
-	// raw holds the raw environment value when set.
-	if raw, ok := os.LookupEnv(masterKeyEnv); ok {
+	// raw holds the environment value; an empty value counts as unset (TDS 9.4).
+	if raw := strings.TrimSpace(os.Getenv(masterKeyEnv)); raw != "" {
 		// decoded holds the base64-decoded environment key.
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
 		if err != nil {
@@ -113,7 +113,7 @@ func (s *Store) KeyMismatch() bool {
 // initVaultCheck writes the encrypted vault check on first boot and verifies
 // it on later boots, recording a key mismatch instead of failing to open.
 func (s *Store) initVaultCheck(ctx context.Context, masterKey [32]byte) error {
-	// currentKey holds the active master key for later secret calls.
+	// The active master key is kept for later secret calls.
 	s.masterKey = masterKey
 	// stored holds the persisted vault check value when present.
 	stored, err := s.writes.GetSetting(ctx, SettingVaultCheck)

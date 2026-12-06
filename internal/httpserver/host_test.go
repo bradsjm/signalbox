@@ -51,6 +51,8 @@ func TestHostCheck(t *testing.T) {
 		{"after setup unknown host with port denied", true, "evil.example:8080", "/api/v1/test", 403},
 		{"after setup extra host allowed", true, "proxy.local", "/api/v1/test", 200},
 		{"after setup extra host uppercase allowed", true, "PROXY.LOCAL", "/api/v1/test", 200},
+		{"after setup IPv6 extra host without port allowed", true, "[fe80::1]", "/api/v1/test", 200},
+		{"after setup IPv6 extra host with port allowed", true, "[fe80::1]:8080", "/api/v1/test", 200},
 		{"healthz open after setup", true, "evil.example", "/healthz", 200},
 		{"readyz open after setup", true, "evil.example", "/readyz", 200},
 	}
@@ -58,7 +60,7 @@ func TestHostCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var setupDone atomic.Bool
 			setupDone.Store(tc.setupDone)
-			handler := testHandler(&setupDone, []string{"proxy.local"})
+			handler := testHandler(&setupDone, []string{"proxy.local", "fe80::1"})
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 			req.Host = tc.host
 			rec := httptest.NewRecorder()

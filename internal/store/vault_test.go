@@ -143,7 +143,8 @@ func TestVaultAADBinding(t *testing.T) {
 func TestVaultWrongMasterKey(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	t.Setenv("SIGNALBOX_MASTER_KEY", freshKey(t))
+	origKey := freshKey(t)
+	t.Setenv("SIGNALBOX_MASTER_KEY", origKey)
 	first, err := Open(ctx, dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -173,16 +174,29 @@ func TestVaultWrongMasterKey(t *testing.T) {
 	if err := second.UpdateSecretValue(ctx, id, "v2"); !errors.Is(err, ErrKeyMismatch) {
 		t.Fatalf("UpdateSecretValue = %v, want ErrKeyMismatch", err)
 	}
+	// A wrong-key boot must not overwrite the key check or the secrets.
+	if err := second.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	t.Setenv("SIGNALBOX_MASTER_KEY", origKey)
+	third, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatalf("reopen with the original key: %v", err)
+	}
+	t.Cleanup(func() { _ = third.Close() })
+	if third.KeyMismatch() {
+		t.Fatal("KeyMismatch = true after reopening with the original key")
+	}
+	if got, err := third.RevealSecret(ctx, id); err != nil || got != "v" {
+		t.Fatalf("RevealSecret = %q, %v; want %q", got, err, "v")
+	}
 }
 
 func TestVaultKeyFileCreatedAndReused(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	// saveEnv registers a restore with the test runner before clearing the variable.
+	// An empty variable (as Compose sets it with ${VAR:-}) must fall back to the key file.
 	t.Setenv("SIGNALBOX_MASTER_KEY", "")
-	if err := os.Unsetenv("SIGNALBOX_MASTER_KEY"); err != nil {
-		t.Fatalf("Unsetenv: %v", err)
-	}
 	first, err := Open(ctx, dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -220,7 +234,7 @@ func TestVaultKeyFileCreatedAndReused(t *testing.T) {
 
 func TestVaultInvalidEnvKey(t *testing.T) {
 	ctx := context.Background()
-	for _, key := range []string{"short", base64.StdEncoding.EncodeToString([]byte("only-16-bytes!!"))} {
+	for _, key := range []string{"short", base64.StdEncoding.EncodeToString([]byte("only-16-bytes!!")), base64.StdEncoding.EncodeToString(make([]byte, 48))} {
 		t.Setenv("SIGNALBOX_MASTER_KEY", key)
 		st, err := Open(ctx, t.TempDir())
 		if err == nil {

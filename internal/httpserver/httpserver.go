@@ -95,7 +95,7 @@ func hostCheck(next http.Handler, deps Deps, allowed []string) http.Handler {
 			return
 		}
 		if deps.ExtraAllowedHosts != nil {
-			// extraLists holds the additional allowed host names from settings.
+			// extra is one additional allowed host name from settings.
 			for _, extra := range deps.ExtraAllowedHosts(r.Context()) {
 				if host == strings.ToLower(strings.TrimSpace(extra)) {
 					next.ServeHTTP(w, r)
@@ -111,11 +111,12 @@ func hostCheck(next http.Handler, deps Deps, allowed []string) http.Handler {
 func requestHost(r *http.Request) string {
 	// host holds the raw Host header value.
 	host := r.Host
-	// bare holds the host without any port suffix.
+	// h is the host without its port suffix.
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	return strings.ToLower(strings.TrimSpace(host))
+	// An IPv6 literal without a port keeps its brackets after the split, so trim them.
+	return strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
 }
 
 // hostAllowed reports whether host matches one of the allowed host names.
@@ -138,7 +139,7 @@ func ParseExtraHosts(raw string) []string {
 	}
 	// hosts holds the decoded extra host names.
 	var hosts []string
-	// unmarshalErr reports whether the setting value is a JSON string array.
+	// err reports whether the setting value is a JSON string array.
 	if err := json.Unmarshal([]byte(raw), &hosts); err != nil {
 		return nil
 	}
