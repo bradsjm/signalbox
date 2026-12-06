@@ -17,6 +17,14 @@ export function formatUptime(ms: number): string {
   return `${minutes}m`;
 }
 
+/** Formats a count with a `k` suffix from 1000 up and at most one decimal, for example `9.4k`. */
+export function compactCount(count: number): string {
+  if (count < 1000) {
+    return String(count);
+  }
+  return `${Number((count / 1000).toFixed(1))}k`;
+}
+
 /** Formats the time between `iso` and `now` in the largest fitting unit, for example "5 minutes ago". */
 export function formatRelative(iso: string, now: number = Date.now()): string {
   /** Signed seconds from now; negative for a past time. */

@@ -28,18 +28,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { profilesIncluding, schemaParams } from "./schema-params";
+import { profilesIncluding } from "@/features/profiles/profile-rules";
+import { annotationChips } from "./annotation-chips";
+import { schemaParams } from "./schema-params";
 import type { ServerTabProps } from "./server-tab-props";
-
-/** Annotation chips of one tool in display order. */
-function annotationChips(tool: ToolInfo): string[] {
-  return [
-    tool.readOnly ? "Read-only" : "",
-    tool.destructive ? "Destructive" : "",
-    tool.idempotent ? "Idempotent" : "",
-    tool.openWorld ? "Open world" : "",
-  ].filter((chip) => chip !== "");
-}
 
 /** Props of `EnabledSwitch`. */
 type EnabledSwitchProps = {

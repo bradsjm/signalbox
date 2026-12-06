@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { ProfilesPage } from "@/features/profiles/profiles-page";
 
-/** Profiles route; slice 6c replaces this placeholder with the profile list. */
+/** Profiles route: the profile grid. */
 export const Route = createFileRoute("/_app/profiles/")({
-  /** Renders the page heading. */
-  component: () => <h1 className="text-xl font-semibold">Profiles</h1>,
+  /** Renders the Profiles page. */
+  component: ProfilesPage,
 });

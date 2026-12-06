@@ -1,5 +1,3 @@
-import type { Profile } from "@/api/gen/signalbox";
-
 /** One row of the parameter table of a tool input schema. */
 export type SchemaParam = {
   /** Property name. */
@@ -40,22 +38,4 @@ export function schemaParams(schema: Record<string, unknown>): SchemaParam[] {
     required: required.includes(name),
     description: typeof property?.description === "string" ? property.description : "",
   }));
-}
-
-/** Returns the names of the profiles whose rules include one tool of one server. */
-export function profilesIncluding(
-  profiles: Profile[],
-  serverId: string,
-  toolName: string,
-): string[] {
-  return profiles
-    .filter((profile) =>
-      (profile.rules ?? []).some(
-        (rule) =>
-          rule.kind === "all" ||
-          (rule.kind === "server" && rule.serverId === serverId) ||
-          (rule.kind === "tool" && rule.serverId === serverId && rule.toolName === toolName),
-      ),
-    )
-    .map((profile) => profile.name);
 }

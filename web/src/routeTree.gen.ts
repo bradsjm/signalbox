@@ -15,7 +15,10 @@ import { Route as SetupRouteImport } from './routes/setup'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppClientsIndexRouteImport } from './routes/_app/clients/index'
+import { Route as AppClientsClientIdRouteImport } from './routes/_app/clients/$clientId'
 import { Route as AppProfilesIndexRouteImport } from './routes/_app/profiles/index'
+import { Route as AppProfilesProfileIdRouteImport } from './routes/_app/profiles/$profileId'
+import { Route as AppProfilesNewRouteImport } from './routes/_app/profiles/new'
 import { Route as AppServersIndexRouteImport } from './routes/_app/servers/index'
 import { Route as AppServersServerIdRouteImport } from './routes/_app/servers/$serverId'
 
@@ -48,9 +51,24 @@ const AppClientsIndexRoute = AppClientsIndexRouteImport.update({
   path: '/clients/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppClientsClientIdRoute = AppClientsClientIdRouteImport.update({
+  id: '/clients/$clientId',
+  path: '/clients/$clientId',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppProfilesIndexRoute = AppProfilesIndexRouteImport.update({
   id: '/profiles/',
   path: '/profiles/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppProfilesProfileIdRoute = AppProfilesProfileIdRouteImport.update({
+  id: '/profiles/$profileId',
+  path: '/profiles/$profileId',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppProfilesNewRoute = AppProfilesNewRouteImport.update({
+  id: '/profiles/new',
+  path: '/profiles/new',
   getParentRoute: () => AppRoute,
 } as any)
 const AppServersIndexRoute = AppServersIndexRouteImport.update({
@@ -69,6 +87,9 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
   '/settings': typeof AppSettingsRoute
+  '/clients/$clientId': typeof AppClientsClientIdRoute
+  '/profiles/$profileId': typeof AppProfilesProfileIdRoute
+  '/profiles/new': typeof AppProfilesNewRoute
   '/servers/$serverId': typeof AppServersServerIdRoute
   '/clients/': typeof AppClientsIndexRoute
   '/profiles/': typeof AppProfilesIndexRoute
@@ -79,6 +100,9 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/settings': typeof AppSettingsRoute
   '/': typeof AppIndexRoute
+  '/clients/$clientId': typeof AppClientsClientIdRoute
+  '/profiles/$profileId': typeof AppProfilesProfileIdRoute
+  '/profiles/new': typeof AppProfilesNewRoute
   '/servers/$serverId': typeof AppServersServerIdRoute
   '/clients': typeof AppClientsIndexRoute
   '/profiles': typeof AppProfilesIndexRoute
@@ -91,6 +115,9 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/clients/$clientId': typeof AppClientsClientIdRoute
+  '/_app/profiles/$profileId': typeof AppProfilesProfileIdRoute
+  '/_app/profiles/new': typeof AppProfilesNewRoute
   '/_app/servers/$serverId': typeof AppServersServerIdRoute
   '/_app/clients/': typeof AppClientsIndexRoute
   '/_app/profiles/': typeof AppProfilesIndexRoute
@@ -103,6 +130,9 @@ export interface FileRouteTypes {
     | '/login'
     | '/setup'
     | '/settings'
+    | '/clients/$clientId'
+    | '/profiles/$profileId'
+    | '/profiles/new'
     | '/servers/$serverId'
     | '/clients/'
     | '/profiles/'
@@ -113,6 +143,9 @@ export interface FileRouteTypes {
     | '/setup'
     | '/settings'
     | '/'
+    | '/clients/$clientId'
+    | '/profiles/$profileId'
+    | '/profiles/new'
     | '/servers/$serverId'
     | '/clients'
     | '/profiles'
@@ -124,6 +157,9 @@ export interface FileRouteTypes {
     | '/setup'
     | '/_app/settings'
     | '/_app/'
+    | '/_app/clients/$clientId'
+    | '/_app/profiles/$profileId'
+    | '/_app/profiles/new'
     | '/_app/servers/$serverId'
     | '/_app/clients/'
     | '/_app/profiles/'
@@ -180,11 +216,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppClientsIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/clients/$clientId': {
+      id: '/_app/clients/$clientId'
+      path: '/clients/$clientId'
+      fullPath: '/clients/$clientId'
+      preLoaderRoute: typeof AppClientsClientIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/profiles/': {
       id: '/_app/profiles/'
       path: '/profiles'
       fullPath: '/profiles/'
       preLoaderRoute: typeof AppProfilesIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/profiles/$profileId': {
+      id: '/_app/profiles/$profileId'
+      path: '/profiles/$profileId'
+      fullPath: '/profiles/$profileId'
+      preLoaderRoute: typeof AppProfilesProfileIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/profiles/new': {
+      id: '/_app/profiles/new'
+      path: '/profiles/new'
+      fullPath: '/profiles/new'
+      preLoaderRoute: typeof AppProfilesNewRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/servers/': {
@@ -207,6 +264,9 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppClientsClientIdRoute: typeof AppClientsClientIdRoute
+  AppProfilesProfileIdRoute: typeof AppProfilesProfileIdRoute
+  AppProfilesNewRoute: typeof AppProfilesNewRoute
   AppServersServerIdRoute: typeof AppServersServerIdRoute
   AppClientsIndexRoute: typeof AppClientsIndexRoute
   AppProfilesIndexRoute: typeof AppProfilesIndexRoute
@@ -216,6 +276,9 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
+  AppClientsClientIdRoute: AppClientsClientIdRoute,
+  AppProfilesProfileIdRoute: AppProfilesProfileIdRoute,
+  AppProfilesNewRoute: AppProfilesNewRoute,
   AppServersServerIdRoute: AppServersServerIdRoute,
   AppClientsIndexRoute: AppClientsIndexRoute,
   AppProfilesIndexRoute: AppProfilesIndexRoute,

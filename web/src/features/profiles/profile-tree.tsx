@@ -1,0 +1,382 @@
+import { ChevronDown, ChevronRight, Square, SquareCheck, SquareMinus } from "lucide-react";
+import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
+import type { ToolInfo } from "@/api/gen/signalbox";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { annotationChips } from "@/features/server-detail/annotation-chips";
+import { cn } from "@/lib/utils";
+import {
+  type CheckState,
+  checkedTools,
+  checkTools,
+  type ProfileTree,
+  serverState,
+  setServerChecked,
+  setToolChecked,
+} from "./profile-rules";
+
+/** Server with the data that the tree shows. */
+export type TreeNode = {
+  /** Server ID. */
+  id: string;
+  /** Display name. */
+  displayName: string;
+  /** Number of resources, for a server without tools. */
+  resources: number;
+  /** Tools of the server with their annotations. */
+  tools: ToolInfo[];
+};
+
+/** Props of `ProfileTreeEditor`. */
+type ProfileTreeEditorProps = {
+  /** Current tree. */
+  tree: ProfileTree;
+  /** Called with the new tree after each change. */
+  onChange: (tree: ProfileTree) => void;
+  /** Servers with their tools, in display order. */
+  nodes: TreeNode[];
+};
+
+/** One visible row of the flat tree. */
+type Row =
+  | { kind: "server"; key: string; node: TreeNode; position: number; size: number }
+  | {
+      kind: "tool";
+      key: string;
+      node: TreeNode;
+      tool: ToolInfo;
+      parentKey: string;
+      position: number;
+      size: number;
+    };
+
+/** Returns the key of a server row. */
+const serverKey = (node: TreeNode) => `s:${node.id}`;
+
+/** Returns the tree operations view of a node: its ID and tool names. */
+const treeServer = (node: TreeNode) => ({
+  id: node.id,
+  tools: node.tools.map((tool) => tool.name),
+});
+
+/** Returns the checkbox icon of a check state; the state itself is on `aria-checked`. */
+function CheckIcon({ state }: { state: CheckState }) {
+  if (state === "checked") {
+    return <SquareCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />;
+  }
+  if (state === "mixed") {
+    return <SquareMinus className="size-4 shrink-0 text-primary" aria-hidden="true" />;
+  }
+  return <Square className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+}
+
+/**
+ * Editor for the rules of a profile as a WAI-ARIA tree with three-state checkboxes: one row per
+ * server with its tool rows below it. Arrow Up and Down move between rows, Right expands or
+ * enters a server, Left collapses or leaves one, and Space or Enter toggles the checkbox. The
+ * all-servers box disables the tree and shows every row as included.
+ */
+export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorProps) {
+  /** Base ID for the tree row elements. */
+  const baseId = useId();
+  /** Text typed into the filter field. */
+  const [filter, setFilter] = useState("");
+  /** True while only read-only tools show. */
+  const [readOnlyOnly, setReadOnlyOnly] = useState(false);
+  /** Keys of the collapsed server rows; every server starts expanded. */
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  /** Key of the row that holds the tab stop. */
+  const [activeKey, setActiveKey] = useState("");
+  /** Row elements by key, for moving focus. */
+  const elements = useRef(new Map<string, HTMLElement>());
+
+  /** Visible rows after the filters and the collapsed state. */
+  const rows = useMemo(() => {
+    /** Lower-case filter text. */
+    const needle = filter.trim().toLowerCase();
+    /** True while a filter narrows the tree. */
+    const filtering = needle !== "" || readOnlyOnly;
+    /** Rows under construction. */
+    const out: Row[] = [];
+    /** Servers that pass the filters with their visible tools. */
+    const shown = nodes
+      .map((node) => {
+        /** True when the server name matches the filter text. */
+        const nameMatches = needle !== "" && node.displayName.toLowerCase().includes(needle);
+        return {
+          node,
+          tools: node.tools.filter(
+            (tool) =>
+              (!readOnlyOnly || tool.readOnly) &&
+              (needle === "" || nameMatches || tool.name.toLowerCase().includes(needle)),
+          ),
+          nameMatches,
+        };
+      })
+      .filter(
+        (entry) => !filtering || entry.tools.length > 0 || (entry.nameMatches && !readOnlyOnly),
+      );
+    shown.forEach((entry, index) => {
+      /** Key of the server row. */
+      const key = serverKey(entry.node);
+      out.push({ kind: "server", key, node: entry.node, position: index + 1, size: shown.length });
+      if (!collapsed.has(key)) {
+        entry.tools.forEach((tool, toolIndex) => {
+          out.push({
+            kind: "tool",
+            key: `t:${entry.node.id}:${tool.name}`,
+            node: entry.node,
+            tool,
+            parentKey: key,
+            position: toolIndex + 1,
+            size: entry.tools.length,
+          });
+        });
+      }
+    });
+    return out;
+  }, [nodes, filter, readOnlyOnly, collapsed]);
+
+  /** Key of the row with the tab stop: the active row while it is visible, else the first row. */
+  const stopKey = rows.some((row) => row.key === activeKey) ? activeKey : rows[0]?.key;
+
+  /** Moves keyboard focus to the row with the key. */
+  const focusRow = (key: string | undefined) => {
+    if (key) {
+      elements.current.get(key)?.focus();
+    }
+  };
+
+  /** Toggles the checkbox of a row. */
+  const toggle = (row: Row) => {
+    if (tree.all) {
+      return;
+    }
+    if (row.kind === "server") {
+      /** Check state of the server before the toggle. */
+      const state = serverState(tree, treeServer(row.node));
+      onChange(setServerChecked(tree, row.node.id, state !== "checked"));
+      return;
+    }
+    onChange(
+      setToolChecked(
+        tree,
+        treeServer(row.node),
+        row.tool.name,
+        !checkedTools(tree, treeServer(row.node)).includes(row.tool.name),
+      ),
+    );
+  };
+
+  /** Flips the collapsed state of a server row. */
+  const toggleCollapsed = (key: string) =>
+    setCollapsed((current) => {
+      /** Copy of the collapsed set with the key toggled. */
+      const next = new Set(current);
+      if (!next.delete(key)) {
+        next.add(key);
+      }
+      return next;
+    });
+
+  /** Handles the tree keys of one row. */
+  const onKeyDown = (event: KeyboardEvent, row: Row) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    /** Position of the row among the visible rows. */
+    const index = rows.findIndex((candidate) => candidate.key === row.key);
+    /** True for a server row that has tool rows. */
+    const parent = row.kind === "server" && row.node.tools.length > 0;
+    switch (event.key) {
+      case "ArrowDown":
+        focusRow(rows[index + 1]?.key);
+        break;
+      case "ArrowUp":
+        focusRow(rows[index - 1]?.key);
+        break;
+      case "Home":
+        focusRow(rows[0]?.key);
+        break;
+      case "End":
+        focusRow(rows[rows.length - 1]?.key);
+        break;
+      case "ArrowRight":
+        if (parent && collapsed.has(row.key)) {
+          toggleCollapsed(row.key);
+        } else if (parent) {
+          focusRow(rows[index + 1]?.kind === "tool" ? rows[index + 1]?.key : undefined);
+        }
+        break;
+      case "ArrowLeft":
+        if (row.kind === "tool") {
+          focusRow(row.parentKey);
+        } else if (parent && !collapsed.has(row.key)) {
+          toggleCollapsed(row.key);
+        }
+        break;
+      case " ":
+      case "Enter":
+        toggle(row);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  };
+
+  return (
+    <div className="grid gap-3">
+      <div className="flex items-center gap-2">
+        <Checkbox
+          id={`${baseId}-all`}
+          checked={tree.all}
+          onCheckedChange={(checked) => onChange({ ...tree, all: checked === true })}
+        />
+        <Label htmlFor={`${baseId}-all`}>All servers (includes servers added later)</Label>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Input
+          type="search"
+          aria-label="Filter tools"
+          placeholder="Filter tools"
+          className="w-56"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id={`${baseId}-readonly`}
+            checked={readOnlyOnly}
+            onCheckedChange={(checked) => setReadOnlyOnly(checked === true)}
+          />
+          <Label htmlFor={`${baseId}-readonly`}>Read-only only</Label>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={tree.all}
+          onClick={() =>
+            onChange(
+              nodes.reduce(
+                (current, node) =>
+                  checkTools(
+                    current,
+                    treeServer(node),
+                    node.tools.filter((tool) => tool.readOnly).map((tool) => tool.name),
+                  ),
+                tree,
+              ),
+            )
+          }
+        >
+          Select all read-only
+        </Button>
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {nodes.length === 0 ? "No servers yet." : "No servers or tools match the filter."}
+        </p>
+      ) : (
+        <div role="tree" aria-label="Servers and tools" className="rounded-lg border p-1">
+          {rows.map((row) => {
+            /** Check state of the row. */
+            const state: CheckState =
+              row.kind === "server"
+                ? serverState(tree, treeServer(row.node))
+                : tree.all || checkedTools(tree, treeServer(row.node)).includes(row.tool.name)
+                  ? "checked"
+                  : "unchecked";
+            /** Number of included tools of a server row. */
+            const count =
+              row.kind === "server" ? checkedTools(tree, treeServer(row.node)).length : 0;
+            /** True for a server row that has tool rows. */
+            const parent = row.kind === "server" && row.node.tools.length > 0;
+            /** True for a server rule, which includes tools added later. */
+            const full = row.kind === "server" && (tree.all || tree.servers[row.node.id]?.full);
+            return (
+              // The row is a tree item: it takes the focus and handles Space, Enter, and the arrows.
+              <div
+                key={row.key}
+                id={`${baseId}-${row.key}`}
+                ref={(element) => {
+                  if (element) {
+                    elements.current.set(row.key, element);
+                  } else {
+                    elements.current.delete(row.key);
+                  }
+                }}
+                role="treeitem"
+                aria-level={row.kind === "server" ? 1 : 2}
+                aria-posinset={row.position}
+                aria-setsize={row.size}
+                aria-expanded={parent ? !collapsed.has(row.key) : undefined}
+                aria-checked={state === "mixed" ? "mixed" : state === "checked"}
+                aria-disabled={tree.all || undefined}
+                tabIndex={row.key === stopKey ? 0 : -1}
+                className={cn(
+                  "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                  row.kind === "tool" && "ml-6",
+                  tree.all && "cursor-default opacity-70",
+                )}
+                onFocus={() => setActiveKey(row.key)}
+                onKeyDown={(event) => onKeyDown(event, row)}
+                onClick={(event) => {
+                  if (parent && (event.target as HTMLElement).closest("[data-chevron]")) {
+                    toggleCollapsed(row.key);
+                    return;
+                  }
+                  toggle(row);
+                }}
+              >
+                {row.kind === "server" ? (
+                  <span data-chevron className="grid size-5 place-items-center" aria-hidden="true">
+                    {parent ? (
+                      collapsed.has(row.key) ? (
+                        <ChevronRight className="size-4" />
+                      ) : (
+                        <ChevronDown className="size-4" />
+                      )
+                    ) : null}
+                  </span>
+                ) : null}
+                <CheckIcon state={state} />
+                {row.kind === "server" ? (
+                  <>
+                    <span className="font-medium">{row.node.displayName}</span>
+                    {parent ? (
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {count}/{row.node.tools.length}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">
+                        0 tools · {row.node.resources}{" "}
+                        {row.node.resources === 1 ? "resource" : "resources"}
+                      </span>
+                    )}
+                    {full && parent ? (
+                      <span className="text-xs text-muted-foreground">(new tools included)</span>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <span className="font-mono">{row.tool.name}</span>
+                    {annotationChips(row.tool).map((chip) => (
+                      <Badge key={chip} variant="outline">
+                        {chip}
+                      </Badge>
+                    ))}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
