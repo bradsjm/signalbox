@@ -204,12 +204,13 @@ func (s *service) keepsRequestHost(ctx context.Context, p SettingsPatch) error {
 			return nil
 		}
 	}
-	// location names the field that the admin changed.
-	location := "body.publicURL"
-	if p.PublicURL == nil {
-		location = "body.extraAllowedHosts"
+	// The forms send both fields, so the error goes to the field whose value
+	// changed: a new public URL needs the host in the extra hosts, and a
+	// shorter extra hosts list removed it.
+	if p.PublicURL != nil && *p.PublicURL != cur.PublicURL {
+		return fieldError("body.publicURL", "Blocks the current host "+host+". Add it to Extra allowed hosts first.")
 	}
-	return fieldError(location, "Blocks the current host "+host+". Add it to Extra allowed hosts first.")
+	return fieldError("body.extraAllowedHosts", "Removes the current host "+host+".")
 }
 
 // patchSettings stores the named settings. A separator change re-syncs every

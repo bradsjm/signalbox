@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -186,6 +187,18 @@ func newEnvOpts(t *testing.T, opts envOpts) *env {
 		},
 		SetupDone: e.setupDone.Load,
 		Ping:      st.Ping,
+		// ExtraAllowedHosts mirrors cmd/signalbox: the stored extra hosts and
+		// the stored public URL host.
+		ExtraAllowedHosts: func(ctx context.Context) []string {
+			raw, _ := st.GetSetting(ctx, store.SettingExtraAllowedHosts)
+			hosts := httpserver.ParseExtraHosts(raw)
+			if stored, err := st.GetSetting(ctx, store.SettingPublicURL); err == nil {
+				if u, uerr := url.Parse(stored); uerr == nil && u.Hostname() != "" {
+					hosts = append(hosts, u.Hostname())
+				}
+			}
+			return hosts
+		},
 	})
 	e.srv = httptest.NewServer(handler)
 	t.Cleanup(e.srv.Close)
@@ -222,6 +235,11 @@ func (e *env) do(method, path string, body any, cookie string, headers ...string
 		req.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
 	}
 	for i := 0; i+1 < len(headers); i += 2 {
+		// Go sends req.Host, not a Host entry in the header map.
+		if headers[i] == "Host" {
+			req.Host = headers[i+1]
+			continue
+		}
 		req.Header.Set(headers[i], headers[i+1])
 	}
 	// res holds the response.
