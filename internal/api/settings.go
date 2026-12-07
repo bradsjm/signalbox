@@ -171,9 +171,18 @@ func (s *service) patchSettings(ctx context.Context, in *PatchSettingsInput) (*S
 	if err != nil {
 		return nil, err
 	}
+	// oldMode holds the auth mode before the change, to detect a switch to token.
+	oldMode, err := s.setting(ctx, store.SettingClientAuthMode, "token")
+	if err != nil {
+		return nil, err
+	}
 	if p.ClientAuthMode != nil {
 		if err := s.Store.SetSetting(ctx, store.SettingClientAuthMode, *p.ClientAuthMode); err != nil {
 			return nil, err
+		}
+		// Anonymous streams and calls must not outlive the switch to token auth.
+		if oldMode == "none" && *p.ClientAuthMode == "token" {
+			s.Gateway.DisconnectClient(anonymousClientID)
 		}
 	}
 	if p.ToolSeparator != nil {

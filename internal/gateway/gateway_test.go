@@ -905,6 +905,16 @@ func TestGateway_SessionLimit(t *testing.T) {
 	if got := toolNames(t, held[0]); len(got) == 0 {
 		t.Fatalf("held session lists no tools after the cap")
 	}
+	// a sessionless POST of 4 MiB + 1 byte exceeds the body limit.
+	big, err := httpClient("token-limit").Post(env.url, "application/json",
+		strings.NewReader(strings.Repeat("a", 4<<20+1)))
+	if err != nil {
+		t.Fatalf("POST oversized body = %v", err)
+	}
+	_ = big.Body.Close()
+	if big.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized POST status = %d, want 413", big.StatusCode)
+	}
 }
 
 // TestGateway_CallTimeout checks that a call exceeding the server call
@@ -1425,6 +1435,141 @@ func TestGateway_CloseCancelsLegacyCall(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatalf("legacy call did not end after Close")
+	}
+}
+
+// startLegacyProgressCall opens a legacy session for token and starts one
+// long progress call on it. It returns the session and a channel that
+// receives the call error, after the first relayed update proved the call
+// runs in the gateway.
+func startLegacyProgressCall(t *testing.T, env *testEnv, token string) (*mcp.ClientSession, <-chan error) {
+	t.Helper()
+	firstProgress := make(chan struct{}, 1)
+	legacy := dialLegacy(t, env.url, token, &mcp.ClientOptions{
+		ProgressNotificationHandler: func(context.Context, *mcp.ProgressNotificationClientRequest) {
+			select {
+			case firstProgress <- struct{}{}:
+			default:
+			}
+		},
+	})
+	inFlight := make(chan error, 1)
+	go func() {
+		// n=3000 paces updates for about 30 s, far longer than the bounds in the tests.
+		params := &mcp.CallToolParams{Name: "aaa__progress", Arguments: map[string]any{"n": 3000}}
+		params.SetProgressToken(int64(9))
+		_, err := legacy.CallTool(context.Background(), params)
+		inFlight <- err
+	}()
+	waitForStruct(t, "first legacy progress", 20*time.Second, firstProgress)
+	return legacy, inFlight
+}
+
+// requireCallCancelled fails unless the legacy call ends with an error
+// within 5 s.
+func requireCallCancelled(t *testing.T, inFlight <-chan error) {
+	t.Helper()
+	select {
+	case err := <-inFlight:
+		if err == nil {
+			t.Fatalf("legacy call succeeded, want a cancellation error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("legacy call did not end")
+	}
+}
+
+// TestGateway_DropProfileDuringLegacyCall checks that dropping a profile with
+// a legacy call in flight cancels the call and does not block the gateway.
+// Defect: SyncAll held the gateway lock while the session close waited for
+// the call, which stalled every request that needs the lock.
+func TestGateway_DropProfileDuringLegacyCall(t *testing.T) {
+	env := newTestEnv(t, 1)
+	env.addProfile(t, "p", "P", "srv-aaa")
+	env.addClient(t, "c1", "p", "token-drop")
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	_, inFlight := startLegacyProgressCall(t, env, "token-drop")
+	// The client moves to default first: the profile row is restricted while a client uses it.
+	if err := env.st.UpdateClient(env.ctx, "c1", "c1", "", "default"); err != nil {
+		t.Fatalf("UpdateClient() = %v", err)
+	}
+	if err := env.st.DeleteProfile(env.ctx, "p"); err != nil {
+		t.Fatalf("DeleteProfile() = %v", err)
+	}
+	synced := make(chan error, 1)
+	go func() { synced <- env.gw.SyncAll(env.ctx) }()
+	select {
+	case err := <-synced:
+		if err != nil {
+			t.Fatalf("SyncAll() = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("SyncAll waited for the running legacy call")
+	}
+	requireCallCancelled(t, inFlight)
+}
+
+// TestGateway_DisconnectCancelsLegacyCall checks that DisconnectClient
+// cancels a legacy call in flight instead of waiting for it. Defect: the
+// session close waited for the running call, which held the admin request.
+func TestGateway_DisconnectCancelsLegacyCall(t *testing.T) {
+	env := newTestEnv(t, 1)
+	env.addProfile(t, "p", "P", "srv-aaa")
+	env.addClient(t, "c1", "p", "token-disc-legacy")
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	_, inFlight := startLegacyProgressCall(t, env, "token-disc-legacy")
+	disconnected := make(chan struct{})
+	go func() {
+		env.gw.DisconnectClient("c1")
+		close(disconnected)
+	}()
+	select {
+	case <-disconnected:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("DisconnectClient waited for the running legacy call")
+	}
+	requireCallCancelled(t, inFlight)
+}
+
+// TestGateway_ProfileMoveClosesStaleSession checks that a legacy session
+// never serves a profile that its client no longer has. Defect: after a move
+// that DisconnectClient did not see, the session kept the old profile server.
+func TestGateway_ProfileMoveClosesStaleSession(t *testing.T) {
+	env := newTestEnv(t, 2)
+	env.addProfile(t, "p", "P", "srv-aaa")
+	env.addClient(t, "c1", "p", "token-stale")
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	legacy := dialLegacy(t, env.url, "token-stale", nil)
+	// live holds the server side of the one open session.
+	live := liveSessions(env.gw)
+	if len(live) != 1 {
+		t.Fatalf("live sessions = %d, want 1", len(live))
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = live[0].Wait()
+		close(ended)
+	}()
+	// The move reaches the policy cache without DisconnectClient.
+	if err := env.st.UpdateClient(env.ctx, "c1", "c1", "", "default"); err != nil {
+		t.Fatalf("UpdateClient() = %v", err)
+	}
+	if err := env.cache.Reload(env.ctx); err != nil {
+		t.Fatalf("cache.Reload() = %v", err)
+	}
+	if _, err := legacy.ListTools(context.Background(), nil); err == nil {
+		t.Fatalf("stale legacy session listed tools after the profile move")
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("stale legacy session did not end")
 	}
 }
 

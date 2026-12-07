@@ -168,6 +168,16 @@ type progressRoute struct {
 	token any
 }
 
+// trackedCall is one handler call in flight with its owner.
+type trackedCall struct {
+	// clientID is the downstream client of the call, empty without identity.
+	clientID string
+	// sessionID is the legacy session of the call, empty for modern calls.
+	sessionID string
+	// cancel ends the call.
+	cancel context.CancelFunc
+}
+
 // Gateway holds one profile server per access profile and forwards
 // downstream requests to upstream sessions.
 type Gateway struct {
@@ -203,12 +213,18 @@ type Gateway struct {
 	modern map[string]map[uint64]context.CancelFunc
 	// modernSeq numbers in-flight modern requests for the cancel map.
 	modernSeq atomic.Uint64
-	// callsMu guards calls.
+	// callsMu guards calls and closing.
 	callsMu sync.Mutex
-	// calls holds the cancel function of every handler call in flight, legacy
-	// and modern. Close cancels them, because the SDK session close waits for
-	// running calls and does not cancel them.
-	calls map[uint64]context.CancelFunc
+	// calls holds every handler call in flight, legacy and modern, with its
+	// owner. Close, DisconnectClient, and closeSessions cancel them, because
+	// the SDK session close waits for running calls and does not cancel them.
+	calls map[uint64]trackedCall
+	// closing counts the closeSessions runs in progress per legacy session
+	// ID; a call on such a session does not start.
+	closing map[string]int
+	// initLocks maps client IDs to the *sync.Mutex that serializes the legacy
+	// initialize requests of that client.
+	initLocks sync.Map
 	// progressMu guards progress.
 	progressMu sync.Mutex
 	// progress maps gateway-unique upstream tokens to downstream routes.
@@ -287,8 +303,11 @@ func New(st *store.Store, cache *policy.Cache, mgr *upstream.Manager, version st
 // profile whose revision is unchanged is skipped.
 func (g *Gateway) SyncAll(ctx context.Context) error {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.syncLocked(ctx)
+	// dropped holds the sessions of dropped profiles, closed after the unlock.
+	dropped, err := g.syncLocked(ctx)
+	g.mu.Unlock()
+	g.closeSessions(dropped)
+	return err
 }
 
 // SyncServer rebuilds all profile views after one upstream server changed
@@ -296,8 +315,11 @@ func (g *Gateway) SyncAll(ctx context.Context) error {
 // with a new revision are re-synced into their profile servers.
 func (g *Gateway) SyncServer(ctx context.Context, serverID string) error {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.syncLocked(ctx)
+	// dropped holds the sessions of dropped profiles, closed after the unlock.
+	dropped, err := g.syncLocked(ctx)
+	g.mu.Unlock()
+	g.closeSessions(dropped)
+	return err
 }
 
 // ProfileView returns the last synced exposed set of one profile for later
@@ -331,19 +353,21 @@ func (g *Gateway) DisconnectClient(clientID string) {
 		servers = append(servers, srv)
 	}
 	g.mu.RUnlock()
-	// srv holds one profile server for session closing.
+	g.cancelCalls(func(c trackedCall) bool { return c.clientID == clientID })
+	// owned holds the legacy sessions of the client.
+	var owned []*mcp.ServerSession
+	// srv holds one profile server for the session scan.
 	for _, srv := range servers {
 		// ss holds one legacy session for the ownership check.
 		for ss := range srv.Sessions() {
 			// owner holds the client ID recorded for the session.
 			owner, ok := g.sessionClient.Load(ss.ID())
-			if !ok || owner != clientID {
-				continue
+			if ok && owner == clientID {
+				owned = append(owned, ss)
 			}
-			_ = ss.Close()
-			g.sessionClient.Delete(ss.ID())
 		}
 	}
+	g.closeSessions(owned)
 }
 
 // Close cancels all in-flight modern requests and closes all legacy
@@ -355,15 +379,8 @@ func (g *Gateway) Close() {
 	pending := g.modern
 	g.modern = map[string]map[uint64]context.CancelFunc{}
 	g.modernMu.Unlock()
-	g.callsMu.Lock()
-	// running holds the handler calls in flight for shutdown.
-	running := g.calls
-	g.calls = map[uint64]context.CancelFunc{}
-	g.callsMu.Unlock()
-	// cancel ends one running handler call, so the session close below does not wait for it.
-	for _, cancel := range running {
-		cancel()
-	}
+	// Cancel every running handler call, so the session close below does not wait for it.
+	g.cancelCalls(func(trackedCall) bool { return true })
 	// cancels holds one in-flight modern request for shutdown.
 	for _, cancels := range pending {
 		// cancel ends one in-flight modern request.
@@ -379,14 +396,16 @@ func (g *Gateway) Close() {
 		servers = append(servers, srv)
 	}
 	g.mu.RUnlock()
-	// srv holds one profile server for session closing.
+	// all holds every legacy session for closing.
+	var all []*mcp.ServerSession
+	// srv holds one profile server for the session scan.
 	for _, srv := range servers {
 		// ss holds one legacy session for closing.
 		for ss := range srv.Sessions() {
-			_ = ss.Close()
-			g.sessionClient.Delete(ss.ID())
+			all = append(all, ss)
 		}
 	}
+	g.closeSessions(all)
 }
 
 // Handler returns the /mcp handler: bearer auth, the era router, and both
@@ -407,11 +426,28 @@ func (g *Gateway) Handler() http.Handler {
 		defer untrack()
 		modern.ServeHTTP(w, r.WithContext(trackedCtx))
 	})
-	// limited rejects the 21st concurrent legacy session of a client.
+	// limited rejects the 21st concurrent legacy session of a client and
+	// serializes the single initialize requests of one client, so concurrent
+	// ones cannot pass the count check together.
 	limited := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.Header.Get("Mcp-Session-Id") == "" && g.overSessionLimit(r) {
-			http.Error(w, "too many sessions", http.StatusTooManyRequests)
-			return
+		if r.Method == http.MethodPost && r.Header.Get("Mcp-Session-Id") == "" {
+			// kind classifies the sessionless body.
+			kind, clientID, status := g.checkSessionLimit(w, r)
+			if status != 0 {
+				http.Error(w, http.StatusText(status), status)
+				return
+			}
+			if kind == initSingle {
+				// lock serializes initialize requests of this client only.
+				lock, _ := g.initLocks.LoadOrStore(clientID, &sync.Mutex{})
+				mu := lock.(*sync.Mutex)
+				mu.Lock()
+				defer mu.Unlock()
+				if g.sessionCount(clientID) >= maxLegacySessions {
+					http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+					return
+				}
+			}
 		}
 		legacy.ServeHTTP(w, r)
 	})
@@ -542,34 +578,63 @@ func (g *Gateway) trackModern(r *http.Request) (context.Context, func()) {
 	return trackedCtx, untrack
 }
 
-// overSessionLimit reports whether a sessionless POST carries a legacy
-// initialize that would exceed the per-client session cap.
-func (g *Gateway) overSessionLimit(r *http.Request) bool {
+// initKind classifies a sessionless POST body by its initialize content.
+type initKind int
+
+// Body classes of a sessionless POST.
+const (
+	// initNone is a body without an initialize request, or an unreadable one.
+	initNone initKind = iota
+	// initSingle is one initialize request outside a batch.
+	initSingle
+	// initBatch is a batch that contains an initialize request.
+	initBatch
+)
+
+// checkSessionLimit reads a sessionless POST body, at most
+// mcp.DefaultMaxRequestBodyBytes, and classifies it. It returns the body
+// class, the client ID, and a status: 0 to continue, 413 for a body over the
+// limit, or 429 for a batched initialize over the per-client session cap. The
+// single-initialize count check runs in the caller under the client lock.
+func (g *Gateway) checkSessionLimit(w http.ResponseWriter, r *http.Request) (initKind, string, int) {
 	// ti holds the verified bearer identity of the request.
 	ti := auth.TokenInfoFromContext(r.Context())
 	if ti == nil {
-		return false
+		return initNone, "", 0
 	}
 	// body holds the request body for the initialize check, restored below.
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcp.DefaultMaxRequestBodyBytes))
 	_ = r.Body.Close()
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	if err != nil || !isInitializeBody(body) {
-		return false
+	// tooBig holds the error of a body over the size limit.
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return initNone, ti.UserID, http.StatusRequestEntityTooLarge
 	}
-	return g.sessionCount(ti.UserID) >= maxLegacySessions
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return initNone, ti.UserID, 0
+	}
+	// kind holds the initialize class of the body.
+	kind := classifyInitializeBody(body)
+	if kind == initBatch && g.sessionCount(ti.UserID) >= maxLegacySessions {
+		return kind, ti.UserID, http.StatusTooManyRequests
+	}
+	return kind, ti.UserID, 0
 }
 
-// isInitializeBody reports whether one JSON-RPC body opens a session with an
-// initialize request, either alone or inside a batch.
-func isInitializeBody(body []byte) bool {
+// classifyInitializeBody reports whether one JSON-RPC body opens a session
+// with a single initialize request, with an initialize inside a batch, or not.
+func classifyInitializeBody(body []byte) initKind {
 	// single holds one JSON-RPC request for the method check.
 	var single struct {
 		// Method is the JSON-RPC method name.
 		Method string `json:"method"`
 	}
 	if err := json.Unmarshal(body, &single); err == nil {
-		return single.Method == "initialize"
+		if single.Method == "initialize" {
+			return initSingle
+		}
+		return initNone
 	}
 	// batch holds one JSON-RPC batch for the initialize scan.
 	var batch []struct {
@@ -577,15 +642,15 @@ func isInitializeBody(body []byte) bool {
 		Method string `json:"method"`
 	}
 	if err := json.Unmarshal(body, &batch); err != nil {
-		return false
+		return initNone
 	}
 	// req holds one batched request for the method check.
 	for _, req := range batch {
 		if req.Method == "initialize" {
-			return true
+			return initBatch
 		}
 	}
-	return false
+	return initNone
 }
 
 // sessionCount counts the known legacy sessions of one client across all
@@ -616,30 +681,33 @@ func (g *Gateway) sessionCount(clientID string) int {
 }
 
 // syncLocked rebuilds every profile view from the store and syncs each
-// profile server. The caller holds the write lock.
-func (g *Gateway) syncLocked(ctx context.Context) error {
+// profile server. The caller holds the write lock. It returns the sessions
+// of dropped profiles; the caller closes them after it releases the lock.
+func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) {
+	// dropped holds the sessions of dropped profiles for the caller to close.
+	var dropped []*mcp.ServerSession
 	// separator prefixes exposed names; it defaults to a double underscore.
 	separator := defaultSeparator
 	// raw holds the stored separator value when present.
 	if raw, err := g.store.GetSetting(ctx, store.SettingToolSeparator); err == nil && raw != "" {
 		separator = raw
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return nil, err
 	}
 	// profiles holds all profile rows for the view rebuild.
 	profiles, err := g.store.ListProfiles(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// servers holds all server rows for the view inputs and routing meta.
 	servers, err := g.store.ListServers(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// caps holds all cached capability rows for decoding.
 	caps, err := g.store.ListServerCapabilities(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// decoded maps server IDs to decoded capability lists; a row that does
 	// not decode contributes nothing, like a server with no cache.
@@ -659,7 +727,7 @@ func (g *Gateway) syncLocked(ctx context.Context) error {
 	// toolFlags holds every tool flag ordered by server and tool.
 	toolFlags, err := g.store.ListAllToolSettings(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// toolsByServer maps server IDs to per-tool enabled flags.
 	toolsByServer := map[string]map[string]bool{}
@@ -701,7 +769,7 @@ func (g *Gateway) syncLocked(ctx context.Context) error {
 		// rules holds the allow rules of the profile.
 		rules, err := g.store.ListProfileRules(ctx, profile.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// in holds one rule input for the view build.
 		in := make([]policy.ProfileRule, 0, len(rules))
@@ -719,7 +787,7 @@ func (g *Gateway) syncLocked(ctx context.Context) error {
 		// srv holds the profile server, created for a new profile.
 		srv, ok := g.servers[profile.ID]
 		if !ok {
-			srv = g.newProfileServer()
+			srv = g.newProfileServer(profile.ID)
 			g.servers[profile.ID] = srv
 		}
 		// prev holds the previously synced set, empty for a new profile.
@@ -735,19 +803,18 @@ func (g *Gateway) syncLocked(ctx context.Context) error {
 		}
 		// ss holds one session of the dropped profile for closing.
 		for ss := range srv.Sessions() {
-			_ = ss.Close()
-			g.sessionClient.Delete(ss.ID())
+			dropped = append(dropped, ss)
 		}
 		delete(g.servers, id)
 		delete(g.views, id)
 		delete(g.revisions, id)
 	}
-	return nil
+	return dropped, nil
 }
 
 // newProfileServer creates one profile server with listChanged capabilities,
 // private list caching, and the classification middleware.
-func (g *Gateway) newProfileServer() *mcp.Server {
+func (g *Gateway) newProfileServer(profileID string) *mcp.Server {
 	// srv holds the profile server under construction.
 	srv := mcp.NewServer(&mcp.Implementation{Name: "signalbox", Version: g.version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{
@@ -766,7 +833,7 @@ func (g *Gateway) newProfileServer() *mcp.Server {
 			}
 		},
 	})
-	srv.AddReceivingMiddleware(g.receiveMiddleware())
+	srv.AddReceivingMiddleware(g.receiveMiddleware(profileID))
 	return srv
 }
 

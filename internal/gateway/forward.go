@@ -23,15 +23,36 @@ import (
 // classifies unknown names as denied or unknown before the SDK lookup. An
 // upstream -32602 is never denied: the tool handler reports it instead,
 // because this middleware only reports when the name is absent from the view.
-func (g *Gateway) receiveMiddleware() mcp.Middleware {
+func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			// callCtx is the handler context that Close cancels on shutdown.
-			callCtx, untrack := g.trackCall(ctx)
-			defer untrack()
-			ctx = callCtx
 			// clientID holds the authenticated downstream client.
 			clientID := requestClient(req)
+			// sess holds the legacy server session of the request, if any.
+			sess, _ := req.GetSession().(*mcp.ServerSession)
+			// sessionID holds the legacy session ID, empty for modern requests.
+			sessionID := ""
+			if sess != nil {
+				sessionID = sess.ID()
+			}
+			// A profile move that raced with session creation leaves the
+			// session on its old profile server: end it and refuse the request.
+			if clientID != "" {
+				// current holds the client's present profile.
+				if current, ok := g.cache.ProfileOf(clientID); !ok || current != profileID {
+					if sessionID != "" {
+						go g.closeSessions([]*mcp.ServerSession{sess})
+					}
+					return refusedRequest(req, errProfileChanged)
+				}
+			}
+			// callCtx is the handler context that Close and closeSessions cancel.
+			callCtx, untrack, ok := g.trackCall(ctx, clientID, sessionID)
+			if !ok {
+				return refusedRequest(req, context.Canceled)
+			}
+			defer untrack()
+			ctx = callCtx
 			g.recordSession(req, clientID)
 			if clientID != "" && g.onSeen != nil {
 				// era, agentName and agentVersion describe the caller.
@@ -58,26 +79,113 @@ func (g *Gateway) receiveMiddleware() mcp.Middleware {
 	}
 }
 
-// trackCall registers a cancellable context for one handler call so Close
-// can end it. It returns the child context and a function that cancels and
-// unregisters it.
-func (g *Gateway) trackCall(ctx context.Context) (context.Context, func()) {
-	// child is the cancellable handler context.
-	child, cancel := context.WithCancel(ctx)
+// errProfileChanged is returned for a request on a session whose client
+// moved to another profile.
+var errProfileChanged = errors.New("signalbox: the client's profile changed; reconnect")
+
+// refusedRequest answers a refused request: notifications get no reply and
+// no error, calls get err.
+func refusedRequest(req mcp.Request, err error) (mcp.Result, error) {
+	if !req.GetID().IsValid() {
+		return nil, nil
+	}
+	return nil, err
+}
+
+// trackCall registers a cancellable context for one handler call so Close,
+// DisconnectClient, and closeSessions can end it. It returns the child
+// context and a function that cancels and unregisters it. It reports false,
+// without registering, when the session is being closed.
+func (g *Gateway) trackCall(ctx context.Context, clientID, sessionID string) (context.Context, func(), bool) {
 	// id numbers this call in the cancel map.
 	id := g.modernSeq.Add(1)
 	g.callsMu.Lock()
-	if g.calls == nil {
-		g.calls = map[uint64]context.CancelFunc{}
+	if sessionID != "" && g.closing[sessionID] > 0 {
+		g.callsMu.Unlock()
+		return ctx, nil, false
 	}
-	g.calls[id] = cancel
+	// child is the cancellable handler context.
+	child, cancel := context.WithCancel(ctx)
+	if g.calls == nil {
+		g.calls = map[uint64]trackedCall{}
+	}
+	g.calls[id] = trackedCall{clientID: clientID, sessionID: sessionID, cancel: cancel}
 	g.callsMu.Unlock()
 	return child, func() {
 		g.callsMu.Lock()
 		delete(g.calls, id)
 		g.callsMu.Unlock()
 		cancel()
+	}, true
+}
+
+// cancelCalls cancels every in-flight call that match accepts. The entries
+// stay in the map; each call's untrack removes its own. The cancel functions
+// run after callsMu is released.
+func (g *Gateway) cancelCalls(match func(trackedCall) bool) {
+	g.callsMu.Lock()
+	// cancels holds the cancel functions of the matching calls.
+	cancels := make([]context.CancelFunc, 0, len(g.calls))
+	// call holds one in-flight call for the match test.
+	for _, call := range g.calls {
+		if match(call) {
+			cancels = append(cancels, call.cancel)
+		}
 	}
+	g.callsMu.Unlock()
+	// cancel ends one matching call.
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+// closeSessions ends legacy sessions without holding any gateway lock. It
+// first marks the sessions closing, so no new call on them starts, then
+// cancels their in-flight calls, because the SDK session close waits for
+// running calls. It closes each session and forgets its client entry.
+func (g *Gateway) closeSessions(sessions []*mcp.ServerSession) {
+	// ids holds the non-empty IDs of the sessions to close.
+	ids := map[string]bool{}
+	// ss holds one session for the ID set.
+	for _, ss := range sessions {
+		if id := ss.ID(); id != "" {
+			ids[id] = true
+		}
+	}
+	// cancels holds the cancel functions of the in-flight calls on these sessions.
+	var cancels []context.CancelFunc
+	g.callsMu.Lock()
+	if g.closing == nil {
+		g.closing = map[string]int{}
+	}
+	// id holds one session ID to mark closing.
+	for id := range ids {
+		g.closing[id]++
+	}
+	// call holds one in-flight call for the session match.
+	for _, call := range g.calls {
+		if ids[call.sessionID] {
+			cancels = append(cancels, call.cancel)
+		}
+	}
+	g.callsMu.Unlock()
+	// cancel ends one in-flight call on a closing session.
+	for _, cancel := range cancels {
+		cancel()
+	}
+	// ss holds one session to close.
+	for _, ss := range sessions {
+		_ = ss.Close()
+		g.sessionClient.Delete(ss.ID())
+	}
+	g.callsMu.Lock()
+	// id holds one session ID to unmark.
+	for id := range ids {
+		if g.closing[id]--; g.closing[id] <= 0 {
+			delete(g.closing, id)
+		}
+	}
+	g.callsMu.Unlock()
 }
 
 // requestClient returns the client ID bound to one downstream request, or
