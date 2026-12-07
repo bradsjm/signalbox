@@ -5,7 +5,8 @@
 // Defect: a stream that forwards deltas at or below the snapshot Seq makes
 // the UI apply a change twice or out of order; one that stays open after the
 // subscription closed leaves the UI frozen without a reconnect; an
-// unauthenticated stream leaks call data.
+// unauthenticated stream leaks call data; a stream that outlives a logout
+// keeps sending call data to a browser whose session was revoked.
 // No stronger existing test covers this: telemetry tests stop at the
 // Subscribe channel and never see the HTTP stream or its session check.
 package api
@@ -110,6 +111,21 @@ func TestLive_SnapshotThenDeltaFromRealTelemetry(t *testing.T) {
 	if ev := conn.mustNext(); ev.comment == "" || ev.name != "" {
 		t.Fatalf("event after keep-alive tick = %+v, want a comment", ev)
 	}
+}
+
+func TestLive_EndsAfterLogout(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	// conn is the open live stream of the session that logs out.
+	conn := e.openSSE(http.MethodGet, "/api/v1/live", nil, cookie)
+	if ev := conn.mustNext(); ev.name != "snapshot" {
+		t.Fatalf("first event = %q, want snapshot", ev.name)
+	}
+	if r := e.do(http.MethodPost, "/api/v1/auth/logout", nil, cookie); r.status != http.StatusNoContent {
+		t.Fatalf("logout status = %d, want 204", r.status)
+	}
+	e.keepAlive <- time.Now()
+	conn.expectEnd()
 }
 
 func TestLive_EndsAtServerShutdown(t *testing.T) {

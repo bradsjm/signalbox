@@ -213,11 +213,19 @@ func (s *service) streamLive(ctx context.Context, _ *struct{}, send sse.Sender) 
 				return
 			}
 		case <-tick:
-			if send.Comment("keep-alive") != nil {
+			if !s.sessionLive(ctx) || send.Comment("keep-alive") != nil {
 				return
 			}
 		}
 	}
+}
+
+// sessionLive reports whether the admin session of a stream is still valid.
+// A stream checks it on each keep-alive tick, so a logout, a password change,
+// or session expiry ends open streams within one keep-alive interval.
+func (s *service) sessionLive(ctx context.Context) bool {
+	_, err := s.Store.GetAdminSession(ctx, sessionOf(ctx))
+	return err == nil
 }
 
 // requireLogs rejects a log stream for an unknown server with 404 and for a
@@ -288,7 +296,7 @@ func (s *service) streamLogs(ctx context.Context, in *IDInput, send sse.Sender) 
 				return
 			}
 		case <-tick:
-			if s.Upstream.Logs(in.ID) != ring {
+			if s.Upstream.Logs(in.ID) != ring || !s.sessionLive(ctx) {
 				return
 			}
 			if send.Comment("keep-alive") != nil {

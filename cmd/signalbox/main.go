@@ -333,8 +333,12 @@ func runServe() error {
 		if dockerRT == nil {
 			return
 		}
+		// allCtx gives the container fallback stop its own 15 s, so a slow
+		// supervisor teardown cannot leave it with an expired context.
+		allCtx, allCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer allCancel()
 		// stopErr reports the container teardown outcome.
-		if stopErr := dockerRT.StopAll(stopCtx); stopErr != nil {
+		if stopErr := dockerRT.StopAll(allCtx); stopErr != nil {
 			slog.Warn("docker stop", "error", stopErr)
 		} else {
 			slog.Info("docker containers stopped")
