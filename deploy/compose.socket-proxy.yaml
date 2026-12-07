@@ -5,9 +5,9 @@ services:
     image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
     init: true
     restart: unless-stopped
-    # The gateway stops its containers on SIGTERM (up to 15 s) and flushes telemetry (up to 15 s).
-    # Docker's default of 10 s would kill it first.
-    stop_grace_period: 40s
+    # On SIGTERM the gateway drains HTTP (up to 15 s), stops its containers (up to 15 s), and
+    # flushes telemetry (up to 15 s). Docker's default of 10 s would kill it first.
+    stop_grace_period: 50s
     ports: ["127.0.0.1:${SIGNALBOX_HOST_PORT:-8080}:8080"]
     environment:
       SIGNALBOX_PUBLIC_URL: ${SIGNALBOX_PUBLIC_URL:-http://localhost:8080}
