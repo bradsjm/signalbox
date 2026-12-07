@@ -33,7 +33,7 @@ func TestPumpEventsBackoff(t *testing.T) {
 	defer cancel()
 	// msgCh carries one scripted die message, then ends the stream.
 	msgCh := make(chan events.Message, 1)
-	msgCh <- events.Message{Type: "container", Action: "die", Actor: events.Actor{Attributes: map[string]string{"name": "c1", "exitCode": "3"}}}
+	msgCh <- events.Message{Type: "container", Action: "die", Actor: events.Actor{Attributes: map[string]string{"name": "c1", "exitCode": "3"}, ID: "cid-1"}}
 	close(msgCh)
 	// calls counts subscribe attempts for the script.
 	calls := 0
@@ -66,7 +66,7 @@ func TestPumpEventsBackoff(t *testing.T) {
 	if !ok {
 		t.Fatalf("out closed without the die event")
 	}
-	if got != (Event{Container: "c1", Action: "die", ExitCode: 3}) {
+	if got != (Event{ContainerID: "cid-1", Container: "c1", Action: "die", ExitCode: 3}) {
 		t.Fatalf("event = %+v, want c1 die exit 3", got)
 	}
 	// _, ok reports whether the pump closed the channel on return.

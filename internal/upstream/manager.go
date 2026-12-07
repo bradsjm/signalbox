@@ -145,7 +145,9 @@ type dialResult struct {
 	serverInfo string
 	// listChanged reports declared list-changed notifications.
 	listChanged bool
-	// containerName identifies the container for docker event restarts.
+	// containerID is the unique Docker container ID that docker events match.
+	containerID string
+	// containerName is the container name shown in status and used by sweeps.
 	containerName string
 	// logs holds the container log lines, nil for remote servers.
 	logs *docker.LogRing
@@ -191,7 +193,10 @@ type supervisor struct {
 	readyCtx context.Context
 	// readyCancel ends the current Ready service.
 	readyCancel context.CancelFunc
-	// containerName identifies the container for docker event restarts.
+	// containerID is the unique ID of the live container that docker events
+	// match, empty without one. Names repeat across restarts of a revision.
+	containerID string
+	// containerName is the live container name for status and sweeps.
 	containerName string
 	// logs holds the log ring of the live container, nil without one.
 	logs *docker.LogRing
@@ -740,6 +745,7 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 	m.mu.Lock()
 	sup.session = res.session
 	sup.modern = res.modern
+	sup.containerID = res.containerID
 	sup.containerName = res.containerName
 	sup.logs = res.logs
 	sup.cleanup = res.cleanup
@@ -1024,6 +1030,7 @@ func (m *Manager) shutdownSup(sup *supervisor) {
 	m.mu.Lock()
 	sup.session = nil
 	sup.cleanup = nil
+	sup.containerID = ""
 	sup.containerName = ""
 	sup.logs = nil
 	m.setStateLocked(sup, StateDisabled, false, "", "", "")
@@ -1064,15 +1071,17 @@ func (m *Manager) clearSessionLocked(sup *supervisor, res dialResult) {
 	if sup.session == res.session {
 		sup.session = nil
 		sup.cleanup = nil
+		sup.containerID = ""
 		sup.containerName = ""
 		sup.logs = nil
 	}
 }
 
-// forgetContainerLocked clears the container name before its stop so a
+// forgetContainerLocked clears the container ID and name before its stop so a
 // docker die or oom event for the dying container cannot match this
 // supervisor afterwards. The caller holds m.mu.
 func (m *Manager) forgetContainerLocked(sup *supervisor) {
+	sup.containerID = ""
 	sup.containerName = ""
 	sup.logs = nil
 }
@@ -1679,21 +1688,27 @@ func (m *Manager) watchEvents() {
 			if !ok {
 				return
 			}
-			m.handleDockerEvent(ev.Container)
+			m.handleDockerEvent(ev.ContainerID)
 		}
 	}
 }
 
-// handleDockerEvent marks the owner of a dead container for restart.
-// Unknown or already-removed container names are ignored.
-func (m *Manager) handleDockerEvent(container string) {
-	// sup holds the supervisor that owns the event container.
-	sup := m.supForContainer(container)
-	if sup == nil {
+// handleDockerEvent marks the owner of a dead container for restart. It
+// matches the unique container ID, so a late event for a replaced container
+// that reused the same name cannot evict its replacement. Empty, unknown, or
+// already-forgotten IDs are ignored. Lookup and eviction share one lock hold.
+func (m *Manager) handleDockerEvent(containerID string) {
+	if containerID == "" {
 		return
 	}
 	m.mu.Lock()
-	sup.evicted = true
-	m.pokeLocked(sup)
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	// sup holds one supervisor for the container ID match.
+	for _, sup := range m.sups {
+		if sup.containerID == containerID {
+			sup.evicted = true
+			m.pokeLocked(sup)
+			return
+		}
+	}
 }

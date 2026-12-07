@@ -12,6 +12,11 @@
 // unparsable spec dropped the supervisor and its volumes.
 // No stronger test covers this: the other tests latch through dial failures
 // and never corrupt the row.
+//
+// Contract (docker events): an event evicts a supervisor only when its
+// container ID equals the live container's ID. Defect: events matched by
+// name, which repeats across restarts of one revision. No stronger test
+// covers this: other tests give each container a distinct name.
 package upstream
 
 import (
@@ -586,7 +591,7 @@ func TestStaleDieEventIgnored(t *testing.T) {
 		if n > 1 {
 			name, finished = "c-new", done2
 		}
-		return dialResult{containerName: name, done: finished, cleanup: func(context.Context) {
+		return dialResult{containerID: "id-" + name, containerName: name, done: finished, cleanup: func(context.Context) {
 			if attempt == 1 {
 				close(stopStarted)
 				<-allowStop
@@ -642,7 +647,7 @@ func TestStaleDieEventIgnored(t *testing.T) {
 	// A die event for the removed container is ignored: no eviction flag
 	// and no restart. The non-blocking drain is sound because an ignored
 	// event schedules nothing that could dial later.
-	fx.manager.handleDockerEvent("c-old")
+	fx.manager.handleDockerEvent("id-c-old")
 	fx.manager.mu.Lock()
 	evicted := fx.manager.sups["s1"].evicted
 	fx.manager.mu.Unlock()
@@ -655,7 +660,7 @@ func TestStaleDieEventIgnored(t *testing.T) {
 	default:
 	}
 	// A die event for the live container restarts it through the same path.
-	fx.manager.handleDockerEvent("c-new")
+	fx.manager.handleDockerEvent("id-c-new")
 	fx.waitDial(t)
 	fx.waitState(t, StateReady)
 	<-fx.refreshes
@@ -671,6 +676,72 @@ func TestStaleDieEventIgnored(t *testing.T) {
 	if got, _ := fx.manager.Status("s1"); got.State != StateReady {
 		t.Fatalf("Status() = %q, want Ready", got.State)
 	}
+}
+
+// TestStaleDieEventWithReusedContainerNameIgnored checks that docker events
+// match the container ID, not the name. Contract: a die or oom event evicts
+// a supervisor only when its ID equals the live container's ID. Defect: the
+// container name repeats across restarts of one revision, so a late event
+// for the replaced container restarted the healthy replacement. No existing
+// test covers this: TestStaleDieEventIgnored gives each container a distinct
+// name.
+func TestStaleDieEventWithReusedContainerNameIgnored(t *testing.T) {
+	// fx holds the manager whose dials all reuse one container name.
+	fx := newTestFixture(t)
+	// done1 drops the first connection; done2 and done3 stay open.
+	done1 := make(chan struct{})
+	done2 := make(chan struct{})
+	done3 := make(chan struct{})
+	// dones and ids script the done channel and ID of each dial.
+	dones := []chan struct{}{done1, done2, done3}
+	ids := []string{"cid-1", "cid-2", "cid-3"}
+	// n counts dial attempts.
+	n := 0
+	fx.manager.dialFn = func(context.Context, serverRow, *supervisor) (dialResult, error) {
+		n++
+		fx.dials <- n
+		return dialResult{containerID: ids[n-1], containerName: "sb-echo-1", done: dones[n-1], cleanup: func(context.Context) {}}, nil
+	}
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	<-fx.refreshes
+	// Dropping the connection replaces cid-1 with cid-2 under the same name.
+	close(done1)
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	<-fx.refreshes
+	// Late events for the replaced container and a malformed event are ignored.
+	fx.manager.handleDockerEvent("cid-1")
+	fx.manager.handleDockerEvent("")
+	fx.manager.mu.Lock()
+	evicted, failures := fx.manager.sups["s1"].evicted, fx.manager.sups["s1"].failures
+	fx.manager.mu.Unlock()
+	if evicted || failures != 1 {
+		t.Fatalf("evicted = %v failures = %d after stale events, want false and 1", evicted, failures)
+	}
+	select {
+	case n := <-fx.dials:
+		t.Fatalf("dial %d after stale events, want no restart", n)
+	default:
+	}
+	if got, _ := fx.manager.Status("s1"); got.State != StateReady {
+		t.Fatalf("Status() = %q, want Ready", got.State)
+	}
+	// An event for the live container still restarts it.
+	fx.manager.handleDockerEvent("cid-2")
+	if got := fx.waitDial(t); got != 3 {
+		t.Fatalf("restart dial = %d, want 3", got)
+	}
+	fx.waitState(t, StateReady)
 }
 
 func TestLatchResetOnReenable(t *testing.T) {
@@ -1266,7 +1337,7 @@ func TestEvictionLatchReportsFailed(t *testing.T) {
 	fx.manager.dialFn = func(context.Context, serverRow, *supervisor) (dialResult, error) {
 		n++
 		fx.dials <- n
-		return dialResult{containerName: "c-evict", done: make(chan struct{}), cleanup: func(context.Context) {}}, nil
+		return dialResult{containerID: "id-evict", containerName: "c-evict", done: make(chan struct{}), cleanup: func(context.Context) {}}, nil
 	}
 	// ctx ends with the test.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1282,7 +1353,7 @@ func TestEvictionLatchReportsFailed(t *testing.T) {
 		fx.waitDial(t)
 		fx.waitState(t, StateReady)
 		<-fx.refreshes
-		fx.manager.handleDockerEvent("c-evict")
+		fx.manager.handleDockerEvent("id-evict")
 	}
 	// ev holds the Failed event the latch must report.
 	ev := fx.waitState(t, StateFailed)

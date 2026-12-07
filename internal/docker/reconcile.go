@@ -17,7 +17,10 @@ const testContainerMaxAge = 10 * time.Minute
 
 // Event is one container lifecycle event for the install label.
 type Event struct {
-	// Container is the container name the event belongs to.
+	// ContainerID is the unique daemon container ID the event belongs to.
+	ContainerID string
+	// Container is the container name the event belongs to; names repeat
+	// across restarts of one revision, so match on ContainerID.
 	Container string
 	// Action is the daemon action, die or oom.
 	Action string
@@ -271,7 +274,7 @@ func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context
 			exitCode := 0
 			_, _ = fmt.Sscanf(msg.Actor.Attributes["exitCode"], "%d", &exitCode)
 			select {
-			case out <- Event{Container: evName, Action: action, ExitCode: exitCode}:
+			case out <- Event{ContainerID: msg.Actor.ID, Container: evName, Action: action, ExitCode: exitCode}:
 			case <-ctx.Done():
 				return
 			}
