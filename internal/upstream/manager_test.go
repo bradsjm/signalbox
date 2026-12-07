@@ -15,8 +15,9 @@
 //
 // Contract (docker events): an event evicts a supervisor only when its
 // container ID equals the live container's ID. Defect: events matched by
-// name, which repeats across restarts of one revision. No stronger test
-// covers this: other tests give each container a distinct name.
+// name, which repeats across restarts of one revision, or an empty ID
+// matched a server without a container. No stronger test covers this: other
+// tests give each container a distinct name and a non-empty ID.
 package upstream
 
 import (
@@ -1396,5 +1397,26 @@ func TestApplyKeepsServerOnLoadError(t *testing.T) {
 	}
 	if _, ok := fx.manager.Status("s1"); !ok {
 		t.Fatalf("Status(s1) found no supervisor after a load error, want it kept")
+	}
+}
+
+// TestEmptyDieEventIgnoredForContainerlessServer checks that an event with an
+// empty ID matches no supervisor. Contract: a malformed docker event never
+// evicts a Ready server that has no container, such as a remote server,
+// whose container ID is also empty. Defect: the empty-ID guard was missing,
+// so the empty event equaled the empty container ID and evicted and
+// restarted every containerless server. No existing test covers this: the
+// other docker event tests give every supervisor a non-empty container ID.
+// The supervisor loop does not run, so the result is read without a race
+// against its reaction to a wake.
+func TestEmptyDieEventIgnoredForContainerlessServer(t *testing.T) {
+	// sup is a Ready remote server without a container.
+	sup := &supervisor{id: "s1", wake: make(chan struct{}, 1), status: Status{State: StateReady}}
+	m := &Manager{sups: map[string]*supervisor{"s1": sup}}
+	m.handleDockerEvent("")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if sup.evicted || len(sup.wake) != 0 || sup.status.State != StateReady {
+		t.Fatalf("evicted = %v, wakes = %d, state = %q, want false, 0, Ready", sup.evicted, len(sup.wake), sup.status.State)
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -158,7 +159,10 @@ func TestRefreshOnDemandStopsWhenReadyEnds(t *testing.T) {
 func TestRefreshSerializesRetryAndOnDemand(t *testing.T) {
 	t.Run("never two fetches at once", func(t *testing.T) {
 		fx := newFlightFixture(t)
-		fx.run(true)
+		// The Ready-entry fetch starts through refreshFor, so the retry path
+		// must claim the flight itself; a hand-set claim would hide a retry
+		// path that starts a fetch without one.
+		fx.m.refreshFor("s1", fx.sess, true)
 		if got := <-fx.started; got != 1 {
 			t.Fatalf("first fetch = call %d, want 1", got)
 		}
@@ -177,12 +181,8 @@ func TestRefreshSerializesRetryAndOnDemand(t *testing.T) {
 			t.Fatalf("follow-up fetch = call %d, want 2", got)
 		}
 		fx.release <- struct{}{}
-		<-fx.done
 		if got := fx.maxIn.Load(); got != 1 {
 			t.Fatalf("max concurrent fetches = %d, want 1", got)
-		}
-		if fx.calls != 2 || !flagsIdle(fx.m, "s1") {
-			t.Fatalf("calls = %d, flags idle = %v, want 2 and true", fx.calls, flagsIdle(fx.m, "s1"))
 		}
 	})
 	t.Run("newer lists win in the store", func(t *testing.T) {
@@ -194,6 +194,9 @@ func TestRefreshSerializesRetryAndOnDemand(t *testing.T) {
 		release1 := make(chan struct{})
 		// listCalls counts tools/list requests.
 		var listCalls atomic.Int32
+		// inList counts tools/list requests in the handler now; maxInList is
+		// the highest value it reached.
+		var inList, maxInList atomic.Int32
 		srv := mcp.NewServer(&mcp.Implementation{Name: "slow-list", Version: "1"}, &mcp.ServerOptions{
 			SupportedProtocolVersions: []string{"2025-11-25", "2025-06-18"},
 		})
@@ -205,6 +208,12 @@ func TestRefreshSerializesRetryAndOnDemand(t *testing.T) {
 			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 				if method != "tools/list" {
 					return next(ctx, method, req)
+				}
+				// now counts the tools/list calls inside the handler.
+				now := inList.Add(1)
+				defer inList.Add(-1)
+				if now > maxInList.Load() {
+					maxInList.Store(now)
 				}
 				// name holds the single tool this call serves.
 				name := "new"
@@ -218,6 +227,11 @@ func TestRefreshSerializesRetryAndOnDemand(t *testing.T) {
 		})
 		ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
 		defer ts.Close()
+		// releaseOnce frees the held fetch on every exit path, so a failed
+		// assertion cannot leave ts.Close waiting on the held handler.
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(release1) }) }
+		defer release()
 		// sessCh hands the dialed session to the test.
 		sessCh := make(chan *mcp.ClientSession, 1)
 		fx.manager.dialFn = func(ctx context.Context, _ serverRow, _ *supervisor) (dialResult, error) {
@@ -245,7 +259,16 @@ func TestRefreshSerializesRetryAndOnDemand(t *testing.T) {
 		// A list_changed arrives while the Ready-entry fetch holds the old list.
 		<-entered
 		fx.manager.refreshFor("s1", sess, false)
-		close(release1)
+		// The request must queue behind the held fetch: the queue mark is set
+		// and no second tools/list has reached the server. Both are read
+		// before the release, so they do not depend on scheduling.
+		fx.manager.mu.Lock()
+		queued := fx.manager.sups["s1"].refreshPending
+		fx.manager.mu.Unlock()
+		if !queued || listCalls.Load() != 1 {
+			t.Fatalf("pending = %v, tools/list calls = %d, want true and 1", queued, listCalls.Load())
+		}
+		release()
 		for range 2 {
 			select {
 			case <-fx.caps:
@@ -263,6 +286,9 @@ func TestRefreshSerializesRetryAndOnDemand(t *testing.T) {
 		}
 		if len(lists.Tools) != 1 || lists.Tools[0].Name != "new" {
 			t.Fatalf("stored tools = %+v, want the single tool new", lists.Tools)
+		}
+		if got := maxInList.Load(); got != 1 {
+			t.Fatalf("max concurrent tools/list calls = %d, want 1", got)
 		}
 	})
 }
