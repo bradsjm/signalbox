@@ -156,7 +156,7 @@ function ServerPage() {
           <SubjectActivity subjectId={data.id} />
         </TabsContent>
         <TabsContent value="settings">
-          <SettingsTab key={data.revision} server={data} />
+          <SettingsTab key={`${data.id}:${data.revision}`} server={data} />
         </TabsContent>
       </Tabs>
       <AlertDialog open={deleting} onOpenChange={setDeleting}>

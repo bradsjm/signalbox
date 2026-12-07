@@ -1,4 +1,5 @@
 import { useListProfiles } from "@/api/gen/signalbox";
+import { LoadError } from "@/components/load-error";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SERVER_ICONS } from "@/features/servers/server-icon";
 import { cn } from "@/lib/utils";
@@ -122,6 +123,7 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
             return (
               <fieldset className="grid gap-1.5">
                 <legend className="text-sm font-medium">Profiles</legend>
+                {profiles.isError ? <LoadError queries={[profiles]} /> : null}
                 {rows.map((row) => {
                   /** True when the API rejected this profile. */
                   const invalid = rejected.has(row.id);

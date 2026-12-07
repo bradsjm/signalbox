@@ -3,7 +3,7 @@ import { useCallback, useMemo } from "react";
 import { type ActivityEvent, type ActivityItem, listActivity } from "@/api/gen/signalbox";
 import { ActivityTable } from "@/components/activity-list";
 import { LoadError } from "@/components/load-error";
-import { Button } from "@/components/ui/button";
+import { LoadMore } from "@/components/load-more";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useLive } from "@/live/live-store";
 import { FeedBar } from "./feed-bar";
@@ -89,17 +89,7 @@ export function EventsFeed({ type, range }: EventsFeedProps) {
         scrollerRef={feed.scroller}
         onScrollTop={feed.onScrollTop}
       />
-      {query.hasNextPage ? (
-        <div>
-          <Button
-            variant="outline"
-            disabled={query.isFetchingNextPage}
-            onClick={() => void query.fetchNextPage()}
-          >
-            Load more
-          </Button>
-        </div>
-      ) : null}
+      <LoadMore query={query} />
     </div>
   );
 }

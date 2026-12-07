@@ -246,11 +246,11 @@ export function ProfilesPage() {
                   await remove.mutateAsync({ id: deleting.id });
                   await queryClient.invalidateQueries({ queryKey: getListProfilesQueryKey() });
                 } catch (error) {
-                  if (error instanceof ApiError && error.status === 409) {
-                    /** Number of clients that use the profile, including the anonymous client that the API counts too. */
-                    const used = (clients.data ?? []).filter(
-                      (client) => client.profileId === deleting.id,
-                    ).length;
+                  /** Number of clients that use the profile, including the anonymous client that the API counts too. */
+                  const used = (clients.data ?? []).filter(
+                    (client) => client.profileId === deleting.id,
+                  ).length;
+                  if (error instanceof ApiError && error.status === 409 && used > 0) {
                     toast.error(
                       `Profile is in use by ${used} ${used === 1 ? "client" : "clients"}.`,
                     );

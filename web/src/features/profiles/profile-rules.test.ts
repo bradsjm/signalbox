@@ -18,6 +18,7 @@ import {
   orphanTools,
   type ProfileTree,
   profilesIncluding,
+  pruneTree,
   rulesToTree,
   serverState,
   setServerChecked,
@@ -79,6 +80,16 @@ describe("rulesToTree and treeToRules", () => {
       { kind: "tool", serverId: "pg", toolName: "execute" },
       { kind: "server", serverId: "gone" },
     ]);
+  });
+
+  it("drops selections of servers that are no longer in the server list", () => {
+    /** Tree with selections of a listed server and of a server deleted while the editor was open. */
+    const tree: ProfileTree = {
+      all: false,
+      servers: { gh: { full: true, tools: [] }, deleted: { full: false, tools: ["x"] } },
+      unknown: [],
+    };
+    expect(treeToRules(pruneTree(tree, servers))).toEqual([{ kind: "server", serverId: "gh" }]);
   });
 
   it("writes only the all rule when the all-servers box is set", () => {

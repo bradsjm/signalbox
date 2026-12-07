@@ -25,6 +25,7 @@ import { LiveTopologyCard } from "@/features/dashboard/live-topology-card";
 import { RecentCallsCard } from "@/features/dashboard/recent-calls-card";
 import { ServerHealth } from "@/features/dashboard/server-health";
 import { TopToolsCard } from "@/features/dashboard/top-tools-card";
+import { useLive } from "@/live/live-store";
 
 /** Windows that the Window select offers, with their labels. */
 const WINDOWS: { value: GetCallSummaryWindow; label: string }[] = [
@@ -67,6 +68,10 @@ function Dashboard() {
   const profiles = useListProfiles();
   /** Settings; the anonymous client shows only in auth mode `none`. */
   const settings = useGetSettings();
+  /** True when the live stream reports a client that is not offline, before REST has its last seen time. */
+  const liveConnected = useLive((state) =>
+    Object.values(state.clients).some((client) => client.presence !== "offline"),
+  );
   /** Clients that the UI shows. */
   const shown = useMemo(
     () => visibleClients(clients.data ?? [], settings.data?.clientAuthMode),
@@ -84,7 +89,7 @@ function Dashboard() {
           },
           {
             label: "Connect your client",
-            done: clients.data.some((client) => client.lastSeenAt),
+            done: liveConnected || clients.data.some((client) => client.lastSeenAt),
             to: "/clients",
           },
         ]

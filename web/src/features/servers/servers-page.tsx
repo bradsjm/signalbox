@@ -59,6 +59,8 @@ const STATE_FILTERS = [
 type ServerRow = Server & {
   /** Hour totals of the server; zero when it had no calls. */
   totals: CallSummaryItem;
+  /** True when the summary loaded; without it the zero totals are placeholders, not counts. */
+  hasTotals: boolean;
 };
 
 /** Returns hour totals of a server that had no calls. */
@@ -173,6 +175,8 @@ export function ServersPage() {
     () => new Map((summary.data?.items ?? []).map((item) => [item.serverId, item])),
     [summary.data],
   );
+  /** True when the summary loaded; a failed or pending request leaves the totals unknown. */
+  const hasTotals = summary.data !== undefined;
   /** Lifecycle actions shared with the server header. */
   const actions = useServerActions();
   /** Navigation function for row clicks. */
@@ -243,19 +247,24 @@ export function ServersPage() {
         header: "Clients",
         accessorFn: (row) => row.totals.clients,
         sortFn: "basic",
+        cell: ({ row }) => (row.original.hasTotals ? row.original.totals.clients : "-"),
       },
       {
         id: "calls",
         header: "Calls 1h",
         accessorFn: (row) => row.totals.calls,
         sortFn: "basic",
+        cell: ({ row }) => (row.original.hasTotals ? row.original.totals.calls : "-"),
       },
       {
         id: "errors",
         header: "Errors",
         accessorFn: (row) => (row.totals.calls > 0 ? row.totals.errors / row.totals.calls : 0),
         sortFn: "basic",
-        cell: ({ row }) => formatErrorRate(row.original.totals.calls, row.original.totals.errors),
+        cell: ({ row }) =>
+          row.original.hasTotals
+            ? formatErrorRate(row.original.totals.calls, row.original.totals.errors)
+            : "-",
       },
       {
         id: "p95",
@@ -263,7 +272,9 @@ export function ServersPage() {
         accessorFn: (row) => row.totals.p95Ms,
         sortFn: "basic",
         cell: ({ row }) =>
-          row.original.totals.calls > 0 ? formatLatency(row.original.totals.p95Ms) : "-",
+          row.original.hasTotals && row.original.totals.calls > 0
+            ? formatLatency(row.original.totals.p95Ms)
+            : "-",
       },
       {
         id: "actions",
@@ -290,8 +301,12 @@ export function ServersPage() {
             server.displayName.toLowerCase().includes(needle) ||
             server.slug.includes(needle)),
       )
-      .map((server) => ({ ...server, totals: totals.get(server.id) ?? emptyTotals(server.id) }));
-  }, [servers.data, search, stateFilter, kindFilter, totals]);
+      .map((server) => ({
+        ...server,
+        totals: totals.get(server.id) ?? emptyTotals(server.id),
+        hasTotals,
+      }));
+  }, [servers.data, search, stateFilter, kindFilter, totals, hasTotals]);
 
   if (!servers.data) {
     return servers.isError ? <LoadError queries={[servers]} /> : <Skeleton className="h-64" />;

@@ -4,6 +4,7 @@ import { useListProfiles } from "@/api/gen/signalbox";
 import { CreateClientBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { errorText, FieldShell } from "@/components/field-shell";
+import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -104,7 +105,10 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
                 rows={2}
                 value={field.state.value}
                 onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.target.value)}
+                onChange={(event) => {
+                  setServerErrors({});
+                  field.handleChange(event.target.value);
+                }}
               />
             )}
           </FieldShell>
@@ -114,7 +118,14 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
         {(field) => (
           <FieldShell id="client-profile" label="Profile" error={serverErrors.profileId}>
             {(props) => (
-              <Select name="profileId" value={field.state.value} onValueChange={field.handleChange}>
+              <Select
+                name="profileId"
+                value={field.state.value}
+                onValueChange={(profileId) => {
+                  setServerErrors({});
+                  field.handleChange(profileId);
+                }}
+              >
                 <SelectTrigger {...props} className="w-64">
                   <SelectValue />
                 </SelectTrigger>
@@ -130,6 +141,7 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
           </FieldShell>
         )}
       </form.Field>
+      {profiles.isError ? <LoadError queries={[profiles]} /> : null}
       <div className="flex justify-end gap-2">
         {onCancel ? (
           <Button type="button" variant="outline" onClick={onCancel}>

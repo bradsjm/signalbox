@@ -129,6 +129,8 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
   const [runKey, setRunKey] = useState(0);
   /** True when the user edited the slug, so the wizard keeps it. */
   const [slugEdited, setSlugEdited] = useState(false);
+  /** Slug that the wizard last proposed; the display name follows it while the two are equal. */
+  const autoSlug = useRef("");
   /** True while a create request runs. */
   const [creating, setCreating] = useState(false);
   /** Heading of the current step; focus moves here when the step changes. */
@@ -227,9 +229,10 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
         /** Slug proposed from the source. */
         const slug = slugFromSource(spec.kind, source);
         form.setFieldValue("slug", slug);
-        if (values.displayName.trim() === "") {
+        if (values.displayName.trim() === "" || values.displayName === autoSlug.current) {
           form.setFieldValue("displayName", slug);
         }
+        autoSlug.current = slug;
       }
       setStep((step + 1) as WizardStep);
     }

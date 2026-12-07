@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { getListSecretsQueryKey, useCreateSecret, useListSecrets } from "@/api/gen/signalbox";
 import { CreateSecretBody } from "@/api/gen/signalbox.zod";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -46,6 +47,9 @@ export function SecretSelect({
   const create = useCreateSecret();
   /** True while the create dialog is open. */
   const [creating, setCreating] = useState(false);
+  if (secrets.isError && !secrets.data) {
+    return <LoadError queries={[secrets]} />;
+  }
   return (
     <div className="flex gap-1.5">
       <Select value={value || undefined} onValueChange={onChange}>

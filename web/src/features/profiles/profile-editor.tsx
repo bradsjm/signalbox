@@ -34,7 +34,7 @@ import { useDebounced } from "@/lib/use-debounced";
 import { zodCheck } from "@/lib/zod-check";
 import { DEFAULT_PROFILE_ID } from "../clients/client-form";
 import { visibleClients } from "../clients/visible-clients";
-import { type ProfileTree, rulesToTree, treeToRules } from "./profile-rules";
+import { type ProfileTree, pruneTree, rulesToTree, treeToRules } from "./profile-rules";
 import { ProfileTreeEditor, type TreeNode } from "./profile-tree";
 import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
 
@@ -128,7 +128,7 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
       const data = {
         name: value.name,
         description: value.description,
-        rules: treeToRules(value.tree),
+        rules: treeToRules(pruneTree(value.tree, nodes)),
       };
       try {
         if (profile) {
@@ -241,7 +241,7 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
           {(tree) => (
             <SummaryCard
               profileId={profile?.id ?? DEFAULT_PROFILE_ID}
-              rules={treeToRules(tree)}
+              rules={treeToRules(pruneTree(tree, nodes))}
               clients={clients}
             />
           )}
@@ -259,6 +259,7 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
               disabled={saving || (profile !== undefined && !dirty)}
               onClick={() => {
                 if (profile) {
+                  setServerErrors({});
                   form.reset();
                 } else {
                   void navigate({ to: "/profiles" });

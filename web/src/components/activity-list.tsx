@@ -4,7 +4,7 @@ import type { Ref } from "react";
 import { type ActivityEvent, listActivity } from "@/api/gen/signalbox";
 import { FeedTable } from "@/components/feed-table";
 import { LoadError } from "@/components/load-error";
-import { Button } from "@/components/ui/button";
+import { LoadMore } from "@/components/load-more";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** Props of `ActivityTable`. */
@@ -95,17 +95,7 @@ export function SubjectActivity({ subjectId }: SubjectActivityProps) {
         Activity
       </h2>
       <ActivityTable rows={events.data.pages.flatMap((page) => page.items ?? [])} />
-      {events.hasNextPage ? (
-        <div>
-          <Button
-            variant="outline"
-            disabled={events.isFetchingNextPage}
-            onClick={() => void events.fetchNextPage()}
-          >
-            Load more
-          </Button>
-        </div>
-      ) : null}
+      <LoadMore query={events} />
     </section>
   );
 }

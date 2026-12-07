@@ -38,6 +38,26 @@ function invalidatePrefix(queryClient: QueryClient, prefix: string): void {
 }
 
 /**
+ * Invalidates the server list and the detail and capability queries of the servers in `ids`. A
+ * state change can change the tools that a server lists, so capabilities refetch for them too, but
+ * not for the other servers.
+ */
+export function invalidateServers(queryClient: QueryClient, ids: ReadonlySet<string>): void {
+  void queryClient.invalidateQueries({
+    predicate: (query) => {
+      /** First element of the query key. */
+      const head = query.queryKey[0];
+      if (typeof head !== "string") {
+        return false;
+      }
+      /** Server ID in a `/servers/{id}` or `/servers/{id}/capabilities` key, or undefined. */
+      const id = /^\/servers\/([^/]+)(?:\/capabilities)?$/.exec(head)?.[1];
+      return head === "/servers" || (id !== undefined && ids.has(id));
+    },
+  });
+}
+
+/**
  * Keeps the live stream open while it is mounted. It feeds the live store and the status store,
  * and invalidates the REST queries that the stream makes stale: server queries at once, call and
  * activity queries at most once every few seconds.
@@ -55,6 +75,8 @@ export function LiveProvider() {
       () => invalidatePrefix(queryClient, "/activity"),
       INVALIDATE_MS,
     );
+    /** Invalidation of the Activity feeds after a delta lost calls, throttled. */
+    const feeds = throttleTrailing(() => invalidatePrefix(queryClient, "feed-"), INVALIDATE_MS);
     /** Timer of the delayed feed reload after a snapshot, if one is pending. */
     let feedTimer: ReturnType<typeof setTimeout> | undefined;
     /** Connection that this effect owns. */
@@ -79,8 +101,11 @@ export function LiveProvider() {
       onDelta: (delta) => {
         setLive(applyDelta(getLive(), delta, Date.now()));
         if (delta.servers && delta.servers.length > 0) {
-          invalidatePrefix(queryClient, "/servers");
+          invalidateServers(queryClient, new Set(delta.servers.map((server) => server.id)));
           invalidatePrefix(queryClient, PROFILE_PREVIEW_KEY);
+        }
+        if (delta.callsTruncated) {
+          feeds.call();
         }
         if (delta.calls && delta.calls.length > 0) {
           calls.call();
@@ -97,6 +122,7 @@ export function LiveProvider() {
       clearTimeout(feedTimer);
       calls.cancel();
       activity.cancel();
+      feeds.cancel();
       current = undefined;
       setLive(emptyLive());
       setLiveStatus("connecting");

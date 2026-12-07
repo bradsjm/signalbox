@@ -3,8 +3,8 @@ import { useCallback, useMemo, useState } from "react";
 import { type CallRecord, type Client, listCalls, type Server } from "@/api/gen/signalbox";
 import { FeedTable } from "@/components/feed-table";
 import { LoadError } from "@/components/load-error";
+import { LoadMore } from "@/components/load-more";
 import { Outcome } from "@/components/outcome";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentLabel } from "@/lib/agent";
 import { formatLatency } from "@/lib/format";
@@ -172,17 +172,7 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
           { id: "outcome", header: "Outcome", cell: (call) => <Outcome outcome={call.outcome} /> },
         ]}
       />
-      {query.hasNextPage ? (
-        <div>
-          <Button
-            variant="outline"
-            disabled={query.isFetchingNextPage}
-            onClick={() => void query.fetchNextPage()}
-          >
-            Load more
-          </Button>
-        </div>
-      ) : null}
+      <LoadMore query={query} />
       <CallDetailsSheet
         call={selected}
         clientName={selected ? (clientNames.get(selected.clientId) ?? selected.clientId) : ""}

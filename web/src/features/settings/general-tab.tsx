@@ -53,10 +53,21 @@ function parseHosts(text: string): string[] {
 }
 
 /**
- * Picks the error text of the hosts field: the whole-field error, or the first per-line error
- * (`extraAllowedHosts[2]`) prefixed with its line number.
+ * Returns the one-based textarea line of the host at `index` in the list that `parseHosts`
+ * returns; the API reports the index of that list, which skips blank lines.
  */
-function hostsError(errors: Record<string, string>): string | undefined {
+export function hostLineNumber(text: string, index: number): number {
+  /** One-based textarea line numbers of the non-blank lines, in order. */
+  const lineNumbers = text.split("\n").flatMap((line, at) => (line.trim() === "" ? [] : [at + 1]));
+  return lineNumbers[index] ?? index + 1;
+}
+
+/**
+ * Picks the error text of the hosts field: the whole-field error, or the first per-line error
+ * (`extraAllowedHosts[2]`) prefixed with its line number. The API index counts the non-blank
+ * lines that `parseHosts` keeps, so it is mapped back to the line number in the raw text.
+ */
+function hostsError(errors: Record<string, string>, text: string): string | undefined {
   if (errors.extraAllowedHosts) {
     return errors.extraAllowedHosts;
   }
@@ -67,7 +78,7 @@ function hostsError(errors: Record<string, string>): string | undefined {
   }
   /** Zero-based line index inside the key. */
   const index = Number(key.slice("extraAllowedHosts[".length, -1));
-  return `Line ${index + 1}: ${errors[key]}`;
+  return `Line ${hostLineNumber(text, index)}: ${errors[key]}`;
 }
 
 /** General settings form: public URL, tool name separator, extra allowed hosts, call timeout. */
@@ -170,7 +181,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
             id="general-hosts"
             label="Extra allowed hosts"
             hint="Host names or IP addresses that may serve the UI and the API, without scheme or port."
-            error={hostsError(serverErrors)}
+            error={hostsError(serverErrors, field.state.value)}
           >
             {(props) => (
               <Textarea
@@ -226,7 +237,16 @@ function GeneralForm({ settings }: SettingsFormProps) {
         )}
       </form.Field>
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <SettingsFooter dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
+        {(dirty) => (
+          <SettingsFooter
+            dirty={dirty}
+            saving={saving}
+            onCancel={() => {
+              setServerErrors({});
+              form.reset();
+            }}
+          />
+        )}
       </form.Subscribe>
     </form>
   );

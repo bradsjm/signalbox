@@ -62,6 +62,19 @@ export function rulesToTree(rules: Rule[] | null, servers: TreeServer[]): Profil
 }
 
 /**
+ * Returns a tree without the selections of servers that are not in `servers`, for example a
+ * server deleted while the editor is open. The API rejects a rule of an unknown server.
+ */
+export function pruneTree(tree: ProfileTree, servers: { id: string }[]): ProfileTree {
+  /** IDs of the servers that exist now. */
+  const known = new Set(servers.map((server) => server.id));
+  return {
+    ...tree,
+    servers: Object.fromEntries(Object.entries(tree.servers).filter(([id]) => known.has(id))),
+  };
+}
+
+/**
  * Returns the rules of a tree. The all-servers box gives one `all` rule. Otherwise a fully checked
  * server gives one `server` rule, a partly checked server gives `tool` rules, and the rules of
  * unknown servers follow unchanged.

@@ -21,10 +21,12 @@ type ServerHealthCardProps = {
   server: Server;
   /** Totals of the window for the server, or undefined when it had no calls. */
   totals: CallSummaryItem | undefined;
+  /** True when the summary loaded; otherwise the card shows no counts. */
+  hasTotals: boolean;
 };
 
 /** Card of one server: identity, state, tool count, window totals, an hour sparkline, and the reason of a problem. */
-function ServerHealthCard({ server, totals }: ServerHealthCardProps) {
+function ServerHealthCard({ server, totals, hasTotals }: ServerHealthCardProps) {
   /** Hour of calls of the server in buckets. */
   const stats = useGetCallStats({ window: "1h", serverId: server.id });
   /** Counts per bucket. */
@@ -69,16 +71,16 @@ function ServerHealthCard({ server, totals }: ServerHealthCardProps) {
         <dl className="grid grid-cols-3 gap-2 text-xs">
           <div>
             <dt className="text-muted-foreground">Calls</dt>
-            <dd className="tabular-nums">{calls}</dd>
+            <dd className="tabular-nums">{hasTotals ? calls : "-"}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">Errors</dt>
-            <dd className="tabular-nums">{totals?.errors ?? 0}</dd>
+            <dd className="tabular-nums">{hasTotals ? (totals?.errors ?? 0) : "-"}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">p95</dt>
             <dd className="tabular-nums">
-              {calls === 0 ? "-" : formatLatency(totals?.p95Ms ?? 0)}
+              {!hasTotals || calls === 0 ? "-" : formatLatency(totals?.p95Ms ?? 0)}
             </dd>
           </div>
         </dl>
@@ -117,7 +119,12 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {enabled.map((server) => (
-            <ServerHealthCard key={server.id} server={server} totals={totals.get(server.id)} />
+            <ServerHealthCard
+              key={server.id}
+              server={server}
+              totals={totals.get(server.id)}
+              hasTotals={summary.data !== undefined}
+            />
           ))}
         </div>
       )}
