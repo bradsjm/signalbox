@@ -30,6 +30,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { profilesIncluding } from "@/features/profiles/profile-rules";
+import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
 import { copyText } from "@/lib/clipboard";
 import { annotationChips } from "./annotation-chips";
 import { schemaParams } from "./schema-params";
@@ -74,9 +75,13 @@ function EnabledSwitch({ serverId, tool }: EnabledSwitchProps) {
             `Saving ${tool.name} failed. ${error instanceof Error ? error.message : String(error)}`,
           );
         }
-        await queryClient.invalidateQueries({
-          queryKey: getGetServerCapabilitiesQueryKey(serverId),
-        });
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: getGetServerCapabilitiesQueryKey(serverId),
+          }),
+          // A disabled tool leaves every profile preview that listed it.
+          queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] }),
+        ]);
       }}
     />
   );

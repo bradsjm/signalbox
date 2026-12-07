@@ -3,7 +3,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "@xyflow/react/dist/style.css";
 import "./styles.css";
 
-import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,8 +11,20 @@ import { ApiError } from "@/api/errors";
 import { redirectToLogin } from "@/lib/session-redirect";
 import { routeTree } from "./routeTree.gen";
 
+/** Sends the app to `/login` when a request fails because the session is gone. */
+function onSessionLost(error: Error): void {
+  if (error instanceof ApiError && error.status === 401) {
+    redirectToLogin(router);
+  }
+}
+
 /** Query client whose queries do not retry client errors and retry other failures twice. */
 const queryClient = new QueryClient({
+  /**
+   * Cache whose error handler sends a mutation that fails with 401 to the login page. On `/login`
+   * the redirect does nothing, so a wrong password still shows its error there.
+   */
+  mutationCache: new MutationCache({ onError: onSessionLost }),
   /** Cache whose error handler sends a query that fails with 401 to the login page. */
   queryCache: new QueryCache({
     /**
@@ -20,11 +32,7 @@ const queryClient = new QueryClient({
      * queries that were already in flight are ignored once the app is on `/login`, so the
      * `redirect` parameter never points at the login page itself.
      */
-    onError: (error) => {
-      if (error instanceof ApiError && error.status === 401) {
-        redirectToLogin(router);
-      }
-    },
+    onError: onSessionLost,
   }),
   /** Defaults for every query and mutation. */
   defaultOptions: {

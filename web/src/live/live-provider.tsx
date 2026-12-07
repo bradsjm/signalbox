@@ -1,6 +1,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
 import { redirectToLogin } from "@/lib/session-redirect";
 import { type LiveConnection, startLiveConnection, throttleTrailing } from "./live-connection";
 import { applyDelta, applySnapshot, emptyLive } from "./live-state";
@@ -64,6 +65,8 @@ export function LiveProvider() {
         setLive(applySnapshot(getLive(), snapshot, Date.now()));
         if (!first) {
           invalidatePrefix(queryClient, "/servers");
+          // Profile previews list server tools, so a server change makes them stale too.
+          invalidatePrefix(queryClient, PROFILE_PREVIEW_KEY);
           invalidatePrefix(queryClient, "/calls");
           invalidatePrefix(queryClient, "/activity");
         }
@@ -77,6 +80,7 @@ export function LiveProvider() {
         setLive(applyDelta(getLive(), delta, Date.now()));
         if (delta.servers && delta.servers.length > 0) {
           invalidatePrefix(queryClient, "/servers");
+          invalidatePrefix(queryClient, PROFILE_PREVIEW_KEY);
         }
         if (delta.calls && delta.calls.length > 0) {
           calls.call();

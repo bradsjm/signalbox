@@ -30,7 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { visibleClients } from "../clients/visible-clients";
-import { useProfilePreview } from "./use-profile-preview";
+import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
 
 /** Profile with the number of clients that use it; the grid reads both from the row so sorting follows changes. */
 type ProfileRow = Profile & {
@@ -206,6 +206,8 @@ export function ProfilesPage() {
             onClick={() => {
               void profiles.refetch();
               void clients.refetch();
+              // The Tools column comes from the previews, which a server change can make stale.
+              void queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] });
             }}
           >
             <RefreshCw />
