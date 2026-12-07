@@ -14,7 +14,6 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"signalbox/internal/docker"
-	"signalbox/internal/policy"
 	"signalbox/internal/store"
 	"signalbox/internal/store/db"
 	"signalbox/internal/upstream"
@@ -496,7 +495,8 @@ func callTimeout(ms int) int64 {
 	return int64(ms)
 }
 
-// createServer stores a server, adds it to the listed profiles, and starts it.
+// createServer stores a server together with its rules in the listed profiles,
+// then starts it.
 func (s *service) createServer(ctx context.Context, in *CreateServerInput) (*ServerOutput, error) {
 	// b holds the validated request.
 	b := in.Body
@@ -524,17 +524,12 @@ func (s *service) createServer(ctx context.Context, in *CreateServerInput) (*Ser
 	if err := s.Store.CreateServer(ctx, store.CreateServerParams{
 		ID: id, Slug: b.Slug, DisplayName: b.DisplayName, Description: b.Description, Icon: b.Icon,
 		Kind: b.Spec.Kind, Enabled: b.Enabled, Spec: raw, CallTimeoutMs: int64(b.CallTimeoutMs),
+		ProfileIDs: b.ProfileIDs,
 	}); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, huma.Error409Conflict("slug already in use", &huma.ErrorDetail{Location: "body.slug", Message: "already in use", Value: b.Slug})
 		}
 		return nil, err
-	}
-	// pid holds one profile that gets a server rule.
-	for _, pid := range b.ProfileIDs {
-		if err := s.includeInProfile(ctx, pid, id); err != nil {
-			return nil, err
-		}
 	}
 	s.afterServerChange(ctx, id)
 	s.audit(ctx, "server.created", "server", id, "Server "+b.Slug+" created")
@@ -544,26 +539,6 @@ func (s *service) createServer(ctx context.Context, in *CreateServerInput) (*Ser
 		return nil, err
 	}
 	return &ServerOutput{Body: sv}, nil
-}
-
-// includeInProfile adds a server rule to a profile unless a rule already covers the server.
-func (s *service) includeInProfile(ctx context.Context, profileID, serverID string) error {
-	// rows holds the current rules of the profile.
-	rows, err := s.Store.ListProfileRules(ctx, profileID)
-	if err != nil {
-		return err
-	}
-	// inputs holds the rules to keep.
-	inputs := make([]store.ProfileRuleInput, 0, len(rows)+1)
-	// r holds one stored rule.
-	for _, r := range rows {
-		if r.Kind == policy.RuleAll || (r.Kind == policy.RuleServer && r.ServerID.String == serverID) {
-			return nil
-		}
-		inputs = append(inputs, store.ProfileRuleInput{Kind: r.Kind, ServerID: r.ServerID.String, ToolName: r.ToolName.String})
-	}
-	inputs = append(inputs, store.ProfileRuleInput{Kind: policy.RuleServer, ServerID: serverID})
-	return s.Store.ReplaceProfileRules(ctx, profileID, inputs)
 }
 
 // updateServer changes a server. The revision grows only when the spec changes.

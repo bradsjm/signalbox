@@ -41,9 +41,13 @@ type CreateServerParams struct {
 	Spec string
 	// CallTimeoutMs bounds one upstream call.
 	CallTimeoutMs int64
+	// ProfileIDs lists the profiles that get a server rule for the new server.
+	ProfileIDs []string
 }
 
-// CreateServer inserts one server row with revision 1.
+// CreateServer inserts one server row with revision 1 and, in the same
+// transaction, a server rule in each listed profile that no rule already
+// covers. Either the server and all its rules are stored, or nothing.
 func (s *Store) CreateServer(ctx context.Context, p CreateServerParams) error {
 	// now holds the creation time in Unix milliseconds.
 	now := nowMillis()
@@ -52,11 +56,59 @@ func (s *Store) CreateServer(ctx context.Context, p CreateServerParams) error {
 	if p.Enabled {
 		enabled = 1
 	}
-	return s.writes.CreateServer(ctx, db.CreateServerParams{
+	// tx holds the write transaction for the server and its rules.
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin create server: %w", err)
+	}
+	// q runs the generated queries inside the transaction.
+	q := s.writes.WithTx(tx)
+	// done rolls the transaction back unless the commit clears it.
+	done := false
+	defer func() {
+		if !done {
+			_ = tx.Rollback()
+		}
+	}()
+	if err := q.CreateServer(ctx, db.CreateServerParams{
 		ID: p.ID, Slug: p.Slug, DisplayName: p.DisplayName, Description: p.Description,
 		Icon: p.Icon, Kind: p.Kind, Enabled: enabled, Spec: p.Spec,
 		CallTimeoutMs: p.CallTimeoutMs, CreatedAt: now, UpdatedAt: now,
-	})
+	}); err != nil {
+		return err
+	}
+	// profileID holds one profile that gets a server rule.
+	for _, profileID := range p.ProfileIDs {
+		// rules holds the current rules of the profile.
+		rules, err := q.ListProfileRules(ctx, profileID)
+		if err != nil {
+			return fmt.Errorf("list profile rules: %w", err)
+		}
+		// covered reports an all-servers rule, or a server rule of this
+		// transaction when the list repeats a profile.
+		covered := false
+		// r holds one stored rule.
+		for _, r := range rules {
+			if r.Kind == "all" || (r.Kind == "server" && r.ServerID.String == p.ID) {
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
+		if err := q.CreateProfileRule(ctx, db.CreateProfileRuleParams{
+			ID: ulid.Make().String(), ProfileID: profileID, Kind: "server",
+			ServerID: sql.NullString{String: p.ID, Valid: true},
+		}); err != nil {
+			return fmt.Errorf("create profile rule: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit create server: %w", err)
+	}
+	done = true
+	return nil
 }
 
 // GetServer returns one server row by ID.
