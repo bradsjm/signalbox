@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -137,8 +138,23 @@ func (s *service) requireSession(api huma.API) func(huma.Context, func(huma.Cont
 			_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		next(huma.WithValue(ctx, sessionKey{}, hash))
+		next(huma.WithValue(huma.WithValue(ctx, sessionKey{}, hash), hostKey{}, ctx.Host()))
 	}
+}
+
+// hostKey keys the raw Host header of an authenticated request in its context.
+type hostKey struct{}
+
+// requestHostOf returns the request host name without port, lower-cased, as
+// the Host check compares it; empty when requireSession did not run.
+func requestHostOf(ctx context.Context) string {
+	// host holds the raw Host header value.
+	host, _ := ctx.Value(hostKey{}).(string)
+	// h is the host without its port suffix.
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
 }
 
 // sessionOf returns the verified session hash that requireSession stored.

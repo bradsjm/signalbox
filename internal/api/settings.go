@@ -7,8 +7,10 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -166,6 +168,50 @@ func (s *service) getSettings(ctx context.Context, _ *struct{}) (*SettingsOutput
 	return &SettingsOutput{Body: cur}, nil
 }
 
+// keepsRequestHost rejects a public URL or extra hosts change after which the
+// Host check would refuse the host that the admin uses for this request, so
+// a save cannot lock the admin out of the UI. The allowed hosts after the
+// change are the configured public URL host, the new or current stored
+// public URL host, and the new or current extra hosts.
+func (s *service) keepsRequestHost(ctx context.Context, p SettingsPatch) error {
+	// host holds the host of this request as the Host check compares it.
+	host := requestHostOf(ctx)
+	if host == "" {
+		return nil
+	}
+	// cur holds the stored settings that the patch leaves unchanged.
+	cur, err := s.loadSettings(ctx)
+	if err != nil {
+		return err
+	}
+	// public and extra hold the values the Host check reads after the change.
+	public, extra := cur.PublicURL, cur.ExtraAllowedHosts
+	if p.PublicURL != nil {
+		public = *p.PublicURL
+	}
+	if p.ExtraAllowedHosts != nil {
+		extra = *p.ExtraAllowedHosts
+	}
+	// raw holds one URL whose host the Host check allows.
+	for _, raw := range []string{s.PublicURL, public} {
+		if u, uerr := url.Parse(raw); uerr == nil && strings.EqualFold(u.Hostname(), host) {
+			return nil
+		}
+	}
+	// h holds one extra allowed host name.
+	for _, h := range extra {
+		if strings.EqualFold(strings.TrimSpace(h), host) {
+			return nil
+		}
+	}
+	// location names the field that the admin changed.
+	location := "body.publicURL"
+	if p.PublicURL == nil {
+		location = "body.extraAllowedHosts"
+	}
+	return fieldError(location, "Blocks the current host "+host+". Add it to Extra allowed hosts first.")
+}
+
 // patchSettings stores the named settings. A separator change re-syncs every
 // profile, because exposed tool names embed the separator.
 func (s *service) patchSettings(ctx context.Context, in *PatchSettingsInput) (*SettingsOutput, error) {
@@ -173,6 +219,11 @@ func (s *service) patchSettings(ctx context.Context, in *PatchSettingsInput) (*S
 	p := in.Body
 	if p.PublicURL != nil && !validPublicURL(*p.PublicURL) {
 		return nil, fieldError("body.publicURL", "must be an absolute http or https URL")
+	}
+	if p.PublicURL != nil || p.ExtraAllowedHosts != nil {
+		if err := s.keepsRequestHost(ctx, p); err != nil {
+			return nil, err
+		}
 	}
 	// updates holds every requested change, keyed by setting name.
 	updates := map[string]string{}
