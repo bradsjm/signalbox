@@ -865,7 +865,7 @@ func TestRefreshRetryBackoff(t *testing.T) {
 	calls := make(chan int, 16)
 	// n counts fetch attempts; the first two fail.
 	n := 0
-	fetch := func(context.Context) error {
+	fx.manager.fetchFn = func(context.Context, string, *mcp.ClientSession) error {
 		n++
 		calls <- n
 		if n < 3 {
@@ -877,12 +877,8 @@ func TestRefreshRetryBackoff(t *testing.T) {
 	fx.manager.mu.Lock()
 	sup := fx.manager.sups["s1"]
 	fx.manager.mu.Unlock()
-	// finished closes when the retry loop returns.
-	finished := make(chan struct{})
-	go func() {
-		fx.manager.refreshWithRetry(sup, dummy, fetch)
-		close(finished)
-	}()
+	// finished closes when the retry flight returns.
+	finished := startFlight(fx.manager, "s1", true)
 	// Two failures back off 1 s and 2 s; the third attempt succeeds.
 	advanceUntil(t, fx, time.Second, "refresh attempt", calls)
 	advanceUntil(t, fx, 2*time.Second, "refresh attempt", calls)
@@ -902,7 +898,7 @@ func TestRefreshRetryBackoff(t *testing.T) {
 	n2 := 0
 	var fetchErr error
 	fetchStarted := make(chan struct{})
-	fetch2 := func(ctx context.Context) error {
+	fx.manager.fetchFn = func(ctx context.Context, _ string, _ *mcp.ClientSession) error {
 		n2++
 		calls <- 100 + n2
 		close(fetchStarted)
@@ -910,12 +906,8 @@ func TestRefreshRetryBackoff(t *testing.T) {
 		fetchErr = ctx.Err()
 		return fetchErr
 	}
-	// finished2 closes when the second loop returns.
-	finished2 := make(chan struct{})
-	go func() {
-		fx.manager.refreshWithRetry(sup, dummy, fetch2)
-		close(finished2)
-	}()
+	// finished2 closes when the second flight returns.
+	finished2 := startFlight(fx.manager, "s1", true)
 	advanceUntil(t, fx, time.Second, "refresh attempt", calls)
 	// End the Ready generation the way runReady exit does: replace the
 	// session and cancel its fetch context. The blocked fetch must
@@ -968,20 +960,12 @@ func TestRetryBackoffYieldsWake(t *testing.T) {
 	// started carries retry loop fetch attempts.
 	started := make(chan struct{}, 8)
 	// fetch always fails so the loop backs off with the fake clock stopped.
-	fetch := func(context.Context) error {
+	fx.manager.fetchFn = func(context.Context, string, *mcp.ClientSession) error {
 		started <- struct{}{}
 		return errTestBoom
 	}
-	// sup holds the supervisor that owns the retry loop.
-	fx.manager.mu.Lock()
-	sup := fx.manager.sups["s1"]
-	fx.manager.mu.Unlock()
-	// finished closes when the retry loop returns.
-	finished := make(chan struct{})
-	go func() {
-		fx.manager.refreshWithRetry(sup, dummy, fetch)
-		close(finished)
-	}()
+	// finished closes when the retry flight returns.
+	finished := startFlight(fx.manager, "s1", true)
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
