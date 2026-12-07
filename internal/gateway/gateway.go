@@ -172,8 +172,8 @@ type progressRoute struct {
 type trackedCall struct {
 	// clientID is the downstream client of the call, empty without identity.
 	clientID string
-	// sessionID is the legacy session of the call, empty for modern calls.
-	sessionID string
+	// session is the server session of the call, legacy or modern stateless.
+	session *mcp.ServerSession
 	// cancel ends the call.
 	cancel context.CancelFunc
 }
@@ -219,9 +219,9 @@ type Gateway struct {
 	// owner. Close, DisconnectClient, and closeSessions cancel them, because
 	// the SDK session close waits for running calls and does not cancel them.
 	calls map[uint64]trackedCall
-	// closing counts the closeSessions runs in progress per legacy session
-	// ID; a call on such a session does not start.
-	closing map[string]int
+	// closing counts the closeSessions runs in progress per session; a call
+	// on such a session does not start.
+	closing map[*mcp.ServerSession]int
 	// initLocks maps client IDs to the *sync.Mutex that serializes the legacy
 	// initialize requests of that client.
 	initLocks sync.Map

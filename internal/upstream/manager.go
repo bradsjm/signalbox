@@ -354,7 +354,10 @@ func (m *Manager) Apply(serverID string) {
 		// sup holds the supervisor to remove after a delete or to wake after
 		// a load error, where the supervise loop reloads and handles it.
 		if sup, ok := m.sups[serverID]; ok {
-			sup.removed = deleted
+			// A later transient error must not undo a pending removal.
+			if deleted {
+				sup.removed = true
+			}
 			m.pokeLocked(sup)
 		}
 		m.mu.Unlock()

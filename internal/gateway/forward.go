@@ -28,26 +28,22 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			// clientID holds the authenticated downstream client.
 			clientID := requestClient(req)
-			// sess holds the legacy server session of the request, if any.
+			// sess holds the server session of the request: a legacy session,
+			// or the per-request session of a modern stateless request.
 			sess, _ := req.GetSession().(*mcp.ServerSession)
-			// sessionID holds the legacy session ID, empty for modern requests.
-			sessionID := ""
-			if sess != nil {
-				sessionID = sess.ID()
-			}
 			// A profile move that raced with session creation leaves the
 			// session on its old profile server: end it and refuse the request.
 			if clientID != "" {
 				// current holds the client's present profile.
 				if current, ok := g.cache.ProfileOf(clientID); !ok || current != profileID {
-					if sessionID != "" {
+					if sess != nil && sess.ID() != "" {
 						go g.closeSessions([]*mcp.ServerSession{sess})
 					}
 					return refusedRequest(req, errProfileChanged)
 				}
 			}
 			// callCtx is the handler context that Close and closeSessions cancel.
-			callCtx, untrack, ok := g.trackCall(ctx, clientID, sessionID)
+			callCtx, untrack, ok := g.trackCall(ctx, clientID, sess)
 			if !ok {
 				return refusedRequest(req, context.Canceled)
 			}
@@ -96,11 +92,11 @@ func refusedRequest(req mcp.Request, err error) (mcp.Result, error) {
 // DisconnectClient, and closeSessions can end it. It returns the child
 // context and a function that cancels and unregisters it. It reports false,
 // without registering, when the session is being closed.
-func (g *Gateway) trackCall(ctx context.Context, clientID, sessionID string) (context.Context, func(), bool) {
+func (g *Gateway) trackCall(ctx context.Context, clientID string, sess *mcp.ServerSession) (context.Context, func(), bool) {
 	// id numbers this call in the cancel map.
 	id := g.modernSeq.Add(1)
 	g.callsMu.Lock()
-	if sessionID != "" && g.closing[sessionID] > 0 {
+	if sess != nil && g.closing[sess] > 0 {
 		g.callsMu.Unlock()
 		return ctx, nil, false
 	}
@@ -109,7 +105,7 @@ func (g *Gateway) trackCall(ctx context.Context, clientID, sessionID string) (co
 	if g.calls == nil {
 		g.calls = map[uint64]trackedCall{}
 	}
-	g.calls[id] = trackedCall{clientID: clientID, sessionID: sessionID, cancel: cancel}
+	g.calls[id] = trackedCall{clientID: clientID, session: sess, cancel: cancel}
 	g.callsMu.Unlock()
 	return child, func() {
 		g.callsMu.Lock()
@@ -139,32 +135,31 @@ func (g *Gateway) cancelCalls(match func(trackedCall) bool) {
 	}
 }
 
-// closeSessions ends legacy sessions without holding any gateway lock. It
+// closeSessions ends server sessions without holding any gateway lock. It
 // first marks the sessions closing, so no new call on them starts, then
 // cancels their in-flight calls, because the SDK session close waits for
 // running calls. It closes each session and forgets its client entry.
+// Modern stateless sessions have no ID, so the sessions are keyed by pointer.
 func (g *Gateway) closeSessions(sessions []*mcp.ServerSession) {
-	// ids holds the non-empty IDs of the sessions to close.
-	ids := map[string]bool{}
-	// ss holds one session for the ID set.
+	// set holds the sessions to close.
+	set := map[*mcp.ServerSession]bool{}
+	// ss holds one session for the set.
 	for _, ss := range sessions {
-		if id := ss.ID(); id != "" {
-			ids[id] = true
-		}
+		set[ss] = true
 	}
 	// cancels holds the cancel functions of the in-flight calls on these sessions.
 	var cancels []context.CancelFunc
 	g.callsMu.Lock()
 	if g.closing == nil {
-		g.closing = map[string]int{}
+		g.closing = map[*mcp.ServerSession]int{}
 	}
-	// id holds one session ID to mark closing.
-	for id := range ids {
-		g.closing[id]++
+	// ss holds one session to mark closing.
+	for ss := range set {
+		g.closing[ss]++
 	}
 	// call holds one in-flight call for the session match.
 	for _, call := range g.calls {
-		if ids[call.sessionID] {
+		if call.session != nil && set[call.session] {
 			cancels = append(cancels, call.cancel)
 		}
 	}
@@ -176,13 +171,15 @@ func (g *Gateway) closeSessions(sessions []*mcp.ServerSession) {
 	// ss holds one session to close.
 	for _, ss := range sessions {
 		_ = ss.Close()
-		g.sessionClient.Delete(ss.ID())
+		if id := ss.ID(); id != "" {
+			g.sessionClient.Delete(id)
+		}
 	}
 	g.callsMu.Lock()
-	// id holds one session ID to unmark.
-	for id := range ids {
-		if g.closing[id]--; g.closing[id] <= 0 {
-			delete(g.closing, id)
+	// ss holds one session to unmark.
+	for ss := range set {
+		if g.closing[ss]--; g.closing[ss] <= 0 {
+			delete(g.closing, ss)
 		}
 	}
 	g.callsMu.Unlock()
