@@ -181,6 +181,8 @@ type Cache struct {
 	byClient map[string]string
 	// store loads the client rows on Reload.
 	store *store.Store
+	// reloadMu serializes Reload so an older snapshot never replaces a newer one.
+	reloadMu sync.Mutex
 }
 
 // cacheEntry is one authenticated client with its profile.
@@ -199,6 +201,8 @@ func NewCache(st *store.Store) *Cache {
 // Reload rebuilds the token map from the store, dropping revoked clients
 // and rows without a token hash.
 func (c *Cache) Reload(ctx context.Context) error {
+	c.reloadMu.Lock()
+	defer c.reloadMu.Unlock()
 	// rows holds all client rows for the rebuild.
 	rows, err := c.store.ListClients(ctx)
 	if err != nil {
@@ -280,9 +284,10 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 	conflictWinner := map[string]string{}
 	// srv holds one server input for rule evaluation.
 	for _, srv := range ordered {
-		// allowed holds upstream tool names the rules include.
+		// all reports whether the rules include every tool of the server.
+		// allowed holds the individually included upstream tool names.
 		// visible reports whether prompts and resources show for the server.
-		allowed, visible := rulesForServer(profile.Rules, srv.ServerID)
+		all, allowed, visible := rulesForServer(profile.Rules, srv.ServerID)
 		if !srv.Enabled || srv.Cached == nil {
 			continue
 		}
@@ -291,7 +296,7 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 			if tool == nil {
 				continue
 			}
-			if !allowed["*"] && !allowed[tool.Name] {
+			if !all && !allowed[tool.Name] {
 				continue
 			}
 			// enabled reports the per-tool flag; absent means enabled.
@@ -382,20 +387,20 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 }
 
 // rulesForServer evaluates the profile rules for one server. It returns the
-// allowed upstream tool names ("*" for all) and whether prompts and
-// resources stay visible for the server.
-func rulesForServer(rules []ProfileRule, serverID string) (allowed map[string]bool, visible bool) {
+// all-tools flag, the individually allowed upstream tool names, and whether
+// prompts and resources stay visible for the server.
+func rulesForServer(rules []ProfileRule, serverID string) (all bool, allowed map[string]bool, visible bool) {
 	// allowed holds upstream tool names the rules include.
 	allowed = map[string]bool{}
 	// rule holds one profile rule for evaluation.
 	for _, rule := range rules {
 		switch rule.Kind {
 		case RuleAll:
-			allowed["*"] = true
+			all = true
 			visible = true
 		case RuleServer:
 			if rule.ServerID == serverID {
-				allowed["*"] = true
+				all = true
 				visible = true
 			}
 		case RuleTool:
@@ -405,7 +410,7 @@ func rulesForServer(rules []ProfileRule, serverID string) (allowed map[string]bo
 			}
 		}
 	}
-	return allowed, visible
+	return all, allowed, visible
 }
 
 // checkTool validates one tool definition per the sync rules. Empty means valid.

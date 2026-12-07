@@ -68,6 +68,8 @@ type Deps struct {
 type service struct {
 	// Deps holds the collaborators of every handler.
 	Deps
+	// loginSlots caps concurrent password verifications, which use 19 MiB each.
+	loginSlots chan struct{}
 }
 
 // sessionKey is the request context key of the verified session hash.
@@ -92,7 +94,7 @@ func Mount(mux *http.ServeMux, deps Deps) huma.API {
 	// api is the Huma API bound to the mux under the base path.
 	api := humago.NewWithPrefix(mux, basePath, cfg)
 	// s holds the handlers over the dependencies.
-	s := &service{Deps: deps}
+	s := &service{Deps: deps, loginSlots: make(chan struct{}, 4)}
 	api.UseMiddleware(s.requireSession(api))
 	s.registerAuth(api)
 	s.registerSecrets(api)

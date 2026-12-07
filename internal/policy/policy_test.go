@@ -131,6 +131,16 @@ func TestBuildProfileViewRules(t *testing.T) {
 		}
 	})
 
+	t.Run("tool rule named star does not expose every tool", func(t *testing.T) {
+		// profile holds a tool rule whose upstream tool name is a literal star.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleTool, ServerID: "s1", ToolName: "*"}}}
+		// view holds the exposure for a server without a tool named star.
+		view := BuildProfileView(profile, []ServerCaps{caps("s1", "github", toolDef("a"), toolDef("b"))}, "__")
+		if got := exposedNames(view); len(got) != 0 {
+			t.Fatalf("tools = %v, want none", got)
+		}
+	})
+
 	t.Run("disabled server excluded", func(t *testing.T) {
 		// profile holds the all-servers rule.
 		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}

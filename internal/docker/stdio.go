@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
@@ -169,16 +170,52 @@ func (w *logLineWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// maxLogLineBytes caps one ring line and the partial line buffer.
+const maxLogLineBytes = 4096
+
 // pushLines appends text to the partial line buffer and pushes completed lines.
+// A line longer than maxLogLineBytes is split at rune starts into ring lines
+// of at most maxLogLineBytes bytes, so buf never grows past that cap.
 func pushLines(logs *LogRing, buf *strings.Builder, text string) {
-	// chunk holds the new text joined with any partial line.
-	chunk := buf.String() + text
-	buf.Reset()
-	// lines holds the split lines; the last may be partial.
-	lines := strings.Split(chunk, "\n")
-	// line holds one complete line for the ring buffer.
-	for _, line := range lines[:len(lines)-1] {
-		logs.Push(strings.TrimSuffix(line, "\r"))
+	for len(text) > 0 {
+		// nl holds the index of the next newline, or -1.
+		nl := strings.IndexByte(text, '\n')
+		// seg holds the text up to the newline, or all remaining text.
+		seg := text
+		if nl >= 0 {
+			seg = text[:nl]
+		}
+		text = text[len(seg):]
+		// Move seg into buf, flushing full lines at the cap.
+		for len(seg) > 0 {
+			// room holds the bytes that fit before the cap.
+			room := maxLogLineBytes - buf.Len()
+			if len(seg) <= room {
+				buf.WriteString(seg)
+				break
+			}
+			// cut holds the largest rune-aligned prefix of seg that fits.
+			cut := room
+			for cut > 0 && !utf8.RuneStart(seg[cut]) {
+				cut--
+			}
+			buf.WriteString(seg[:cut])
+			logs.Push(buf.String())
+			buf.Reset()
+			seg = seg[cut:]
+			if cut == 0 && room == maxLogLineBytes {
+				// Invalid UTF-8 without a rune start: force progress.
+				buf.WriteString(seg[:room])
+				logs.Push(buf.String())
+				buf.Reset()
+				seg = seg[room:]
+			}
+		}
+		if nl < 0 {
+			return
+		}
+		text = text[1:]
+		logs.Push(strings.TrimSuffix(buf.String(), "\r"))
+		buf.Reset()
 	}
-	buf.WriteString(lines[len(lines)-1])
 }

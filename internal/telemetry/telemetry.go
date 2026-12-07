@@ -122,7 +122,7 @@ type Service struct {
 	// began, so a flush loop that starts late cannot take a queued call after
 	// Close drained the queue.
 	runMu sync.Mutex
-	// loopDone is closed when the flush loop has exited.
+	// loopDone is closed after the flush, delta, and prune loops have all exited.
 	loopDone chan struct{}
 	// flushMu serializes batch inserts and guards buf.
 	flushMu sync.Mutex
@@ -208,6 +208,7 @@ func (s *Service) Run(ctx context.Context) {
 	}()
 	s.runFlush(ctx, t.Flush)
 	wg.Wait()
+	close(s.loopDone)
 }
 
 // withDefaults fills nil channels with real tickers and returns a stop function.
@@ -240,7 +241,6 @@ func (t Tickers) withDefaults() (Tickers, func()) {
 
 // runFlush buffers queued calls, inserting every 200 rows and on every tick.
 func (s *Service) runFlush(ctx context.Context, tick <-chan time.Time) {
-	defer close(s.loopDone)
 	for {
 		select {
 		case <-ctx.Done():

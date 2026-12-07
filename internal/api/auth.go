@@ -285,7 +285,16 @@ func (s *service) login(ctx context.Context, in *LoginInput) (*CookieOutput, err
 		}
 		return nil, err
 	}
-	if !verifyPassword(in.Body.Password, string(admin.PasswordHash)) {
+	// Take a slot so concurrent logins cannot exhaust memory in Argon2id.
+	select {
+	case s.loginSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	// verified reports whether the password matches the stored hash.
+	verified := verifyPassword(in.Body.Password, string(admin.PasswordHash))
+	<-s.loginSlots
+	if !verified {
 		return nil, huma.Error401Unauthorized("invalid credentials")
 	}
 	// raw holds the random session ID that only the cookie carries.

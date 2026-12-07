@@ -8,8 +8,10 @@ package docker
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // TestLogRingCapacity checks that overflow keeps the newest 5000 lines.
@@ -48,5 +50,57 @@ func TestLogRingSlowSubscriber(t *testing.T) {
 	case <-finished:
 	case <-time.After(5 * time.Second):
 		t.Fatalf("producer blocked by a slow subscriber; sub buffered %d", len(sub))
+	}
+}
+
+// TestPushLinesCapsLongLines checks that output without newlines never makes a
+// ring line or the partial buffer longer than 4096 bytes. Defect: an uncapped
+// partial line grows without bound and is copied on every write.
+func TestPushLinesCapsLongLines(t *testing.T) {
+	// run pushes chunks and a final newline, then returns the ring lines and buffer length.
+	run := func(chunks []string) ([]string, int) {
+		// ring holds the lines under test.
+		ring := NewLogRing()
+		// buf holds the partial line.
+		var buf strings.Builder
+		for _, c := range chunks {
+			pushLines(ring, &buf, c)
+			if buf.Len() > 4096 {
+				t.Fatalf("buf.Len() = %d, want <= 4096", buf.Len())
+			}
+		}
+		pushLines(ring, &buf, "\n")
+		return ring.Lines(), buf.Len()
+	}
+
+	// total holds the byte count of the ASCII stream.
+	const total = 1 << 20
+	// chunks holds 1 KiB writes.
+	var chunks []string
+	for range total / 1024 {
+		chunks = append(chunks, strings.Repeat("a", 1024))
+	}
+	lines, rest := run(chunks)
+	// sum holds the bytes across ring lines.
+	sum := 0
+	for _, l := range lines {
+		if len(l) > 4096 {
+			t.Fatalf("line length = %d, want <= 4096", len(l))
+		}
+		sum += len(l)
+	}
+	if sum != total || rest != 0 {
+		t.Fatalf("sum = %d, buf = %d, want %d and 0", sum, rest, total)
+	}
+
+	// A 3-byte rune straddles the cut point at byte 4096.
+	lines, _ = run([]string{strings.Repeat("a", 4095) + "€€"})
+	if len(lines) < 2 {
+		t.Fatalf("lines = %d, want the long line split", len(lines))
+	}
+	for _, l := range lines {
+		if len(l) > 4096 || !utf8.ValidString(l) {
+			t.Fatalf("line len %d valid=%v, want <= 4096 and valid UTF-8", len(l), utf8.ValidString(l))
+		}
 	}
 }

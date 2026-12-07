@@ -451,6 +451,8 @@ func runServe() error {
 	server := &http.Server{
 		Addr:    net.JoinHostPort("", strconv.Itoa(cfg.port)),
 		Handler: handler,
+		// ReadHeaderTimeout bounds slow request header reads.
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 	// stopped carries the listener outcome to the signal wait.
 	stopped := make(chan error, 1)

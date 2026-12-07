@@ -424,8 +424,11 @@ func (r *Runtime) stopContainer(ctx context.Context, id string) error {
 		return fmt.Errorf("docker: not connected")
 	}
 	_, _ = cli.ContainerStop(ctx, id, client.ContainerStopOptions{Timeout: new(stopGraceSeconds)})
+	// removeCtx gives the remove its own budget, as the stop may have used up ctx.
+	removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), discardTimeout)
+	defer cancel()
 	// removeErr reports the force-remove failure after the stop attempt.
-	if _, removeErr := cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); removeErr != nil {
+	if _, removeErr := cli.ContainerRemove(removeCtx, id, client.ContainerRemoveOptions{Force: true}); removeErr != nil {
 		if errdefs.IsNotFound(removeErr) {
 			return nil
 		}
