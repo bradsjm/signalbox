@@ -62,9 +62,12 @@ function browserStorage(): SchemeStorage | undefined {
 export function getStoredScheme(
   storage: SchemeStorage | undefined = browserStorage(),
 ): SchemeChoice {
+  if (!storage) {
+    return lastChoice ?? "system";
+  }
   try {
     /** Raw stored value. */
-    const raw = storage?.getItem(SCHEME_KEY);
+    const raw = storage.getItem(SCHEME_KEY);
     return raw === "light" || raw === "dark" ? raw : "system";
   } catch {
     return lastChoice ?? "system";
