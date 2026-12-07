@@ -53,14 +53,25 @@ func (l *LogRing) Lines() []string {
 
 // Subscribe returns live lines and a cancel function.
 func (l *LogRing) Subscribe() (<-chan string, func()) {
+	_, ch, cancel := l.Follow()
+	return ch, cancel
+}
+
+// Follow returns the buffered lines oldest first together with a live
+// channel and its cancel function. The copy and the registration happen under
+// one lock, so every line is either in the backlog or on the channel, never both.
+func (l *LogRing) Follow() ([]string, <-chan string, func()) {
 	// ch buffers live lines for one subscriber.
 	ch := make(chan string, 128)
-	// mu guards the subscriber registration.
+	// mu guards the ring copy and the subscriber registration.
 	l.mu.Lock()
+	// backlog holds the copied buffered lines.
+	backlog := make([]string, len(l.lines))
+	copy(backlog, l.lines)
 	l.subscribers[ch] = struct{}{}
 	l.mu.Unlock()
 	// cancel removes the subscriber and drains its channel.
-	return ch, func() {
+	return backlog, ch, func() {
 		// mu guards the subscriber removal.
 		l.mu.Lock()
 		defer l.mu.Unlock()

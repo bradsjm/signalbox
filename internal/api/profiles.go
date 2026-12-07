@@ -332,6 +332,9 @@ func (s *service) deleteProfile(ctx context.Context, in *IDInput) (*struct{}, er
 		}
 	}
 	if err := s.Store.DeleteProfile(ctx, in.ID); err != nil {
+		if errors.Is(err, store.ErrProfileInUse) {
+			return nil, huma.Error409Conflict("profile is used by a client")
+		}
 		if errors.Is(err, store.ErrBuiltInProfile) {
 			return nil, huma.Error409Conflict("the default profile cannot be deleted")
 		}

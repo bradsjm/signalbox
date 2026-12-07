@@ -35,6 +35,12 @@ func (f *fakeLive) Snapshot() telemetry.LiveSnapshot { return f.snap }
 // RecordActivity discards the event; tests that use fakeLive read no activity.
 func (f *fakeLive) RecordActivity(context.Context, store.ActivityEvent) error { return nil }
 
+// ForgetServer ignores the removal; fakeLive keeps its fixed snapshot.
+func (f *fakeLive) ForgetServer(string) {}
+
+// ForgetClient ignores the removal; fakeLive keeps its fixed snapshot.
+func (f *fakeLive) ForgetClient(string) {}
+
 // Subscribe returns the test-owned delta channel.
 func (f *fakeLive) Subscribe() (<-chan telemetry.LiveDelta, func()) {
 	return f.deltas, func() {}

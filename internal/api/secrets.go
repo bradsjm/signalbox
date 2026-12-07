@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"time"
 
@@ -107,6 +108,30 @@ func (s *service) registerSecrets(api huma.API) {
 	}, s.deleteSecret)
 }
 
+// specSecretIDs returns the secret IDs that a server spec JSON references in
+// env, headers, or remote auth; an undecodable spec references none.
+func specSecretIDs(raw string) []string {
+	// spec holds the decoded spec.
+	var spec upstream.ServerSpec
+	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+		return nil
+	}
+	// ids holds the secret IDs of this spec.
+	var ids []string
+	// v holds one env entry.
+	for _, v := range spec.Env {
+		ids = append(ids, v.SecretID)
+	}
+	if spec.Remote != nil {
+		// h holds one header entry.
+		for _, h := range spec.Remote.Headers {
+			ids = append(ids, h.SecretID)
+		}
+		ids = append(ids, spec.Remote.Auth.SecretID)
+	}
+	return ids
+}
+
 // secretUsers maps each secret ID to the sorted slugs of the servers whose
 // spec references it in env, headers, or remote auth.
 func (s *service) secretUsers(ctx context.Context) (map[string][]string, error) {
@@ -119,24 +144,8 @@ func (s *service) secretUsers(ctx context.Context) (map[string][]string, error) 
 	users := map[string][]string{}
 	// row holds one server row for the reference scan.
 	for _, row := range rows {
-		// spec holds the decoded spec of the row.
-		var spec upstream.ServerSpec
-		if err := json.Unmarshal([]byte(row.Spec), &spec); err != nil {
-			continue
-		}
 		// ids holds the secret IDs of this spec.
-		var ids []string
-		// v holds one env entry.
-		for _, v := range spec.Env {
-			ids = append(ids, v.SecretID)
-		}
-		if spec.Remote != nil {
-			// h holds one header entry.
-			for _, h := range spec.Remote.Headers {
-				ids = append(ids, h.SecretID)
-			}
-			ids = append(ids, spec.Remote.Auth.SecretID)
-		}
+		ids := specSecretIDs(row.Spec)
 		// seen avoids listing a slug twice for one secret.
 		seen := map[string]bool{}
 		// id holds one referenced secret ID.
@@ -190,6 +199,8 @@ func vaultError(err error) error {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return huma.Error404NotFound("secret not found")
+	case errors.Is(err, store.ErrSecretInUse):
+		return huma.Error409Conflict("secret is used by a server")
 	case errors.Is(err, store.ErrSecretNameTaken):
 		return huma.Error409Conflict("secret name already taken")
 	case errors.Is(err, store.ErrKeyMismatch):
@@ -265,15 +276,15 @@ func (s *service) renameSecret(ctx context.Context, in *SecretRenameInput) (*Sec
 
 // deleteSecret removes a secret that no server references.
 func (s *service) deleteSecret(ctx context.Context, in *IDInput) (*struct{}, error) {
-	// sec holds the metadata and users for the reference check.
+	// sec holds the metadata for the 404 check and the audit summary.
 	sec, err := s.secretByID(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
-	if len(sec.UsedBy) > 0 {
-		return nil, huma.Error409Conflict("secret is used by a server")
-	}
-	if err := s.Store.DeleteSecret(ctx, in.ID); err != nil {
+	// The store scans the references and deletes in one write transaction.
+	if err := s.Store.DeleteSecretUnused(ctx, in.ID, func(spec string) bool {
+		return slices.Contains(specSecretIDs(spec), in.ID)
+	}); err != nil {
 		return nil, vaultError(err)
 	}
 	s.audit(ctx, "secret.deleted", "secret", in.ID, "Secret "+sec.Name+" deleted")

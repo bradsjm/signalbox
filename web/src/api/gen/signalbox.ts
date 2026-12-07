@@ -325,7 +325,10 @@ export interface ServerSpec {
 }
 
 export interface CreateServerRequest {
-  /** @minimum 1000 */
+  /**
+     * @minimum 1000
+     * @maximum 600000
+     */
   callTimeoutMs?: number;
   description?: string;
   /** @minLength 1 */
@@ -741,7 +744,10 @@ export interface TestResultEvent {
 }
 
 export interface TestServerRequest {
-  /** @minimum 1000 */
+  /**
+     * @minimum 1000
+     * @maximum 600000
+     */
   callTimeoutMs?: number;
   /** @pattern ^[a-z0-9][a-z0-9-]{0,31}$ */
   slug: string;
@@ -812,7 +818,10 @@ export interface ToolSettingsInputBody {
 }
 
 export interface UpdateServerRequest {
-  /** @minimum 1000 */
+  /**
+     * @minimum 1000
+     * @maximum 600000
+     */
   callTimeoutMs?: number;
   description?: string;
   /** @minLength 1 */

@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -18,6 +19,9 @@ import (
 
 // ErrBuiltInProfile reports an attempt to delete the built-in default profile.
 var ErrBuiltInProfile = errors.New("store: built-in profile cannot be deleted")
+
+// ErrProfileInUse reports an attempt to delete a profile that a client uses.
+var ErrProfileInUse = errors.New("store: profile is used by a client")
 
 // nowMillis is defined in vault.go.
 
@@ -324,6 +328,10 @@ func (s *Store) DeleteProfile(ctx context.Context, id string) error {
 	// rows holds the affected row count; zero means the row vanished.
 	rows, err := s.writes.DeleteProfile(ctx, id)
 	if err != nil {
+		// A client assigned after the caller's check trips the RESTRICT foreign key.
+		if strings.Contains(strings.ToLower(err.Error()), "foreign key") {
+			return fmt.Errorf("%w: %q", ErrProfileInUse, id)
+		}
 		return err
 	}
 	if rows == 0 {

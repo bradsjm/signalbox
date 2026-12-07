@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"golang.org/x/crypto/argon2"
@@ -36,6 +37,10 @@ const (
 
 // minPasswordLen is the shortest accepted admin password.
 const minPasswordLen = 12
+
+// maxPasswordLen is the longest accepted admin password, in characters; the
+// login request enforces the same maximum.
+const maxPasswordLen = 256
 
 // sessionTTL is the lifetime of one admin session.
 const sessionTTL = 7 * 24 * time.Hour
@@ -101,6 +106,9 @@ func BootstrapAdmin(ctx context.Context, st *store.Store, password string) (bool
 	}
 	if len(password) < minPasswordLen {
 		return false, fmt.Errorf("SIGNALBOX_ADMIN_PASSWORD needs at least %d characters", minPasswordLen)
+	}
+	if utf8.RuneCountInString(password) > maxPasswordLen {
+		return false, fmt.Errorf("SIGNALBOX_ADMIN_PASSWORD allows at most %d characters", maxPasswordLen)
 	}
 	// hash holds the Argon2id hash of the password.
 	hash, err := hashPassword(password)

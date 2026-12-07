@@ -597,6 +597,46 @@ func (l *live) ServerState(serverID, state string, healthy bool) {
 	ss.info.Healthy = healthy
 }
 
+// ForgetServer drops a deleted server and every edge and tool edge that
+// calls it, so later snapshots no longer list them.
+func (l *live) ForgetServer(serverID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.servers, serverID)
+	// ek holds one edge key.
+	for ek := range l.edges {
+		if ek.server == serverID {
+			delete(l.edges, ek)
+		}
+	}
+	// tk holds one tool edge key.
+	for tk := range l.tools {
+		if tk.server == serverID {
+			delete(l.tools, tk)
+		}
+	}
+}
+
+// ForgetClient drops a deleted client and every edge and tool edge it owns,
+// so later snapshots no longer list them.
+func (l *live) ForgetClient(clientID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.clients, clientID)
+	// ek holds one edge key.
+	for ek := range l.edges {
+		if ek.client == clientID {
+			delete(l.edges, ek)
+		}
+	}
+	// tk holds one tool edge key.
+	for tk := range l.tools {
+		if tk.client == clientID {
+			delete(l.tools, tk)
+		}
+	}
+}
+
 // view returns the client with its presence at time now and its open session count.
 func (cs *clientState) view(now time.Time, sessions int) ClientLive {
 	// out holds the copy with computed presence.
