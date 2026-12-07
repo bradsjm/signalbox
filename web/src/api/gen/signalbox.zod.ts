@@ -707,6 +707,7 @@ export const ListServersResponse = zod.array(ListServersResponseItem)
  * @summary Create a server
  */
 export const createServerBodyCallTimeoutMsMin = 1000;
+export const createServerBodyCallTimeoutMsMax = 600000;
 
 export const createServerBodyDisplayNameMin = 1;
 
@@ -716,7 +717,7 @@ export const createServerBodySpecRemoteHeadersItemNameRegExp = new RegExp('^[A-Z
 
 
 export const CreateServerBody = zod.object({
-  "callTimeoutMs": zod.int().min(createServerBodyCallTimeoutMsMin).optional(),
+  "callTimeoutMs": zod.int().min(createServerBodyCallTimeoutMsMin).max(createServerBodyCallTimeoutMsMax).optional(),
   "description": zod.string().optional(),
   "displayName": zod.string().min(createServerBodyDisplayNameMin),
   "enabled": zod.boolean(),
@@ -972,6 +973,7 @@ export const UpdateServerParams = zod.object({
 })
 
 export const updateServerBodyCallTimeoutMsMin = 1000;
+export const updateServerBodyCallTimeoutMsMax = 600000;
 
 export const updateServerBodyDisplayNameMin = 1;
 
@@ -980,7 +982,7 @@ export const updateServerBodySpecRemoteHeadersItemNameRegExp = new RegExp('^[A-Z
 
 
 export const UpdateServerBody = zod.object({
-  "callTimeoutMs": zod.int().min(updateServerBodyCallTimeoutMsMin).optional(),
+  "callTimeoutMs": zod.int().min(updateServerBodyCallTimeoutMsMin).max(updateServerBodyCallTimeoutMsMax).optional(),
   "description": zod.string().optional(),
   "displayName": zod.string().min(updateServerBodyDisplayNameMin),
   "enabled": zod.boolean(),
