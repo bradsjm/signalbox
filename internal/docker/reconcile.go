@@ -232,10 +232,13 @@ const eventsStableAfter = 30 * time.Second
 func (r *Runtime) Events(ctx context.Context) <-chan Event {
 	// out carries container lifecycle events to the caller.
 	out := make(chan Event, 64)
+	// openedAt is read before the first subscribe, so a reconnect replays
+	// every event the first stream could have carried.
+	openedAt := eventsNow()
 	// res holds the first subscription, established before return.
 	// subscribed reports whether the first subscription opened.
 	res, subscribed := r.subscribeEvents(ctx, "")
-	go r.pumpEvents(ctx, r.subscribeEvents, res, subscribed, out)
+	go r.pumpEvents(ctx, r.subscribeEvents, res, subscribed, openedAt, out)
 	return out
 }
 
@@ -273,13 +276,11 @@ func dockerTimestamp(t time.Time) string {
 // first healthy stream, so an event in a gap is replayed, never skipped;
 // handleDockerEvent ignores a replayed event of a container it already
 // forgot. subscribe opens each stream from a Docker timestamp; eventsSleep
-// spaces the reconnects.
-func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context, string) (client.EventsResult, bool), res client.EventsResult, subscribed bool, out chan<- Event) {
+// spaces the reconnects. openedAt is when the first subscribe started.
+func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context, string) (client.EventsResult, bool), res client.EventsResult, subscribed bool, openedAt time.Time, out chan<- Event) {
 	defer close(out)
 	// backoff spaces event stream reconnects between 1 s and 30 s.
 	backoff := time.Second
-	// openedAt is when the current stream started to open.
-	openedAt := eventsNow()
 	// since is the Docker timestamp the next reconnect replays from; empty
 	// before any stream opened.
 	since := ""

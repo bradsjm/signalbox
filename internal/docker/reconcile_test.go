@@ -69,7 +69,7 @@ func TestPumpEventsBackoff(t *testing.T) {
 	out := make(chan Event, 8)
 	// r holds a runtime that never dials the daemon in this test.
 	r := New("backoff-test")
-	r.pumpEvents(ctx, subscribe, client.EventsResult{}, false, out)
+	r.pumpEvents(ctx, subscribe, client.EventsResult{}, false, time.Time{}, out)
 	// want holds the expected waits: growth across the failures and across
 	// the short stream, which a message does not reset.
 	want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second}
@@ -143,7 +143,7 @@ func TestPumpEventsReconnectAfterStableStream(t *testing.T) {
 	// r holds a runtime that never dials the daemon in this test.
 	r := New("stable-test")
 	go func() {
-		r.pumpEvents(ctx, subscribe, client.EventsResult{}, false, out)
+		r.pumpEvents(ctx, subscribe, client.EventsResult{}, false, time.Time{}, out)
 		close(done)
 	}()
 	// stream opens one scripted stream and returns its message channel.
@@ -190,6 +190,57 @@ func TestPumpEventsReconnectAfterStableStream(t *testing.T) {
 	}
 }
 
+// TestPumpEventsQuietFirstStreamReplaysFromOpen opens one quiet stream after
+// a failed subscribe, cuts it, and asserts that the reconnect replays from
+// the moment that stream was requested.
+func TestPumpEventsQuietFirstStreamReplaysFromOpen(t *testing.T) {
+	// oldSleep and oldNow hold the real seams restored after the test.
+	oldSleep, oldNow := eventsSleep, eventsNow
+	t.Cleanup(func() { eventsSleep, eventsNow = oldSleep, oldNow })
+	eventsSleep = func(ctx context.Context, _ time.Duration) bool { return ctx.Err() == nil }
+	// opened is the fake clock reading when the healthy stream is requested.
+	opened := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+	eventsNow = func() time.Time { return opened }
+	// calls carries the Since of each subscribe; replies answers it.
+	calls, replies := make(chan string), make(chan client.EventsResult)
+	// attempt counts subscribe calls; only the second one opens a stream.
+	attempt := 0
+	subscribe := func(ctx context.Context, since string) (client.EventsResult, bool) {
+		attempt++
+		select {
+		case calls <- since:
+		case <-ctx.Done():
+			return client.EventsResult{}, false
+		}
+		if attempt != 2 {
+			return client.EventsResult{}, false
+		}
+		return <-replies, true
+	}
+	// ctx bounds the pump run.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// done closes when the pump returns.
+	done := make(chan struct{})
+	go func() {
+		New("quiet-test").pumpEvents(ctx, subscribe, client.EventsResult{}, false, time.Time{}, make(chan Event, 1))
+		close(done)
+	}()
+	if since := <-calls; since != "" {
+		t.Fatalf("first since = %q, want empty", since)
+	}
+	<-calls
+	// quiet is the healthy stream that delivers nothing before the cut.
+	quiet := make(chan events.Message)
+	replies <- client.EventsResult{Messages: quiet, Err: make(chan error)}
+	close(quiet)
+	if since, want := <-calls, "981173106.000000000"; since != want {
+		t.Fatalf("since after quiet stream = %q, want %q", since, want)
+	}
+	cancel()
+	<-done
+}
+
 // TestPumpEventsDropsOtherActions checks that only die and oom reach out.
 func TestPumpEventsDropsOtherActions(t *testing.T) {
 	// oldSleep holds the real sleeper restored after the test.
@@ -219,7 +270,7 @@ func TestPumpEventsDropsOtherActions(t *testing.T) {
 	out := make(chan Event, 8)
 	// r holds a runtime that never dials the daemon in this test.
 	r := New("drop-test")
-	r.pumpEvents(ctx, subscribe, client.EventsResult{Messages: msgCh, Err: make(chan error)}, true, out)
+	r.pumpEvents(ctx, subscribe, client.EventsResult{Messages: msgCh, Err: make(chan error)}, true, time.Now(), out)
 	// got holds any wrongly forwarded event.
 	for got := range out {
 		t.Fatalf("forwarded action %q, want only die and oom", got.Action)
