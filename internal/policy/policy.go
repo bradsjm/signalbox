@@ -507,7 +507,12 @@ func validURITemplate(template string) bool {
 				return false
 			}
 			depth = 0
-			replaced.WriteString("x")
+			// A placeholder after a colon can be a port, which must be digits.
+			if start > 0 && template[start-1] == ':' {
+				replaced.WriteString("1")
+			} else {
+				replaced.WriteString("x")
+			}
 		default:
 			if depth == 0 {
 				replaced.WriteByte(c)

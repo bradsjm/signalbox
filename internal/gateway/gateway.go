@@ -431,17 +431,22 @@ func (g *Gateway) Handler() http.Handler {
 		modern.ServeHTTP(w, r.WithContext(trackedCtx))
 	})
 	// limited rejects the 21st concurrent legacy session of a client and
-	// serializes the single initialize requests of one client, so concurrent
-	// ones cannot pass the count check together.
+	// serializes the initialize requests of one client, single or batched, so
+	// concurrent ones cannot pass the count check together. It also cancels
+	// the in-flight calls of a session before the SDK serves its DELETE,
+	// because the SDK session close waits for running calls.
 	limited := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			g.cancelSessionCalls(r)
+		}
 		if r.Method == http.MethodPost && r.Header.Get("Mcp-Session-Id") == "" {
-			// kind classifies the sessionless body.
-			kind, clientID, status := g.checkSessionLimit(w, r)
+			// initialize reports an initialize request in the sessionless body.
+			initialize, clientID, status := g.checkSessionLimit(w, r)
 			if status != 0 {
 				http.Error(w, http.StatusText(status), status)
 				return
 			}
-			if kind == initSingle {
+			if initialize {
 				// lock serializes initialize requests of this client only.
 				lock, _ := g.initLocks.LoadOrStore(clientID, &sync.Mutex{})
 				mu := lock.(*sync.Mutex)
@@ -473,15 +478,34 @@ func (g *Gateway) Handler() http.Handler {
 			// the verifier maps to the anonymous client. Any header the caller
 			// sent is irrelevant in this mode.
 			r.Header.Set("Authorization", "Bearer signalbox-anonymous")
-		} else if r.Header.Get("Authorization") == "" {
-			// The SDK sends no challenge for a missing token, so add the
-			// Bearer challenge here per TDS section 5.2.2.
+			// A session that a token client opened before the switch to none
+			// would fail the SDK owner check with 403; closing it makes the
+			// SDK answer 404, so the client re-initializes.
+			if owner, ok := g.sessionClient.Load(r.Header.Get("Mcp-Session-Id")); ok && owner != anonymousClientID {
+				g.DisconnectClient(owner.(string))
+			}
+		} else if fields := strings.Fields(r.Header.Get("Authorization")); len(fields) != 2 || !strings.EqualFold(fields[0], "bearer") {
+			// The SDK sends no challenge for a missing or malformed token, so
+			// add the Bearer challenge here per TDS section 5.2.2. The test
+			// matches the SDK parser: a scheme and one token.
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		authed.ServeHTTP(w, r)
 	})
+}
+
+// cancelSessionCalls cancels the in-flight calls of the legacy session that
+// one DELETE request names, when the caller owns the session.
+func (g *Gateway) cancelSessionCalls(r *http.Request) {
+	// sessionID holds the session the DELETE ends.
+	sessionID := r.Header.Get("Mcp-Session-Id")
+	// ti holds the verified bearer identity of the request.
+	ti := auth.TokenInfoFromContext(r.Context())
+	if owner, ok := g.sessionClient.Load(sessionID); ok && ti != nil && owner == ti.UserID {
+		g.cancelCalls(func(c trackedCall) bool { return c.session != nil && c.session.ID() == sessionID })
+	}
 }
 
 // authModeNone disables bearer checks; every request is the anonymous client.
@@ -581,29 +605,16 @@ func (g *Gateway) trackModern(r *http.Request) (context.Context, func()) {
 	return trackedCtx, untrack
 }
 
-// initKind classifies a sessionless POST body by its initialize content.
-type initKind int
-
-// Body classes of a sessionless POST.
-const (
-	// initNone is a body without an initialize request, or an unreadable one.
-	initNone initKind = iota
-	// initSingle is one initialize request outside a batch.
-	initSingle
-	// initBatch is a batch that contains an initialize request.
-	initBatch
-)
-
 // checkSessionLimit reads a sessionless POST body, at most
-// mcp.DefaultMaxRequestBodyBytes, and classifies it. It returns the body
-// class, the client ID, and a status: 0 to continue, 413 for a body over the
-// limit, or 429 for a batched initialize over the per-client session cap. The
-// single-initialize count check runs in the caller under the client lock.
-func (g *Gateway) checkSessionLimit(w http.ResponseWriter, r *http.Request) (initKind, string, int) {
+// mcp.DefaultMaxRequestBodyBytes. It returns whether the body opens a session
+// with an initialize request, single or batched, the client ID, and a status:
+// 0 to continue or 413 for a body over the limit. The session count check
+// runs in the caller under the client lock.
+func (g *Gateway) checkSessionLimit(w http.ResponseWriter, r *http.Request) (bool, string, int) {
 	// ti holds the verified bearer identity of the request.
 	ti := auth.TokenInfoFromContext(r.Context())
 	if ti == nil {
-		return initNone, "", 0
+		return false, "", 0
 	}
 	// body holds the request body for the initialize check, restored below.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcp.DefaultMaxRequestBodyBytes))
@@ -611,33 +622,25 @@ func (g *Gateway) checkSessionLimit(w http.ResponseWriter, r *http.Request) (ini
 	// tooBig holds the error of a body over the size limit.
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
-		return initNone, ti.UserID, http.StatusRequestEntityTooLarge
+		return false, ti.UserID, http.StatusRequestEntityTooLarge
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	if err != nil {
-		return initNone, ti.UserID, 0
+		return false, ti.UserID, 0
 	}
-	// kind holds the initialize class of the body.
-	kind := classifyInitializeBody(body)
-	if kind == initBatch && g.sessionCount(ti.UserID) >= maxLegacySessions {
-		return kind, ti.UserID, http.StatusTooManyRequests
-	}
-	return kind, ti.UserID, 0
+	return opensSession(body), ti.UserID, 0
 }
 
-// classifyInitializeBody reports whether one JSON-RPC body opens a session
-// with a single initialize request, with an initialize inside a batch, or not.
-func classifyInitializeBody(body []byte) initKind {
+// opensSession reports whether one JSON-RPC body carries an initialize
+// request, alone or inside a batch.
+func opensSession(body []byte) bool {
 	// single holds one JSON-RPC request for the method check.
 	var single struct {
 		// Method is the JSON-RPC method name.
 		Method string `json:"method"`
 	}
 	if err := json.Unmarshal(body, &single); err == nil {
-		if single.Method == "initialize" {
-			return initSingle
-		}
-		return initNone
+		return single.Method == "initialize"
 	}
 	// batch holds one JSON-RPC batch for the initialize scan.
 	var batch []struct {
@@ -645,15 +648,15 @@ func classifyInitializeBody(body []byte) initKind {
 		Method string `json:"method"`
 	}
 	if err := json.Unmarshal(body, &batch); err != nil {
-		return initNone
+		return false
 	}
 	// req holds one batched request for the method check.
 	for _, req := range batch {
 		if req.Method == "initialize" {
-			return initBatch
+			return true
 		}
 	}
-	return initNone
+	return false
 }
 
 // sessionCount counts the known legacy sessions of one client across all
