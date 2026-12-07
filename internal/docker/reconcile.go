@@ -266,32 +266,32 @@ func dockerTimestamp(t time.Time) string {
 }
 
 // pumpEvents forwards event streams into out, reconnecting with backoff.
-// The backoff grows after each stream error and resets on each message and
-// when a stream stayed open for eventsStableAfter, so an idle proxy cut does
-// not ratchet it. Each reconnect asks the daemon to replay from the last
-// moment the stream was known good, so events in the gap are not lost.
-// subscribe opens each stream from a Docker timestamp; eventsSleep spaces the
-// reconnects.
+// The backoff grows after each stream end and resets when a stream stayed
+// open for eventsStableAfter, so an idle proxy cut does not ratchet it and a
+// stream that keeps failing fast backs off even when it replays events. Each
+// reconnect replays from the last delivered event, or from the open of the
+// first healthy stream, so an event in a gap is replayed, never skipped;
+// handleDockerEvent ignores a replayed event of a container it already
+// forgot. subscribe opens each stream from a Docker timestamp; eventsSleep
+// spaces the reconnects.
 func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context, string) (client.EventsResult, bool), res client.EventsResult, subscribed bool, out chan<- Event) {
 	defer close(out)
 	// backoff spaces event stream reconnects between 1 s and 30 s.
 	backoff := time.Second
-	// openedAt is when the current stream opened.
+	// openedAt is when the current stream started to open.
 	openedAt := eventsNow()
 	// since is the Docker timestamp the next reconnect replays from; empty
-	// before any stream proved healthy.
+	// before any stream opened.
 	since := ""
 	if subscribed {
 		since = dockerTimestamp(openedAt)
 	}
-	// streamEnded marks the current stream as gone. A stream that stayed open
-	// delivered everything up to now, so the backoff resets and a reconnect
-	// replays from now.
+	// streamEnded marks the current stream as gone and resets the backoff
+	// when the stream stayed open long enough to count as healthy.
 	streamEnded := func() {
 		subscribed = false
-		if now := eventsNow(); now.Sub(openedAt) >= eventsStableAfter {
+		if eventsNow().Sub(openedAt) >= eventsStableAfter {
 			backoff = time.Second
-			since = dockerTimestamp(now)
 		}
 	}
 	for {
@@ -302,9 +302,14 @@ func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context
 			}
 			// backoff doubles toward the 30 s cap for the next attempt.
 			backoff = nextBackoff(backoff)
+			// The open time is read before the subscribe, so a stream counts
+			// from the moment it was requested.
+			openedAt = eventsNow()
 			// res, subscribed hold the new subscription attempt.
 			res, subscribed = subscribe(ctx, since)
-			openedAt = eventsNow()
+			if subscribed && since == "" {
+				since = dockerTimestamp(openedAt)
+			}
 			continue
 		}
 		select {
@@ -317,14 +322,10 @@ func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context
 			}
 			// action holds the daemon action for die and oom filtering.
 			action := string(msg.Action)
-			// backoff resets because at least one message arrived.
-			backoff = time.Second
-			// A reconnect replays from this event: the daemon stamps events in
-			// order, so nothing later than it was delivered.
+			// A reconnect replays from this event: the daemon sends events in
+			// time order, so every earlier event was delivered.
 			if msg.TimeNano != 0 {
 				since = dockerTimestamp(time.Unix(0, msg.TimeNano))
-			} else {
-				since = dockerTimestamp(eventsNow())
 			}
 			if action != "die" && action != "oom" {
 				continue
