@@ -145,7 +145,9 @@ type dialResult struct {
 	serverInfo string
 	// listChanged reports declared list-changed notifications.
 	listChanged bool
-	// containerName identifies the container for docker event restarts.
+	// containerID is the unique Docker container ID that docker events match.
+	containerID string
+	// containerName is the container name shown in status and used by sweeps.
 	containerName string
 	// logs holds the container log lines, nil for remote servers.
 	logs *docker.LogRing
@@ -191,7 +193,10 @@ type supervisor struct {
 	readyCtx context.Context
 	// readyCancel ends the current Ready service.
 	readyCancel context.CancelFunc
-	// containerName identifies the container for docker event restarts.
+	// containerID is the unique ID of the live container that docker events
+	// match, empty without one. Names repeat across restarts of a revision.
+	containerID string
+	// containerName is the live container name for status and sweeps.
 	containerName string
 	// logs holds the log ring of the live container, nil without one.
 	logs *docker.LogRing
@@ -199,10 +204,12 @@ type supervisor struct {
 	cleanup func(context.Context)
 	// lastCapsHash is the last stored capability hash for change detection.
 	lastCapsHash string
-	// refreshActive marks one in-flight on-demand refresh for this server.
+	// refreshActive marks the one running capability refresh flight for this server.
 	refreshActive bool
 	// refreshPending marks a refresh request that arrived during the in-flight one; it runs once more after it.
 	refreshPending bool
+	// refreshRetry marks a Ready-entry refresh whose failures back off and repeat until one succeeds.
+	refreshRetry bool
 	// serverInfo is the upstream server info JSON for the capability row.
 	serverInfo string
 	// refreshGen debounces list-changed bursts into one refresh.
@@ -245,6 +252,9 @@ type Manager struct {
 	// refreshFn stores capability lists; tests count calls with it.
 	// Nil selects refreshCapabilitiesFor.
 	refreshFn func(string, *mcp.ClientSession)
+	// fetchFn fetches and stores one capability list; tests script fetches with it.
+	// Nil selects fetchAndStore.
+	fetchFn func(context.Context, string, *mcp.ClientSession) error
 	// healthFn runs one health check; tests script health outcomes with it.
 	healthFn func(context.Context, *mcp.ClientSession, bool) error
 	// progressFn relays upstream progress notifications to the gateway,
@@ -740,6 +750,7 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 	m.mu.Lock()
 	sup.session = res.session
 	sup.modern = res.modern
+	sup.containerID = res.containerID
 	sup.containerName = res.containerName
 	sup.logs = res.logs
 	sup.cleanup = res.cleanup
@@ -1024,6 +1035,7 @@ func (m *Manager) shutdownSup(sup *supervisor) {
 	m.mu.Lock()
 	sup.session = nil
 	sup.cleanup = nil
+	sup.containerID = ""
 	sup.containerName = ""
 	sup.logs = nil
 	m.setStateLocked(sup, StateDisabled, false, "", "", "")
@@ -1064,15 +1076,17 @@ func (m *Manager) clearSessionLocked(sup *supervisor, res dialResult) {
 	if sup.session == res.session {
 		sup.session = nil
 		sup.cleanup = nil
+		sup.containerID = ""
 		sup.containerName = ""
 		sup.logs = nil
 	}
 }
 
-// forgetContainerLocked clears the container name before its stop so a
+// forgetContainerLocked clears the container ID and name before its stop so a
 // docker die or oom event for the dying container cannot match this
 // supervisor afterwards. The caller holds m.mu.
 func (m *Manager) forgetContainerLocked(sup *supervisor) {
+	sup.containerID = ""
 	sup.containerName = ""
 	sup.logs = nil
 }
@@ -1277,7 +1291,12 @@ func (m *Manager) refreshCapabilities(sup *supervisor, retry bool) {
 	m.refreshFor(sup.id, sess, retry)
 }
 
-// refreshFor stores capability lists through the test seam when set.
+// refreshFor requests one capability refresh of the live session sess. It
+// stores through the test seam when set. A request for a session that is no
+// longer live is dropped. A request that arrives while a flight runs marks
+// it pending, so the flight fetches once more on the then-live session. With
+// retry, a failed fetch backs off and repeats until it succeeds or Ready
+// ends.
 func (m *Manager) refreshFor(id string, sess *mcp.ClientSession, retry bool) {
 	if m.refreshFn != nil {
 		m.refreshFn(id, sess)
@@ -1286,127 +1305,121 @@ func (m *Manager) refreshFor(id string, sess *mcp.ClientSession, retry bool) {
 	if sess == nil {
 		return
 	}
-	if retry {
-		m.mu.Lock()
-		// sup holds the supervisor that owns the retry loop.
-		sup, ok := m.sups[id]
-		m.mu.Unlock()
-		if !ok {
-			return
-		}
-		// fetch runs one attempt with the given attempt context.
-		fetch := func(ctx context.Context) error {
-			return m.fetchAndStore(ctx, id, sess)
-		}
-		go m.refreshWithRetry(sup, sess, fetch)
-		return
-	}
-	// fetch runs one on-demand attempt with the given context.
-	fetch := func(ctx context.Context) error {
-		return m.fetchAndStore(ctx, id, sess)
-	}
-	m.refreshOnDemand(id, fetch)
-}
-
-// refreshOnDemand runs at most one on-demand fetch per server in the
-// background, so a hung fetch cannot pile up behind bursts and ticks and
-// runReady never blocks on it. A request that arrives during the flight
-// marks it pending, and the flight runs once more, because the running
-// fetch may have read the lists before the change.
-func (m *Manager) refreshOnDemand(id string, fetch func(context.Context) error) {
 	m.mu.Lock()
-	// sup holds the supervisor that owns the on-demand flight.
+	defer m.mu.Unlock()
+	// sup holds the supervisor that owns the flight.
 	sup, ok := m.sups[id]
-	if !ok {
-		m.mu.Unlock()
+	if !ok || sup.session != sess || sup.readyCtx == nil || sup.readyCtx.Err() != nil {
 		return
+	}
+	if retry {
+		sup.refreshRetry = true
 	}
 	if sup.refreshActive {
 		sup.refreshPending = true
-		m.mu.Unlock()
 		return
 	}
 	sup.refreshActive = true
-	m.mu.Unlock()
-	go m.runFlight(id, fetch)
+	sup.refreshPending = false
+	go m.runRefreshFlight(id)
 }
 
-// runFlight runs the claimed on-demand flight: one fetch, then one more for
-// each pending mark, until no request is pending or Ready ends. It clears the
-// flight flags before it returns.
-func (m *Manager) runFlight(id string, fetch func(context.Context) error) {
+// runRefreshFlight is the single capability fetcher of one server, so
+// fetches never overlap and stored lists keep request order. Each pass reads
+// the live session and Ready context fresh, so a request made for a new
+// session after a reconnect runs on that session. A pending mark triggers one
+// more fetch. A failed Ready-entry fetch backs off on the Ready context, never
+// on the supervisor wake channel, and repeats until it succeeds. The flight
+// clears its flags on every exit path.
+func (m *Manager) runRefreshFlight(id string) {
+	// attempt counts consecutive failed Ready-entry fetches of lastCtx.
+	attempt := 0
+	// lastCtx is the Ready context that attempt counts for.
+	var lastCtx context.Context
 	for {
-		// ctx bounds one on-demand fetch to the current Ready service.
-		ctx, cancel := context.WithTimeout(m.refreshCtx(id), 60*time.Second)
-		// err reports the fetch failure.
-		if err := fetch(ctx); err != nil && ctx.Err() == nil {
+		m.mu.Lock()
+		// sup holds the supervisor, if it still exists, for this pass.
+		sup, ok := m.sups[id]
+		if !ok {
+			m.mu.Unlock()
+			return
+		}
+		// sess and readyCtx hold the live session and its Ready lifetime.
+		sess, readyCtx := sup.session, sup.readyCtx
+		if sess == nil || readyCtx == nil || readyCtx.Err() != nil {
+			sup.refreshActive, sup.refreshPending, sup.refreshRetry = false, false, false
+			m.mu.Unlock()
+			return
+		}
+		sup.refreshPending = false
+		// fetch stores one capability fetch; tests replace it.
+		fetch := m.fetchFn
+		if fetch == nil {
+			fetch = m.fetchAndStore
+		}
+		m.mu.Unlock()
+		if readyCtx != lastCtx {
+			attempt, lastCtx = 0, readyCtx
+		}
+		// ctx bounds one fetch to the Ready service and 60 s.
+		ctx, cancel := context.WithTimeout(readyCtx, 60*time.Second)
+		err := fetch(ctx, id, sess)
+		cancel()
+		if err != nil && readyCtx.Err() == nil {
 			slog.Warn("upstream refresh capabilities", "server", id, "error", err)
 		}
-		cancel()
 		m.mu.Lock()
-		// cur holds the supervisor, if it still exists, to settle the flight flags.
+		// cur holds the supervisor after the fetch.
 		cur, ok := m.sups[id]
 		if !ok {
 			m.mu.Unlock()
 			return
 		}
-		if !cur.refreshPending || cur.readyCtx == nil || cur.readyCtx.Err() != nil {
-			cur.refreshActive = false
-			cur.refreshPending = false
+		// sameGen reports the fetch ran for the still-live Ready generation.
+		sameGen := cur.session == sess && cur.readyCtx == readyCtx && readyCtx.Err() == nil
+		// live reports any live Ready generation, possibly a newer one.
+		live := cur.session != nil && cur.readyCtx != nil && cur.readyCtx.Err() == nil
+		if err == nil && sameGen {
+			cur.refreshRetry = false
+			attempt = 0
+		}
+		if !live {
+			cur.refreshActive, cur.refreshPending, cur.refreshRetry = false, false, false
 			m.mu.Unlock()
 			return
 		}
-		cur.refreshPending = false
-		m.mu.Unlock()
-	}
-}
-
-// refreshCtx returns the Ready-scoped context for on-demand fetches,
-// falling back to the manager context outside Ready.
-func (m *Manager) refreshCtx(id string) context.Context {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	// sup holds the supervisor that may own a Ready context.
-	if sup, ok := m.sups[id]; ok && sup.readyCtx != nil {
-		return sup.readyCtx
-	}
-	return m.runCtx
-}
-
-// refreshWithRetry fetches capability lists until success or the Ready
-// generation ends, backing off between attempts. The loop observes the
-// Ready context captured at start: a rotation (new Ready) or a clear
-// (disable, delete, Stop) ends it without another fetch.
-func (m *Manager) refreshWithRetry(sup *supervisor, sess *mcp.ClientSession, fetch func(context.Context) error) {
-	// id holds the server ID for fetch and backoff.
-	id := sup.id
-	m.mu.Lock()
-	// loopCtx carries the Ready lifetime for fetch cancellation.
-	loopCtx := sup.readyCtx
-	m.mu.Unlock()
-	if loopCtx == nil {
-		loopCtx = m.runCtx
-	}
-	for n := 1; ; n++ {
-		// ctx bounds one fetch attempt.
-		ctx, cancel := context.WithTimeout(loopCtx, 60*time.Second)
-		err := fetch(ctx)
-		cancel()
-		if err == nil {
+		// settled reports no backoff is owed: the fetch succeeded, belongs to an
+		// older generation, or was on demand.
+		settled := err == nil || !sameGen || !cur.refreshRetry
+		if settled {
+			if cur.refreshPending {
+				m.mu.Unlock()
+				continue
+			}
+			cur.refreshActive = false
+			m.mu.Unlock()
 			return
 		}
-		if loopCtx.Err() == nil {
-			slog.Warn("upstream refresh capabilities", "server", id, "error", err)
+		m.mu.Unlock()
+		attempt++
+		if m.sleepCtx(readyCtx, backoffFor(attempt)) {
+			continue
 		}
+		// The Ready context ended during backoff. Continue only when a newer
+		// generation already handed its refresh to this flight.
 		m.mu.Lock()
-		// alive reports the same session serving the same Ready.
-		alive := sup.session == sess && sup.readyCtx == loopCtx
-		m.mu.Unlock()
-		// sleepCtx avoids sup.wake: the retry loop must never steal a
-		// wake meant for runReady (disable, delete, Apply, Retry, die).
-		if !alive || !m.sleepCtx(loopCtx, backoffFor(n)) {
+		cur, ok = m.sups[id]
+		if !ok {
+			m.mu.Unlock()
 			return
 		}
+		if cur.refreshPending && cur.session != nil && cur.readyCtx != nil && cur.readyCtx.Err() == nil {
+			m.mu.Unlock()
+			continue
+		}
+		cur.refreshActive, cur.refreshPending, cur.refreshRetry = false, false, false
+		m.mu.Unlock()
+		return
 	}
 }
 
@@ -1430,6 +1443,8 @@ func (m *Manager) cancelReady(sup *supervisor) {
 		sup.readyCancel = nil
 	}
 	sup.readyCtx = nil
+	sup.refreshPending = false
+	sup.refreshRetry = false
 }
 
 // fetchAndStore fetches all list pages and stores them with a content
@@ -1546,7 +1561,7 @@ func (m *Manager) fetchAndStore(ctx context.Context, id string, sess *mcp.Client
 	}
 	m.mu.Lock()
 	// sup holds the supervisor for the hash update.
-	if sup, ok := m.sups[id]; ok {
+	if sup, ok := m.sups[id]; ok && (sess == nil || sup.session == sess) {
 		sup.lastCapsHash = hash
 	}
 	// cb holds the capability callback fired outside the lock.
@@ -1679,21 +1694,27 @@ func (m *Manager) watchEvents() {
 			if !ok {
 				return
 			}
-			m.handleDockerEvent(ev.Container)
+			m.handleDockerEvent(ev.ContainerID)
 		}
 	}
 }
 
-// handleDockerEvent marks the owner of a dead container for restart.
-// Unknown or already-removed container names are ignored.
-func (m *Manager) handleDockerEvent(container string) {
-	// sup holds the supervisor that owns the event container.
-	sup := m.supForContainer(container)
-	if sup == nil {
+// handleDockerEvent marks the owner of a dead container for restart. It
+// matches the unique container ID, so a late event for a replaced container
+// that reused the same name cannot evict its replacement. Empty, unknown, or
+// already-forgotten IDs are ignored. Lookup and eviction share one lock hold.
+func (m *Manager) handleDockerEvent(containerID string) {
+	if containerID == "" {
 		return
 	}
 	m.mu.Lock()
-	sup.evicted = true
-	m.pokeLocked(sup)
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	// sup holds one supervisor for the container ID match.
+	for _, sup := range m.sups {
+		if sup.containerID == containerID {
+			sup.evicted = true
+			m.pokeLocked(sup)
+			return
+		}
+	}
 }

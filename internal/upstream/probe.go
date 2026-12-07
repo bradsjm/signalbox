@@ -137,8 +137,13 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 	spec.ApplyDefaults()
 	// run records the step failure for the error report.
 	run := &probeRun{hooks: hooks}
+	// logs holds the live container log ring once the dial succeeded, so a
+	// later discover or list failure reports what the container printed.
+	var logs *docker.LogRing
 	// fail builds the error of the failed step; an early failure before any
-	// step reported counts as the start step.
+	// step reported counts as the start step. After a successful dial the tail
+	// comes from the live container logs, read before teardown stops it; stale
+	// dial-time stderr of a discarded attempt is dropped.
 	fail := func(err error) error {
 		if run.failedStep == "" {
 			run.failedStep = stepStart
@@ -146,13 +151,27 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 				hooks.Step(stepStart, statusFailed)
 			}
 		}
-		return &ProbeError{Step: run.failedStep, Reason: compactError(err), StderrTail: run.stderr}
+		// tail holds the stderr tail for the report.
+		tail := run.stderr
+		if logs != nil {
+			tail = ""
+			if lines := logs.Lines(); len(lines) > 0 {
+				tail = stderrTail(lines)
+			}
+		}
+		return &ProbeError{Step: run.failedStep, Reason: compactError(err), StderrTail: tail}
+	}
+	// dial holds the connection function, overridden by unit tests.
+	dial := m.dialFn
+	if dial == nil {
+		dial = m.dialServer
 	}
 	// res holds the established connection; err holds the dial failure.
-	res, err := m.dialServer(ctx, serverRow{slug: slug, enabled: true, spec: spec, probe: run}, nil)
+	res, err := dial(ctx, serverRow{slug: slug, enabled: true, spec: spec, probe: run}, nil)
 	if err != nil {
 		return ProbeResult{}, fail(err)
 	}
+	logs = res.logs
 	defer m.teardownRes(res)
 	// callCtx bounds the discover and list requests.
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)

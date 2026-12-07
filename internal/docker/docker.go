@@ -108,6 +108,9 @@ type Runtime struct {
 	bgCancel context.CancelFunc
 	// preStartHook copies fixture content into a container before start in tests.
 	preStartHook func(ctx context.Context, cli *client.Client, containerID string) error
+	// afterTrack runs right after a container is published to tracked; tests
+	// use it to call StopAll at that boundary. Nil in production.
+	afterTrack func()
 }
 
 // trackedContainer records a container Stop can remove from tracking.
@@ -241,16 +244,24 @@ func (r *Runtime) SetPreStartHook(hook func(ctx context.Context, cli *client.Cli
 	r.preStartHook = hook
 }
 
-// track records a container for StopAll and returns its untrack function.
-func (r *Runtime) track(id string, stop func(ctx context.Context) error) func() {
+// track records a container for StopAll. Callers set any per-container state
+// StopAll reads, such as untrack, before calling it.
+func (r *Runtime) track(id string, stop func(ctx context.Context) error) {
 	// mu guards the tracked map write.
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.tracked[id] = &trackedContainer{id: id, stop: stop}
-	return func() {
-		// mu guards the tracked map delete.
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		delete(r.tracked, id)
+	// hook is the test hook captured under mu.
+	hook := r.afterTrack
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
+}
+
+// untrack removes a container from StopAll tracking.
+func (r *Runtime) untrack(id string) {
+	// mu guards the tracked map delete.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.tracked, id)
 }
