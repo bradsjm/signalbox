@@ -186,10 +186,11 @@ function UserMenu() {
             // A failed logout request still clears the local state and opens the login page.
             try {
               await logout.mutateAsync();
-            } finally {
-              queryClient.clear();
-              await navigate({ to: "/login", search: {} });
+            } catch {
+              // The session is unusable either way, so the error needs no report.
             }
+            queryClient.clear();
+            await navigate({ to: "/login", search: {} });
           }}
         >
           <LogOut />
