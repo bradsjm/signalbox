@@ -1226,7 +1226,7 @@ Accepted costs:
 | `oven/bun` | `1.4.5`, pinned by digest | Build stage for the web app |
 | `gcr.io/distroless/static-debian13` | `nonroot`, pinned by digest | Gateway runtime base |
 | `node` | `26-slim` (Node.js 26.14.0 LTS), pinned by digest | npm runner for `package` servers |
-| `docker` | `29.10.1-dind` | `dind` sidecar |
+| `docker` | `29.10.1-dind`, pinned by digest | `dind` sidecar |
 | `tecnativa/docker-socket-proxy` | `3.4`, pinned by digest | Socket proxy |
 | `ghcr.io/astral-sh/uv` | Python variant, pinned by digest | PyPI runner |
 
@@ -1258,7 +1258,13 @@ Accepted costs:
 │       ├── components/          shadcn components and shared widgets
 │       └── live/                SSE client and query cache updates
 ├── test/
-│   └── fixtures/echo-mcp/       Test MCP server in Go (stdio and HTTP, modern and legacy)
+│   ├── fixtures/echo-mcp/       Test MCP server in Go (stdio and HTTP, modern and legacy)
+│   ├── acceptance/              Stack suite (build tag `acceptance`) and the `echo-remote` Compose override
+│   └── load/                    Load smoke tool
+├── scripts/
+│   ├── check.sh                 Format, vet, tests, web lint and build, generated-file drift
+│   ├── e2e.sh                   Playwright against a gateway binary on the host
+│   └── acceptance.sh            A1 to A9, Inspector, load, and shutdown against a Compose stack
 ├── deploy/
 │   ├── Dockerfile
 │   ├── compose.socket-proxy.yaml
@@ -1287,7 +1293,7 @@ Package dependencies (acyclic; an arrow means "imports"):
 
 ### 9.1 Image
 
-Multi-stage build:
+`deploy/Dockerfile` (build context: the repository root; `.dockerignore` keeps `.git`, `web/node_modules`, `web/dist`, test output, `spikes`, and `docs` out). Every base image is pinned by digest (section 7.4). The image is about 33 MB. Multi-stage build:
 
 1. Stage `web` on `oven/bun`: run `bun install --frozen-lockfile` and `bun run build` in `web/`.
 2. Stage `gateway` on `golang`: copy the built `web/dist/app` to `web/dist/app` in the source tree (the directory that `web/embed.go` embeds) and run `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=<version>" ./cmd/signalbox`. Build caches use BuildKit cache mounts.
@@ -1298,19 +1304,27 @@ In `socket` mode, the gateway user needs the group of the Docker socket. The Com
 ### 9.2 Compose: `socket-proxy` mode
 
 ```yaml
+# Signalbox with the host Docker socket behind a filtering proxy ("socket-proxy" mode).
 services:
+  # The gateway. It reaches the Docker API only through docker-proxy.
   signalbox:
-    image: ghcr.io/OWNER/signalbox:0.1.0
+    image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
     init: true
-    ports: ["127.0.0.1:8080:8080"]
+    restart: unless-stopped
+    # On SIGTERM the gateway drains HTTP (up to 15 s), stops its containers (up to 15 s), and
+    # flushes telemetry (up to 15 s). Docker's default of 10 s would kill it first.
+    stop_grace_period: 50s
+    ports: ["127.0.0.1:${SIGNALBOX_HOST_PORT:-8080}:8080"]
     environment:
-      SIGNALBOX_PUBLIC_URL: http://localhost:8080
+      SIGNALBOX_PUBLIC_URL: ${SIGNALBOX_PUBLIC_URL:-http://localhost:8080}
       DOCKER_HOST: tcp://docker-proxy:2375
     volumes: ["signalbox-data:/data"]
     networks: [default, docker-api]
     depends_on: [docker-proxy]
+  # The Docker socket proxy. The flags below decide which API groups the gateway can use.
   docker-proxy:
-    image: tecnativa/docker-socket-proxy:3.4   # Pin by digest in the release Compose file.
+    image: tecnativa/docker-socket-proxy:3.4@sha256:176254e4ac5b6d95baa498748b832b7473708154724c5208fbb788efa38a5c28
+    restart: unless-stopped
     environment:
       # M0 spike 1 checked this list. EXEC=0 blocks /exec/{id}/start (403).
       INFO: 1
@@ -1321,6 +1335,7 @@ services:
       EVENTS: 1
       POST: 1
       EXEC: 0
+    # The :ro flag does not make the API read-only. The proxy flags control the API.
     volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
     networks: [docker-api]
 networks:
@@ -1332,16 +1347,24 @@ volumes:
 
 The `:ro` flag on the socket mount does not make the API read-only. The proxy flags control the API.
 
+Both Compose files read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL` from the Compose environment (shell or `--env-file`). `ghcr.io/OWNER/signalbox:0.1.0` is a placeholder until an image is published. `stop_grace_period: 50s` covers the worst-case shutdown: HTTP drain, container stop, and telemetry flush, up to 15 s each. `restart: unless-stopped` can start the gateway before Docker after a host restart; the gateway then retries the connection and removes orphans when it connects.
+
 ### 9.3 Compose: `dind` mode
 
 ```yaml
+# Signalbox with a private Docker daemon in a sidecar container ("dind" mode).
 services:
+  # The gateway. It talks to the dind daemon over TLS.
   signalbox:
-    image: ghcr.io/OWNER/signalbox:0.1.0
+    image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
     init: true
-    ports: ["127.0.0.1:8080:8080"]
+    restart: unless-stopped
+    # On SIGTERM the gateway drains HTTP (up to 15 s), stops its containers (up to 15 s), and
+    # flushes telemetry (up to 15 s). Docker's default of 10 s would kill it first.
+    stop_grace_period: 50s
+    ports: ["127.0.0.1:${SIGNALBOX_HOST_PORT:-8080}:8080"]
     environment:
-      SIGNALBOX_PUBLIC_URL: http://localhost:8080
+      SIGNALBOX_PUBLIC_URL: ${SIGNALBOX_PUBLIC_URL:-http://localhost:8080}
       DOCKER_HOST: tcp://dind:2376
       DOCKER_TLS_VERIFY: "1"
       DOCKER_CERT_PATH: /certs/client
@@ -1350,8 +1373,10 @@ services:
       - dind-certs-client:/certs/client:ro
     depends_on:
       dind: { condition: service_healthy }
+  # The private Docker daemon that runs the MCP server containers.
   dind:
-    image: docker:29.10.1-dind
+    image: docker:29.10.1-dind@sha256:788c403e819858c41171119a6fa32ac79431d3ea5b50596a9712a5a7db5a1679
+    restart: unless-stopped
     healthcheck:   # The client certificates exist and the daemon answers.
       test: ["CMD-SHELL", "test -f /certs/client/cert.pem && docker info >/dev/null"]
       interval: 2s
@@ -1416,13 +1441,13 @@ All other settings live in the database and in the UI.
 | Unit | Name mapping, profile evaluation, `ProfileView` build and diff, profile server sync, MRTR state encode and verify, era routing, container spec builder, env and secret resolution, `ServerSpec` resolver | `go test`. Table-driven cases with boundary and invalid inputs. Fuzz tests (`testing.F`) for the MRTR state decoder. |
 | Attach transport | Demux, large messages, stream end, half-close | `go test` with recorded attach streams, plus an integration test with a real daemon |
 | Dual-era downstream | Modern client and legacy client against the gateway: list, call, prompts, resources, notifications, MRTR | go-sdk `Client` with a modern version and with `ClientSessionOptions.ProtocolVersion` set to `2025-11-25`, against a gateway with the `echo-mcp` fixture upstreams |
-| API contract | `web/openapi.json` and `web/src/api/gen` match the Go types | CI regenerates both and fails on a diff |
-| Upstream eras | Gateway against modern and legacy `echo-mcp` servers, stdio and HTTP | Integration tests in CI with Docker |
-| Docker modes | `socket-proxy` and `dind` Compose stacks | CI job: start each stack, run the smoke suite, check orphan cleanup after a restart |
+| API contract | `web/openapi.json` and `web/src/api/gen` match the Go types | `scripts/check.sh` regenerates both and fails on a diff |
+| Upstream eras | Gateway against modern and legacy `echo-mcp` servers, stdio and HTTP | Integration tests with Docker (`go test -tags integration` through a socket proxy) |
+| Docker modes | `socket-proxy` and `dind` Compose stacks | `scripts/acceptance.sh <mode>`: builds the image, starts the stack with an `echo-remote` server, then runs the Playwright suite, the Go stack suite (`test/acceptance`: A1, A2, A4 including the database files, A6, A9), a gateway kill and restart (A7: old container IDs gone, servers `Ready`), the Inspector check, the load smoke (socket-proxy only), and a shutdown leftover check |
 | Interoperability | External client | MCP Inspector `2.18.0` CLI mode against `/mcp` |
 | UI | Wizard for each kind, profile editor, live dashboard updates | Playwright with the gateway and fixture servers |
 | Accessibility | Main screens | Playwright with an axe-core check |
-| Load smoke | 100 concurrent tool calls across 3 servers | Script. Check p95 overhead of the gateway below 20 ms and no lost calls. |
+| Load smoke | 100 concurrent tool calls across 3 servers | `test/load`, run by `scripts/acceptance.sh socket-proxy` in a container on the stack network (host port forwarding on OrbStack adds 200 ms to 1 s stalls). 300 mixed calls, then 300 direct and 300 gateway calls to the remote echo server. Fails on a lost call, a missing call record, or a p95 overhead of 20 ms or more. |
 
 The `echo-mcp` fixture is a small MCP server in this repository. It is written in Go with go-sdk, supports both eras, both transports, elicitation through MRTR, list changes on command, and slow or failing tools.
 
@@ -1460,7 +1485,9 @@ Exit: each spike has a pass result or a recorded design change.
 - UI: shell, Dashboard, Topology, Servers, Server detail (without "Try tool"), Add server wizard (without snippet prefill), Clients, Profiles, Activity, Settings, first run.
 - Data: SQLite, secrets, call records, retention.
 
-Exit: acceptance criteria A1 to A8 pass in CI. A9 passes for modern upstreams.
+Exit: acceptance criteria A1 to A8 pass. A9 passes for modern upstreams.
+
+M1 exit status (2026-12-07): done. `scripts/acceptance.sh` passes A1 to A9 (A9 for modern upstreams) in both Compose modes, with the load smoke at 0 lost calls and 1 to 13 ms p95 overhead. The repository has no CI configuration and no Git remote, so these checks run as local scripts, not in CI. All runs used one OrbStack arm64 VM.
 
 M1 build order. Each slice ends in a working, tested state.
 
@@ -1473,7 +1500,7 @@ M1 build order. Each slice ends in a working, tested state.
 | 5 Admin API and contract (split: 5a (done) auth, secrets, settings, profiles, clients, servers CRUD and actions, activity writes, `openapi`; 5b (done) `/live`, logs, `/servers/test` SSE, `/calls`, `/activity`, `/docker`; 5c (done) `web/` scaffold, Orval, drift check in `scripts/check.sh`) | `signalbox openapi` subcommand; `api` (setup and login, servers with `Resolve`, `/servers/test` SSE, `/live`, logs); `web/` scaffold with Orval | `go test ./internal/api/...` (422 locations, no secret in any response); CI drift check (`signalbox openapi`, `orval`, `tsc --noEmit`) |
 | 6 Configuration UI (done; split into 6a shell, auth, settings; 6b servers, wizard, server detail; 6c clients, Connect, profiles; 6d end-to-end) | Shell, first run, Servers and detail, wizard, Clients with Connect, Profiles, Settings | Playwright for A3, A4, A6; axe-core (`scripts/e2e.sh`) |
 | 7 Live UI (done; split into 7a backend: seen and in-flight hooks, client persistence, `/calls/summary`, lifecycle events; 7b live store, live chip, list columns, Connect; 7c Topology and Dashboard; 7d Activity, charts, usage tabs, A5 test) | Live cache, live indicator, Dashboard KPIs and topology card, Topology page, Activity page, Topology and Activity sidebar items. Live columns deferred from slice 6: server list Clients, Calls 1h, Errors, p95; server Overview charts and Activity tab; client presence, agent labels, era, calls 24 h, client Usage and Activity tabs; Connect panel "Waiting for the first request..." | Playwright for A5; axe-core |
-| 8 Packaging | Dockerfile, both Compose files, shutdown, load script | A1 to A9 against both Compose stacks; load smoke |
+| 8 Packaging (done; 8a image and Compose files, 8b acceptance suite, `scripts/acceptance.sh`, load smoke) | Dockerfile, both Compose files, shutdown, load script | A1 to A9 against both Compose stacks; load smoke |
 
 ### M2: Depth
 
