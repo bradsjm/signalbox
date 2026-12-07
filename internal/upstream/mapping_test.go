@@ -5,6 +5,13 @@
 // a broken container or leak a request without auth.
 // No stronger test covers this: docker unit tests cover the policy, not the
 // ServerSpec mapping.
+//
+// Contract (headerTransport): configured secret headers and the bearer token
+// go only to the configured origin, never to a redirect target.
+// Defect: a 307 redirect to another origin received Authorization and the
+// custom secret header.
+// No stronger test covers this: dial tests use stub transports and never
+// follow a redirect.
 package upstream
 
 import (
@@ -12,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -172,7 +180,7 @@ func TestResolveHeaders(t *testing.T) {
 		t.Fatalf("headers = %v, want X-Tenant t and X-Key env-value", header)
 	}
 	// rt holds the transport with the resolved credentials.
-	rt := &headerTransport{header: header, bearer: bearer}
+	rt := &headerTransport{header: header, bearer: bearer, origin: "https://mcp.example.com"}
 	// req holds a request to an upstream endpoint.
 	req, _ := http.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", nil)
 	// out holds the cloned request after RoundTrip preparation.
@@ -301,5 +309,56 @@ func TestDialFailureKeepsMultilineReason(t *testing.T) {
 		if !strings.Contains(got.Reason, line) {
 			t.Fatalf("Status.Reason = %q, want it to contain %q", got.Reason, line)
 		}
+	}
+}
+
+// TestHeaderTransportSameOriginOnly sends secret headers and the bearer
+// token only to the configured origin. Contract: they never leave it.
+// Defect: a 307 redirect to another origin received the Authorization
+// header and the custom secret header.
+func TestHeaderTransportSameOriginOnly(t *testing.T) {
+	// seen receives the headers of the request that reached the other origin.
+	seen := make(chan http.Header, 1)
+	// other records the request headers of the redirect target.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Clone()
+	}))
+	defer other.Close()
+	// direct receives the headers of requests to the first server.
+	direct := make(chan http.Header, 1)
+	// first serves /direct itself and redirects /redirect to the other server.
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, other.URL+"/x", http.StatusTemporaryRedirect)
+			return
+		}
+		direct <- r.Header.Clone()
+	}))
+	defer first.Close()
+	// client sends through the transport bound to the first origin.
+	client := &http.Client{Transport: &headerTransport{
+		header: http.Header{"X-Secret": {"s3cret"}},
+		bearer: "tok",
+		origin: strings.ToLower(first.URL),
+	}}
+	// get sends one GET and drains the response.
+	get := func(url string) {
+		resp, err := client.Get(url)
+		if err != nil {
+			t.Fatalf("GET %s = %v, want nil", url, err)
+		}
+		_ = resp.Body.Close()
+	}
+	get(first.URL + "/direct")
+	// got holds the headers the configured origin received.
+	got := <-direct
+	if got.Get("Authorization") != "Bearer tok" || got.Get("X-Secret") != "s3cret" {
+		t.Fatalf("direct headers = %v, want Authorization and X-Secret", got)
+	}
+	get(first.URL + "/redirect")
+	// leaked holds the headers the other origin received.
+	leaked := <-seen
+	if leaked.Get("Authorization") != "" || leaked.Get("X-Secret") != "" {
+		t.Fatalf("redirect target headers = %v, want no Authorization and no X-Secret", leaked)
 	}
 }

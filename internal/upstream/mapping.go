@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync/atomic"
 
 	"signalbox/internal/docker"
@@ -167,11 +168,14 @@ type errUnauthorized struct {
 // Error returns the unauthorized server message.
 func (e *errUnauthorized) Error() string { return "upstream: unauthorized at " + e.url }
 
-// headerTransport adds fixed headers and an optional bearer token to every
-// upstream request.
+// headerTransport adds fixed headers and an optional bearer token to the
+// upstream requests that go to the configured origin.
 type headerTransport struct {
 	// base carries the wrapped round tripper.
 	base http.RoundTripper
+	// origin holds the lower-case scheme://host[:port] that receives the
+	// headers and the bearer token; requests to other origins get neither.
+	origin string
 	// header holds the fixed headers.
 	header http.Header
 	// bearer holds the optional bearer token value.
@@ -180,16 +184,22 @@ type headerTransport struct {
 	saw401 atomic.Bool
 }
 
-// RoundTrip clones the request, adds the headers, and sends it.
+// RoundTrip clones the request, adds the headers when the request goes to
+// the configured origin, and sends it.
 func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// out holds the cloned request with the added headers.
 	out := req.Clone(req.Context())
-	// name holds one header name for copying.
-	for name, values := range t.header {
-		out.Header[name] = append([]string{}, values...)
-	}
-	if t.bearer != "" && out.Header.Get("Authorization") == "" {
-		out.Header.Set("Authorization", "Bearer "+t.bearer)
+	// sameOrigin reports whether the request targets the configured origin,
+	// so a redirect to another origin never receives the secrets.
+	sameOrigin := t.origin != "" && strings.ToLower(req.URL.Scheme+"://"+req.URL.Host) == t.origin
+	if sameOrigin {
+		// name holds one header name for copying.
+		for name, values := range t.header {
+			out.Header[name] = append([]string{}, values...)
+		}
+		if t.bearer != "" && out.Header.Get("Authorization") == "" {
+			out.Header.Set("Authorization", "Bearer "+t.bearer)
+		}
 	}
 	// base holds the wrapped transport, defaulting to http.DefaultTransport.
 	base := t.base

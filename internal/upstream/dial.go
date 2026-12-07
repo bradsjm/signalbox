@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -320,8 +321,18 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 		row.probe.end(stepConnect, err)
 		return dialResult{}, err
 	}
-	// ht carries the resolved headers and records HTTP 401 responses.
-	ht := &headerTransport{header: header, bearer: bearer}
+	// remoteURL holds the parsed endpoint whose origin receives the headers.
+	remoteURL, err := url.Parse(row.spec.Remote.URL)
+	if err != nil {
+		row.probe.end(stepConnect, err)
+		return dialResult{}, fmt.Errorf("upstream: remote url: %w", err)
+	}
+	// ht carries the resolved headers, sends them to the configured origin
+	// only, and records HTTP 401 responses.
+	ht := &headerTransport{
+		header: header, bearer: bearer,
+		origin: strings.ToLower(remoteURL.Scheme + "://" + remoteURL.Host),
+	}
 	// httpClient sends every upstream request with the resolved headers.
 	httpClient := &http.Client{Transport: ht}
 	// transport holds the client transport for the configured mode.

@@ -346,9 +346,15 @@ func (m *Manager) Apply(serverID string) {
 	// row holds the reloaded row; a missing row means deletion.
 	row, err := m.loadRowLocked(serverID)
 	if err != nil {
-		// sup holds the supervisor to remove after a delete.
+		// deleted reports that the row is gone; other errors may be transient.
+		deleted := errors.Is(err, sql.ErrNoRows)
+		if !deleted {
+			slog.Warn("upstream apply load server", "server", serverID, "error", err)
+		}
+		// sup holds the supervisor to remove after a delete or to wake after
+		// a load error, where the supervise loop reloads and handles it.
 		if sup, ok := m.sups[serverID]; ok {
-			sup.removed = true
+			sup.removed = deleted
 			m.pokeLocked(sup)
 		}
 		m.mu.Unlock()
@@ -840,6 +846,10 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			if evicted {
 				m.mu.Lock()
 				m.noteReadyExitLocked(sup)
+				if sup.failures >= maxConsecutiveFailures {
+					// A latched supervisor must not keep reporting Ready.
+					m.setStateLocked(sup, StateFailed, false, "container exited", "", "")
+				}
 				m.mu.Unlock()
 			}
 			return false
@@ -1577,84 +1587,78 @@ func templateURI(template *mcp.ResourceTemplate) string {
 	return template.URITemplate
 }
 
-// fetchAllTools returns every tool across list pages.
-func fetchAllTools(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Tool, error) {
-	// out holds the accumulated tools.
-	var out []*mcp.Tool
+// maxListPages bounds the list pages fetched from one upstream, so a server
+// that never ends its cursor chain cannot loop the refresh forever.
+const maxListPages = 100
+
+// fetchPages collects every item across list pages and stops with an error
+// after maxListPages pages.
+func fetchPages[T any](ctx context.Context, page func(ctx context.Context, cursor string) ([]T, string, error)) ([]T, error) {
+	// out holds the accumulated items.
+	var out []T
 	// cursor holds the pagination position.
 	cursor := ""
-	for {
-		// page holds one tool list page.
-		page, err := sess.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
+	for range maxListPages {
+		// items holds one page and next the cursor of the following page.
+		items, next, err := page(ctx, cursor)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, page.Tools...)
-		if page.NextCursor == "" {
+		out = append(out, items...)
+		if next == "" {
 			return out, nil
 		}
-		cursor = page.NextCursor
+		cursor = next
 	}
+	return nil, fmt.Errorf("upstream: list has more than %d pages", maxListPages)
+}
+
+// fetchAllTools returns every tool across list pages.
+func fetchAllTools(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Tool, error) {
+	return fetchPages(ctx, func(ctx context.Context, cursor string) ([]*mcp.Tool, string, error) {
+		// page holds one tool list page.
+		page, err := sess.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
+		if err != nil {
+			return nil, "", err
+		}
+		return page.Tools, page.NextCursor, nil
+	})
 }
 
 // fetchAllPrompts returns every prompt across list pages.
 func fetchAllPrompts(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Prompt, error) {
-	// out holds the accumulated prompts.
-	var out []*mcp.Prompt
-	// cursor holds the pagination position.
-	cursor := ""
-	for {
+	return fetchPages(ctx, func(ctx context.Context, cursor string) ([]*mcp.Prompt, string, error) {
 		// page holds one prompt list page.
 		page, err := sess.ListPrompts(ctx, &mcp.ListPromptsParams{Cursor: cursor})
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		out = append(out, page.Prompts...)
-		if page.NextCursor == "" {
-			return out, nil
-		}
-		cursor = page.NextCursor
-	}
+		return page.Prompts, page.NextCursor, nil
+	})
 }
 
 // fetchAllResources returns every resource across list pages.
 func fetchAllResources(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Resource, error) {
-	// out holds the accumulated resources.
-	var out []*mcp.Resource
-	// cursor holds the pagination position.
-	cursor := ""
-	for {
+	return fetchPages(ctx, func(ctx context.Context, cursor string) ([]*mcp.Resource, string, error) {
 		// page holds one resource list page.
 		page, err := sess.ListResources(ctx, &mcp.ListResourcesParams{Cursor: cursor})
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		out = append(out, page.Resources...)
-		if page.NextCursor == "" {
-			return out, nil
-		}
-		cursor = page.NextCursor
-	}
+		return page.Resources, page.NextCursor, nil
+	})
 }
 
 // fetchAllTemplates returns every resource template across list pages.
 func fetchAllTemplates(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.ResourceTemplate, error) {
-	// out holds the accumulated templates.
-	var out []*mcp.ResourceTemplate
-	// cursor holds the pagination position.
-	cursor := ""
-	for {
+	return fetchPages(ctx, func(ctx context.Context, cursor string) ([]*mcp.ResourceTemplate, string, error) {
 		// page holds one template list page.
 		page, err := sess.ListResourceTemplates(ctx, &mcp.ListResourceTemplatesParams{Cursor: cursor})
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		out = append(out, page.ResourceTemplates...)
-		if page.NextCursor == "" {
-			return out, nil
-		}
-		cursor = page.NextCursor
-	}
+		return page.ResourceTemplates, page.NextCursor, nil
+	})
 }
 
 // watchEvents restarts servers whose containers die or run out of memory.

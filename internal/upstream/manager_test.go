@@ -5,6 +5,13 @@
 // Defect: a wrong transition strands a server, restarts forever, or
 // advertises capabilities the gateway must not use.
 // No stronger test covers this: integration tests cannot script the clock.
+//
+// Contract (latch and Apply): a latched supervisor never reports Ready, and
+// only a deleted row removes a supervisor (a failed row load keeps it).
+// Defect: evictions latched the supervisor while it reported Ready; an
+// unparsable spec dropped the supervisor and its volumes.
+// No stronger test covers this: the other tests latch through dial failures
+// and never corrupt the row.
 package upstream
 
 import (
@@ -1242,5 +1249,97 @@ func TestClientDeclaresNoRoots(t *testing.T) {
 	}
 	if got.Elicitation != nil || got.Sampling != nil {
 		t.Fatalf("capabilities declare elicitation or sampling: %+v", got)
+	}
+}
+
+// TestEvictionLatchReportsFailed checks that a supervisor that five Docker
+// evictions latched reports Failed. Contract: a latched supervisor never
+// reports Ready. Defect: the eviction branch counted the failure but kept
+// the state Ready and healthy while the supervisor stopped restarting.
+// No existing test covers eviction latching: TestStaleDieEventIgnored
+// covers one eviction only.
+func TestEvictionLatchReportsFailed(t *testing.T) {
+	// fx holds the manager with one container name for every dial.
+	fx := newTestFixture(t)
+	// n counts dial attempts.
+	n := 0
+	fx.manager.dialFn = func(context.Context, serverRow, *supervisor) (dialResult, error) {
+		n++
+		fx.dials <- n
+		return dialResult{containerName: "c-evict", done: make(chan struct{}), cleanup: func(context.Context) {}}, nil
+	}
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	// Five Ready-then-evict cycles inside 5 min of fake time latch the supervisor.
+	for range 5 {
+		fx.waitDial(t)
+		fx.waitState(t, StateReady)
+		<-fx.refreshes
+		fx.manager.handleDockerEvent("c-evict")
+	}
+	// ev holds the Failed event the latch must report.
+	ev := fx.waitState(t, StateFailed)
+	if ev.healthy {
+		t.Fatalf("Failed event healthy = true, want false")
+	}
+	if got, _ := fx.manager.Status("s1"); got.State != StateFailed || got.Healthy {
+		t.Fatalf("Status() = %q healthy=%v, want Failed and unhealthy", got.State, got.Healthy)
+	}
+}
+
+// TestApplyKeepsServerOnLoadError checks that a failed row load does not
+// delete a server. Contract: only a deleted row removes a server and its
+// volumes. Defect: Apply treated an unparsable spec as a deletion and
+// dropped the supervisor.
+// No existing test covers Apply with a load error.
+func TestApplyKeepsServerOnLoadError(t *testing.T) {
+	// fx holds the manager with always-failing dials, so the supervisor
+	// latches and parks in the wake wait.
+	fx := newTestFixture(t)
+	fx.failDialer(100, nil)
+	// ctx ends with the test.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateFailed)
+	for _, d := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second} {
+		advanceUntil(t, fx, d, "retry dial", fx.dials)
+		fx.waitState(t, StateFailed)
+	}
+	// An unparsable spec makes the next row load fail without deleting the row.
+	if err := fx.store.UpdateServer(ctx, "s1", store.UpdateServerParams{
+		DisplayName: "Echo", Kind: KindContainerStdio, Enabled: true,
+		Spec: `{not json`, CallTimeoutMs: 120000,
+	}); err != nil {
+		t.Fatalf("UpdateServer() = %v", err)
+	}
+	fx.manager.Apply("s1")
+	// A kept supervisor reloads, logs the error, and waits 5 s before the
+	// next try; no other code path arms a 5 s timer here.
+	for armed := false; !armed; {
+		select {
+		case <-fx.clock.signals:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no 5 s retry timer after Apply with a load error")
+		}
+		for _, d := range fx.clock.Waits() {
+			armed = armed || d == 5*time.Second
+		}
+	}
+	if _, ok := fx.manager.Status("s1"); !ok {
+		t.Fatalf("Status(s1) found no supervisor after a load error, want it kept")
 	}
 }

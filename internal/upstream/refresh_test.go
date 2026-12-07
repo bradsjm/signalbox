@@ -7,6 +7,10 @@
 // every client tool list stay stale; or a long reason loses its first line.
 // No stronger test covers this: the manager tests stub the refresh path, and
 // the integration tests cannot place a notification inside a running fetch.
+//
+// Contract (pagination): a list fetch stops with an error after 100 pages.
+// Defect: an upstream that never ends its cursor chain loops the refresh
+// forever. No stronger test covers this: no other test pages a list.
 package upstream
 
 import (
@@ -111,5 +115,24 @@ func TestCompactErrorKeepsStartAndEnd(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, head) || !strings.HasSuffix(got, tail) {
 		t.Fatalf("reason lost its start or end: %q ... %q", got[:40], got[len(got)-40:])
+	}
+}
+
+// TestFetchPagesStopsAtLimit checks that a list that never ends returns an
+// error. Contract: pagination stops after 100 pages. Defect: the fetch
+// followed NextCursor without a bound and looped forever on a hostile
+// upstream. No existing test covers pagination.
+func TestFetchPagesStopsAtLimit(t *testing.T) {
+	// calls counts page function runs.
+	calls := 0
+	_, err := fetchPages(context.Background(), func(context.Context, string) ([]int, string, error) {
+		calls++
+		return []int{calls}, "next", nil
+	})
+	if err == nil {
+		t.Fatalf("fetchPages() = nil, want an error for an endless list")
+	}
+	if calls != 100 {
+		t.Fatalf("page function ran %d times, want 100", calls)
 	}
 }

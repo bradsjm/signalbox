@@ -5,6 +5,10 @@
 // container runtime or the remote dial (for example a remote server with
 // env, or a container-http server without a port).
 // No stronger test covers this: no earlier test exercises ServerSpec.
+//
+// Contract (container path): a container-http path is empty or starts with
+// "/" and has no "?", "#", or "\".
+// Defect: a path such as "@169.254.169.254/x" moved the request to another host.
 package upstream
 
 import (
@@ -59,6 +63,8 @@ func TestServerSpecValidate(t *testing.T) {
 		// wantDocker marks cases enforced by the slice 2 container policy.
 		// wantDockerErr is the docker sentinel the case expects.
 		wantDockerErr error
+		// wantPath is the expected PathError path, empty to skip the check.
+		wantPath string
 	}{
 		{name: "valid stdio", m: mutate{base: "stdio"}, want: nil},
 		{name: "valid http", m: mutate{base: "http"}, want: nil},
@@ -131,6 +137,13 @@ func TestServerSpecValidate(t *testing.T) {
 		{name: "http port max ok", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Port = 65535 }}, want: nil},
 		{name: "http network none", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Runtime.Network = NetworkNone }}, want: ErrSpecNetwork},
 		{name: "http bad network", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Runtime.Network = "mesh" }}, want: ErrSpecNetwork},
+		{name: "http path without slash", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Path = "mcp" }}, want: ErrSpecPath, wantPath: "container.path"},
+		{name: "http path host injection", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Path = "@169.254.169.254/x" }}, want: ErrSpecPath, wantPath: "container.path"},
+		{name: "http path query", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Path = "/mcp?x" }}, want: ErrSpecPath, wantPath: "container.path"},
+		{name: "http path fragment", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Path = "/mcp#x" }}, want: ErrSpecPath, wantPath: "container.path"},
+		{name: "http path backslash", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Path = `/mcp\x` }}, want: ErrSpecPath, wantPath: "container.path"},
+		{name: "http path slash ok", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Path = "/mcp" }}, want: nil},
+		{name: "http path empty ok", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Path = "" }}, want: nil},
 		{name: "stdio with port", m: mutate{base: "stdio", breakRule: func(s *ServerSpec) { s.Container.Port = 8080 }}, want: ErrSpecPortUnused},
 		{name: "stdio with path", m: mutate{base: "stdio", breakRule: func(s *ServerSpec) { s.Container.Path = "/mcp" }}, want: ErrSpecPortUnused},
 		{name: "package bad ecosystem", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.Ecosystem = "cargo" }}, want: ErrSpecPackage},
@@ -191,6 +204,9 @@ func TestServerSpecValidate(t *testing.T) {
 			var perr *PathError
 			if !errors.As(err, &perr) || perr.Path == "" {
 				t.Fatalf("Validate() = %v, want a *PathError with a path", err)
+			}
+			if tc.wantPath != "" && perr.Path != tc.wantPath {
+				t.Fatalf("Validate() path = %q, want %q", perr.Path, tc.wantPath)
 			}
 		})
 	}

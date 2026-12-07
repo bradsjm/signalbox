@@ -94,6 +94,8 @@ var (
 	ErrSpecPort = errors.New("upstream: container-http needs port 1-65535")
 	// ErrSpecPortUnused reports a port or path on a non-HTTP container kind.
 	ErrSpecPortUnused = errors.New("upstream: port and path apply to container-http only")
+	// ErrSpecPath reports a container-http path that could redirect the request.
+	ErrSpecPath = errors.New(`must start with "/" and contain no "?", "#", or "\"`)
 	// ErrSpecNetwork reports a container-http server without network access.
 	ErrSpecNetwork = errors.New("upstream: container-http requires network access")
 	// ErrSpecPackage reports a package source without an ecosystem or name.
@@ -333,6 +335,9 @@ func validateContainerSource(kind string, c *ContainerSource) error {
 	if kind == KindContainerHTTP {
 		if c.Port < 1 || c.Port > 65535 {
 			return field("container.port", ErrSpecPort)
+		}
+		if c.Path != "" && (!strings.HasPrefix(c.Path, "/") || strings.ContainsAny(c.Path, `?#\`)) {
+			return field("container.path", ErrSpecPath)
 		}
 		return nil
 	}
