@@ -7,7 +7,7 @@
 // menu matches the page.
 // No stronger test covers it: the Go tests stop at the API, and index.html has its own inline
 // script that this module must stay compatible with (same key and values).
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getStoredScheme, SCHEME_KEY, type SchemeStorage, setScheme } from "./theme";
 
 /** Builds an in-memory storage over a plain object. */
@@ -28,6 +28,11 @@ function fakeStorage(initial: Record<string, string> = {}): SchemeStorage & {
     },
   };
 }
+
+// Resets the module's last applied choice so no test depends on the order of the others.
+afterEach(() => {
+  setScheme("system", fakeStorage(), null);
+});
 
 describe("setScheme", () => {
   it("stores a pinned scheme, removes the key for system, and updates the meta content", () => {

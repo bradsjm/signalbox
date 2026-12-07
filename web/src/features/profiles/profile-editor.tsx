@@ -301,7 +301,8 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
     queries: (servers.data ?? []).map((server) => getGetServerCapabilitiesQueryOptions(server.id)),
     combine: (results) => ({
       pending: results.some((result) => result.isPending),
-      failed: results.filter((result) => result.isError),
+      // A failed background refetch keeps its earlier data, so only a failure without data blocks.
+      failed: results.filter((result) => result.isError && !result.data),
       tools: results.map((result) => result.data?.tools ?? []),
     }),
   });
