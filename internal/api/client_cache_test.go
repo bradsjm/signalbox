@@ -26,7 +26,7 @@ func TestClients_UpdateReloadsStaleCache(t *testing.T) {
 		t.Fatalf("CreateProfile() = %v", err)
 	}
 	// The store moves to "other" without a cache reload, so the cache holds "default".
-	if err := e.st.UpdateClient(e.ctx, id, "stale", "", "other"); err != nil {
+	if _, err := e.st.UpdateClient(e.ctx, id, "stale", "", "other"); err != nil {
 		t.Fatalf("UpdateClient() = %v", err)
 	}
 	if got, _ := e.cache.ProfileOf(id); got != "default" {

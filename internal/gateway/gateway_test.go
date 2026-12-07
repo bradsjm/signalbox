@@ -1503,7 +1503,7 @@ func TestGateway_DropProfileDuringLegacyCall(t *testing.T) {
 	}
 	_, inFlight := startLegacyProgressCall(t, env, "token-drop")
 	// The client moves to default first: the profile row is restricted while a client uses it.
-	if err := env.st.UpdateClient(env.ctx, "c1", "c1", "", "default"); err != nil {
+	if _, err := env.st.UpdateClient(env.ctx, "c1", "c1", "", "default"); err != nil {
 		t.Fatalf("UpdateClient() = %v", err)
 	}
 	if err := env.st.DeleteProfile(env.ctx, "p"); err != nil {
@@ -1568,7 +1568,7 @@ func TestGateway_ProfileMoveClosesStaleSession(t *testing.T) {
 		close(ended)
 	}()
 	// The move reaches the policy cache without DisconnectClient.
-	if err := env.st.UpdateClient(env.ctx, "c1", "c1", "", "default"); err != nil {
+	if _, err := env.st.UpdateClient(env.ctx, "c1", "c1", "", "default"); err != nil {
 		t.Fatalf("UpdateClient() = %v", err)
 	}
 	if err := env.cache.Reload(env.ctx); err != nil {

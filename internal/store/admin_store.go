@@ -185,19 +185,40 @@ func (s *Store) GetClient(ctx context.Context, id string) (db.Client, error) {
 	return s.reads.GetClientByID(ctx, id)
 }
 
-// UpdateClient writes the editable client fields.
-func (s *Store) UpdateClient(ctx context.Context, id, name, description, profileID string) error {
-	// rows holds the affected row count; zero means the client is missing.
-	rows, err := s.writes.UpdateClient(ctx, db.UpdateClientParams{
-		Name: name, Description: description, ProfileID: profileID, UpdatedAt: nowMillis(), ID: id,
-	})
+// UpdateClient writes the editable client fields and returns the profile ID
+// that the write replaced. The read and the write share one transaction, so
+// the returned profile is the one this write changed, even when other client
+// writes run at the same time. A missing client returns sql.ErrNoRows.
+func (s *Store) UpdateClient(ctx context.Context, id, name, description, profileID string) (string, error) {
+	// tx holds the write transaction for the read and the update.
+	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return "", fmt.Errorf("begin update client: %w", err)
 	}
-	if rows == 0 {
-		return sql.ErrNoRows
+	// q runs the generated queries inside the transaction.
+	q := s.writes.WithTx(tx)
+	// done rolls the transaction back unless the commit clears it.
+	done := false
+	defer func() {
+		if !done {
+			_ = tx.Rollback()
+		}
+	}()
+	// cur holds the client row before the update.
+	cur, err := q.GetClientByID(ctx, id)
+	if err != nil {
+		return "", err
 	}
-	return nil
+	if _, err := q.UpdateClient(ctx, db.UpdateClientParams{
+		Name: name, Description: description, ProfileID: profileID, UpdatedAt: nowMillis(), ID: id,
+	}); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("commit update client: %w", err)
+	}
+	done = true
+	return cur.ProfileID, nil
 }
 
 // SetClientToken replaces the token hash and prefix of one client, which

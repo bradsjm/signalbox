@@ -239,29 +239,32 @@ func (s *service) createClient(ctx context.Context, in *CreateClientInput) (*Cli
 	return &ClientTokenOutput{Body: ClientWithToken{Client: clientOf(row), Token: token}}, nil
 }
 
-// updateClient changes a client, reloads the cache, and ends the client's
-// sessions. The reload is unconditional: a profile comparison against a read
-// outside the write can miss a concurrent change and leave the cache on a
-// profile that the database no longer holds.
+// updateClient changes a client and always reloads the token cache, so the
+// cache never keeps a profile that the database no longer holds. It ends the
+// client's sessions when the write changed the profile or the cache served
+// another profile; a rename keeps them.
 func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*ClientOutput, error) {
 	if err := s.requireProfile(ctx, in.Body.ProfileID); err != nil {
 		return nil, err
 	}
-	if err := s.Store.UpdateClient(ctx, in.ID, in.Body.Name, in.Body.Description, in.Body.ProfileID); err != nil {
+	// served holds the profile that the token cache serves to open sessions
+	// before this write; cached reports a cached client.
+	served, cached := s.Policy.ProfileOf(in.ID)
+	// previous holds the profile that this write replaced in the database.
+	previous, err := s.Store.UpdateClient(ctx, in.ID, in.Body.Name, in.Body.Description, in.Body.ProfileID)
+	if err != nil {
 		return nil, notFound(err, "client")
 	}
-	// served holds the profile that the token cache served before this
-	// reload, which open sessions use; read after the commit so a concurrent
-	// update that already reloaded counts.
-	served, cached := s.Policy.ProfileOf(in.ID)
 	// reloadCtx outlives a request that is cancelled after the commit.
 	reloadCtx, cancel := postCommitContext(ctx)
 	defer cancel()
 	if err := s.Policy.Reload(reloadCtx); err != nil {
 		return nil, err
 	}
-	// Only a profile change ends sessions; a rename keeps them.
-	if !cached || served != in.Body.ProfileID {
+	// A profile change in the database or a stale cache ends sessions; a
+	// rename keeps them. Another reload between the write and this one can
+	// refresh the cache, so the database comparison decides on its own.
+	if previous != in.Body.ProfileID || !cached || served != in.Body.ProfileID {
 		s.Gateway.DisconnectClient(in.ID)
 	}
 	s.audit(ctx, "client.updated", "client", in.ID, "Client "+in.Body.Name+" updated")
