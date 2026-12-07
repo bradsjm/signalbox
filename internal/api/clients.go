@@ -250,8 +250,19 @@ func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*Cli
 	if err := s.Store.UpdateClient(ctx, in.ID, in.Body.Name, in.Body.Description, in.Body.ProfileID); err != nil {
 		return nil, notFound(err, "client")
 	}
-	if err := s.reloadAndDisconnect(ctx, in.ID); err != nil {
+	// served holds the profile that the token cache served before this
+	// reload, which open sessions use; read after the commit so a concurrent
+	// update that already reloaded counts.
+	served, cached := s.Policy.ProfileOf(in.ID)
+	// reloadCtx outlives a request that is cancelled after the commit.
+	reloadCtx, cancel := postCommitContext(ctx)
+	defer cancel()
+	if err := s.Policy.Reload(reloadCtx); err != nil {
 		return nil, err
+	}
+	// Only a profile change ends sessions; a rename keeps them.
+	if !cached || served != in.Body.ProfileID {
+		s.Gateway.DisconnectClient(in.ID)
 	}
 	s.audit(ctx, "client.updated", "client", in.ID, "Client "+in.Body.Name+" updated")
 	return s.getClient(ctx, &IDInput{ID: in.ID})
