@@ -25,6 +25,9 @@ const META_CONTENT: Record<SchemeChoice, string> = {
   dark: "dark",
 };
 
+/** Last choice applied in this page; the fallback snapshot when storage is blocked. */
+let lastChoice: SchemeChoice | undefined;
+
 /** Callbacks of mounted hooks; every scheme change calls them. */
 const listeners = new Set<() => void>();
 
@@ -52,7 +55,10 @@ function browserStorage(): SchemeStorage | undefined {
   }
 }
 
-/** Reads the stored choice; anything but `light` or `dark` means `system`. */
+/**
+ * Reads the stored choice; anything but `light` or `dark` means `system`. A blocked storage
+ * returns the last choice applied in this page, or `system` before any.
+ */
 export function getStoredScheme(
   storage: SchemeStorage | undefined = browserStorage(),
 ): SchemeChoice {
@@ -61,7 +67,7 @@ export function getStoredScheme(
     const raw = storage?.getItem(SCHEME_KEY);
     return raw === "light" || raw === "dark" ? raw : "system";
   } catch {
-    return "system";
+    return lastChoice ?? "system";
   }
 }
 
@@ -83,6 +89,7 @@ export function setScheme(
   } catch {
     // A blocked storage cannot persist the choice; the meta update below still applies it.
   }
+  lastChoice = choice;
   if (meta) {
     meta.content = META_CONTENT[choice];
   }

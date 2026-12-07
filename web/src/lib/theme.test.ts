@@ -62,7 +62,7 @@ describe("setScheme", () => {
     setScheme("dark", blocked, meta);
 
     expect(meta.content).toBe("dark");
-    expect(getStoredScheme(blocked)).toBe("system");
+    expect(getStoredScheme(blocked)).toBe("dark");
   });
 });
 

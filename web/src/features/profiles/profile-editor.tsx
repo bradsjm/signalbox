@@ -301,6 +301,7 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
     queries: (servers.data ?? []).map((server) => getGetServerCapabilitiesQueryOptions(server.id)),
     combine: (results) => ({
       pending: results.some((result) => result.isPending),
+      failed: results.filter((result) => result.isError),
       tools: results.map((result) => result.data?.tools ?? []),
     }),
   });
@@ -331,10 +332,11 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
     !clients.data ||
     !settings.data ||
     capabilities.pending ||
+    capabilities.failed.length > 0 ||
     (profileId !== undefined && !profile.data)
   ) {
     /** Queries that the editor needs; the profile query stays idle for a new profile. */
-    const required = [servers, clients, settings, profile];
+    const required = [servers, clients, settings, profile, ...capabilities.failed];
     if (required.some((query) => query.isError)) {
       return <LoadError queries={required} />;
     }
