@@ -11,6 +11,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { copyText } from "@/lib/clipboard";
 import { formatUptime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { reconnectLive } from "@/live/live-provider";
@@ -37,7 +38,7 @@ function EndpointCopy() {
         size="icon"
         aria-label="Copy MCP endpoint URL"
         onClick={() => {
-          navigator.clipboard.writeText(endpoint).then(
+          copyText(endpoint).then(
             () => toast.success("Endpoint URL copied."),
             () => toast.error("Copy failed. Select the URL and copy it by hand."),
           );

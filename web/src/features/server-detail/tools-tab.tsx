@@ -30,6 +30,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { profilesIncluding } from "@/features/profiles/profile-rules";
+import { copyText } from "@/lib/clipboard";
 import { annotationChips } from "./annotation-chips";
 import { schemaParams } from "./schema-params";
 import type { ServerTabProps } from "./server-tab-props";
@@ -120,7 +121,7 @@ function JsonDialog({ tool, onClose }: JsonDialogProps) {
           <Button
             variant="outline"
             onClick={() => {
-              navigator.clipboard.writeText(output ? `${input}\n\n${output}` : input).then(
+              copyText(output ? `${input}\n\n${output}` : input).then(
                 () => toast.success("Schema copied."),
                 () => toast.error("Copy failed. Select the text and copy it by hand."),
               );

@@ -3,9 +3,11 @@
 // `light` or `dark` and treats every other value as `system`.
 // Defect: a `system` choice that leaves the stored value in place, a meta element that is not
 // updated, or a blocked storage that throws would pin the wrong scheme or break the theme menu.
+// With storage blocked or missing, `getStoredScheme` returns the last applied choice so the theme
+// menu matches the page.
 // No stronger test covers it: the Go tests stop at the API, and index.html has its own inline
 // script that this module must stay compatible with (same key and values).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getStoredScheme, SCHEME_KEY, type SchemeStorage, setScheme } from "./theme";
 
 /** Builds an in-memory storage over a plain object. */
@@ -62,7 +64,17 @@ describe("setScheme", () => {
     setScheme("dark", blocked, meta);
 
     expect(meta.content).toBe("dark");
-    expect(getStoredScheme(blocked)).toBe("system");
+    expect(getStoredScheme(blocked)).toBe("dark");
+  });
+
+  it("keeps the applied choice when the browser storage is missing", () => {
+    vi.stubGlobal("localStorage", undefined);
+    try {
+      setScheme("light", undefined, { content: "light dark" });
+      expect(getStoredScheme()).toBe("light");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

@@ -1,6 +1,7 @@
 import { Check, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/clipboard";
 
 /** Milliseconds that the Copied or Copy failed message stays visible. */
 const FEEDBACK_MS = 2000;
@@ -33,7 +34,7 @@ export function CopyButton({ text, label }: CopyButtonProps) {
         aria-label={label}
         onClick={() => {
           clearTimeout(timer.current);
-          navigator.clipboard.writeText(text).then(
+          copyText(text).then(
             () => setResult("copied"),
             () => setResult("failed"),
           );
