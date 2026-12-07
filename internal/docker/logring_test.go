@@ -39,7 +39,7 @@ func TestLogRingSlowSubscriber(t *testing.T) {
 	// ring holds the buffer under test.
 	ring := NewLogRing()
 	// sub holds a subscribed channel that is never read.
-	sub, cancel := ring.Subscribe()
+	_, sub, cancel := ring.Follow()
 	defer cancel()
 	// finished closes when the producer push loop completes.
 	finished := make(chan struct{})

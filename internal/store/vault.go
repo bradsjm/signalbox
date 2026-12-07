@@ -318,19 +318,6 @@ func (s *Store) RenameSecret(ctx context.Context, id, name string) error {
 	return nil
 }
 
-// DeleteSecret removes the secret record.
-func (s *Store) DeleteSecret(ctx context.Context, id string) error {
-	// rows holds the number of deleted secret rows.
-	rows, err := s.writes.DeleteSecret(ctx, id)
-	if err != nil {
-		return fmt.Errorf("delete secret: %w", err)
-	}
-	if rows == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 // DeleteSecretUnused removes the secret unless a server spec references it.
 // The reference scan and the delete run in one write transaction, so a
 // concurrent server write cannot slip a reference in between. referenced

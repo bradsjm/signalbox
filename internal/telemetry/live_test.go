@@ -288,4 +288,16 @@ func TestLive_ForgetRemovesDeletedServerAndClientWithTheirEdges(t *testing.T) {
 		len(snap.ToolEdges) != 1 || snap.ToolEdges[0].ClientID != "c1" {
 		t.Fatalf("after ForgetClient(c2): edges %+v, tool edges %+v; want only c1->s2", snap.Edges, snap.ToolEdges)
 	}
+	// Reports that arrive after the delete: the supervisor teardown of s1,
+	// a call of c2 that was in flight, and in-flight counts of both.
+	l.ServerState("s1", "Disabled", false)
+	l.InFlight("c2", "s2", -1)
+	l.InFlight("c1", "s1", -1)
+	l.recordCall(okCall("c2", "s2", "echo", time.Millisecond))
+	l.recordCall(okCall("c1", "s1", "echo", time.Millisecond))
+	snap = l.Snapshot()
+	if len(snap.Servers) != 1 || len(snap.Clients) != 1 || len(snap.Edges) != 1 || len(snap.ToolEdges) != 1 {
+		t.Fatalf("after late reports: servers %+v, clients %+v, edges %+v, tool edges %+v; want only s2, c1, c1->s2",
+			snap.Servers, snap.Clients, snap.Edges, snap.ToolEdges)
+	}
 }

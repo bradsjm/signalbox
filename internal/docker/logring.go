@@ -51,12 +51,6 @@ func (l *LogRing) Lines() []string {
 	return out
 }
 
-// Subscribe returns live lines and a cancel function.
-func (l *LogRing) Subscribe() (<-chan string, func()) {
-	_, ch, cancel := l.Follow()
-	return ch, cancel
-}
-
 // Follow returns the buffered lines oldest first together with a live
 // channel and its cancel function. The copy and the registration happen under
 // one lock, so every line is either in the backlog or on the channel, never both.

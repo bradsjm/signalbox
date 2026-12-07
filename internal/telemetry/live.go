@@ -402,6 +402,10 @@ type live struct {
 	pendingActivity []ActivityItem
 	// sessions returns the open legacy session count per client ID, or is nil.
 	sessions func() map[string]int
+	// gone holds the IDs of deleted servers and clients. Calls and state
+	// reports that finish after the delete skip them, so a deleted entry
+	// never returns to the snapshots. IDs are ULIDs and are never reused.
+	gone map[string]struct{}
 }
 
 // newLive creates an empty live state on the given clock.
@@ -413,7 +417,15 @@ func newLive(now func() time.Time) *live {
 		edges:   map[edgeKey]*edgeState{},
 		tools:   map[toolKey]*edgeState{},
 		subs:    map[*subscriber]struct{}{},
+		gone:    map[string]struct{}{},
 	}
+}
+
+// goneLocked reports whether a deleted server or client has the ID. The
+// caller holds l.mu.
+func (l *live) goneLocked(id string) bool {
+	_, ok := l.gone[id]
+	return ok
 }
 
 // IsErrorOutcome reports whether the outcome counts as an error:
@@ -461,7 +473,7 @@ func (l *live) recordCall(c Call) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seenLocked(c.ClientID, c.AgentName, c.AgentVersion, c.Era, now)
-	if c.ServerID != "" {
+	if c.ServerID != "" && !l.goneLocked(c.ClientID) && !l.goneLocked(c.ServerID) {
 		// ek keys the client to server edge.
 		ek := edgeKey{c.ClientID, c.ServerID}
 		// edge holds the counters of the client to server edge.
@@ -499,7 +511,7 @@ func (l *live) recordCall(c Call) {
 // empty label field keeps the stored value, so a request without clientInfo
 // does not erase the label. The caller holds l.mu.
 func (l *live) seenLocked(clientID, agentName, agentVersion, era string, now time.Time) {
-	if clientID == "" {
+	if clientID == "" || l.goneLocked(clientID) {
 		return
 	}
 	// cs holds the client state, created on first sight.
@@ -537,6 +549,9 @@ func (l *live) Seen(clientID, agentName, agentVersion, era string) {
 func (l *live) InFlight(clientID, serverID string, delta int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.goneLocked(clientID) || l.goneLocked(serverID) {
+		return
+	}
 	// ek keys the client to server edge.
 	ek := edgeKey{clientID, serverID}
 	// edge holds the counters of the edge, created on first use.
@@ -585,6 +600,9 @@ func (l *live) takePersist() []ClientLive {
 func (l *live) ServerState(serverID, state string, healthy bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.goneLocked(serverID) {
+		return
+	}
 	// ss holds the server state, created on first report.
 	ss := l.servers[serverID]
 	if ss == nil {
@@ -598,10 +616,12 @@ func (l *live) ServerState(serverID, state string, healthy bool) {
 }
 
 // ForgetServer drops a deleted server and every edge and tool edge that
-// calls it, so later snapshots no longer list them.
+// calls it, so later snapshots no longer list them. Later state reports and
+// calls of the server are ignored.
 func (l *live) ForgetServer(serverID string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.gone[serverID] = struct{}{}
 	delete(l.servers, serverID)
 	// ek holds one edge key.
 	for ek := range l.edges {
@@ -618,10 +638,12 @@ func (l *live) ForgetServer(serverID string) {
 }
 
 // ForgetClient drops a deleted client and every edge and tool edge it owns,
-// so later snapshots no longer list them.
+// so later snapshots no longer list them. Later calls of the client are
+// ignored.
 func (l *live) ForgetClient(clientID string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.gone[clientID] = struct{}{}
 	delete(l.clients, clientID)
 	// ek holds one edge key.
 	for ek := range l.edges {

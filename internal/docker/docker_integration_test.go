@@ -115,9 +115,9 @@ func itSpec(slug string, cmd []string, httpPort int) ContainerSpec {
 func waitReadyLine(t *testing.T, ctx context.Context, logs *LogRing) {
 	t.Helper()
 	// sub receives live log lines.
-	sub, cancel := logs.Subscribe()
+	backlog, sub, cancel := logs.Follow()
 	defer cancel()
-	for _, line := range logs.Lines() {
+	for _, line := range backlog {
 		if strings.Contains(line, "echo-mcp ready") {
 			return
 		}

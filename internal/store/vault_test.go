@@ -78,8 +78,8 @@ func TestVaultRoundTrip(t *testing.T) {
 	if metas[0].CreatedAt == 0 || metas[0].UpdatedAt == 0 {
 		t.Fatalf("ListSecrets timestamps unset: %+v", metas[0])
 	}
-	if err := st.DeleteSecret(ctx, id); err != nil {
-		t.Fatalf("DeleteSecret: %v", err)
+	if err := st.DeleteSecretUnused(ctx, id, func(string) bool { return false }); err != nil {
+		t.Fatalf("DeleteSecretUnused: %v", err)
 	}
 	if _, err := st.RevealSecret(ctx, id); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("RevealSecret after delete = %v, want ErrNotFound", err)
@@ -105,7 +105,7 @@ func TestVaultDuplicateAndUnknown(t *testing.T) {
 	for name, err := range map[string]error{
 		"update": st.UpdateSecretValue(ctx, "no-such-id", "v"),
 		"rename": st.RenameSecret(ctx, "no-such-id", "n"),
-		"delete": st.DeleteSecret(ctx, "no-such-id"),
+		"delete": st.DeleteSecretUnused(ctx, "no-such-id", func(string) bool { return false }),
 	} {
 		if !errors.Is(err, ErrNotFound) {
 			t.Fatalf("%s unknown id = %v, want ErrNotFound", name, err)
