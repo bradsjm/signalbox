@@ -32,6 +32,12 @@ import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { visibleClients } from "../clients/visible-clients";
 import { useProfilePreview } from "./use-profile-preview";
 
+/** Profile with the number of clients that use it; the grid reads both from the row so sorting follows changes. */
+type ProfileRow = Profile & {
+  /** Number of clients that use the profile. */
+  clientCount: number;
+};
+
 /** Props of `ToolCount`. */
 type ToolCountProps = {
   /** Profile whose exposed tools the cell counts. */
@@ -82,7 +88,7 @@ export function ProfilesPage() {
   }, [clients.data, settings.data]);
 
   /** Grid columns. */
-  const columns = useMemo<DataColumn<Profile>[]>(
+  const columns = useMemo<DataColumn<ProfileRow>[]>(
     () => [
       {
         id: "name",
@@ -117,11 +123,9 @@ export function ProfilesPage() {
       {
         id: "clients",
         header: "Clients",
-        accessorFn: (row) => clientCounts.get(row.id) ?? 0,
+        accessorFn: (row) => row.clientCount,
         sortFn: "basic",
-        cell: ({ row }) => (
-          <span className="font-mono">{clientCounts.get(row.original.id) ?? 0}</span>
-        ),
+        cell: ({ row }) => <span className="font-mono">{row.original.clientCount}</span>,
       },
       {
         id: "actions",
@@ -152,20 +156,22 @@ export function ProfilesPage() {
         ),
       },
     ],
-    [clientCounts],
+    [],
   );
 
-  /** Rows after the search. */
-  const rows = useMemo(() => {
+  /** Rows after the search, with client counts added. */
+  const rows = useMemo<ProfileRow[]>(() => {
     /** Lower-case search text. */
     const needle = search.trim().toLowerCase();
-    return (profiles.data ?? []).filter(
-      (profile) =>
-        needle === "" ||
-        profile.name.toLowerCase().includes(needle) ||
-        profile.description.toLowerCase().includes(needle),
-    );
-  }, [profiles.data, search]);
+    return (profiles.data ?? [])
+      .filter(
+        (profile) =>
+          needle === "" ||
+          profile.name.toLowerCase().includes(needle) ||
+          profile.description.toLowerCase().includes(needle),
+      )
+      .map((profile) => ({ ...profile, clientCount: clientCounts.get(profile.id) ?? 0 }));
+  }, [profiles.data, search, clientCounts]);
 
   if (!profiles.data) {
     return profiles.isError ? <LoadError queries={[profiles]} /> : <Skeleton className="h-64" />;

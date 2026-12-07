@@ -187,6 +187,12 @@ describe("buildTopology", () => {
     }
   });
 
+  it("reports no last call time for the Go zero time of an edge whose first call is in flight", () => {
+    const live = liveOf([edge("c-all", "s1", { lastCallAt: "0001-01-01T00:00:00Z", inFlight: 1 })]);
+    const found = buildTopology(input({ live })).edges.find((e) => e.id === "route:c-all|s1");
+    expect(found?.data?.lastCallAt).toBe("");
+  });
+
   it("colors an edge red only for errors in the last minute", () => {
     const live = liveOf([
       edge("c-all", "s1", { calls5m: 3, errors5m: 3, errors60s: 0 }),

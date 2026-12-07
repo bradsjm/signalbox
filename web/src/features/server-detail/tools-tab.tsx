@@ -63,7 +63,12 @@ function EnabledSwitch({ serverId, tool }: EnabledSwitchProps) {
       disabled={update.isPending}
       onCheckedChange={async (enabled) => {
         try {
-          await update.mutateAsync({ id: serverId, name: tool.name, data: { enabled } });
+          // The generated client puts the name into the path unescaped, so the name is encoded here.
+          await update.mutateAsync({
+            id: serverId,
+            name: encodeURIComponent(tool.name),
+            data: { enabled },
+          });
         } catch (error) {
           toast.error(
             `Saving ${tool.name} failed. ${error instanceof Error ? error.message : String(error)}`,

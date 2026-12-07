@@ -1,3 +1,4 @@
+import { useRouter } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnsiUp } from "ansi_up";
 import { Download, Pause, Play } from "lucide-react";
@@ -7,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { redirectToLogin } from "@/lib/session-redirect";
 import { type LogEvents, streamSSE } from "@/live/sse";
 import type { ServerTabProps } from "./server-tab-props";
 
@@ -42,6 +44,8 @@ function streamMessage(error: unknown): string {
 
 /** Logs tab: live container log with ANSI colors, search, follow, pause, and download. */
 export function LogsTab({ server }: ServerTabProps) {
+  /** Router, for the redirect after the session ends. */
+  const router = useRouter();
   /** True for a remote server, which has no container. */
   const remote = server.spec.kind === "remote";
   /** Lines received so far. */
@@ -65,8 +69,8 @@ export function LogsTab({ server }: ServerTabProps) {
     setFollow(true);
   }, [server.id]);
 
-  // Opens the stream, and reopens it after it ends or when the container changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the container name restarts the stream
+  // Opens the stream, and reopens it after it ends or fails, or when the container or the state changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the container name and the state restart the stream
   useEffect(() => {
     if (remote) {
       return;
@@ -94,8 +98,17 @@ export function LogsTab({ server }: ServerTabProps) {
           }
         },
         (error: unknown) => {
-          if (!controller.signal.aborted) {
-            setMessage(streamMessage(error));
+          if (controller.signal.aborted) {
+            return;
+          }
+          if (error instanceof ApiError && error.status === 401) {
+            redirectToLogin(router);
+            return;
+          }
+          setMessage(streamMessage(error));
+          // A stopped server (409) waits for the state change; other errors retry.
+          if (!(error instanceof ApiError && error.status === 409)) {
+            retry = setTimeout(run, RECONNECT_MS);
           }
         },
       );
@@ -105,7 +118,7 @@ export function LogsTab({ server }: ServerTabProps) {
       controller.abort();
       clearTimeout(retry);
     };
-  }, [server.id, remote, server.status.containerName]);
+  }, [server.id, remote, server.status.containerName, server.status.state, router]);
 
   /** Lines that the view shows: the frozen copy while paused, filtered by the search text. */
   const visible = useMemo(() => {

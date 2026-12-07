@@ -303,7 +303,7 @@ export function buildTopology(input: TopologyInput): Topology {
         errors60s: live?.errors60s ?? 0,
         p95Ms: live?.p95Ms ?? 0,
         lastTool: live?.lastTool ?? "",
-        lastCallAt: live?.lastCallAt ?? "",
+        lastCallAt: live && Date.parse(live.lastCallAt) > 0 ? live.lastCallAt : "",
         inFlight,
         pulses: input.live.pulses[edgeKey(clientId, serverId)] ?? NO_PULSES,
         window: input.window,

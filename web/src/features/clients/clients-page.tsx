@@ -41,6 +41,8 @@ type ClientRow = Client & {
   lastSeen: string | undefined;
   /** Calls of the last 24 hours. */
   calls24h: number;
+  /** Name of the client's profile, or the profile ID when the profile is unknown. */
+  profileName: string;
 };
 
 /** Clients page: the client grid with search, the New client dialog, and the one-time token dialog. */
@@ -104,7 +106,7 @@ export function ClientsPage() {
       {
         id: "profile",
         header: "Profile",
-        accessorFn: (row) => profileNames.get(row.profileId) ?? row.profileId,
+        accessorFn: (row) => row.profileName,
         sortFn: "text",
       },
       {
@@ -160,7 +162,7 @@ export function ClientsPage() {
         cell: ({ row }) => <RelativeTime iso={row.original.createdAt} />,
       },
     ],
-    [profileNames],
+    [],
   );
 
   /** Rows after the anonymous rule and the search, with live facts and call counts added. */
@@ -185,9 +187,10 @@ export function ClientsPage() {
           era: live?.era ?? "",
           lastSeen: live?.lastSeen,
           calls24h: calls24h.get(client.id) ?? 0,
+          profileName: profileNames.get(client.profileId) ?? client.profileId,
         };
       });
-  }, [clients.data, settings.data, search, liveClients, calls24h]);
+  }, [clients.data, settings.data, search, liveClients, calls24h, profileNames]);
 
   if (!clients.data || !settings.data) {
     /** Queries that the grid needs. */
