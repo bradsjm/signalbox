@@ -278,7 +278,10 @@ func TestPumpEventsDropsOtherActions(t *testing.T) {
 }
 
 // TestRemoveOrphansSkipsTracked lists two labeled containers from a fake
-// daemon, tracks one, and asserts that only the untracked one is removed.
+// daemon, tracks one, and asserts that only the untracked one is removed. It
+// also lists one empty managed network with a pre-upgrade name and asserts
+// that the connect-time pass removes it, so its address pool is free before
+// the first server network is created.
 func TestRemoveOrphansSkipsTracked(t *testing.T) {
 	// removed records the container IDs that the fake daemon received DELETE for.
 	var removed []string
@@ -292,6 +295,17 @@ func TestRemoveOrphansSkipsTracked(t *testing.T) {
 		case req.Method == http.MethodDelete && strings.Contains(req.URL.Path, "/containers/"):
 			mu.Lock()
 			removed = append(removed, path.Base(req.URL.Path))
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/networks"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"Id":"old-net-id","Name":"sb-net-echo"}]`))
+		case req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/networks/"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"Id":"old-net-id","Name":"sb-net-echo","Containers":{}}`))
+		case req.Method == http.MethodDelete && strings.Contains(req.URL.Path, "/networks/"):
+			mu.Lock()
+			removed = append(removed, "network:"+path.Base(req.URL.Path))
 			mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -312,7 +326,7 @@ func TestRemoveOrphansSkipsTracked(t *testing.T) {
 	if err := r.RemoveOrphans(context.Background()); err != nil {
 		t.Fatalf("RemoveOrphans() = %v", err)
 	}
-	if want := []string{"stranded-id"}; !reflect.DeepEqual(removed, want) {
+	if want := []string{"stranded-id", "network:old-net-id"}; !reflect.DeepEqual(removed, want) {
 		t.Fatalf("removed = %v, want %v", removed, want)
 	}
 }

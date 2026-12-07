@@ -147,6 +147,8 @@ func TestOrphanSweepSkipsContainerBeingStarted(t *testing.T) {
 		switch {
 		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/containers/json"):
 			_, _ = w.Write([]byte(containerList("listed-id", r.containerName(spec))))
+		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/networks"):
+			_, _ = w.Write([]byte(`[]`))
 		case req.Method == http.MethodDelete:
 			mu.Lock()
 			removed = append(removed, path.Base(req.URL.Path))

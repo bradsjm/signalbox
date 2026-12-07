@@ -15,7 +15,7 @@ import (
 type DockerStatus struct {
 	// Mode is none, socket, socket-proxy, or dind.
 	Mode string `json:"mode"`
-	// Connected is true after a successful daemon ping.
+	// Connected is true while the last daemon ping succeeded.
 	Connected bool `json:"connected"`
 	// EngineVersion is the daemon version, empty until connected.
 	EngineVersion string `json:"engineVersion"`

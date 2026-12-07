@@ -60,7 +60,51 @@ func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("docker: remove orphan %q: %w", item.ID, removeErr))
 		}
 	}
+	// Networks emptied by the removals above, or left by an older version
+	// under another name, go now: each holds an address pool that a new
+	// server network needs, and the periodic sweep runs only after 5 min.
+	if _, netErr := r.removeEmptyNetworks(ctx, cli); netErr != nil {
+		errs = append(errs, netErr)
+	}
 	return errors.Join(errs...)
+}
+
+// removeEmptyNetworks removes the managed sb-net-* networks of this
+// installation that no container uses, skipping networks that a start just
+// created or reused. It returns the number of removed networks.
+func (r *Runtime) removeEmptyNetworks(ctx context.Context, cli *client.Client) (int, error) {
+	// nets holds every managed network of this installation for the empty check.
+	// netsErr reports the daemon network list failure.
+	nets, netsErr := cli.NetworkList(ctx, client.NetworkListOptions{
+		Filters: make(client.Filters).
+			Add("label", LabelManaged+"="+LabelValueTrue).
+			Add("label", LabelInstall+"="+r.installID),
+	})
+	if netsErr != nil {
+		return 0, fmt.Errorf("docker: list networks: %w", netsErr)
+	}
+	// removed counts the removed networks.
+	removed := 0
+	// errs collects per-network failures.
+	var errs []error
+	// ownID holds the gateway container ID, empty outside a container.
+	ownID, _ := r.ownContainerID(ctx)
+	// item holds one listed network for the empty-network check.
+	for _, item := range nets.Items {
+		// A network that a start just created or reused has no container yet.
+		if !strings.HasPrefix(item.Name, "sb-net-") || r.startInFlight(item.Name) {
+			continue
+		}
+		// gone reports whether the network was removed.
+		// netErr reports the inspect, disconnect, or remove failure for this network.
+		gone, netErr := removeNetworkIfOnlySelf(ctx, cli, item.ID, ownID)
+		if netErr != nil {
+			errs = append(errs, fmt.Errorf("docker: sweep network %q: %w", item.Name, netErr))
+		} else if gone {
+			removed++
+		}
+	}
+	return removed, errors.Join(errs...)
 }
 
 // owned reports whether this runtime started the container and still owns
@@ -161,32 +205,11 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool, keepSe
 			}
 		}
 	}
-	// nets holds every managed network of this installation for the empty check.
-	// netsErr reports the daemon network list failure.
-	nets, netsErr := cli.NetworkList(ctx, client.NetworkListOptions{
-		Filters: make(client.Filters).
-			Add("label", LabelManaged+"="+LabelValueTrue).
-			Add("label", LabelInstall+"="+r.installID),
-	})
-	if netsErr != nil {
-		return res, errors.Join(append(errs, fmt.Errorf("docker: list networks: %w", netsErr))...)
-	}
-	// ownID holds the gateway container ID, empty outside a container.
-	ownID, _ := r.ownContainerID(ctx)
-	// item holds one listed network for the empty-network check.
-	for _, item := range nets.Items {
-		// A network that a start just created or reused has no container yet.
-		if !strings.HasPrefix(item.Name, "sb-net-") || r.startInFlight(item.Name) {
-			continue
-		}
-		// removed reports whether the network was removed.
-		// netErr reports the inspect, disconnect, or remove failure for this network.
-		removed, netErr := removeNetworkIfOnlySelf(ctx, cli, item.ID, ownID)
-		if netErr != nil {
-			errs = append(errs, fmt.Errorf("docker: sweep network %q: %w", item.Name, netErr))
-		} else if removed {
-			res.Networks++
-		}
+	// removedNets counts the removed empty networks; netErr reports the failures.
+	removedNets, netErr := r.removeEmptyNetworks(ctx, cli)
+	res.Networks += removedNets
+	if netErr != nil {
+		errs = append(errs, netErr)
 	}
 	// volErr reports the volume list or removal failures.
 	var volErr error
