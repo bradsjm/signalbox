@@ -240,10 +240,11 @@ func (m *Manager) stdioResult(row serverRow, sc *docker.StdioContainer, sess *mc
 		logs:            sc.Logs,
 		done:            done,
 		// The container stops first: its end fails the in-flight calls, which
-		// Close would otherwise wait for until their call timeouts.
+		// Close would otherwise wait for until their call timeouts. Close then
+		// only frees local state, so it runs in the background.
 		cleanup: func(ctx context.Context) {
 			_ = sc.Stop(ctx)
-			closeSession(ctx, sess)
+			go func() { _ = sess.Close() }()
 		},
 	}
 }
@@ -311,10 +312,12 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 		containerName:   hc.Name,
 		logs:            hc.Logs,
 		done:            waitChan(sess),
-		// The container stops first, as for stdio containers.
+		// The container stops first, as for stdio containers. Close runs in the
+		// background: its session DELETE goes to a container that is gone and
+		// can wait up to the SDK's 5 s limit.
 		cleanup: func(ctx context.Context) {
 			_ = hc.Stop(ctx)
-			closeSession(ctx, sess)
+			go func() { _ = sess.Close() }()
 		},
 	}, nil
 }
