@@ -28,7 +28,10 @@ type Event struct {
 	ExitCode int
 }
 
-// RemoveOrphans force-removes all labeled containers of this installation.
+// RemoveOrphans force-removes the labeled containers of this installation
+// that this runtime does not track. A tracked container belongs to a running
+// supervisor; a late Connect can run RemoveOrphans after supervisors started
+// containers, and removing those would kill live upstreams.
 func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 	// cli holds the connected engine client.
 	// cliOK reports whether the runtime is connected.
@@ -49,12 +52,24 @@ func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 	var errs []error
 	// item holds one listed container for the orphan removal.
 	for _, item := range found.Items {
+		if r.isTracked(item.ID) {
+			continue
+		}
 		// removeErr reports the per-container force-remove failure.
 		if _, removeErr := cli.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
 			errs = append(errs, fmt.Errorf("docker: remove orphan %q: %w", item.ID, removeErr))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// isTracked reports whether this runtime started the container and still owns it.
+func (r *Runtime) isTracked(id string) bool {
+	// mu guards the tracked map read.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.tracked[id]
+	return ok
 }
 
 // SweepResult counts the objects that one Sweep removed.

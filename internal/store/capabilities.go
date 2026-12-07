@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -80,5 +81,14 @@ func UnmarshalLists(toolsJSON, promptsJSON, resourcesJSON, templatesJSON string)
 	if err := decode(templatesJSON, &out.Templates); err != nil {
 		return CachedLists{}, fmt.Errorf("store: decode templates: %w", err)
 	}
+	// Upstreams can send null list entries; consumers dereference entries, so drop them.
+	out.Tools = slices.DeleteFunc(out.Tools, func(t *mcp.Tool) bool { return t == nil })
+	out.Prompts = slices.DeleteFunc(out.Prompts, func(p *mcp.Prompt) bool { return p == nil })
+	// prompt holds one decoded prompt whose argument list loses null entries.
+	for _, prompt := range out.Prompts {
+		prompt.Arguments = slices.DeleteFunc(prompt.Arguments, func(a *mcp.PromptArgument) bool { return a == nil })
+	}
+	out.Resources = slices.DeleteFunc(out.Resources, func(r *mcp.Resource) bool { return r == nil })
+	out.Templates = slices.DeleteFunc(out.Templates, func(t *mcp.ResourceTemplate) bool { return t == nil })
 	return out, nil
 }

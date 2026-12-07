@@ -239,23 +239,19 @@ func (s *service) createClient(ctx context.Context, in *CreateClientInput) (*Cli
 	return &ClientTokenOutput{Body: ClientWithToken{Client: clientOf(row), Token: token}}, nil
 }
 
-// updateClient changes a client; a profile move reloads the cache and ends the client's sessions.
+// updateClient changes a client, reloads the cache, and ends the client's
+// sessions. The reload is unconditional: a profile comparison against a read
+// outside the write can miss a concurrent change and leave the cache on a
+// profile that the database no longer holds.
 func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*ClientOutput, error) {
-	// old holds the stored client for the profile comparison.
-	old, err := s.Store.GetClient(ctx, in.ID)
-	if err != nil {
-		return nil, notFound(err, "client")
-	}
 	if err := s.requireProfile(ctx, in.Body.ProfileID); err != nil {
 		return nil, err
 	}
 	if err := s.Store.UpdateClient(ctx, in.ID, in.Body.Name, in.Body.Description, in.Body.ProfileID); err != nil {
 		return nil, notFound(err, "client")
 	}
-	if old.ProfileID != in.Body.ProfileID {
-		if err := s.reloadAndDisconnect(ctx, in.ID); err != nil {
-			return nil, err
-		}
+	if err := s.reloadAndDisconnect(ctx, in.ID); err != nil {
+		return nil, err
 	}
 	s.audit(ctx, "client.updated", "client", in.ID, "Client "+in.Body.Name+" updated")
 	return s.getClient(ctx, &IDInput{ID: in.ID})
