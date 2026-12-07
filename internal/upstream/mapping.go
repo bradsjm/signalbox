@@ -88,7 +88,11 @@ func mapToContainer(slug, revision string, spec ServerSpec, resolvedEnv []string
 	switch spec.Kind {
 	case KindContainerStdio, KindContainerHTTP:
 		cs.Image = spec.Container.Image
-		cs.Cmd = append(append([]string{}, spec.Container.Command...), spec.Container.Args...)
+		// A Command replaces the image entrypoint; without one the image entrypoint stays and Args are its arguments.
+		if len(spec.Container.Command) > 0 {
+			cs.Entrypoint = append([]string{}, spec.Container.Command...)
+		}
+		cs.Cmd = append([]string{}, spec.Container.Args...)
 		if spec.Kind == KindContainerHTTP {
 			cs.HTTPPort = spec.Container.Port
 		}
@@ -111,9 +115,10 @@ func mapToContainer(slug, revision string, spec ServerSpec, resolvedEnv []string
 		} else {
 			cs.Image = runnerImagePyPI
 			// ref holds the package reference with an optional version pin.
+			// "latest" is not a PEP 440 version, so it means no pin.
 			ref := spec.Package.Name
-			if spec.Package.Version != "" {
-				ref += "==" + spec.Package.Version
+			if v := spec.Package.Version; v != "" && !strings.EqualFold(v, "latest") {
+				ref += "==" + v
 			}
 			cs.Cmd = append([]string{"uvx", "--quiet", ref}, spec.Package.Args...)
 			cs.Env = append(cs.Env,

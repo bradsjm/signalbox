@@ -50,6 +50,8 @@ func TestMapToContainerKinds(t *testing.T) {
 		spec ServerSpec
 		// wantImage is the expected container image.
 		wantImage string
+		// wantEntrypoint is the expected entrypoint override, nil for the image entrypoint.
+		wantEntrypoint []string
 		// wantCmd is the expected container command line.
 		wantCmd []string
 		// wantCache is the expected cache volume, empty for none.
@@ -64,9 +66,18 @@ func TestMapToContainerKinds(t *testing.T) {
 			spec: ServerSpec{Kind: KindContainerStdio,
 				Container: &ContainerSource{Image: "example.com/mcp:1", Command: []string{"/bin/run"}, Args: []string{"--x"}},
 				Runtime:   &ContainerRuntime{CPUs: 2, MemoryMiB: 512, Network: NetworkFull}},
+			wantImage:      "example.com/mcp:1",
+			wantEntrypoint: []string{"/bin/run"},
+			wantCmd:        []string{"--x"},
+			wantEnv:        []string{"PLAIN=yes"},
+		},
+		{
+			name: "stdio without command keeps the image entrypoint",
+			spec: ServerSpec{Kind: KindContainerStdio,
+				Container: &ContainerSource{Image: "example.com/mcp:1", Args: []string{"--x"}},
+				Runtime:   &ContainerRuntime{CPUs: 2, MemoryMiB: 512, Network: NetworkFull}},
 			wantImage: "example.com/mcp:1",
-			wantCmd:   []string{"/bin/run", "--x"},
-			wantEnv:   []string{"PLAIN=yes"},
+			wantCmd:   []string{"--x"},
 		},
 		{
 			name: "http",
@@ -98,6 +109,24 @@ func TestMapToContainerKinds(t *testing.T) {
 			wantCache: "sb-cache-slug",
 		},
 		{
+			name: "pypi latest has no pin",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg", Version: "Latest"},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "ghcr.io/astral-sh/uv:python3.13-bookworm-slim",
+			wantCmd:   []string{"uvx", "--quiet", "pkg"},
+			wantCache: "sb-cache-slug",
+		},
+		{
+			name: "pypi empty version has no pin",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg"},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "ghcr.io/astral-sh/uv:python3.13-bookworm-slim",
+			wantCmd:   []string{"uvx", "--quiet", "pkg"},
+			wantCache: "sb-cache-slug",
+		},
+		{
 			name: "pypi",
 			spec: ServerSpec{Kind: KindPackage,
 				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg", Version: "3.1.4"},
@@ -115,6 +144,9 @@ func TestMapToContainerKinds(t *testing.T) {
 			got := mapToContainer("slug", "1", tc.spec, env)
 			if got.Image != tc.wantImage {
 				t.Fatalf("Image = %q, want %q", got.Image, tc.wantImage)
+			}
+			if strings.Join(got.Entrypoint, " ") != strings.Join(tc.wantEntrypoint, " ") {
+				t.Fatalf("Entrypoint = %q, want %q", got.Entrypoint, tc.wantEntrypoint)
 			}
 			if tc.wantCmd != nil && strings.Join(got.Cmd, " ") != strings.Join(tc.wantCmd, " ") {
 				t.Fatalf("Cmd = %q, want %q", got.Cmd, tc.wantCmd)

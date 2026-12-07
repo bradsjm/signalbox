@@ -72,14 +72,22 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 	if volErr := r.ensureCacheVolume(ctx, cli, spec); volErr != nil {
 		return nil, volErr
 	}
+	// A cancelled operation must not remove or create a container by name: a replacement may own the name.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	_, _ = cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
+	// The context can end during the remove; skip the create then.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	// created holds the new container ID.
 	// createErr reports the daemon create failure.
 	created, createErr := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Name: name, Config: cfg, HostConfig: hostCfg,
 	})
 	if createErr != nil {
-		// A cancelled create can still have made the container on the daemon.
+		// A create cancelled mid-call can still have made the container; its ID is unknown, so remove it by name.
 		r.discardContainer(ctx, cli, name, "")
 		return nil, fmt.Errorf("docker: create %q: %w", name, createErr)
 	}
