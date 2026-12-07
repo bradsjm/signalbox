@@ -91,10 +91,14 @@ labeled() {
 }
 
 # Prints a line for each labeled container or network left behind; prints nothing when clean.
+# A failed engine query prints a line too, so a check never passes without looking.
 leftovers() {
   local kind ids
   for kind in container network; do
-    ids="$(labeled "$kind")"
+    if ! ids="$(labeled "$kind")"; then
+      echo "$kind list failed: the Docker engine did not answer"
+      continue
+    fi
     if [ -n "$ids" ]; then
       echo "$kind left behind: $(echo "$ids" | tr '\n' ' ')"
     fi
