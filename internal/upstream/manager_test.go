@@ -20,8 +20,8 @@
 // tests give each container a distinct name and a non-empty ID.
 //
 // Contract (Docker outage): a dial that fails because Docker is not reachable
-// retries without counting toward the latch, so the server recovers when
-// Docker returns. Defect: an outage longer than the backoff schedule latched
+// retries with its own capped backoff and does not count toward the latch, so
+// the server recovers when Docker returns; server failures still latch. Defect: an outage longer than the backoff schedule latched
 // every container server in Failed. No stronger test covers this: the latch
 // tests use a plain dial error.
 package upstream
@@ -351,7 +351,7 @@ func TestBackoffAndLatch(t *testing.T) {
 func TestDockerOutageNeverLatches(t *testing.T) {
 	fx := newTestFixture(t)
 	// outage is the number of dials that fail because Docker is not reachable;
-	// it exceeds the latch limit of 5.
+	// it exceeds the latch limit of 5. Every later dial fails for the server.
 	const outage = 8
 	// n counts dial attempts.
 	n := 0
@@ -361,7 +361,7 @@ func TestDockerOutageNeverLatches(t *testing.T) {
 		if n <= outage {
 			return dialResult{}, fmt.Errorf("upstream: start %q: %w", "img", docker.ErrNotConnected)
 		}
-		return dialResult{cleanup: func(context.Context) {}}, nil
+		return dialResult{}, errTestBoom
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -373,19 +373,31 @@ func TestDockerOutageNeverLatches(t *testing.T) {
 	}()
 	fx.waitDial(t)
 	fx.waitState(t, StateFailed)
-	// Every outage dial retries; a latched supervisor would stop after 5.
-	for want := 2; want <= outage+1; want++ {
-		if got := advanceUntil(t, fx, 5*time.Second, "retry dial", fx.dials); got != want {
+	// Every outage dial retries, then 5 server failures follow; a supervisor
+	// that counted the outage would stop after dial 5.
+	for want := 2; want <= outage+5; want++ {
+		if got := advanceUntil(t, fx, 60*time.Second, "retry dial", fx.dials); got != want {
 			t.Fatalf("dial = %d, want %d", got, want)
 		}
 	}
-	fx.waitState(t, StateReady)
-	fx.manager.mu.Lock()
-	// failures holds the latch counter after the outage.
-	failures := fx.manager.sups["s1"].failures
-	fx.manager.mu.Unlock()
-	if failures != 0 {
-		t.Fatalf("failures = %d after a Docker outage, want 0", failures)
+	// The fifth server failure latches: no dial follows. The bounded absence
+	// covers scheduler latency to the parked wait, as in TestBackoffAndLatch.
+	fx.waitArmsTotal(t, outage+5)
+	fx.clock.Advance(time.Hour)
+	fx.clock.Advance(time.Hour)
+	select {
+	case got := <-fx.dials:
+		t.Fatalf("dial %d after 5 server failures, want the latch", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// want holds the outage backoff (1 s doubling to the 60 s cap), then the
+	// server failure backoff that starts again at 1 s.
+	want := []time.Duration{
+		time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, time.Minute, time.Minute,
+		time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
+	}
+	if waits := fx.clock.Waits(); fmt.Sprint(waits) != fmt.Sprint(want) {
+		t.Fatalf("waits = %v, want %v", waits, want)
 	}
 }
 

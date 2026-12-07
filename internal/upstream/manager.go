@@ -172,6 +172,9 @@ type supervisor struct {
 	evicted bool
 	// failures counts consecutive failures for backoff and the Failed latch.
 	failures int
+	// outages counts consecutive dials that failed because Docker was not
+	// reachable; it sets their backoff and never latches.
+	outages int
 	// healthFails counts consecutive failed health checks.
 	healthFails int
 	// restart is true after Restart until the Ready service tears down.
@@ -749,14 +752,21 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 		// on its own when Docker returns (TDS section 10).
 		if docker.Unavailable(err) {
 			m.mu.Lock()
+			sup.outages++
+			// wait holds the outage backoff, capped like the failure backoff.
+			wait := backoffFor(sup.outages)
 			m.setStateLocked(sup, StateFailed, false, compactError(err), "", "")
 			m.mu.Unlock()
-			return !m.sleepOrWake(sup, dockerRetryInterval)
+			return !m.sleepOrWake(sup, wait)
 		}
+		m.mu.Lock()
+		sup.outages = 0
+		m.mu.Unlock()
 		m.recordFailure(sup, compactError(err))
 		return !m.sleepOrWake(sup, backoffFor(m.failureCount(sup)))
 	}
 	m.mu.Lock()
+	sup.outages = 0
 	sup.session = res.session
 	sup.modern = res.modern
 	sup.containerID = res.containerID
@@ -1145,10 +1155,6 @@ func (m *Manager) waitWake(sup *supervisor) bool {
 		return true
 	}
 }
-
-// dockerRetryInterval is the wait before a server dials again after a dial
-// failed because the Docker daemon was not reachable.
-const dockerRetryInterval = 5 * time.Second
 
 // backoffFor returns the wait after n consecutive failures: 1 s doubling to
 // a 60 s cap.

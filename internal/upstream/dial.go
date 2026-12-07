@@ -133,7 +133,8 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 		retry, rerr := m.rt.StartStdio(ctx, spec)
 		if rerr != nil {
 			row.probe.end(stepConnect, rerr)
-			return dialResult{}, fmt.Errorf("upstream: reconnect %q: %v (stderr: %s)", spec.Image, err, tail)
+			// The restart error is wrapped so a Docker outage stays detectable.
+			return dialResult{}, fmt.Errorf("upstream: reconnect %q: %w (handshake: %v, stderr: %s)", spec.Image, rerr, err, tail)
 		}
 		m.setConnState(sup, StateConnecting)
 		// sess holds the modern-first session with a fresh timeout.
