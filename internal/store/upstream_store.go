@@ -162,10 +162,26 @@ type UpdateServerParams struct {
 }
 
 // UpdateServer writes editable fields and bumps revision only when the spec
-// JSON changed, so metadata edits do not restart the container.
+// JSON changed, so metadata edits do not restart the container. The spec
+// read, the comparison, and the write share one write transaction, so a
+// concurrent spec change cannot make the comparison stale.
 func (s *Store) UpdateServer(ctx context.Context, id string, p UpdateServerParams) error {
+	// tx holds the write transaction for the read and the update.
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin update server: %w", err)
+	}
+	// done rolls the transaction back unless the commit clears it.
+	done := false
+	defer func() {
+		if !done {
+			_ = tx.Rollback()
+		}
+	}()
+	// q runs the generated queries inside the transaction.
+	q := s.writes.WithTx(tx)
 	// cur holds the current row for the spec comparison.
-	cur, err := s.reads.GetServerByID(ctx, id)
+	cur, err := q.GetServerByID(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -176,32 +192,30 @@ func (s *Store) UpdateServer(ctx context.Context, id string, p UpdateServerParam
 	if p.Enabled {
 		enabled = 1
 	}
+	// rows holds the affected row count; zero means the row vanished.
+	var rows int64
 	if cur.Spec != p.Spec {
-		// rows holds the affected row count; zero means the row vanished.
-		rows, err := s.writes.UpdateServerSpec(ctx, db.UpdateServerSpecParams{
+		rows, err = q.UpdateServerSpec(ctx, db.UpdateServerSpecParams{
 			DisplayName: p.DisplayName, Description: p.Description, Icon: p.Icon,
 			Kind: p.Kind, Enabled: enabled, Spec: p.Spec,
 			CallTimeoutMs: p.CallTimeoutMs, UpdatedAt: now, ID: id,
 		})
-		if err != nil {
-			return err
-		}
-		if rows == 0 {
-			return sql.ErrNoRows
-		}
-		return nil
+	} else {
+		rows, err = q.UpdateServerFields(ctx, db.UpdateServerFieldsParams{
+			DisplayName: p.DisplayName, Description: p.Description, Icon: p.Icon,
+			Enabled: enabled, CallTimeoutMs: p.CallTimeoutMs, UpdatedAt: now, ID: id,
+		})
 	}
-	// rows holds the affected row count for the metadata-only update.
-	rows, err := s.writes.UpdateServerFields(ctx, db.UpdateServerFieldsParams{
-		DisplayName: p.DisplayName, Description: p.Description, Icon: p.Icon,
-		Enabled: enabled, CallTimeoutMs: p.CallTimeoutMs, UpdatedAt: now, ID: id,
-	})
 	if err != nil {
 		return err
 	}
 	if rows == 0 {
 		return sql.ErrNoRows
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit update server: %w", err)
+	}
+	done = true
 	return nil
 }
 

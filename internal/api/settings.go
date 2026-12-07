@@ -108,6 +108,14 @@ func (s *service) setting(ctx context.Context, key, def string) (string, error) 
 	return raw, nil
 }
 
+// previousSetting returns the value a write replaced, or def when the key was absent.
+func previousSetting(previous map[string]string, key, def string) string {
+	if v, ok := previous[key]; ok {
+		return v
+	}
+	return def
+}
+
 // loadSettings reads every setting with its default.
 func (s *service) loadSettings(ctx context.Context) (Settings, error) {
 	// out holds the settings under construction.
@@ -166,34 +174,16 @@ func (s *service) patchSettings(ctx context.Context, in *PatchSettingsInput) (*S
 	if p.PublicURL != nil && !validPublicURL(*p.PublicURL) {
 		return nil, fieldError("body.publicURL", "must be an absolute http or https URL")
 	}
-	// before holds the separator before the change, to detect a real change.
-	before, err := s.setting(ctx, store.SettingToolSeparator, "__")
-	if err != nil {
-		return nil, err
-	}
-	// oldMode holds the auth mode before the change, to detect a switch to token.
-	oldMode, err := s.setting(ctx, store.SettingClientAuthMode, "token")
-	if err != nil {
-		return nil, err
-	}
+	// updates holds every requested change, keyed by setting name.
+	updates := map[string]string{}
 	if p.ClientAuthMode != nil {
-		if err := s.Store.SetSetting(ctx, store.SettingClientAuthMode, *p.ClientAuthMode); err != nil {
-			return nil, err
-		}
-		// Anonymous streams and calls must not outlive the switch to token auth.
-		if oldMode == "none" && *p.ClientAuthMode == "token" {
-			s.Gateway.DisconnectClient(anonymousClientID)
-		}
+		updates[store.SettingClientAuthMode] = *p.ClientAuthMode
 	}
 	if p.ToolSeparator != nil {
-		if err := s.Store.SetSetting(ctx, store.SettingToolSeparator, *p.ToolSeparator); err != nil {
-			return nil, err
-		}
+		updates[store.SettingToolSeparator] = *p.ToolSeparator
 	}
 	if p.PublicURL != nil {
-		if err := s.Store.SetSetting(ctx, store.SettingPublicURL, *p.PublicURL); err != nil {
-			return nil, err
-		}
+		updates[store.SettingPublicURL] = *p.PublicURL
 	}
 	if p.ExtraAllowedHosts != nil {
 		// raw holds the JSON array form that the Host check reads.
@@ -201,9 +191,7 @@ func (s *service) patchSettings(ctx context.Context, in *PatchSettingsInput) (*S
 		if err != nil {
 			return nil, err
 		}
-		if err := s.Store.SetSetting(ctx, store.SettingExtraAllowedHosts, string(raw)); err != nil {
-			return nil, err
-		}
+		updates[store.SettingExtraAllowedHosts] = string(raw)
 	}
 	if p.PayloadCapture != nil {
 		// flag holds the stored text form of the payload capture flag.
@@ -211,17 +199,26 @@ func (s *service) patchSettings(ctx context.Context, in *PatchSettingsInput) (*S
 		if *p.PayloadCapture {
 			flag = "true"
 		}
-		if err := s.Store.SetSetting(ctx, store.SettingPayloadCapture, flag); err != nil {
-			return nil, err
-		}
+		updates[store.SettingPayloadCapture] = flag
 	}
 	if p.DefaultCallTimeoutMs != nil {
-		if err := s.Store.SetSetting(ctx, store.SettingDefaultCallTimeoutMs, strconv.Itoa(*p.DefaultCallTimeoutMs)); err != nil {
-			return nil, err
-		}
+		updates[store.SettingDefaultCallTimeoutMs] = strconv.Itoa(*p.DefaultCallTimeoutMs)
 	}
-	if p.ToolSeparator != nil && *p.ToolSeparator != before {
-		s.syncAll(ctx)
+	// previous holds the values the committed write replaced, so the
+	// transition checks below see the true committed change.
+	previous, err := s.Store.UpdateSettings(ctx, updates)
+	if err != nil {
+		return nil, err
+	}
+	// postCtx outlives a request that is cancelled after the commit.
+	postCtx, cancel := postCommitContext(ctx)
+	defer cancel()
+	// Anonymous streams and calls must not outlive the switch to token auth.
+	if p.ClientAuthMode != nil && *p.ClientAuthMode == "token" && previousSetting(previous, store.SettingClientAuthMode, "token") == "none" {
+		s.Gateway.DisconnectClient(anonymousClientID)
+	}
+	if p.ToolSeparator != nil && *p.ToolSeparator != previousSetting(previous, store.SettingToolSeparator, "__") {
+		s.syncAll(postCtx)
 	}
 	s.audit(ctx, "settings.updated", "settings", "", "Settings changed")
 	return s.getSettings(ctx, nil)

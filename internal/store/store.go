@@ -8,8 +8,10 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 
 	"github.com/oklog/ulid/v2"
@@ -171,6 +173,47 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
 // settings (tool separator, auth mode) without an admin API.
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	return s.setSetting(ctx, key, value)
+}
+
+// UpdateSettings writes every key-value pair in one write transaction, so a
+// failed write leaves all keys unchanged. It returns the value each updated
+// key held before the write, read inside the same transaction; keys that were
+// absent are missing from the result.
+func (s *Store) UpdateSettings(ctx context.Context, updates map[string]string) (map[string]string, error) {
+	// tx holds the write transaction for the reads and the writes.
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin update settings: %w", err)
+	}
+	// done rolls the transaction back unless the commit clears it.
+	done := false
+	defer func() {
+		if !done {
+			_ = tx.Rollback()
+		}
+	}()
+	// q runs the generated queries inside the transaction.
+	q := s.writes.WithTx(tx)
+	// previous holds the values read before each write.
+	previous := make(map[string]string, len(updates))
+	// key holds one updated setting key, in sorted order for a stable write order.
+	for _, key := range slices.Sorted(maps.Keys(updates)) {
+		// old holds the stored value; sql.ErrNoRows means the key is absent.
+		old, err := q.GetSetting(ctx, key)
+		if err == nil {
+			previous[key] = old
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("read setting %q: %w", key, err)
+		}
+		if err := q.UpsertSetting(ctx, db.UpsertSettingParams{Key: key, Value: updates[key]}); err != nil {
+			return nil, fmt.Errorf("write setting %q: %w", key, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit update settings: %w", err)
+	}
+	done = true
+	return previous, nil
 }
 
 // Close closes both database pools.

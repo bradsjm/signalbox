@@ -4,11 +4,21 @@
 // Defect: missing growth hot-spins against a dead daemon; a missing reset
 // keeps waits long after recovery. No stronger test covers this: the
 // integration events case only sees one healthy stream.
+//
+// Contract: RemoveOrphans removes stranded labeled containers but skips the
+// ones this runtime tracks. Defect: a late Docker connect removes containers
+// that supervisors just started. No stronger test covers this: the
+// integration test only removes containers of another runtime.
 package docker
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"path"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,5 +118,45 @@ func TestPumpEventsDropsOtherActions(t *testing.T) {
 	// got holds any wrongly forwarded event.
 	for got := range out {
 		t.Fatalf("forwarded action %q, want only die and oom", got.Action)
+	}
+}
+
+// TestRemoveOrphansSkipsTracked lists two labeled containers from a fake
+// daemon, tracks one, and asserts that only the untracked one is removed.
+func TestRemoveOrphansSkipsTracked(t *testing.T) {
+	// removed records the container IDs that the fake daemon received DELETE for.
+	var removed []string
+	// mu guards removed against the server goroutines.
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/containers/json"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"Id":"tracked-id"},{"Id":"stranded-id"}]`))
+		case req.Method == http.MethodDelete && strings.Contains(req.URL.Path, "/containers/"):
+			mu.Lock()
+			removed = append(removed, path.Base(req.URL.Path))
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	// cli dials the fake daemon with a pinned API version, so no ping runs.
+	cli, err := client.New(client.WithHost("tcp://"+srv.Listener.Addr().String()), client.WithAPIVersion("1.43"))
+	if err != nil {
+		t.Fatalf("client.New() = %v", err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+	// r holds a connected runtime that owns one of the listed containers.
+	r := New("orphan-test")
+	r.cli, r.connected = cli, true
+	r.track("tracked-id", func(context.Context) error { return nil })
+	if err := r.RemoveOrphans(context.Background()); err != nil {
+		t.Fatalf("RemoveOrphans() = %v", err)
+	}
+	if want := []string{"stranded-id"}; !reflect.DeepEqual(removed, want) {
+		t.Fatalf("removed = %v, want %v", removed, want)
 	}
 }
