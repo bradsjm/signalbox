@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -443,20 +444,14 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 			}, nil
 		}
 		g.upstream.MarkActivity(serverID)
-		// routeKey maps upstream progress back to this request when the
-		// downstream request carries a progress token.
-		routeKey := ""
-		// tok holds the downstream progress token, if the client sent one.
-		if tok := req.Params.GetProgressToken(); tok != nil {
-			// newKey holds the gateway-unique upstream token for this call.
-			newKey, keyErr := g.progressAdd(ctx, req.Session, serverID, tok)
-			if keyErr != nil {
-				report(OutcomeProtocolError, keyErr.Error())
-				return nil, keyErr
-			}
-			routeKey = newKey
-			defer g.progressRemove(routeKey)
+		// routeKey maps upstream progress back to this request; release ends
+		// the route when the call ends.
+		routeKey, release, keyErr := g.progressRoute(ctx, req.Session, serverID, req.Params.GetProgressToken())
+		if keyErr != nil {
+			report(OutcomeProtocolError, keyErr.Error())
+			return nil, keyErr
 		}
+		defer release()
 		// upState unwraps the MRTR retry state, if this call is a retry.
 		upState, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodCallTool, exposedName, serverID)
 		if err != nil {
@@ -471,9 +466,13 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 		// token instead of the downstream one, so concurrent downstream calls
 		// sharing one token never collide on the shared upstream session.
 		upParams := &mcp.CallToolParams{
-			Meta: g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
-			Name: upstreamName, Arguments: req.Params.Arguments,
+			Meta:           g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
+			Name:           upstreamName,
 			InputResponses: req.Params.InputResponses, RequestState: upState,
+		}
+		// Omitted arguments stay nil so the SDK sends {} instead of null.
+		if len(req.Params.Arguments) > 0 {
+			upParams.Arguments = req.Params.Arguments
 		}
 		if routeKey != "" {
 			upParams.SetProgressToken(routeKey)
@@ -484,9 +483,9 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 			return g.toolCallError(callCtx, ctx, err, sm, report)
 		}
 		if res.NeedsInput() {
-			// sealed wraps the upstream state bound to this client, method,
-			// and name per TDS section 5.2.5.
-			sealed, serr := g.mrtrSeal(mrtrState{
+			// requests and sealed hold the input requests and the upstream state
+			// bound to this client, method, and name per TDS section 5.2.5.
+			requests, sealed, serr := g.mrtrForward(res.InputRequests, mrtrState{
 				V: mrtrVersion, Sid: serverID, Cid: clientID, M: methodCallTool,
 				N: exposedName, Rs: res.RequestState, Exp: time.Now().Add(mrtrTTL).Unix(),
 			})
@@ -495,7 +494,7 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 				return nil, serr
 			}
 			report(OutcomeInputRequired, "")
-			return &mcp.CallToolResult{InputRequests: res.InputRequests, RequestState: sealed}, nil
+			return &mcp.CallToolResult{InputRequests: requests, RequestState: sealed}, nil
 		}
 		if res.IsError {
 			report(OutcomeToolError, toolText(res))
@@ -546,6 +545,14 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
 		}
 		g.upstream.MarkActivity(serverID)
+		// routeKey maps upstream progress back to this request; release ends
+		// the route when the call ends.
+		routeKey, release, keyErr := g.progressRoute(ctx, req.Session, serverID, req.Params.GetProgressToken())
+		if keyErr != nil {
+			report(OutcomeProtocolError, keyErr.Error())
+			return nil, keyErr
+		}
+		defer release()
 		// upState unwraps the MRTR retry state, if this call is a retry.
 		upState, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodGetPrompt, exposedName, serverID)
 		if err != nil {
@@ -555,18 +562,24 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 		// callCtx bounds the upstream call by the server timeout.
 		callCtx, cancel := context.WithTimeout(ctx, g.callTimeout(ctx, sm))
 		defer cancel()
-		// res holds the upstream result for pass-through.
-		res, err := sess.GetPrompt(callCtx, &mcp.GetPromptParams{
+		// upParams carries the upstream call with the gateway-unique progress token.
+		upParams := &mcp.GetPromptParams{
 			Meta: g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
 			Name: upstreamName, Arguments: req.Params.Arguments,
 			InputResponses: req.Params.InputResponses, RequestState: upState,
-		})
+		}
+		if routeKey != "" {
+			upParams.SetProgressToken(routeKey)
+		}
+		// res holds the upstream result for pass-through.
+		res, err := sess.GetPrompt(callCtx, upParams)
 		if err != nil {
 			return g.promptCallError(callCtx, ctx, err, sm, report)
 		}
 		if res.NeedsInput() {
-			// sealed wraps the upstream state bound to this client, method, and name.
-			sealed, serr := g.mrtrSeal(mrtrState{
+			// requests and sealed hold the input requests and the upstream state
+			// bound to this client, method, and name.
+			requests, sealed, serr := g.mrtrForward(res.InputRequests, mrtrState{
 				V: mrtrVersion, Sid: serverID, Cid: clientID, M: methodGetPrompt,
 				N: exposedName, Rs: res.RequestState, Exp: time.Now().Add(mrtrTTL).Unix(),
 			})
@@ -575,7 +588,7 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 				return nil, serr
 			}
 			report(OutcomeInputRequired, "")
-			return &mcp.GetPromptResult{Description: res.Description, Messages: res.Messages, InputRequests: res.InputRequests, RequestState: sealed}, nil
+			return &mcp.GetPromptResult{Description: res.Description, Messages: res.Messages, InputRequests: requests, RequestState: sealed}, nil
 		}
 		report(OutcomeOK, "")
 		return res, nil
@@ -625,6 +638,14 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
 		}
 		g.upstream.MarkActivity(serverID)
+		// routeKey maps upstream progress back to this request; release ends
+		// the route when the call ends.
+		routeKey, release, keyErr := g.progressRoute(ctx, req.Session, serverID, req.Params.GetProgressToken())
+		if keyErr != nil {
+			report(OutcomeProtocolError, keyErr.Error())
+			return nil, keyErr
+		}
+		defer release()
 		// upState unwraps the MRTR retry state, if this call is a retry.
 		upState, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodReadResource, uri, serverID)
 		if err != nil {
@@ -634,17 +655,23 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 		// callCtx bounds the upstream call by the server timeout.
 		callCtx, cancel := context.WithTimeout(ctx, g.callTimeout(ctx, sm))
 		defer cancel()
-		// res holds the upstream result for pass-through.
-		res, err := sess.ReadResource(callCtx, &mcp.ReadResourceParams{
+		// upParams carries the upstream call with the gateway-unique progress token.
+		upParams := &mcp.ReadResourceParams{
 			Meta: g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
 			URI:  uri, InputResponses: req.Params.InputResponses, RequestState: upState,
-		})
+		}
+		if routeKey != "" {
+			upParams.SetProgressToken(routeKey)
+		}
+		// res holds the upstream result for pass-through.
+		res, err := sess.ReadResource(callCtx, upParams)
 		if err != nil {
 			return g.resourceCallError(callCtx, ctx, err, sm, report)
 		}
 		if res.NeedsInput() {
-			// sealed wraps the upstream state bound to this client, method, and URI.
-			sealed, serr := g.mrtrSeal(mrtrState{
+			// requests and sealed hold the input requests and the upstream state
+			// bound to this client, method, and URI.
+			requests, sealed, serr := g.mrtrForward(res.InputRequests, mrtrState{
 				V: mrtrVersion, Sid: serverID, Cid: clientID, M: methodReadResource,
 				N: uri, Rs: res.RequestState, Exp: time.Now().Add(mrtrTTL).Unix(),
 			})
@@ -653,11 +680,34 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 				return nil, serr
 			}
 			report(OutcomeInputRequired, "")
-			return &mcp.ReadResourceResult{Contents: res.Contents, InputRequests: res.InputRequests, RequestState: sealed}, nil
+			return &mcp.ReadResourceResult{Contents: res.Contents, InputRequests: requests, RequestState: sealed}, nil
 		}
 		report(OutcomeOK, "")
-		return res, nil
+		return cloneReadResult(res), nil
 	}
+}
+
+// cloneReadResult copies one upstream resource result. The SDK client caches
+// a cacheable result and hands the same pointer to every caller, while the
+// downstream server writes into the result it returns, so each downstream
+// read needs its own Meta map and contents.
+func cloneReadResult(res *mcp.ReadResourceResult) *mcp.ReadResourceResult {
+	// out holds the shallow copy with every scalar and unexported field.
+	out := *res
+	out.Meta = maps.Clone(res.Meta)
+	if res.Contents != nil {
+		out.Contents = make([]*mcp.ResourceContents, len(res.Contents))
+		// i holds the content index; c holds one upstream content item.
+		for i, c := range res.Contents {
+			if c != nil {
+				// cp holds the copy of one content item with its own Meta map.
+				cp := *c
+				cp.Meta = maps.Clone(c.Meta)
+				out.Contents[i] = &cp
+			}
+		}
+	}
+	return &out
 }
 
 // trackInFlight reports one started upstream call to the in-flight hook and
@@ -839,12 +889,39 @@ func (g *Gateway) forwardMeta(downMeta map[string]any, caps *mcp.ClientCapabilit
 		}
 	}
 	if modern {
-		if caps == nil {
-			caps = &mcp.ClientCapabilities{}
+		// wire holds the capabilities with roots only when the client declared them.
+		wire := &wireClientCapabilities{}
+		if caps != nil {
+			wire.ClientCapabilities = *caps
+			wire.Roots = caps.RootsV2
 		}
-		meta[mcp.MetaKeyClientCapabilities] = caps
+		meta[mcp.MetaKeyClientCapabilities] = wire
 	}
 	return meta
+}
+
+// wireClientCapabilities is the wire form of the client capabilities. The
+// SDK Roots field is a struct that encoding/json never omits, so the outer
+// pointer field shadows it and drops roots unless the client declared them.
+type wireClientCapabilities struct {
+	mcp.ClientCapabilities
+	// Roots is present only when the client supports roots.
+	Roots *mcp.RootCapabilities `json:"roots,omitempty"`
+}
+
+// progressRoute registers the downstream progress token of one call, if any,
+// and returns the gateway-unique upstream token with the function that ends
+// the route. Without a token it returns an empty key and a no-op function.
+func (g *Gateway) progressRoute(ctx context.Context, sess *mcp.ServerSession, serverID string, token any) (string, func(), error) {
+	if token == nil {
+		return "", func() {}, nil
+	}
+	// key holds the gateway-unique upstream token for this call.
+	key, err := g.progressAdd(ctx, sess, serverID, token)
+	if err != nil {
+		return "", nil, err
+	}
+	return key, func() { g.progressRemove(key) }, nil
 }
 
 // progressAdd registers one downstream request under a gateway-unique token

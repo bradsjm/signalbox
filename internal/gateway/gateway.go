@@ -411,13 +411,17 @@ func (g *Gateway) Close() {
 // Handler returns the /mcp handler: bearer auth, the era router, and both
 // SDK handlers. The caller mounts it through the httpserver Mount hook.
 func (g *Gateway) Handler() http.Handler {
+	// The SDK localhost protection rejects a loopback connection with a
+	// public Host header with 403, which breaks a same-host reverse proxy.
+	// httpserver.hostCheck owns the Host allow-list for every route, so both
+	// handlers disable the SDK check.
 	// modern serves 2026-07-28 without sessions.
 	modern := mcp.NewStreamableHTTPHandler(g.getServer, &mcp.StreamableHTTPOptions{
-		Stateless: true, PropagateRequestCancellation: true,
+		Stateless: true, PropagateRequestCancellation: true, DisableLocalhostProtection: true,
 	})
 	// legacy serves 2025-11-25 and earlier with sessions.
 	legacy := mcp.NewStreamableHTTPHandler(g.getServer, &mcp.StreamableHTTPOptions{
-		SessionTimeout: legacySessionTimeout,
+		SessionTimeout: legacySessionTimeout, DisableLocalhostProtection: true,
 	})
 	// tracked cancels each modern request with DisconnectClient.
 	tracked := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
