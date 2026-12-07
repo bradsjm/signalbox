@@ -1,0 +1,9 @@
+# Test override for scripts/acceptance.sh: adds the remote echo MCP server next to the gateway.
+services:
+  # Remote MCP server that the gateway reaches as http://echo-remote:8080/mcp over the project
+  # network; the host port lets the load script measure the direct path.
+  echo-remote:
+    image: signalbox-echo-mcp:e2e
+    command: ["-transport", "http", "-addr", ":8080", "-path", "/mcp"]
+    restart: unless-stopped
+    ports: ["127.0.0.1:18299:8080"]

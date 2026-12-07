@@ -9,7 +9,7 @@
 // styles, and the data that the earlier specs created.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { chooseSource, LIMITED, login, SERVERS } from "./data";
+import { chooseSource, LIMITED, login, REMOTE_URL, SERVERS } from "./data";
 
 /** Axe rule tags: WCAG 2.0, 2.1, and 2.2 levels A and AA. */
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
@@ -157,7 +157,7 @@ for (const scheme of SCHEMES) {
 
       await chooseSource(dialog, /^Remote server/);
       await dialog.getByRole("button", { name: "Next" }).click();
-      await dialog.getByLabel("URL", { exact: true }).fill("http://127.0.0.1:18199/mcp");
+      await dialog.getByLabel("URL", { exact: true }).fill(REMOTE_URL);
       await audit(page, "wizard configuration remote");
       await dialog.getByRole("button", { name: "Next" }).click();
       await dialog.getByLabel("Slug", { exact: true }).fill("e2e-axe");
