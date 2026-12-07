@@ -129,6 +129,11 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 		tail := stderrTail(sc.Logs.Lines())
 		row.probe.setTail(sc.Logs.Lines())
 		_ = sc.Stop(context.Background())
+		// A cancelled dial must not start a second container: a replacement dial may own the name.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			row.probe.end(stepConnect, ctxErr)
+			return dialResult{}, ctxErr
+		}
 		// retry holds the restarted container for the modern-first attempt.
 		retry, rerr := m.rt.StartStdio(ctx, spec)
 		if rerr != nil {
@@ -338,19 +343,31 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	}
 	// httpClient sends every upstream request with the resolved headers.
 	httpClient := &http.Client{Transport: ht}
-	// transport holds the client transport for the configured mode.
-	var transport mcp.Transport
-	switch row.spec.Remote.Transport {
-	case TransportSSE:
-		transport = &mcp.SSEClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}
-	default:
-		transport = &mcp.StreamableClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}
+	// connect runs one handshake over the transport with its own timeout.
+	connect := func(transport mcp.Transport) (*mcp.ClientSession, error) {
+		// hsCtx bounds one remote handshake attempt.
+		hsCtx, hsCancel := context.WithTimeout(ctx, defaultHandshakeTimeout)
+		defer hsCancel()
+		return m.newUpstreamClient(row.id).Connect(hsCtx, transport, nil)
 	}
-	// hsCtx bounds the remote handshake.
-	hsCtx, hsCancel := context.WithTimeout(ctx, defaultHandshakeTimeout)
-	defer hsCancel()
+	// mode holds the configured transport mode.
+	mode := row.spec.Remote.Transport
 	// sess holds the connected session.
-	sess, err := m.newUpstreamClient(row.id).Connect(hsCtx, transport, nil)
+	var sess *mcp.ClientSession
+	if mode == TransportSSE {
+		sess, err = connect(&mcp.SSEClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient})
+	} else {
+		sess, err = connect(&mcp.StreamableClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient})
+		if err != nil && mode == TransportAuto && !ht.unauthorized() && ctx.Err() == nil {
+			// streamErr holds the Streamable HTTP failure for the combined report.
+			streamErr := err
+			// Auto mode falls back to legacy HTTP+SSE for servers without Streamable HTTP.
+			sess, err = connect(&mcp.SSEClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient})
+			if err != nil {
+				err = fmt.Errorf("sse: %w (streamable-http: %v)", err, streamErr)
+			}
+		}
+	}
 	row.probe.end(stepConnect, err)
 	if err != nil {
 		if ht.unauthorized() {

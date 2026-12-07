@@ -20,8 +20,9 @@ func TestBuildCreate(t *testing.T) {
 	// spec holds a read-only HTTP spec exercising every policy branch.
 	spec := ContainerSpec{
 		Slug: "github", Revision: "7", Image: "img:1",
-		Cmd: []string{"/echo-mcp", "-transport", "http"},
-		Env: []string{"A=1"}, CPUs: 1, MemoryMiB: 1024,
+		Entrypoint: []string{"/bin/entry"},
+		Cmd:        []string{"/echo-mcp", "-transport", "http"},
+		Env:        []string{"A=1"}, CPUs: 1, MemoryMiB: 1024,
 		Network:        "network",
 		Mounts:         []Mount{{Type: "bind", Source: "/data", Target: "/data", ReadOnly: true}},
 		ReadOnlyRootFS: true, HTTPPort: 8080, CacheVolume: "sb-cache-github",
@@ -33,6 +34,9 @@ func TestBuildCreate(t *testing.T) {
 	}
 	if cfg.Image != "img:1" {
 		t.Errorf("Image = %q", cfg.Image)
+	}
+	if len(cfg.Entrypoint) != 1 || cfg.Entrypoint[0] != "/bin/entry" {
+		t.Errorf("Entrypoint = %v", cfg.Entrypoint)
 	}
 	if len(cfg.Cmd) != 3 || cfg.Cmd[0] != "/echo-mcp" {
 		t.Errorf("Cmd = %v", cfg.Cmd)

@@ -60,7 +60,9 @@ type ContainerSpec struct {
 	Revision string
 	// Image is the container image reference.
 	Image string
-	// Cmd is the container command line.
+	// Entrypoint overrides the image entrypoint when non-empty.
+	Entrypoint []string
+	// Cmd is the container command line, or the entrypoint arguments.
 	Cmd []string
 	// Env holds resolved K=V environment entries.
 	Env []string
@@ -174,11 +176,12 @@ func (r *Runtime) containerLabels(spec ContainerSpec) map[string]string {
 func (r *Runtime) buildCreate(spec ContainerSpec, stdio bool) (*container.Config, *container.HostConfig, error) {
 	// cfg holds the portable container configuration.
 	cfg := &container.Config{
-		Image:  spec.Image,
-		Cmd:    spec.Cmd,
-		Env:    spec.Env,
-		User:   spec.User,
-		Labels: r.containerLabels(spec),
+		Image:      spec.Image,
+		Entrypoint: spec.Entrypoint,
+		Cmd:        spec.Cmd,
+		Env:        spec.Env,
+		User:       spec.User,
+		Labels:     r.containerLabels(spec),
 	}
 	// hostCfg holds the host-specific container configuration.
 	hostCfg := &container.HostConfig{

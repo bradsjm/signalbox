@@ -1219,31 +1219,38 @@ func (m *Manager) dialWatch(parentCtx context.Context, row serverRow, sup *super
 	select {
 	case <-m.runCtx.Done():
 		cancel()
-		// out holds the abandoned dial for immediate teardown on success.
-		select {
-		case out := <-ch:
-			if out.err == nil {
-				m.teardownRes(out.res)
-			}
-		case <-m.after(10 * time.Second):
-		}
+		m.abandonDial(ch)
 		return dialResult{}, m.runCtx.Err(), true
 	// A disable, Apply, or Retry during the dial aborts it; the loop
 	// re-evaluates and restarts as needed.
 	case <-sup.wake:
 		cancel()
-		// out holds the abandoned dial for immediate teardown on success.
-		select {
-		case out := <-ch:
-			if out.err == nil {
-				m.teardownRes(out.res)
-			}
-		case <-m.after(10 * time.Second):
-		}
+		m.abandonDial(ch)
 		return dialResult{}, nil, true
 	// out holds the completed dial on the fast path.
 	case out := <-ch:
 		return out.res, out.err, false
+	}
+}
+
+// abandonDial tears down the result of an aborted dial. It waits up to 10 s
+// so the supervisor is not blocked, then hands the wait to a goroutine: a
+// dial that succeeds after the wait must still be torn down, or its session
+// and container leak. The dial goroutine always sends on ch because the
+// operation context is cancelled.
+func (m *Manager) abandonDial(ch <-chan dialRes) {
+	select {
+	case out := <-ch:
+		if out.err == nil {
+			m.teardownRes(out.res)
+		}
+	case <-m.after(10 * time.Second):
+		go func() {
+			// out holds the late dial result for teardown on success.
+			if out := <-ch; out.err == nil {
+				m.teardownRes(out.res)
+			}
+		}()
 	}
 }
 

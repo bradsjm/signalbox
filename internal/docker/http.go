@@ -87,7 +87,15 @@ func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPConta
 		}
 		hostCfg.PortBindings = network.PortMap{port: {{HostPort: ""}}}
 	}
+	// A cancelled operation must not remove or create a container by name: a replacement may own the name.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	_, _ = cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
+	// The context can end during the remove; skip the create then.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	// created holds the new container ID.
 	// createErr reports the daemon create failure.
 	created, createErr := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
@@ -97,7 +105,7 @@ func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPConta
 		},
 	})
 	if createErr != nil {
-		// A cancelled create can still have made the container on the daemon.
+		// A create cancelled mid-call can still have made the container; its ID is unknown, so remove it by name.
 		r.discardContainer(ctx, cli, name, netName)
 		return nil, fmt.Errorf("docker: create %q: %w", name, createErr)
 	}
@@ -323,8 +331,15 @@ func dockerHost() (string, error) {
 	return u.Hostname(), nil
 }
 
-// followLogs streams container logs into the ring until ctx ends.
-// The context is runtime-owned per container and cancelled by Stop.
+// logReconnectDelay spaces log stream reopen attempts after a stream ends
+// while the container still runs. Tests shorten it.
+var logReconnectDelay = time.Second
+
+// followLogs streams container logs into the ring until ctx ends or the
+// container stops running. The socket proxy cuts idle streams after 10 min,
+// so a stream that ends while the container runs is reopened from the
+// disconnect time. The context is runtime-owned per container and cancelled
+// by Stop.
 func (r *Runtime) followLogs(ctx context.Context, id string, logs *LogRing, done chan struct{}) {
 	defer close(done)
 	// cli holds the connected engine client.
@@ -333,11 +348,39 @@ func (r *Runtime) followLogs(ctx context.Context, id string, logs *LogRing, done
 	if !cliOK {
 		return
 	}
+	// opts holds the log stream options; the first open replays recent lines.
+	opts := client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Follow: true, Tail: "100"}
+	for {
+		copyLogs(ctx, cli, id, logs, opts)
+		if ctx.Err() != nil {
+			return
+		}
+		// now marks the disconnect time: the next stream starts here with every later line.
+		now := time.Now()
+		opts.Since = fmt.Sprintf("%d.%09d", now.Unix(), now.Nanosecond())
+		opts.Tail = "all"
+		// info holds the container state; a removed or stopped container ends the pump.
+		info, inspectErr := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+		if inspectErr != nil || !info.Container.State.Running {
+			return
+		}
+		// timer spaces reconnect attempts and ends with ctx.
+		timer := time.NewTimer(logReconnectDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// copyLogs opens one log stream and copies it into the ring until it ends.
+// A failure to open the stream ends the call like a stream that ended.
+func copyLogs(ctx context.Context, cli *client.Client, id string, logs *LogRing, opts client.ContainerLogsOptions) {
 	// body carries the multiplexed log stream.
 	// logsErr reports the daemon log stream failure.
-	body, logsErr := cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{
-		ShowStdout: true, ShowStderr: true, Follow: true, Tail: "100",
-	})
+	body, logsErr := cli.ContainerLogs(ctx, id, opts)
 	if logsErr != nil {
 		return
 	}
