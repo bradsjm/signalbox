@@ -2,7 +2,7 @@ import { useListProfiles } from "@/api/gen/signalbox";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SERVER_ICONS } from "@/features/servers/server-icon";
 import { cn } from "@/lib/utils";
-import { TextField } from "./text-field";
+import { fieldId, TextField } from "./text-field";
 import type { FieldGroupProps } from "./use-server-form";
 
 /** Props of `IdentityFields`. */
@@ -11,6 +11,18 @@ type IdentityFieldsProps = FieldGroupProps & {
   existing?: boolean;
   /** Called when the user edits the slug, so the wizard stops generating it from the source. */
   onSlugEdit?: () => void;
+};
+
+/** One checkbox row of the Profiles list. */
+type ProfileRow = {
+  /** Profile ID. */
+  id: string;
+  /** Profile name, or the ID when the list has no profile with this ID. */
+  name: string;
+  /** True when a rule includes every server, so the choice is locked. */
+  includesAll: boolean;
+  /** True when the list has no profile with this ID, for example after a delete. */
+  unlisted: boolean;
 };
 
 /**
@@ -70,38 +82,83 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
       <TextField {...group} name="description" label="Description" multiline />
       {existing ? null : (
         <form.Field name="profileIds">
-          {(field) => (
-            <fieldset className="grid gap-1.5">
-              <legend className="text-sm font-medium">Profiles</legend>
-              {(profiles.data ?? []).map((profile) => {
-                /** True when a rule includes every server, so the choice is locked. */
-                const includesAll = (profile.rules ?? []).some((rule) => rule.kind === "all");
-                /** True when the new server joins the profile. */
-                const checked = includesAll || field.state.value.includes(profile.id);
-                return (
-                  // biome-ignore lint/a11y/noLabelWithoutControl: the label wraps a Radix checkbox button
-                  <label key={profile.id} className="flex items-center gap-2 text-sm">
-                    <Checkbox
-                      checked={checked}
-                      disabled={includesAll}
-                      onCheckedChange={(next) => {
-                        clear("profileIds");
-                        field.handleChange(
-                          next === true
-                            ? [...field.state.value, profile.id]
-                            : field.state.value.filter((id) => id !== profile.id),
-                        );
-                      }}
-                    />
-                    {profile.name}
-                    {includesAll ? (
-                      <span className="text-xs text-muted-foreground">Includes all servers</span>
-                    ) : null}
-                  </label>
-                );
-              })}
-            </fieldset>
-          )}
+          {(field) => {
+            /** IDs of the selected profiles, in the order of the create request. */
+            const selected = field.state.value;
+            /** IDs of the profiles that the list returned. */
+            const listed = new Set((profiles.data ?? []).map((profile) => profile.id));
+            /**
+             * Rows of the list: each listed profile, then each selected ID without a listed profile,
+             * for example a profile deleted after the selection, so the user can clear it.
+             */
+            const rows: ProfileRow[] = [
+              ...(profiles.data ?? []).map((profile) => ({
+                id: profile.id,
+                name: profile.name,
+                includesAll: (profile.rules ?? []).some((rule) => rule.kind === "all"),
+                unlisted: false,
+              })),
+              ...(profiles.data ? selected.filter((id) => !listed.has(id)) : []).map((id) => ({
+                id,
+                name: id,
+                includesAll: false,
+                unlisted: true,
+              })),
+            ];
+            /** First API message of the profile list or of one selected ID. */
+            const error = Object.entries(errors).find(([key]) => key.startsWith("profileIds"))?.[1];
+            /** Selected IDs that the API rejected; the error key `profileIds[i]` names position `i`. */
+            const rejected = new Set(
+              Object.keys(errors).flatMap((key) => {
+                /** Position in the error key, or undefined for another key. */
+                const index = /^profileIds\[(\d+)\]/.exec(key)?.[1];
+                /** Selected ID at that position. */
+                const id = index === undefined ? undefined : selected[Number(index)];
+                return id === undefined ? [] : [id];
+              }),
+            );
+            /** Element id of the error text. */
+            const errorId = `${fieldId("profileIds")}-error`;
+            return (
+              <fieldset className="grid gap-1.5">
+                <legend className="text-sm font-medium">Profiles</legend>
+                {rows.map((row) => {
+                  /** True when the API rejected this profile. */
+                  const invalid = rejected.has(row.id);
+                  return (
+                    // biome-ignore lint/a11y/noLabelWithoutControl: the label wraps a Radix checkbox button
+                    <label key={row.id} className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={row.includesAll || selected.includes(row.id)}
+                        disabled={row.includesAll}
+                        aria-invalid={invalid}
+                        aria-describedby={invalid ? errorId : undefined}
+                        onCheckedChange={(next) => {
+                          clear("profileIds");
+                          field.handleChange(
+                            next === true
+                              ? [...selected, row.id]
+                              : selected.filter((id) => id !== row.id),
+                          );
+                        }}
+                      />
+                      <span className={cn(row.unlisted && "font-mono")}>{row.name}</span>
+                      {row.includesAll ? (
+                        <span className="text-xs text-muted-foreground">Includes all servers</span>
+                      ) : null}
+                    </label>
+                  );
+                })}
+                <p
+                  id={errorId}
+                  aria-live="polite"
+                  className="text-xs text-destructive empty:hidden"
+                >
+                  {error}
+                </p>
+              </fieldset>
+            );
+          }}
         </form.Field>
       )}
       <TextField
