@@ -868,11 +868,10 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			// restart reports a Restart call; it is not a failure.
 			restart := sup.restart
 			sup.restart = false
-			m.mu.Unlock()
 			if !gone && !evicted && !changed && !restart {
+				m.mu.Unlock()
 				continue
 			}
-			m.mu.Lock()
 			// next holds the state this exit ends in: Stopping for disable,
 			// deletion, and Restart; Starting for a new revision or a dead
 			// container; Failed once a dead container latches the server.
@@ -880,7 +879,10 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			if gone || restart {
 				next = StateStopping
 			}
-			if evicted {
+			// A dead container counts as a failure only when the wake carried
+			// nothing else: a disable, delete, Restart, or new revision ends
+			// this container on purpose, and the restart starts a new history.
+			if evicted && !gone && !restart && !changed {
 				m.noteReadyExitLocked(sup)
 				if sup.failures >= maxConsecutiveFailures {
 					next, nextReason = StateFailed, "container exited"

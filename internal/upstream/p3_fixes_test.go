@@ -121,6 +121,7 @@ func TestLegacyRejectedIgnoresPeerGone(t *testing.T) {
 		{"jsonrpc rejection", errors.New("calling \"initialize\": legacy not supported"), true},
 		{"write to exited container", &net.OpError{Op: "write", Err: os.NewSyscallError("write", syscall.EPIPE)}, false},
 		{"connection reset", fmt.Errorf("write: %w", syscall.ECONNRESET), false},
+		{"closed attach connection", &net.OpError{Op: "write", Err: net.ErrClosed}, false},
 		{"flattened broken pipe", errors.New("writing: write unix @->/run/docker.sock: write: broken pipe"), false},
 	}
 	for _, tc := range cases {

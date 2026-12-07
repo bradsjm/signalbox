@@ -1411,6 +1411,66 @@ func TestEvictionLatchReportsFailed(t *testing.T) {
 	}
 }
 
+// TestEvictionWithDisableIsNotAFailure checks that a die event that arrives
+// together with a disable ends in Disabled without a Failed state. Contract:
+// only a container death with no other cause counts toward the latch.
+// Defect: a crash-looping server at four failures that was disabled during a
+// die event published Failed and a server.failed event on its way out.
+// No stronger test covers this: TestEvictionLatchReportsFailed never mixes an
+// eviction with another wake cause.
+func TestEvictionWithDisableIsNotAFailure(t *testing.T) {
+	fx := newTestFixture(t)
+	// n counts dial attempts.
+	n := 0
+	fx.manager.dialFn = func(context.Context, serverRow, *supervisor) (dialResult, error) {
+		n++
+		fx.dials <- n
+		return dialResult{containerID: "id-evict", containerName: "c-evict", done: make(chan struct{}), cleanup: func(context.Context) {}}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	// Four evictions bring the supervisor one failure short of the latch.
+	for range 4 {
+		fx.waitDial(t)
+		fx.waitState(t, StateReady)
+		<-fx.refreshes
+		fx.manager.handleDockerEvent("id-evict")
+	}
+	fx.waitDial(t)
+	fx.waitState(t, StateReady)
+	<-fx.refreshes
+	// The disable and the fifth eviction reach runReady in one wake.
+	if err := fx.store.SetServerEnabled(ctx, "s1", false); err != nil {
+		t.Fatalf("SetServerEnabled() = %v", err)
+	}
+	fx.manager.mu.Lock()
+	fx.manager.sups["s1"].evicted = true
+	fx.manager.pokeLocked(fx.manager.sups["s1"])
+	fx.manager.mu.Unlock()
+	// The exit passes through Stopping to Disabled and never reports Failed.
+	// deadline bounds the wait for the Disabled event.
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-fx.states:
+			if ev.state == StateFailed {
+				t.Fatalf("state Failed after a disable with an eviction, want Stopping then Disabled")
+			}
+			if ev.state == StateDisabled {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no Disabled state within 5 s")
+		}
+	}
+}
+
 // TestApplyKeepsServerOnLoadError checks that a failed row load does not
 // delete a server. Contract: only a deleted row removes a server and its
 // volumes. Defect: Apply treated an unparsable spec as a deletion and
