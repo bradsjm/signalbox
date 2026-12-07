@@ -118,6 +118,10 @@ type Service struct {
 	closed atomic.Bool
 	// started is true once Run began, so Close knows to wait for the flush loop.
 	started atomic.Bool
+	// runMu orders Run's start against Close: Run starts only before Close
+	// began, so a flush loop that starts late cannot take a queued call after
+	// Close drained the queue.
+	runMu sync.Mutex
 	// loopDone is closed when the flush loop has exited.
 	loopDone chan struct{}
 	// flushMu serializes batch inserts and guards buf.
@@ -170,7 +174,14 @@ func (s *Service) Dropped() uint64 {
 
 // Run runs the flush, delta, and prune loops until ctx ends or Close is called.
 func (s *Service) Run(ctx context.Context) {
+	s.runMu.Lock()
+	if s.closed.Load() {
+		// Close already began and drains the queue itself.
+		s.runMu.Unlock()
+		return
+	}
 	s.started.Store(true)
+	s.runMu.Unlock()
 	// t holds the tickers, real ones where none was injected.
 	t, stop := s.tickers.withDefaults()
 	defer stop()
@@ -350,11 +361,15 @@ func (s *Service) flushLocked(ctx context.Context) {
 // Close stops Run and inserts every call still queued or buffered. Call it
 // after the gateway stops and before the store closes.
 func (s *Service) Close(ctx context.Context) error {
+	s.runMu.Lock()
 	s.closeOnce.Do(func() {
 		s.closed.Store(true)
 		close(s.closing)
 	})
-	if s.started.Load() {
+	// running is true when the flush loop started before Close and must be awaited.
+	running := s.started.Load()
+	s.runMu.Unlock()
+	if running {
 		select {
 		case <-s.loopDone:
 		case <-ctx.Done():
