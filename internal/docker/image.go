@@ -30,6 +30,12 @@ type pullLine struct {
 	Status string `json:"status"`
 	// Error is the pull failure message, if any.
 	Error string `json:"error"`
+	// ErrorDetail is the structured failure of the Docker JSON message stream;
+	// a daemon can send it without the error text.
+	ErrorDetail struct {
+		// Message is the pull failure message.
+		Message string `json:"message"`
+	} `json:"errorDetail"`
 	// ProgressDetail holds byte counts for progress updates.
 	ProgressDetail struct {
 		// Current is the downloaded byte count.
@@ -47,8 +53,13 @@ func parsePullLine(line []byte) (PullProgress, bool, error) {
 	if unmarshalErr := json.Unmarshal(line, &pl); unmarshalErr != nil {
 		return PullProgress{}, false, fmt.Errorf("docker: parse pull progress: %w", unmarshalErr)
 	}
-	if pl.Error != "" {
-		return PullProgress{}, false, fmt.Errorf("docker: image pull failed: %s", pl.Error)
+	// failure holds the pull error text from either failure field.
+	failure := pl.Error
+	if failure == "" {
+		failure = pl.ErrorDetail.Message
+	}
+	if failure != "" {
+		return PullProgress{}, false, fmt.Errorf("docker: image pull failed: %s", failure)
 	}
 	if pl.Status == "" && pl.ID == "" {
 		return PullProgress{}, false, nil

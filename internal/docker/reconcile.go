@@ -52,7 +52,7 @@ func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 	var errs []error
 	// item holds one listed container for the orphan removal.
 	for _, item := range found.Items {
-		if r.isTracked(item.ID) {
+		if r.owned(item.ID, item.Names) {
 			continue
 		}
 		// removeErr reports the per-container force-remove failure.
@@ -63,13 +63,32 @@ func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// isTracked reports whether this runtime started the container and still owns it.
-func (r *Runtime) isTracked(id string) bool {
-	// mu guards the tracked map read.
+// owned reports whether this runtime started the container and still owns
+// it: it is tracked, or its start is in flight under one of its names. A start
+// creates the container before it tracks it, so the name mark covers that gap.
+func (r *Runtime) owned(id string, names []string) bool {
+	// mu guards the tracked and starting map reads.
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, ok := r.tracked[id]
-	return ok
+	if _, ok := r.tracked[id]; ok {
+		return true
+	}
+	// n holds one raw daemon container name for the in-flight check.
+	for _, n := range names {
+		if r.starting[strings.TrimPrefix(n, "/")] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// startInFlight reports whether a start of the container or network name is
+// still running.
+func (r *Runtime) startInFlight(name string) bool {
+	// mu guards the starting map read.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.starting[name] > 0
 }
 
 // SweepResult counts the objects that one Sweep removed.
@@ -156,7 +175,8 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool, keepSe
 	ownID, _ := r.ownContainerID(ctx)
 	// item holds one listed network for the empty-network check.
 	for _, item := range nets.Items {
-		if !strings.HasPrefix(item.Name, "sb-net-") {
+		// A network that a start just created or reused has no container yet.
+		if !strings.HasPrefix(item.Name, "sb-net-") || r.startInFlight(item.Name) {
 			continue
 		}
 		// removed reports whether the network was removed.

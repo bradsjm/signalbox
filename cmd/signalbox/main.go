@@ -494,7 +494,7 @@ func runServe() error {
 const sweepInterval = 5 * time.Minute
 
 // runDocker retries a failed boot connect with backoff, sweeps orphans on a
-// late connect, logs status changes, and sweeps exited containers, stale
+// late connect, pings the daemon and logs status changes, and sweeps exited containers, stale
 // test containers, empty networks, and cache volumes of deleted servers
 // every 5 min. owns reports the containers that a running server still uses;
 // slugs returns the slugs of the stored servers.
@@ -557,10 +557,12 @@ func runDocker(ctx context.Context, rt *docker.Runtime, owns func(name string) b
 				slog.Info("docker sweep removed objects", "containers", swept.Containers, "networks", swept.Networks, "volumes", swept.Volumes)
 			}
 		case <-timer.C:
+			// The ping keeps Connected true only while the daemon answers.
+			rt.Check(ctx)
 			// cur holds the current status for change detection.
 			cur := rt.Status()
 			if cur.Connected != last.Connected || cur.EngineVersion != last.EngineVersion {
-				slog.Info("docker status", "connected", cur.Connected, "engine", cur.EngineVersion, "api", cur.APIVersion)
+				slog.Info("docker status", "connected", cur.Connected, "engine", cur.EngineVersion, "api", cur.APIVersion, "error", cur.LastErr)
 				last = cur
 			}
 		}

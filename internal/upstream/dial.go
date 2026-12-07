@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -194,11 +195,14 @@ func closeSession(ctx context.Context, sess *mcp.ClientSession) {
 // legacyRejected reports whether a legacy-first handshake failed because the
 // server answered initialize with a rejection, such as a JSON-RPC error or an
 // unsupported protocol version, as a modern-only server does. A timeout or a
-// closed stream (container exit) says nothing about the protocol era, so a
-// modern-first retry would only repeat the failure and start a second container.
+// closed stream (container exit, including a write to a peer that is gone)
+// says nothing about the protocol era, so a modern-first retry would only
+// repeat the failure and start a second container.
 func legacyRejected(err error) bool {
 	return !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) &&
-		!errors.Is(err, mcp.ErrConnectionClosed) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe)
+		!errors.Is(err, mcp.ErrConnectionClosed) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) &&
+		!errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) &&
+		!strings.Contains(err.Error(), "broken pipe")
 }
 
 // pullImage ensures the image of one dial is present, reporting the pull
@@ -292,10 +296,12 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 		return m.connectDiscover(attemptCtx, row.id, endpoint, http.DefaultTransport)
 	}
 	// sess holds the session when one attempt connects.
-	sess, err := discoverLoop(ctx, readyCtx, endpoint, httpAttemptTimeout, httpAttemptInterval, connect)
+	sess, err := discoverLoop(ctx, readyCtx, endpoint, httpAttemptTimeout, httpAttemptInterval, hc.Done, connect)
 	row.probe.end(stepConnect, err)
 	if err != nil {
 		row.probe.setTail(hc.Logs.Lines())
+		// The error carries the log tail, as a failed stdio handshake does.
+		err = fmt.Errorf("%w (logs: %s)", err, stderrTail(hc.Logs.Lines()))
 		cleanup()
 		return dialResult{}, err
 	}
@@ -383,10 +389,13 @@ func (m *Manager) connectDiscover(ctx context.Context, id, endpoint string, base
 }
 
 // discoverLoop runs short discovery attempts until one connects, the
-// parent context ends, or the readiness window expires. On window expiry
-// it reports the last real (non-timeout) error when one exists, else the
-// final attempt error. Timeouts and gaps are parameters for testing.
-func discoverLoop(ctx, readyCtx context.Context, endpoint string, attemptTimeout, gap time.Duration, connect func(context.Context) (*mcp.ClientSession, error)) (*mcp.ClientSession, error) {
+// parent context ends, the container exits, or the readiness window expires.
+// A container that exited cannot become ready, so the loop stops at once
+// instead of dialing it for the whole window. On window expiry it reports the
+// last real (non-timeout) error when one exists, else the final attempt error.
+// Timeouts and gaps are parameters for testing; exited closes when the
+// container is gone and may be nil.
+func discoverLoop(ctx, readyCtx context.Context, endpoint string, attemptTimeout, gap time.Duration, exited <-chan struct{}, connect func(context.Context) (*mcp.ClientSession, error)) (*mcp.ClientSession, error) {
 	// attemptErr holds the last discovery failure for the timeout reason.
 	var attemptErr error
 	// realErr holds the last non-timeout discovery failure.
@@ -406,6 +415,11 @@ func discoverLoop(ctx, readyCtx context.Context, endpoint string, attemptTimeout
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		select {
+		case <-exited:
+			return nil, fmt.Errorf("upstream: discover %q: container exited: %w", endpoint, attemptErr)
+		default:
 		}
 		if readyCtx.Err() != nil {
 			// report holds the last real error when one exists, else
@@ -443,7 +457,7 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	// only, and records HTTP 401 responses.
 	ht := &headerTransport{
 		header: header, bearer: bearer,
-		origin: strings.ToLower(remoteURL.Scheme + "://" + remoteURL.Host),
+		origin: originKey(remoteURL),
 	}
 	// httpClient sends every upstream request with the resolved headers.
 	httpClient := &http.Client{Transport: ht}
@@ -515,15 +529,35 @@ func sessionFacts(sess *mcp.ClientSession) (version, info string, modern, change
 	return init.ProtocolVersion, string(raw), eraOf(init.ProtocolVersion) == EraModern, capsListChanged(init.Capabilities)
 }
 
-// capsListChanged reports whether the server declares any list-changed
-// notification.
+// capsListChanged reports whether every list the server declares notifies on
+// change. One declared list that does not notify keeps the TTL refresh on,
+// because the refresh covers all lists. A server that declares no list gets
+// the TTL refresh too.
 func capsListChanged(caps *mcp.ServerCapabilities) bool {
 	if caps == nil {
 		return false
 	}
-	return (caps.Tools != nil && caps.Tools.ListChanged) ||
-		(caps.Prompts != nil && caps.Prompts.ListChanged) ||
-		(caps.Resources != nil && caps.Resources.ListChanged)
+	// declared counts the declared lists; notifying counts those that notify.
+	declared, notifying := 0, 0
+	if caps.Tools != nil {
+		declared++
+		if caps.Tools.ListChanged {
+			notifying++
+		}
+	}
+	if caps.Prompts != nil {
+		declared++
+		if caps.Prompts.ListChanged {
+			notifying++
+		}
+	}
+	if caps.Resources != nil {
+		declared++
+		if caps.Resources.ListChanged {
+			notifying++
+		}
+	}
+	return declared > 0 && declared == notifying
 }
 
 // eraOf maps a negotiated protocol version to the modern or legacy era.

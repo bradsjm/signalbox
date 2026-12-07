@@ -476,10 +476,10 @@ When an upstream cannot send list-change notifications, the gateway refreshes it
 
 | Object | Name | Notes |
 | --- | --- | --- |
-| Networks | `sb-net-<slug>` (bridge), one for each `container-http` server | Created when the server starts. Removed when the server is deleted or disabled. Other servers cannot reach this server, which has no authentication. In socket modes, the gateway connects its own container to the network once. It finds its own container by hostname, which Docker sets to the short container ID. If the gateway does not run in a container (local development), it dials the container IP on that network. This works on Linux hosts and OrbStack. It does not work with Docker Desktop on macOS or a remote daemon; run the gateway in a container there. |
+| Networks | `sb-net-<tag>-<slug>` (bridge), one for each `container-http` server | Created when the server starts. Removed when the server is deleted or disabled. Other servers cannot reach this server, which has no authentication. In socket modes, the gateway connects its own container to the network once. It finds its own container by hostname, which Docker sets to the short container ID. If the gateway does not run in a container (local development), it dials the container IP on that network. This works on Linux hosts and OrbStack. It does not work with Docker Desktop on macOS or a remote daemon; run the gateway in a container there. |
 | Default network | Docker `bridge` | `container-stdio` and `package` servers with network access use it. They need internet access only, because the gateway talks to them over the attach stream. |
 | Volumes | `sb-cache-<slug>` | Package cache for one `package` server. Not shared, so one package cannot change the code of another server. The gateway creates it with the labels below (no revision label) before the container, so the daemon never creates it unlabeled. It stays across gateway restarts and server revisions. Removed when the server is deleted; the sweep (section 5.4.7) removes any that a deleted server leaves. |
-| Containers | `sb-<slug>-<revision>` | One container for each enabled local server. |
+| Containers | `sb-<tag>-<slug>-<revision>` | One container for each enabled local server. `<tag>` is the last 6 characters of the install ID in lower case, so two installations on one daemon never share a name. |
 
 Labels on each container, network, and volume:
 
@@ -494,7 +494,7 @@ Labels on each container, network, and volume:
 
 | Setting | Default | User control |
 | --- | --- | --- |
-| Network | Network access: `sb-net-<slug>` for `container-http`, Docker `bridge` for the other kinds | "Network access" or "No network". `container-http` requires a network. For `package`, "No network" shows the warning "The runner cannot download the package without a network." |
+| Network | Network access: `sb-net-<tag>-<slug>` for `container-http`, Docker `bridge` for the other kinds | "Network access" or "No network". `container-http` requires a network. For `package`, "No network" shows the warning "The runner cannot download the package without a network." |
 | CPU limit | 1.0 CPU | 0.25 to 8 |
 | Memory limit | 1024 MiB | 128 MiB to 16 GiB |
 | PID limit | 512 | none |
@@ -532,7 +532,7 @@ M0 spike 1 ran this flow through a direct socket, the Tecnativa proxy (HAProxy i
 
 #### 5.4.5 HTTP containers
 
-- Socket modes: the gateway connects to `http://sb-<slug>-<revision>:<port><path>` on `sb-net-<slug>`. Container DNS resolves the name.
+- Socket modes: the gateway connects to `http://sb-<tag>-<slug>-<revision>:<port><path>` on `sb-net-<tag>-<slug>`. Container DNS resolves the name.
 - Limit: Docker's default address pools allow about 30 bridge networks on a host, shared with other Compose projects. A network create failure puts the server in `Failed` with the Docker message.
 - `dind` mode: the gateway is outside the inner daemon and cannot use its DNS. The container publishes its port to an ephemeral port on the dind host. The gateway reads the mapping with `inspect` and connects to `http://dind:<published port><path>`.
 - Readiness: the gateway tries `server/discover` (or `initialize`) every 500 ms, for a maximum of 60 s.

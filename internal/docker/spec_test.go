@@ -131,12 +131,12 @@ func TestBuildCreateStdio(t *testing.T) {
 	if len(hostCfg.CapDrop) != 1 || hostCfg.CapDrop[0] != "ALL" {
 		t.Errorf("default CapDrop = %v, want [ALL]", hostCfg.CapDrop)
 	}
-	if name := containerName(spec); name != "sb-s-1" {
-		t.Errorf("containerName() = %q, want sb-s-1", name)
+	if name := r.containerName(spec); name != "sb-ll-123-s-1" {
+		t.Errorf("containerName() = %q, want sb-ll-123-s-1", name)
 	}
 	// testSpec holds a wizard test spec.
 	testSpec := ContainerSpec{Slug: "s", Revision: "1", Image: "img", CPUs: 1, MemoryMiB: 128, Network: "network", Test: true}
-	if name := containerName(testSpec); !strings.HasPrefix(name, "sb-test-s-") {
+	if name := r.containerName(testSpec); !strings.HasPrefix(name, "sb-test-s-") {
 		t.Errorf("test containerName() = %q, want sb-test-s- prefix", name)
 	}
 	// testCfg holds the create config for the test spec label check.
