@@ -1,15 +1,21 @@
 // Contract: DetectMode maps DOCKER_HOST and DOCKER_TLS_VERIFY to the
 // gateway Docker mode, Validate rejects unsafe or out-of-policy specs, and
-// networkOnlySelf reports networks used only by the gateway itself.
+// networkOnlySelf reports networks used only by the gateway itself, and
+// StopAll stops and untracks a container published to tracking at any moment.
 // Defect: a wrong mode would route Docker traffic to the wrong daemon, a
-// missed socket mount would hand the container host root, and a wrong
-// self-only decision would strand server networks or remove shared ones.
+// missed socket mount would hand the container host root, a wrong
+// self-only decision would strand server networks or remove shared ones,
+// and a StopAll that ran between publication and untrack setup would leave
+// the container tracked forever (and race on the untrack field).
 // No stronger test covers this: integration tests run against one fixed
-// daemon and never vary the environment mapping or the policy bounds.
+// daemon and never vary the environment mapping or the policy bounds, and
+// none can run StopAll at the exact publication boundary.
 package docker
 
 import (
+	"context"
 	"errors"
+	"io"
 	"testing"
 
 	"github.com/moby/moby/api/types/network"
@@ -157,6 +163,76 @@ func TestNetworkOnlySelf(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := networkOnlySelf(tc.members, tc.selfID); got != tc.wantUnused {
 				t.Fatalf("networkOnlySelf() = %v, want %v", got, tc.wantUnused)
+			}
+		})
+	}
+}
+
+// TestTrackStopAllNoRaceOrLeak runs StopAll at the publication boundary and
+// checks the container is stopped once and no longer tracked afterward.
+func TestTrackStopAllNoRaceOrLeak(t *testing.T) {
+	// kinds maps a container kind to a function that tracks one container
+	// with the given stop callback and returns its Stop method.
+	kinds := map[string]func(r *Runtime, stop func(context.Context) error) func(context.Context) error{
+		"stdio": func(r *Runtime, stop func(context.Context) error) func(context.Context) error {
+			pr, pw := io.Pipe()
+			c := &StdioContainer{ID: "c1", Stdout: pr, Stdin: pw, stop: stop}
+			r.trackStdio(c)
+			return c.Stop
+		},
+		"http": func(r *Runtime, stop func(context.Context) error) func(context.Context) error {
+			c := &HTTPContainer{ID: "c1", stop: stop}
+			r.trackHTTP(c)
+			return c.Stop
+		},
+	}
+	// trackedCount reads the tracked map size under the runtime lock.
+	trackedCount := func(r *Runtime) int {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return len(r.tracked)
+	}
+	for name, track := range kinds {
+		t.Run(name+" stop all at publication", func(t *testing.T) {
+			r := New("track-test")
+			// stopCalls counts successful daemon stops; StopAll runs in-line.
+			stopCalls := 0
+			// stopAllErr holds the StopAll result from inside the hook.
+			var stopAllErr error
+			r.afterTrack = func() { stopAllErr = r.StopAll(context.Background()) }
+			stop := track(r, func(context.Context) error { stopCalls++; return nil })
+			if stopAllErr != nil || stopCalls != 1 {
+				t.Fatalf("StopAll err = %v, stopCalls = %d, want nil and 1", stopAllErr, stopCalls)
+			}
+			if n := trackedCount(r); n != 0 {
+				t.Fatalf("tracked = %d after StopAll, want 0", n)
+			}
+			if err := stop(context.Background()); err != nil || stopCalls != 1 {
+				t.Fatalf("repeat Stop err = %v, stopCalls = %d, want nil and 1", err, stopCalls)
+			}
+		})
+		t.Run(name+" failed stop stays tracked", func(t *testing.T) {
+			r := New("track-test")
+			// failNext makes the first stop call fail.
+			failNext := true
+			stop := track(r, func(context.Context) error {
+				if failNext {
+					failNext = false
+					return errors.New("daemon down")
+				}
+				return nil
+			})
+			if err := stop(context.Background()); err == nil {
+				t.Fatal("first Stop = nil, want error")
+			}
+			if n := trackedCount(r); n != 1 {
+				t.Fatalf("tracked = %d after failed Stop, want 1", n)
+			}
+			if err := stop(context.Background()); err != nil {
+				t.Fatalf("second Stop = %v, want nil", err)
+			}
+			if n := trackedCount(r); n != 0 {
+				t.Fatalf("tracked = %d after retry, want 0", n)
 			}
 		})
 	}

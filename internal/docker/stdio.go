@@ -129,8 +129,15 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 		Done:   done,
 		stop:   func(stopCtx context.Context) error { return r.stopContainer(stopCtx, created.ID) },
 	}
-	c.untrack = r.track(created.ID, func(stopCtx context.Context) error { return c.Stop(stopCtx) })
+	r.trackStdio(c)
 	return c, nil
+}
+
+// trackStdio sets c.untrack, then publishes c to StopAll tracking, so StopAll
+// never sees a tracked container with a nil untrack.
+func (r *Runtime) trackStdio(c *StdioContainer) {
+	c.untrack = func() { r.untrack(c.ID) }
+	r.track(c.ID, c.Stop)
 }
 
 // Stop stops the container with a 10 s grace period, then removes it.

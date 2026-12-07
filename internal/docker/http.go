@@ -137,8 +137,15 @@ func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPConta
 		stop:       func(stopCtx context.Context) error { return r.stopHTTP(stopCtx, created.ID, netName) },
 		logsCancel: logsCancel,
 	}
-	c.untrack = r.track(created.ID, func(stopCtx context.Context) error { return c.Stop(stopCtx) })
+	r.trackHTTP(c)
 	return c, nil
+}
+
+// trackHTTP sets c.untrack, then publishes c to StopAll tracking, so StopAll
+// never sees a tracked container with a nil untrack.
+func (r *Runtime) trackHTTP(c *HTTPContainer) {
+	c.untrack = func() { r.untrack(c.ID) }
+	r.track(c.ID, c.Stop)
 }
 
 // Stop stops the container and removes its network when unused.
