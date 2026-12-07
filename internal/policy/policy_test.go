@@ -3,7 +3,9 @@
 // and a revision hash that tracks the exposed set; Authenticate maps tokens
 // to clients through the reloaded cache.
 // Defect: a wrong rule evaluation leaks tools to another profile or hides
-// allowed tools; an unstable revision causes endless downstream resyncs.
+// allowed tools; an unstable revision causes endless downstream resyncs; two
+// servers that expose the same tool or prompt name route calls to whichever
+// registered last.
 // No stronger test covers this: no earlier test exercises profile evaluation.
 package policy
 
@@ -266,6 +268,30 @@ func TestBuildProfileViewRules(t *testing.T) {
 		view := BuildProfileView(profile, []ServerCaps{pg}, "-")
 		if got := exposedNames(view); stringsJoin(got) != "pg-query" {
 			t.Fatalf("tools = %v, want [pg-query]", got)
+		}
+	})
+
+	t.Run("exposed name conflict first slug wins", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// later and earlier both expose fs-read-file under the dash separator.
+		later := caps("s-later", "fs-read", toolDef("file"))
+		later.Cached.Prompts = []*mcp.Prompt{promptDef("file")}
+		earlier := caps("s-earlier", "fs", toolDef("read-file"))
+		earlier.Cached.Prompts = []*mcp.Prompt{promptDef("read-file")}
+		// Both input orders must give the same owner.
+		for _, servers := range [][]ServerCaps{{later, earlier}, {earlier, later}} {
+			view := BuildProfileView(profile, servers, "-")
+			if len(view.Tools) != 1 || view.Tools[0].Name != "fs-read-file" || view.Tools[0].ServerID != "s-earlier" {
+				t.Fatalf("tools = %+v, want one fs-read-file owned by s-earlier", view.Tools)
+			}
+			if len(view.Prompts) != 1 || view.Prompts[0].ServerID != "s-earlier" {
+				t.Fatalf("prompts = %+v, want one owned by s-earlier", view.Prompts)
+			}
+			if len(view.Skipped) != 2 || view.Skipped[0].ServerID != "s-later" || view.Skipped[0].Reason != ReasonNameConflict ||
+				view.Skipped[1].ServerID != "s-later" || view.Skipped[1].Reason != ReasonNameConflict {
+				t.Fatalf("skipped = %+v, want the s-later tool and prompt with %q", view.Skipped, ReasonNameConflict)
+			}
 		}
 	})
 

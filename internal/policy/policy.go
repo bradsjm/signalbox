@@ -44,6 +44,11 @@ const (
 	ReasonBadURI = "bad-uri"
 	// ReasonBadURITemplate reports a resource template that does not parse.
 	ReasonBadURITemplate = "bad-uri-template"
+	// ReasonNameConflict reports a tool or prompt whose exposed name another
+	// server earlier in slug order already uses, for example server "fs"
+	// with tool "read-file" and server "fs-read" with tool "file" under
+	// separator "-".
+	ReasonNameConflict = "name-conflict"
 )
 
 // Profile is one access profile with its rules.
@@ -283,6 +288,10 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 	conflictLosers := map[string][]string{}
 	// conflictWinner maps a URI to the winning server ID.
 	conflictWinner := map[string]string{}
+	// toolNames and promptNames hold the exposed names already taken; the
+	// first server in slug order keeps a name, like a duplicate URI.
+	toolNames := map[string]struct{}{}
+	promptNames := map[string]struct{}{}
 	// srv holds one server input for rule evaluation.
 	for _, srv := range ordered {
 		// all reports whether the rules include every tool of the server.
@@ -309,8 +318,15 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 				view.Skipped = append(view.Skipped, SkippedItem{ServerID: srv.ServerID, Name: tool.Name, Reason: reason})
 				continue
 			}
+			// name holds the exposed tool name.
+			name := srv.Slug + separator + tool.Name
+			if _, taken := toolNames[name]; taken {
+				view.Skipped = append(view.Skipped, SkippedItem{ServerID: srv.ServerID, Name: tool.Name, Reason: ReasonNameConflict})
+				continue
+			}
+			toolNames[name] = struct{}{}
 			view.Tools = append(view.Tools, ExposedTool{
-				Name:         srv.Slug + separator + tool.Name,
+				Name:         name,
 				ServerID:     srv.ServerID,
 				UpstreamName: tool.Name,
 				Tool:         tool,
@@ -324,8 +340,15 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 			if prompt == nil {
 				continue
 			}
+			// name holds the exposed prompt name.
+			name := srv.Slug + separator + prompt.Name
+			if _, taken := promptNames[name]; taken {
+				view.Skipped = append(view.Skipped, SkippedItem{ServerID: srv.ServerID, Name: prompt.Name, Reason: ReasonNameConflict})
+				continue
+			}
+			promptNames[name] = struct{}{}
 			view.Prompts = append(view.Prompts, ExposedPrompt{
-				Name:         srv.Slug + separator + prompt.Name,
+				Name:         name,
 				ServerID:     srv.ServerID,
 				UpstreamName: prompt.Name,
 				Prompt:       prompt,
