@@ -50,7 +50,7 @@ func (r *Runtime) RemoveServerVolumes(ctx context.Context, slug string) error {
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return fmt.Errorf("docker: not connected")
+		return ErrNotConnected
 	}
 	// found holds the volumes with this install and server label.
 	// listErr reports the daemon volume list failure.

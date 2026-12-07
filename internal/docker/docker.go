@@ -7,6 +7,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -224,6 +225,16 @@ func (r *Runtime) Connect(ctx context.Context) error {
 			backoff = 30 * time.Second
 		}
 	}
+}
+
+// ErrNotConnected reports a container operation before the runtime connected
+// to the Docker daemon.
+var ErrNotConnected = errors.New("docker: not connected")
+
+// Unavailable reports whether err comes from a Docker daemon that is not
+// connected or not reachable, rather than from the container or its image.
+func Unavailable(err error) bool {
+	return errors.Is(err, ErrNotConnected) || client.IsErrConnectionFailed(err)
 }
 
 // client returns the connected engine client or false when not connected.

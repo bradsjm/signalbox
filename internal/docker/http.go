@@ -58,7 +58,7 @@ func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPConta
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return nil, fmt.Errorf("docker: not connected")
+		return nil, ErrNotConnected
 	}
 	// name holds the container name for create and force-remove.
 	name := containerName(spec)
@@ -178,7 +178,7 @@ func (r *Runtime) ensureNetwork(ctx context.Context, netName string, spec Contai
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return fmt.Errorf("docker: not connected")
+		return ErrNotConnected
 	}
 	// inspectErr reports whether the network is already present.
 	if _, inspectErr := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{}); inspectErr == nil {
@@ -205,7 +205,7 @@ func (r *Runtime) httpURL(ctx context.Context, id string, name string, netName s
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return "", fmt.Errorf("docker: not connected")
+		return "", ErrNotConnected
 	}
 	if r.mode == ModeDind {
 		// insp holds the container details with the published port mapping.
@@ -263,7 +263,7 @@ func (r *Runtime) ownContainerID(ctx context.Context) (string, error) {
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return "", fmt.Errorf("docker: not connected")
+		return "", ErrNotConnected
 	}
 	// hostname holds the gateway hostname, which is the short container ID.
 	// hostnameErr reports the hostname lookup failure.
@@ -286,7 +286,7 @@ func (r *Runtime) connectOnce(ctx context.Context, netName string, ownID string)
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return fmt.Errorf("docker: not connected")
+		return ErrNotConnected
 	}
 	// insp holds the network details for the membership check.
 	// inspectErr reports the daemon network inspect failure.
@@ -376,7 +376,7 @@ func (r *Runtime) stopHTTP(ctx context.Context, id string, netName string) error
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return fmt.Errorf("docker: not connected")
+		return ErrNotConnected
 	}
 	// stopErr reports the container stop and remove failure.
 	if stopErr := r.stopContainer(ctx, id); stopErr != nil {
@@ -428,7 +428,7 @@ func (r *Runtime) stopContainer(ctx context.Context, id string) error {
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return fmt.Errorf("docker: not connected")
+		return ErrNotConnected
 	}
 	_, _ = cli.ContainerStop(ctx, id, client.ContainerStopOptions{Timeout: new(stopGraceSeconds)})
 	// removeCtx gives the remove its own budget, as the stop may have used up ctx.

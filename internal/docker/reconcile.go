@@ -34,7 +34,7 @@ func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return fmt.Errorf("docker: not connected")
+		return ErrNotConnected
 	}
 	// found holds every container with the install label.
 	// listErr reports the daemon container list failure.
@@ -80,7 +80,7 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool, keepSe
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return res, fmt.Errorf("docker: not connected")
+		return res, ErrNotConnected
 	}
 	// found holds every container with the install label.
 	// listErr reports the daemon container list failure.

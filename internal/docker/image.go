@@ -61,7 +61,7 @@ func (r *Runtime) EnsureImage(ctx context.Context, ref string, progress func(Pul
 	// cli holds the connected engine client.
 	cli, ok := r.client()
 	if !ok {
-		return fmt.Errorf("docker: not connected")
+		return ErrNotConnected
 	}
 	if _, err := cli.ImageInspect(ctx, ref); err == nil {
 		return nil

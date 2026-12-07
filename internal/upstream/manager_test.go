@@ -17,6 +17,12 @@
 // container ID equals the live container's ID. Defect: events matched by
 // name, which repeats across restarts of one revision. No stronger test
 // covers this: other tests give each container a distinct name.
+//
+// Contract (Docker outage): a dial that fails because Docker is not reachable
+// retries without counting toward the latch, so the server recovers when
+// Docker returns. Defect: an outage longer than the backoff schedule latched
+// every container server in Failed. No stronger test covers this: the latch
+// tests use a plain dial error.
 package upstream
 
 import (
@@ -25,6 +31,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -34,6 +41,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"signalbox/internal/docker"
 	"signalbox/internal/store"
 	"signalbox/internal/store/db"
 	"signalbox/test/fixtures/echoserver"
@@ -337,6 +345,47 @@ func TestBackoffAndLatch(t *testing.T) {
 	// Retry resets the counter and dials again.
 	fx.manager.Retry("s1")
 	fx.waitDial(t)
+}
+
+func TestDockerOutageNeverLatches(t *testing.T) {
+	fx := newTestFixture(t)
+	// outage is the number of dials that fail because Docker is not reachable;
+	// it exceeds the latch limit of 5.
+	const outage = 8
+	// n counts dial attempts.
+	n := 0
+	fx.manager.dialFn = func(context.Context, serverRow, *supervisor) (dialResult, error) {
+		n++
+		fx.dials <- n
+		if n <= outage {
+			return dialResult{}, fmt.Errorf("upstream: start %q: %w", "img", docker.ErrNotConnected)
+		}
+		return dialResult{cleanup: func(context.Context) {}}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fx.manager.Start(ctx); err != nil {
+		t.Fatalf("Start() = %v", err)
+	}
+	defer func() {
+		_ = fx.manager.Stop(context.Background())
+	}()
+	fx.waitDial(t)
+	fx.waitState(t, StateFailed)
+	// Every outage dial retries; a latched supervisor would stop after 5.
+	for want := 2; want <= outage+1; want++ {
+		if got := advanceUntil(t, fx, 5*time.Second, "retry dial", fx.dials); got != want {
+			t.Fatalf("dial = %d, want %d", got, want)
+		}
+	}
+	fx.waitState(t, StateReady)
+	fx.manager.mu.Lock()
+	// failures holds the latch counter after the outage.
+	failures := fx.manager.sups["s1"].failures
+	fx.manager.mu.Unlock()
+	if failures != 0 {
+		t.Fatalf("failures = %d after a Docker outage, want 0", failures)
+	}
 }
 
 func TestReadyResetAfterFiveMinutes(t *testing.T) {

@@ -58,7 +58,7 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
 	if !cliOK {
-		return nil, fmt.Errorf("docker: not connected")
+		return nil, ErrNotConnected
 	}
 	// name holds the container name for create and force-remove.
 	name := containerName(spec)

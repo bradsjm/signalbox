@@ -744,6 +744,15 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 			m.mu.Unlock()
 			return !m.waitWake(sup)
 		}
+		// An unreachable Docker daemon says nothing about the server, so
+		// the server retries without counting toward the latch and recovers
+		// on its own when Docker returns (TDS section 10).
+		if docker.Unavailable(err) {
+			m.mu.Lock()
+			m.setStateLocked(sup, StateFailed, false, compactError(err), "", "")
+			m.mu.Unlock()
+			return !m.sleepOrWake(sup, dockerRetryInterval)
+		}
 		m.recordFailure(sup, compactError(err))
 		return !m.sleepOrWake(sup, backoffFor(m.failureCount(sup)))
 	}
@@ -1136,6 +1145,10 @@ func (m *Manager) waitWake(sup *supervisor) bool {
 		return true
 	}
 }
+
+// dockerRetryInterval is the wait before a server dials again after a dial
+// failed because the Docker daemon was not reachable.
+const dockerRetryInterval = 5 * time.Second
 
 // backoffFor returns the wait after n consecutive failures: 1 s doubling to
 // a 60 s cap.
