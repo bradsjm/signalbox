@@ -250,7 +250,7 @@ type Manager struct {
 	// dialFn establishes one connection; tests script failures with it.
 	dialFn func(context.Context, serverRow, *supervisor) (dialResult, error)
 	// refreshFn stores capability lists; tests count calls with it.
-	// Nil selects refreshCapabilitiesFor.
+	// Nil selects the single refresh flight of refreshFor.
 	refreshFn func(string, *mcp.ClientSession)
 	// fetchFn fetches and stores one capability list; tests script fetches with it.
 	// Nil selects fetchAndStore.
