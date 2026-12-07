@@ -174,6 +174,23 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 	return m.stdioResult(row, sc, sess), nil
 }
 
+// closeSession closes one upstream session and waits at most until ctx ends.
+// The SDK's Close waits for every in-flight call, so a session whose calls
+// are still running would hold a teardown until the last call timeout; after
+// ctx ends the close finishes in the background.
+func closeSession(ctx context.Context, sess *mcp.ClientSession) {
+	// closed is closed when Close returns.
+	closed := make(chan struct{})
+	go func() {
+		_ = sess.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-ctx.Done():
+	}
+}
+
 // legacyRejected reports whether a legacy-first handshake failed because the
 // server answered initialize with a rejection, such as a JSON-RPC error or an
 // unsupported protocol version, as a modern-only server does. A timeout or a
@@ -222,9 +239,11 @@ func (m *Manager) stdioResult(row serverRow, sc *docker.StdioContainer, sess *mc
 		containerName:   sc.Name,
 		logs:            sc.Logs,
 		done:            done,
+		// The container stops first: its end fails the in-flight calls, which
+		// Close would otherwise wait for until their call timeouts.
 		cleanup: func(ctx context.Context) {
-			_ = sess.Close()
 			_ = sc.Stop(ctx)
+			closeSession(ctx, sess)
 		},
 	}
 }
@@ -292,9 +311,10 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 		containerName:   hc.Name,
 		logs:            hc.Logs,
 		done:            waitChan(sess),
+		// The container stops first, as for stdio containers.
 		cleanup: func(ctx context.Context) {
-			_ = sess.Close()
 			_ = hc.Stop(ctx)
+			closeSession(ctx, sess)
 		},
 	}, nil
 }
@@ -469,8 +489,8 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 		serverInfo:      info,
 		listChanged:     changed,
 		done:            waitChan(sess),
-		cleanup: func(context.Context) {
-			_ = sess.Close()
+		cleanup: func(ctx context.Context) {
+			closeSession(ctx, sess)
 		},
 	}, nil
 }
