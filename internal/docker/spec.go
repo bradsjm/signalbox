@@ -146,15 +146,31 @@ func Validate(spec ContainerSpec) error {
 	return nil
 }
 
+// installTagLen is the length of the install ID suffix that names carry.
+const installTagLen = 6
+
+// installTag returns the short install component of container and network
+// names: the lower-case tail of the install ID, the random part of a ULID.
+// Two installations on one daemon get different names, so one cannot remove
+// the objects of the other by name.
+func (r *Runtime) installTag() string {
+	// id holds the install ID, whose tail is the tag.
+	id := r.installID
+	if len(id) > installTagLen {
+		id = id[len(id)-installTagLen:]
+	}
+	return strings.ToLower(id)
+}
+
 // containerName returns the container name for a spec.
-func containerName(spec ContainerSpec) string {
+func (r *Runtime) containerName(spec ContainerSpec) string {
 	if spec.Test {
 		// raw holds random bytes for wizard test container names.
 		raw := [4]byte{}
 		_, _ = rand.Read(raw[:])
 		return "sb-test-" + spec.Slug + "-" + hex.EncodeToString(raw[:])
 	}
-	return "sb-" + spec.Slug + "-" + spec.Revision
+	return "sb-" + r.installTag() + "-" + spec.Slug + "-" + spec.Revision
 }
 
 // containerLabels returns the gateway labels for a container or network.

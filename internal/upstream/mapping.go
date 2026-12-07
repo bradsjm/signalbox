@@ -5,7 +5,9 @@ package upstream
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 
@@ -178,8 +180,8 @@ func (e *errUnauthorized) Error() string { return "upstream: unauthorized at " +
 type headerTransport struct {
 	// base carries the wrapped round tripper.
 	base http.RoundTripper
-	// origin holds the lower-case scheme://host[:port] that receives the
-	// headers and the bearer token; requests to other origins get neither.
+	// origin holds the originKey of the endpoint that receives the headers
+	// and the bearer token; requests to other origins get neither.
 	origin string
 	// header holds the fixed headers.
 	header http.Header
@@ -189,6 +191,34 @@ type headerTransport struct {
 	saw401 atomic.Bool
 }
 
+// originKey returns the comparable origin of u: lower-case scheme and host
+// with the default port of http and https made explicit, so :443 and no port
+// name the same origin. An IPv6 host keeps its brackets.
+func originKey(u *url.URL) string {
+	// scheme holds the lower-case scheme.
+	scheme := strings.ToLower(u.Scheme)
+	// port holds the explicit port, or the scheme default.
+	port := u.Port()
+	if port == "" {
+		switch scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	// host holds the lower-case host name or IP without port.
+	host := strings.ToLower(u.Hostname())
+	if port == "" {
+		// A bare IPv6 literal needs its brackets back.
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		return scheme + "://" + host
+	}
+	return scheme + "://" + net.JoinHostPort(host, port)
+}
+
 // RoundTrip clones the request, adds the headers when the request goes to
 // the configured origin, and sends it.
 func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -196,7 +226,7 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	out := req.Clone(req.Context())
 	// sameOrigin reports whether the request targets the configured origin,
 	// so a redirect to another origin never receives the secrets.
-	sameOrigin := t.origin != "" && strings.ToLower(req.URL.Scheme+"://"+req.URL.Host) == t.origin
+	sameOrigin := t.origin != "" && originKey(req.URL) == t.origin
 	if sameOrigin {
 		// name holds one header name for copying.
 		for name, values := range t.header {

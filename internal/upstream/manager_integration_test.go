@@ -379,7 +379,7 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	// readyBefore counts Ready entries before the kill.
 	readyBefore := states.countState("it-stdio", StateReady)
 	// killOut holds the docker kill output for the failure report.
-	killOut, err := exec.CommandContext(ctx, "docker", "kill", "sb-upstdio-1").CombinedOutput()
+	killOut, err := exec.CommandContext(ctx, "docker", "kill", stdioStatus.ContainerName).CombinedOutput()
 	if err != nil {
 		t.Fatalf("docker kill: %v\n%s", err, killOut)
 	}

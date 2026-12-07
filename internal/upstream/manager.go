@@ -804,6 +804,9 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 	// refreshTick re-arms the TTL refresh for upstreams without
 	// list-changed notifications.
 	refreshTick := m.after(ttlRefreshInterval)
+	// rowRetry fires after a transient row load error to poke the wake again;
+	// nil while no retry is pending.
+	var rowRetry <-chan time.Time
 	// cancelReady ends the Ready-scoped fetch context on every exit below.
 	defer m.cancelReady(sup)
 	for {
@@ -846,14 +849,17 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			m.drainWakeLocked(sup)
 			// nrow holds the reloaded row for the wake cause.
 			nrow, nerr := m.loadRowLocked(row.id)
-			if nerr != nil && !errors.Is(nerr, sql.ErrNoRows) {
-				// A transient read error keeps the restart and eviction flags,
-				// so the next wake handles them.
+			// transient reports a read error that says nothing about the row.
+			transient := nerr != nil && !errors.Is(nerr, sql.ErrNoRows)
+			if transient && !sup.evicted && !sup.restart {
+				// Without the row there is no cause to act on, and this wake
+				// may have carried a change or a disable: poke again shortly.
+				rowRetry = m.after(rowLoadRetryDelay)
 				m.mu.Unlock()
 				continue
 			}
-			// gone reports deletion, disable, or a docker event eviction.
-			gone := nerr != nil || !nrow.enabled
+			// gone reports deletion or disable; a transient error is neither.
+			gone := errors.Is(nerr, sql.ErrNoRows) || (nerr == nil && !nrow.enabled)
 			// changed reports a spec revision change.
 			changed := nerr == nil && nrow.enabled && nrow.revision != sup.revision
 			// evicted reports a docker die or oom event.
@@ -887,6 +893,11 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			m.cancelReady(sup)
 			m.teardownRes(res)
 			return false
+		case <-rowRetry:
+			rowRetry = nil
+			m.mu.Lock()
+			m.pokeLocked(sup)
+			m.mu.Unlock()
 		case <-healthWait:
 			healthWait = m.after(healthInterval)
 			m.mu.Lock()
@@ -1283,6 +1294,10 @@ func (m *Manager) setConnState(ctx context.Context, sup *supervisor, st State) {
 	}
 	m.setStateLocked(sup, st, false, "", "", "")
 }
+
+// rowLoadRetryDelay spaces the wake retry after a transient row load error
+// in the Ready service.
+const rowLoadRetryDelay = 5 * time.Second
 
 // ttlRefreshInterval spaces capability refreshes for upstreams that did
 // not declare list-changed notifications (TDS 5.3.5, minimum 60 s).

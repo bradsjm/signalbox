@@ -77,7 +77,7 @@ type Status struct {
 	EngineVersion string
 	// APIVersion is the negotiated API version, empty until connected.
 	APIVersion string
-	// Connected is true after a successful ping.
+	// Connected is true while the latest ping succeeded.
 	Connected bool
 	// LastErr is the most recent connection failure, if any.
 	LastErr error
@@ -97,12 +97,17 @@ type Runtime struct {
 	engineVersion string
 	// apiVersion holds the negotiated API version after connect.
 	apiVersion string
-	// connected is true after a successful ping.
+	// connected is true while the latest ping succeeded. It reports status
+	// only; container calls need just the client, so they work again as soon
+	// as the daemon is back.
 	connected bool
 	// lastErr holds the most recent connection failure.
 	lastErr error
 	// tracked holds containers started by this Runtime for StopAll.
 	tracked map[string]*trackedContainer
+	// starting counts in-flight starts per container and network name; the
+	// orphan and network sweeps skip these names until the container is tracked.
+	starting map[string]int
 	// bgCtx carries the runtime-owned context for background log pumps.
 	bgCtx context.Context
 	// bgCancel stops all runtime-owned background work.
@@ -131,6 +136,7 @@ func New(installID string) *Runtime {
 		installID: installID,
 		mode:      DetectMode(),
 		tracked:   map[string]*trackedContainer{},
+		starting:  map[string]int{},
 		bgCtx:     bgCtx,
 		bgCancel:  bgCancel,
 	}
@@ -171,25 +177,29 @@ func (r *Runtime) Close() error {
 	return nil
 }
 
+// connectSleep waits between connect attempts; a variable so unit tests can
+// change the environment between attempts without waiting.
+var connectSleep = sleepOrDone
+
 // Connect creates the engine client and retries _ping with backoff until it
-// succeeds or ctx ends. Backoff starts at 1 s and doubles to a 30 s cap.
+// succeeds or ctx ends. Backoff starts at 1 s and doubles to a 30 s cap. Each
+// attempt builds a new client from the environment, so a failure that heals
+// later, such as TLS certificate files that a dind sidecar writes after the
+// gateway starts, ends with a later attempt instead of ending Connect.
 func (r *Runtime) Connect(ctx context.Context) error {
-	// cli is the engine client configured from the environment.
-	// cliErr reports a client construction failure.
-	cli, cliErr := client.New(client.FromEnv)
-	if cliErr != nil {
-		// mu guards the first failure report.
-		r.mu.Lock()
-		r.lastErr = cliErr
-		r.mu.Unlock()
-		return cliErr
-	}
 	// backoff spaces connection retries between 1 s and 30 s.
 	backoff := time.Second
 	for {
+		// cli is the engine client configured from the environment.
+		// cliErr reports a client construction failure.
+		cli, cliErr := client.New(client.FromEnv)
 		// ping carries the negotiated API version on success.
-		// pingErr reports the ping failure for the backoff wait.
-		ping, pingErr := cli.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true})
+		// pingErr reports the construction or ping failure for the backoff wait.
+		var ping client.PingResult
+		pingErr := cliErr
+		if cliErr == nil {
+			ping, pingErr = cli.Ping(ctx, client.PingOptions{NegotiateAPIVersion: true})
+		}
 		if pingErr == nil {
 			// ver holds daemon facts for the status bar.
 			// verErr reports a version fetch failure after a good ping.
@@ -206,23 +216,71 @@ func (r *Runtime) Connect(ctx context.Context) error {
 			r.mu.Unlock()
 			return nil
 		}
+		if cli != nil {
+			_ = cli.Close()
+		}
 		// mu guards the failure state write.
 		r.mu.Lock()
 		r.lastErr = pingErr
 		r.mu.Unlock()
-		// timer bounds the wait before the next ping attempt.
-		timer := time.NewTimer(backoff)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			_ = cli.Close()
+		if !connectSleep(ctx, backoff) {
 			return ctx.Err()
-		case <-timer.C:
 		}
 		// backoff doubles toward the 30 s cap for the next attempt.
 		backoff *= 2
 		if backoff > 30*time.Second {
 			backoff = 30 * time.Second
+		}
+	}
+}
+
+// checkTimeout bounds one status ping of Check.
+const checkTimeout = 5 * time.Second
+
+// Check pings the daemon and updates the connection status, so Status shows
+// a daemon that went away and shows it again once it is back. The client
+// reconnects on its own, so no new client is needed. It does nothing before
+// Connect succeeded, and it keeps the status when ctx ends mid-ping.
+func (r *Runtime) Check(ctx context.Context) {
+	// mu guards the client and status read.
+	r.mu.Lock()
+	// cli holds the engine client; wasConnected holds the status before the ping.
+	cli, wasConnected := r.cli, r.connected
+	r.mu.Unlock()
+	if cli == nil {
+		return
+	}
+	// pingCtx bounds the ping.
+	pingCtx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	// ping carries the negotiated API version on success.
+	// pingErr reports the ping failure.
+	ping, pingErr := cli.Ping(pingCtx, client.PingOptions{NegotiateAPIVersion: true})
+	if ctx.Err() != nil {
+		return
+	}
+	// version holds the daemon version, read again after an outage because the
+	// daemon can have been replaced.
+	var version string
+	if pingErr == nil && !wasConnected {
+		// ver holds the daemon facts; a failed fetch keeps the old version.
+		if ver, verErr := cli.ServerVersion(pingCtx, client.ServerVersionOptions{}); verErr == nil {
+			version = ver.Version
+		}
+	}
+	// mu guards the status write.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cli != cli {
+		// Close ran during the ping.
+		return
+	}
+	r.connected = pingErr == nil
+	r.lastErr = pingErr
+	if pingErr == nil {
+		r.apiVersion = ping.APIVersion
+		if version != "" {
+			r.engineVersion = version
 		}
 	}
 }
@@ -237,12 +295,14 @@ func Unavailable(err error) bool {
 	return errors.Is(err, ErrNotConnected) || client.IsErrConnectionFailed(err)
 }
 
-// client returns the connected engine client or false when not connected.
+// client returns the engine client or false before Connect succeeded.
+// A daemon that a later Check found unreachable still yields the client, so
+// calls work again as soon as the daemon is back.
 func (r *Runtime) client() (*client.Client, bool) {
 	// mu guards the client pointer read.
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.cli == nil || !r.connected {
+	if r.cli == nil {
 		return nil, false
 	}
 	return r.cli, true
@@ -266,6 +326,31 @@ func (r *Runtime) track(id string, stop func(ctx context.Context) error) {
 	r.mu.Unlock()
 	if hook != nil {
 		hook()
+	}
+}
+
+// beginStart marks the names of a container start as in flight and returns
+// the function that ends the mark. Call the end function after track, so at
+// every instant a container that a start created is either tracked or marked;
+// the sweeps rely on that to leave it alone.
+func (r *Runtime) beginStart(names ...string) (end func()) {
+	// mu guards the starting map.
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// name holds one name to mark.
+	for _, name := range names {
+		r.starting[name]++
+	}
+	return func() {
+		// mu guards the starting map.
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		// name holds one name to unmark.
+		for _, name := range names {
+			if r.starting[name]--; r.starting[name] <= 0 {
+				delete(r.starting, name)
+			}
+		}
 	}
 }
 

@@ -3,8 +3,10 @@ package docker
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,9 +41,16 @@ type HTTPContainer struct {
 	stopped bool
 }
 
-// networkName returns the bridge network name for a server slug.
-func networkName(slug string) string {
-	return "sb-net-" + slug
+// networkName returns the bridge network name for a server slug. It carries
+// the install tag, so another installation on the daemon has its own network.
+func (r *Runtime) networkName(slug string) string {
+	return "sb-net-" + r.installTag() + "-" + slug
+}
+
+// baseURL builds the http base URL of host and port; JoinHostPort brackets an
+// IPv6 host.
+func baseURL(host, port string) string {
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 // StartHTTP creates the server network, runs the container on it, and
@@ -61,9 +70,11 @@ func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPConta
 		return nil, ErrNotConnected
 	}
 	// name holds the container name for create and force-remove.
-	name := containerName(spec)
+	name := r.containerName(spec)
 	// netName holds the dedicated bridge network for this server.
-	netName := networkName(spec.Slug)
+	netName := r.networkName(spec.Slug)
+	// The sweeps skip this container and network until trackHTTP ran.
+	defer r.beginStart(name, netName)()
 	// netErr reports the bridge network setup failure.
 	if netErr := r.ensureNetwork(ctx, netName, spec); netErr != nil {
 		return nil, netErr
@@ -239,7 +250,7 @@ func (r *Runtime) httpURL(ctx context.Context, id string, name string, netName s
 		if hostErr != nil {
 			return "", hostErr
 		}
-		return fmt.Sprintf("http://%s:%s", host, bindings[0].HostPort), nil
+		return baseURL(host, bindings[0].HostPort), nil
 	}
 	// ownID holds the gateway container ID when it runs in a container.
 	// ownErr reports the gateway self-inspect failure outside a container.
@@ -249,7 +260,7 @@ func (r *Runtime) httpURL(ctx context.Context, id string, name string, netName s
 		if connectErr := r.connectOnce(ctx, netName, ownID); connectErr != nil {
 			return "", connectErr
 		}
-		return fmt.Sprintf("http://%s:%d", name, port), nil
+		return baseURL(name, strconv.Itoa(port)), nil
 	}
 	// insp holds the container details with its network IP address.
 	// inspectErr reports the daemon inspect failure for the IP lookup.
@@ -262,7 +273,7 @@ func (r *Runtime) httpURL(ctx context.Context, id string, name string, netName s
 	if ep == nil || !ep.IPAddress.IsValid() {
 		return "", fmt.Errorf("docker: no IP address for %q on %q", name, netName)
 	}
-	return fmt.Sprintf("http://%s:%d", ep.IPAddress.String(), port), nil
+	return baseURL(ep.IPAddress.String(), strconv.Itoa(port)), nil
 }
 
 // ownContainerID returns the gateway container ID when running in a container.
@@ -390,6 +401,9 @@ func copyLogs(ctx context.Context, cli *client.Client, id string, logs *LogRing,
 	// errW forwards stderr lines into the ring buffer.
 	errW := &logLineWriter{logs: logs}
 	_, _ = stdcopy.StdCopy(outW, errW, body)
+	// A last line without a newline still belongs in the ring.
+	outW.flush()
+	errW.flush()
 }
 
 // discardTimeout bounds the cleanup of one container that failed to start.

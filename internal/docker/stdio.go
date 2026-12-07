@@ -61,7 +61,9 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 		return nil, ErrNotConnected
 	}
 	// name holds the container name for create and force-remove.
-	name := containerName(spec)
+	name := r.containerName(spec)
+	// The orphan sweep skips this container until trackStdio ran.
+	defer r.beginStart(name)()
 	// cfg, hostCfg hold the create arguments for a stdio container.
 	// buildErr reports a spec translation failure.
 	cfg, hostCfg, buildErr := r.buildCreate(spec, true)
@@ -127,6 +129,8 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 		// stderrW forwards stderr lines into the ring buffer.
 		stderrW := &logLineWriter{logs: logs}
 		_, _ = stdcopy.StdCopy(stdoutW, stderrW, att.HijackedResponse.Reader)
+		// A last stderr line without a newline still belongs in the ring.
+		stderrW.flush()
 	}()
 	// c holds the running stdio container handle.
 	c := &StdioContainer{
@@ -183,6 +187,16 @@ type logLineWriter struct {
 func (w *logLineWriter) Write(p []byte) (int, error) {
 	pushLines(w.logs, &w.buf, string(p))
 	return len(p), nil
+}
+
+// flush pushes a partial trailing line, which the stream ended without a
+// newline for, into the ring.
+func (w *logLineWriter) flush() {
+	if w.buf.Len() == 0 {
+		return
+	}
+	w.logs.Push(strings.TrimSuffix(w.buf.String(), "\r"))
+	w.buf.Reset()
 }
 
 // maxLogLineBytes caps one ring line and the partial line buffer.

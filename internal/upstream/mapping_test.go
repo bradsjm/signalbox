@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -212,7 +213,7 @@ func TestResolveHeaders(t *testing.T) {
 		t.Fatalf("headers = %v, want X-Tenant t and X-Key env-value", header)
 	}
 	// rt holds the transport with the resolved credentials.
-	rt := &headerTransport{header: header, bearer: bearer, origin: "https://mcp.example.com"}
+	rt := &headerTransport{header: header, bearer: bearer, origin: originKey(&url.URL{Scheme: "https", Host: "mcp.example.com"})}
 	// req holds a request to an upstream endpoint.
 	req, _ := http.NewRequest(http.MethodPost, "https://mcp.example.com/mcp", nil)
 	// out holds the cloned request after RoundTrip preparation.
@@ -263,7 +264,7 @@ func TestDiscoverLoopReportsRealError(t *testing.T) {
 	// readyCtx bounds the window short for the test.
 	readyCtx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer cancel()
-	_, err := discoverLoop(context.Background(), readyCtx, "http://x/mcp", 2*time.Millisecond, time.Millisecond, connect)
+	_, err := discoverLoop(context.Background(), readyCtx, "http://x/mcp", 2*time.Millisecond, time.Millisecond, nil, connect)
 	if !errors.Is(err, errDiscoverBoom) {
 		t.Fatalf("discoverLoop() = %v, want the real error", err)
 	}
@@ -275,7 +276,7 @@ func TestDiscoverLoopReportsRealError(t *testing.T) {
 	// timeoutCtx bounds the all-timeout window.
 	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer timeoutCancel()
-	_, err = discoverLoop(context.Background(), timeoutCtx, "http://x/mcp", 2*time.Millisecond, time.Millisecond, connectHangs)
+	_, err = discoverLoop(context.Background(), timeoutCtx, "http://x/mcp", 2*time.Millisecond, time.Millisecond, nil, connectHangs)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("discoverLoop() = %v, want the attempt timeout", err)
 	}

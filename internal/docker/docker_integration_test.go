@@ -287,8 +287,8 @@ func TestIntegrationDockerModes(t *testing.T) {
 		if _, err := cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{}); err == nil {
 			t.Fatalf("container %q still present after Stop", c.ID)
 		}
-		if _, err := cli.NetworkInspect(ctx, networkName("ithttp"), client.NetworkInspectOptions{}); err == nil {
-			t.Fatalf("network %q still present after Stop", networkName("ithttp"))
+		if _, err := cli.NetworkInspect(ctx, r.networkName("ithttp"), client.NetworkInspectOptions{}); err == nil {
+			t.Fatalf("network %q still present after Stop", r.networkName("ithttp"))
 		}
 		t.Logf("http case took %s", time.Since(started).Round(time.Millisecond))
 	})
