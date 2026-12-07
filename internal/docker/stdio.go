@@ -199,17 +199,14 @@ func pushLines(logs *LogRing, buf *strings.Builder, text string) {
 			for cut > 0 && !utf8.RuneStart(seg[cut]) {
 				cut--
 			}
+			if cut == 0 && buf.Len() == 0 {
+				// Invalid UTF-8 without a rune start: cut at the cap to make progress.
+				cut = room
+			}
 			buf.WriteString(seg[:cut])
 			logs.Push(buf.String())
 			buf.Reset()
 			seg = seg[cut:]
-			if cut == 0 && room == maxLogLineBytes {
-				// Invalid UTF-8 without a rune start: force progress.
-				buf.WriteString(seg[:room])
-				logs.Push(buf.String())
-				buf.Reset()
-				seg = seg[room:]
-			}
 		}
 		if nl < 0 {
 			return
