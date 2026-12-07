@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useGetSettings } from "@/api/gen/signalbox";
 import { CopyButton } from "@/components/copy-button";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -61,7 +62,7 @@ export function ConnectPanel({ token }: ConnectPanelProps) {
   /** Selected token handling. */
   const [mode, setMode] = useState<"token" | "env">("token");
   if (!settings.data) {
-    return <Skeleton className="h-48" />;
+    return settings.isError ? <LoadError queries={[settings]} /> : <Skeleton className="h-48" />;
   }
   /** Snippets of every client for the selected mode. */
   const snippets = buildSnippets({

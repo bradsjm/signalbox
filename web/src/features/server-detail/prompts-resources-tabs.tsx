@@ -6,6 +6,7 @@ import {
   useGetServerCapabilities,
 } from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
+import { LoadError } from "@/components/load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ServerTabProps } from "./server-tab-props";
 import { useCallCounts } from "./use-call-counts";
@@ -96,7 +97,11 @@ export function PromptsTab({ server }: ServerTabProps) {
     [capabilities.data, counts],
   );
   if (!capabilities.data) {
-    return <Skeleton className="h-40" />;
+    return capabilities.isError ? (
+      <LoadError queries={[capabilities]} />
+    ) : (
+      <Skeleton className="h-40" />
+    );
   }
   return (
     <section className="grid gap-3" aria-labelledby="prompts-heading">
@@ -119,7 +124,11 @@ export function ResourcesTab({ server }: ServerTabProps) {
   /** Cached definitions of the server. */
   const capabilities = useGetServerCapabilities(server.id);
   if (!capabilities.data) {
-    return <Skeleton className="h-40" />;
+    return capabilities.isError ? (
+      <LoadError queries={[capabilities]} />
+    ) : (
+      <Skeleton className="h-40" />
+    );
   }
   return (
     <section className="grid gap-6" aria-labelledby="resources-heading">

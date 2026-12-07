@@ -34,6 +34,12 @@ type LiveFeed<T> = {
   flush: () => void;
 };
 
+/**
+ * Maximum number of live items that a feed keeps in `joined` and in `waiting`. The oldest items
+ * fall off, so a page that stays open does not grow without limit.
+ */
+const MAX_FEED_ROWS = 500;
+
 /** Live items that joined the feed or wait for it, and the point of the live list that the feed has handled. */
 export type FeedState<T> = {
   /** Matching live items that joined the feed, newest first, without repeated IDs. */
@@ -68,8 +74,8 @@ export function initialFeed<T>(
  * Takes the live items that arrived after the cursor into the state, so the cap of the live list
  * cannot remove them later. Frozen, the matching ones go to `waiting`, and the result counts the
  * waiting items that the loaded list does not hold. Unfrozen, the waiting and the new matching
- * items join `joined`. The cursor moves to the newest live item. The same state object comes back
- * when nothing changes.
+ * items join `joined`. Each list keeps its `MAX_FEED_ROWS` newest items. The cursor moves to the
+ * newest live item. The same state object comes back when nothing changes.
  */
 export function absorb<T>(
   state: FeedState<T>,
@@ -90,7 +96,9 @@ export function absorb<T>(
   if (frozen) {
     /** State with the new items in `waiting`; the old state when nothing changed. */
     const next =
-      newer.length === 0 ? state : { ...state, waiting: [...added, ...state.waiting], cursor };
+      newer.length === 0
+        ? state
+        : { ...state, waiting: [...added, ...state.waiting].slice(0, MAX_FEED_ROWS), cursor };
     /** IDs of the loaded items, which show the waiting items already. */
     const loadedIds = new Set(loaded.map(getId));
     return {
@@ -102,7 +110,11 @@ export function absorb<T>(
     return { state, pending: 0 };
   }
   return {
-    state: { joined: [...added, ...state.waiting, ...state.joined], waiting: [], cursor },
+    state: {
+      joined: [...added, ...state.waiting, ...state.joined].slice(0, MAX_FEED_ROWS),
+      waiting: [],
+      cursor,
+    },
     pending: 0,
   };
 }

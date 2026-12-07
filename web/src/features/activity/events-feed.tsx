@@ -2,6 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { type ActivityEvent, type ActivityItem, listActivity } from "@/api/gen/signalbox";
 import { ActivityTable } from "@/components/activity-list";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useLive } from "@/live/live-store";
@@ -70,7 +71,7 @@ export function EventsFeed({ type, range }: EventsFeedProps) {
     getTime: eventTime,
   });
   if (!query.data) {
-    return <Skeleton className="h-64" />;
+    return query.isError ? <LoadError queries={[query]} /> : <Skeleton className="h-64" />;
   }
   return (
     <div className="grid gap-3">

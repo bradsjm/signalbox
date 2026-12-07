@@ -10,6 +10,7 @@ import {
 } from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { EraBadge } from "@/components/era-badge";
+import { LoadError } from "@/components/load-error";
 import { PresenceDot } from "@/components/presence-dot";
 import { RelativeTime } from "@/components/relative-time";
 import { Badge } from "@/components/ui/badge";
@@ -189,6 +190,11 @@ export function ClientsPage() {
   }, [clients.data, settings.data, search, liveClients, calls24h]);
 
   if (!clients.data || !settings.data) {
+    /** Queries that the grid needs. */
+    const required = [clients, settings];
+    if (required.some((query) => query.isError)) {
+      return <LoadError queries={required} />;
+    }
     return <Skeleton className="h-64" />;
   }
   return (

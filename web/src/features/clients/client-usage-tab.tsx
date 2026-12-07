@@ -7,6 +7,7 @@ import {
 } from "@/api/gen/signalbox";
 import { CallsChart, type StatsWindow, WindowSelect } from "@/components/calls-chart";
 import { type DataColumn, DataTable } from "@/components/data-table";
+import { LoadError } from "@/components/load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatLatency } from "@/lib/format";
 import type { ClientTabProps } from "./client-tabs";
@@ -102,6 +103,8 @@ export function ClientUsageTab({ client }: ClientTabProps) {
             getRowId={(row) => row.id}
             empty="No calls in this period."
           />
+        ) : byServer.isError || servers.isError ? (
+          <LoadError queries={[byServer, servers]} />
         ) : (
           <Skeleton className="h-24" />
         )}
@@ -116,6 +119,8 @@ export function ClientUsageTab({ client }: ClientTabProps) {
             getRowId={(row) => row.id}
             empty="No calls in this period."
           />
+        ) : byTool.isError ? (
+          <LoadError queries={[byTool]} />
         ) : (
           <Skeleton className="h-24" />
         )}

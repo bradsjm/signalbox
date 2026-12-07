@@ -12,6 +12,7 @@ import {
   useUpdateSecretValue,
 } from "@/api/gen/signalbox";
 import { CreateSecretBody, RenameSecretBody, UpdateSecretValueBody } from "@/api/gen/signalbox.zod";
+import { LoadError } from "@/components/load-error";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -64,7 +65,7 @@ export function SecretsTab() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: getListSecretsQueryKey() });
 
   if (!secrets.data) {
-    return <Skeleton className="h-40" />;
+    return secrets.isError ? <LoadError queries={[secrets]} /> : <Skeleton className="h-40" />;
   }
   return (
     <div className="grid gap-4">

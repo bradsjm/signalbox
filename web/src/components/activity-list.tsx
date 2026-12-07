@@ -3,6 +3,7 @@ import { Cpu, User } from "lucide-react";
 import type { Ref } from "react";
 import { type ActivityEvent, listActivity } from "@/api/gen/signalbox";
 import { FeedTable } from "@/components/feed-table";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -86,7 +87,7 @@ export function SubjectActivity({ subjectId }: SubjectActivityProps) {
     getNextPageParam: (last) => last.nextCursor || undefined,
   });
   if (!events.data) {
-    return <Skeleton className="h-40" />;
+    return events.isError ? <LoadError queries={[events]} /> : <Skeleton className="h-40" />;
   }
   return (
     <section className="grid gap-3" aria-labelledby="subject-activity-heading">

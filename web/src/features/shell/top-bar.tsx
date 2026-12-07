@@ -183,9 +183,13 @@ function UserMenu() {
       <DropdownMenuContent align="end">
         <DropdownMenuItem
           onSelect={async () => {
-            await logout.mutateAsync();
-            queryClient.clear();
-            await navigate({ to: "/login", search: {} });
+            // A failed logout request still clears the local state and opens the login page.
+            try {
+              await logout.mutateAsync();
+            } finally {
+              queryClient.clear();
+              await navigate({ to: "/login", search: {} });
+            }
           }}
         >
           <LogOut />

@@ -9,6 +9,7 @@ import {
   useUpdateToolSettings,
 } from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
+import { LoadError } from "@/components/load-error";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -251,7 +252,11 @@ export function ToolsTab({ server }: ServerTabProps) {
     [server.id, profiles.data],
   );
   if (!capabilities.data) {
-    return <Skeleton className="h-40" />;
+    return capabilities.isError ? (
+      <LoadError queries={[capabilities]} />
+    ) : (
+      <Skeleton className="h-40" />
+    );
   }
   return (
     <section className="grid gap-3" aria-labelledby="tools-heading">

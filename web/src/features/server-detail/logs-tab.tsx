@@ -57,6 +57,14 @@ export function LogsTab({ server }: ServerTabProps) {
   /** Scroll container of the virtual list. */
   const scroller = useRef<HTMLDivElement>(null);
 
+  // Drops the paused copy and turns follow on again when the tab shows another server, because
+  // the route keeps this component mounted across servers.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the server ID is the trigger of the reset
+  useEffect(() => {
+    setFrozen(undefined);
+    setFollow(true);
+  }, [server.id]);
+
   // Opens the stream, and reopens it after it ends or when the container changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the container name restarts the stream
   useEffect(() => {

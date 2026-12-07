@@ -2,6 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 import { type CallRecord, type Client, listCalls, type Server } from "@/api/gen/signalbox";
 import { FeedTable } from "@/components/feed-table";
+import { LoadError } from "@/components/load-error";
 import { Outcome } from "@/components/outcome";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -106,7 +107,7 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
     [servers],
   );
   if (!query.data) {
-    return <Skeleton className="h-64" />;
+    return query.isError ? <LoadError queries={[query]} /> : <Skeleton className="h-64" />;
   }
   return (
     <div className="grid gap-3">

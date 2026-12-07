@@ -8,6 +8,7 @@ import {
   useListProfiles,
   useListServers,
 } from "@/api/gen/signalbox";
+import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -100,6 +101,11 @@ function TopologyPage() {
     void navigate({ search: (previous) => ({ ...previous, ...next }) });
 
   if (!clients.data || !servers.data || !profiles.data || !settings.data) {
+    /** Queries that the view needs. */
+    const required = [clients, servers, profiles, settings];
+    if (required.some((query) => query.isError)) {
+      return <LoadError queries={required} />;
+    }
     return <Skeleton className="h-64" />;
   }
   /** Server of the tool column: the server filter, or the server that the user selected last. */

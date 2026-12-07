@@ -13,6 +13,7 @@ import {
   useListProfiles,
 } from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
+import { LoadError } from "@/components/load-error";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -167,7 +168,7 @@ export function ProfilesPage() {
   }, [profiles.data, search]);
 
   if (!profiles.data) {
-    return <Skeleton className="h-64" />;
+    return profiles.isError ? <LoadError queries={[profiles]} /> : <Skeleton className="h-64" />;
   }
   return (
     <div className="grid gap-4">

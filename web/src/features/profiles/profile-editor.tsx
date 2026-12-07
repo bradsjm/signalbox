@@ -22,6 +22,7 @@ import {
 import { CreateProfileBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { errorText, FieldShell } from "@/components/field-shell";
+import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -72,6 +73,8 @@ function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
             </div>
             <div>≈ {compactCount(preview.data.tokenEstimate)} tokens</div>
           </>
+        ) : preview.isError ? (
+          <LoadError queries={[preview]} />
         ) : (
           <Skeleton className="h-10" />
         )}
@@ -330,6 +333,11 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
     capabilities.pending ||
     (profileId !== undefined && !profile.data)
   ) {
+    /** Queries that the editor needs; the profile query stays idle for a new profile. */
+    const required = [servers, clients, settings, profile];
+    if (required.some((query) => query.isError)) {
+      return <LoadError queries={required} />;
+    }
     return <Skeleton className="h-64" />;
   }
   /** Clients that use the profile. */

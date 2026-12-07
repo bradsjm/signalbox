@@ -7,6 +7,7 @@ import {
   updateSettingsBodyDefaultCallTimeoutMsMin,
 } from "@/api/gen/signalbox.zod";
 import { errorText, FieldShell } from "@/components/field-shell";
+import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Input } from "@/components/ui/input";
 import {
@@ -236,7 +237,11 @@ export function GeneralTab() {
   /** Current settings. */
   const settings = useGetSettings();
   if (!settings.data) {
-    return <Skeleton className="h-64 max-w-xl" />;
+    return settings.isError ? (
+      <LoadError queries={[settings]} className="max-w-xl" />
+    ) : (
+      <Skeleton className="h-64 max-w-xl" />
+    );
   }
   return <GeneralForm key={JSON.stringify(settings.data)} settings={settings.data} />;
 }

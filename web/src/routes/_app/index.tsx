@@ -9,6 +9,7 @@ import {
   useListProfiles,
   useListServers,
 } from "@/api/gen/signalbox";
+import { LoadError } from "@/components/load-error";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
   Select,
@@ -88,6 +89,10 @@ function Dashboard() {
           },
         ]
       : undefined;
+  /** Queries that the cards need; the load error below the checklist covers all of them. */
+  const required = [servers, clients, profiles, settings];
+  /** True when a query of the dashboard failed. */
+  const failed = required.some((query) => query.isError);
   return (
     <div className="grid gap-6">
       <div className="flex flex-wrap items-center gap-3">
@@ -111,7 +116,9 @@ function Dashboard() {
         </Select>
       </div>
       {items === undefined ? (
-        <Skeleton className="h-32 max-w-md" />
+        failed ? null : (
+          <Skeleton className="h-32 max-w-md" />
+        )
       ) : items.every((item) => item.done) ? null : (
         <Card className="max-w-md">
           <CardHeader>
@@ -146,6 +153,8 @@ function Dashboard() {
           <TopToolsCard window={window} />
           <ServerHealth servers={servers.data} window={window} />
         </>
+      ) : failed ? (
+        <LoadError queries={required} />
       ) : (
         <Skeleton className="h-64" />
       )}

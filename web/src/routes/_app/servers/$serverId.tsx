@@ -5,6 +5,7 @@ import { z } from "zod";
 import { ApiError } from "@/api/errors";
 import { useGetServer } from "@/api/gen/signalbox";
 import { SubjectActivity } from "@/components/activity-list";
+import { LoadError } from "@/components/load-error";
 import { StatePill } from "@/components/state-pill";
 import {
   AlertDialog,
@@ -77,7 +78,7 @@ function ServerPage() {
     );
   }
   if (!server.data) {
-    return <Skeleton className="h-64" />;
+    return server.isError ? <LoadError queries={[server]} /> : <Skeleton className="h-64" />;
   }
   /** Loaded server. */
   const data = server.data;

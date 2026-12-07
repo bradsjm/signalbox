@@ -169,7 +169,7 @@ function MountsEditor({ value, onChange, mode, errors }: MountsEditorProps) {
       </div>
       <p className="text-xs text-muted-foreground">{mountHint(mode)}</p>
       <p aria-live="polite" className="text-xs text-destructive empty:hidden">
-        {errors["spec.runtime.mounts"]}
+        {errors["spec.runtime.mounts"] ?? errors["spec.runtime"]}
       </p>
     </fieldset>
   );

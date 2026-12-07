@@ -42,7 +42,10 @@ export function SettingsTab({ server }: ServerTabProps) {
   /** True while a save runs. */
   const [saving, setSaving] = useState(false);
 
-  /** Validates, saves, and optionally restarts the server. */
+  /**
+   * Validates, saves, and optionally restarts the server. A failed restart after a good save
+   * reports the restart failure and keeps the saved values as the new form state.
+   */
   const save = async (restartAfter: boolean) => {
     /** Values of every field. */
     const values = form.state.values;
@@ -56,29 +59,39 @@ export function SettingsTab({ server }: ServerTabProps) {
     }
     setSaving(true);
     try {
-      /** Server that the API returns after the change. */
-      const saved = await update.mutateAsync({
-        id: server.id,
-        data: buildUpdateBody(values, server.enabled),
-      });
-      if (restartAfter && server.enabled) {
-        await restart.mutateAsync({ id: server.id });
+      try {
+        /** Server that the API returns after the change. */
+        const saved = await update.mutateAsync({
+          id: server.id,
+          data: buildUpdateBody(values, server.enabled),
+        });
+        form.reset(formFromServer(saved));
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: getGetServerQueryKey(server.id) }),
+          queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
+        ]);
+      } catch (error) {
+        reportSubmitError(error, "Save", (mapped) => {
+          setErrors(
+            Object.fromEntries(
+              Object.entries(mapped).map(([key, message]) => [formFieldName(key), message]),
+            ),
+          );
+          focusFirstInvalid("main");
+        });
+        return;
       }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: getGetServerQueryKey(server.id) }),
-        queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
-      ]);
-      form.reset(formFromServer(saved));
+      if (restartAfter && server.enabled) {
+        try {
+          await restart.mutateAsync({ id: server.id });
+        } catch (error) {
+          toast.error(
+            `Server saved. Restart failed. ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return;
+        }
+      }
       toast.success(restartAfter ? "Server saved and restarted." : "Server saved.");
-    } catch (error) {
-      reportSubmitError(error, "Save", (mapped) => {
-        setErrors(
-          Object.fromEntries(
-            Object.entries(mapped).map(([key, message]) => [formFieldName(key), message]),
-          ),
-        );
-        focusFirstInvalid("main");
-      });
     } finally {
       setSaving(false);
     }

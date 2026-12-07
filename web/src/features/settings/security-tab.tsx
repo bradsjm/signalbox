@@ -10,6 +10,7 @@ import {
 import { ChangePasswordBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { errorText, FieldShell } from "@/components/field-shell";
+import { LoadError } from "@/components/load-error";
 import { PasswordInput } from "@/components/password-input";
 import { submitForm } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
@@ -229,6 +230,8 @@ export function SecurityTab() {
     <div className="grid gap-8">
       {settings.data ? (
         <AuthModeForm key={JSON.stringify(settings.data)} settings={settings.data} />
+      ) : settings.isError ? (
+        <LoadError queries={[settings]} className="max-w-xl" />
       ) : (
         <Skeleton className="h-24 max-w-xl" />
       )}

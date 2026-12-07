@@ -1,4 +1,5 @@
 import { useGetSystem } from "@/api/gen/signalbox";
+import { LoadError } from "@/components/load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MCP_LABEL } from "@/features/shell/top-bar";
 import { formatUptime } from "@/lib/format";
@@ -8,7 +9,11 @@ export function AboutTab() {
   /** System information with the version and start time. */
   const system = useGetSystem();
   if (!system.data) {
-    return <Skeleton className="h-24 max-w-xl" />;
+    return system.isError ? (
+      <LoadError queries={[system]} className="max-w-xl" />
+    ) : (
+      <Skeleton className="h-24 max-w-xl" />
+    );
   }
   /** Rows of label and value pairs. */
   const rows: [string, string][] = [

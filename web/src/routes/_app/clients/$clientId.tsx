@@ -13,6 +13,7 @@ import {
   useRotateClientToken,
 } from "@/api/gen/signalbox";
 import { SubjectActivity } from "@/components/activity-list";
+import { LoadError } from "@/components/load-error";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -87,7 +88,7 @@ function ClientPage() {
     );
   }
   if (!client.data) {
-    return <Skeleton className="h-64" />;
+    return client.isError ? <LoadError queries={[client]} /> : <Skeleton className="h-64" />;
   }
   /** Loaded client. */
   const data = client.data;

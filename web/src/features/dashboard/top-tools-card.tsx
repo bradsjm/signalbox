@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { type GetCallSummaryWindow, useGetCallSummary } from "@/api/gen/signalbox";
+import { LoadError } from "@/components/load-error";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -30,7 +31,11 @@ export function TopToolsCard({ window }: TopToolsCardProps) {
       </CardHeader>
       <CardContent>
         {!summary.data ? (
-          <Skeleton className="h-40" />
+          summary.isError ? (
+            <LoadError queries={[summary]} />
+          ) : (
+            <Skeleton className="h-40" />
+          )
         ) : top.length === 0 ? (
           <p className="text-muted-foreground">No tool calls in this window.</p>
         ) : (

@@ -93,6 +93,8 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
   const totals = summary.data?.items?.[0];
   /** Calls of the window. */
   const calls = totals?.calls ?? 0;
+  /** Value text of a card whose summary query failed; the dash replaces the endless skeleton. */
+  const failed = summary.isError ? "-" : undefined;
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
       <Kpi label="Servers" to="/servers" value={`${ready.length}/${enabled.length} ready`} />
@@ -107,12 +109,12 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
       <Kpi
         label="Error rate"
         to="/activity"
-        value={summary.data ? formatErrorRate(calls, totals?.errors ?? 0) : undefined}
+        value={summary.data ? formatErrorRate(calls, totals?.errors ?? 0) : failed}
       />
       <Kpi
         label="p95"
         to="/activity"
-        value={summary.data ? (calls === 0 ? "-" : formatLatency(totals?.p95Ms ?? 0)) : undefined}
+        value={summary.data ? (calls === 0 ? "-" : formatLatency(totals?.p95Ms ?? 0)) : failed}
       />
     </div>
   );

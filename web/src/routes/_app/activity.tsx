@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 import { useGetSettings, useListClients, useListServers } from "@/api/gen/signalbox";
+import { LoadError } from "@/components/load-error";
 import {
   Select,
   SelectContent,
@@ -71,6 +72,11 @@ function ActivityPage() {
     void navigate({ search: (previous) => ({ ...previous, ...next }) });
 
   if (!clients.data || !servers.data || !settings.data) {
+    /** Queries that the view needs. */
+    const required = [clients, servers, settings];
+    if (required.some((query) => query.isError)) {
+      return <LoadError queries={required} />;
+    }
     return <Skeleton className="h-64" />;
   }
   /** Range select, shared by both tabs. */

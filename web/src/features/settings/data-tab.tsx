@@ -1,6 +1,7 @@
 import { useForm } from "@tanstack/react-form";
 import { useGetSettings } from "@/api/gen/signalbox";
 import { FieldShell } from "@/components/field-shell";
+import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -53,7 +54,11 @@ export function DataTab() {
   /** Current settings. */
   const settings = useGetSettings();
   if (!settings.data) {
-    return <Skeleton className="h-32 max-w-xl" />;
+    return settings.isError ? (
+      <LoadError queries={[settings]} className="max-w-xl" />
+    ) : (
+      <Skeleton className="h-32 max-w-xl" />
+    );
   }
   return <DataForm key={JSON.stringify(settings.data)} settings={settings.data} />;
 }

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { type CallSummary, type Client, useListCalls } from "@/api/gen/signalbox";
+import { LoadError } from "@/components/load-error";
 import { Outcome } from "@/components/outcome";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -95,6 +96,8 @@ export function RecentCallsCard({ clients }: RecentCallsCardProps) {
       <CardContent>
         {loaded.data ? (
           <CallRows calls={frozen ?? merged} names={names} />
+        ) : loaded.isError ? (
+          <LoadError queries={[loaded]} />
         ) : (
           <Skeleton className="h-40" />
         )}

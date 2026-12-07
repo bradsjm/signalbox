@@ -53,7 +53,7 @@ function LoginPage() {
           setWrongPassword("Wrong password.");
           return;
         }
-        reportSubmitError(error, "Login", () => undefined);
+        reportSubmitError(error, "Login", () => undefined, []);
       }
     },
   });

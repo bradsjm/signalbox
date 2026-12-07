@@ -6,6 +6,7 @@ import {
   useGetDockerStatus,
   usePruneDockerOrphans,
 } from "@/api/gen/signalbox";
+import { LoadError } from "@/components/load-error";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -33,7 +34,11 @@ export function DockerTab() {
   /** Mutation that removes orphaned containers, networks, and cache volumes. */
   const prune = usePruneDockerOrphans();
   if (!docker.data) {
-    return <Skeleton className="h-40 max-w-xl" />;
+    return docker.isError ? (
+      <LoadError queries={[docker]} className="max-w-xl" />
+    ) : (
+      <Skeleton className="h-40 max-w-xl" />
+    );
   }
   /** Runtime status as a list of label and value pairs. */
   const rows: [string, string][] = [

@@ -9,6 +9,7 @@ import {
   useUpdateClient,
 } from "@/api/gen/signalbox";
 import { EraBadge } from "@/components/era-badge";
+import { LoadError } from "@/components/load-error";
 import { PresenceDot } from "@/components/presence-dot";
 import { RelativeTime } from "@/components/relative-time";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -129,6 +130,8 @@ export function ClientAccessTab({ client }: ClientTabProps) {
         ) : (
           <p className="text-sm text-muted-foreground">This profile exposes no tools.</p>
         )
+      ) : profile.isError || preview.isError ? (
+        <LoadError queries={[profile, preview]} className="max-w-md" />
       ) : (
         <Skeleton className="h-24 max-w-md" />
       )}
