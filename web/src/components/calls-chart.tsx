@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import type { CallStats } from "@/api/gen/signalbox";
+import { LoadError, type LoadErrorQuery } from "@/components/load-error";
 import {
   type ChartConfig,
   ChartContainer,
@@ -64,8 +65,8 @@ export function WindowSelect({ value, onChange }: WindowSelectProps) {
 
 /** Props of `CallsChart`. */
 type CallsChartProps = {
-  /** Statistics from the API; undefined while they load. */
-  stats: CallStats | undefined;
+  /** Statistics query; its data is undefined while it loads and after a load that failed. */
+  query: LoadErrorQuery & { data: CallStats | undefined };
 };
 
 /** Formats a bucket start as the time of day, or as a date for the seven-day window. */
@@ -81,8 +82,12 @@ function tickLabel(iso: string, window: string): string {
  * Two charts of the call statistics: stacked bars of calls and errors, and a line of the p95
  * duration. A bucket's errors are a part of its calls, so the bars stack the successful calls
  * under the errors and the bar height is the call count. A window without calls shows a message.
+ * Without statistics the charts show a loading skeleton, or the load error with Retry when the
+ * query failed.
  */
-export function CallsChart({ stats }: CallsChartProps) {
+export function CallsChart({ query }: CallsChartProps) {
+  /** Statistics from the API; undefined while they load or after a load that failed. */
+  const stats = query.data;
   /** Window of the statistics, which decides the tick format. */
   const span = stats?.window ?? "";
   /** Chart rows: one per bucket, keyed by its unique start time, with the successful call count. */
@@ -105,7 +110,11 @@ export function CallsChart({ stats }: CallsChartProps) {
   /** Formats the tooltip heading of the p95 chart: the bucket start. */
   const heading = (iso: unknown) => new Date(String(iso)).toLocaleString("en-GB");
   if (!stats) {
-    return <div className="h-48 animate-pulse rounded-md bg-muted" />;
+    return query.isError ? (
+      <LoadError queries={[query]} className="min-h-48" />
+    ) : (
+      <div className="h-48 animate-pulse rounded-md bg-muted" />
+    );
   }
   if (!stats.buckets?.some((bucket) => bucket.calls > 0)) {
     return <p className="text-sm text-muted-foreground">No calls in this period.</p>;

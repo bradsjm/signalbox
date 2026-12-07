@@ -92,7 +92,7 @@ export function ClientUsageTab({ client }: ClientTabProps) {
           <WindowSelect value={window} onChange={setWindow} />
         </div>
       </div>
-      <CallsChart stats={stats.data} />
+      <CallsChart query={stats} />
       <div className="grid gap-3">
         <h3 className="text-base font-medium">By server</h3>
         {byServer.data && servers.data ? (

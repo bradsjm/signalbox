@@ -30,7 +30,7 @@ function CallsSection({ server }: ServerTabProps) {
           <WindowSelect value={window} onChange={setWindow} />
         </div>
       </div>
-      <CallsChart stats={stats.data} />
+      <CallsChart query={stats} />
     </section>
   );
 }
