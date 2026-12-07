@@ -5,8 +5,10 @@
 // Defect: a wrong rule evaluation leaks tools to another profile or hides
 // allowed tools; an unstable revision causes endless downstream resyncs; two
 // servers that expose the same tool or prompt name route calls to whichever
-// registered last.
-// No stronger test covers this: no earlier test exercises profile evaluation.
+// registered last; a valid RFC 6570 template with a port placeholder is
+// rejected as a bad URI template and its resources vanish from the view.
+// No stronger test covers this: no earlier test exercises profile evaluation
+// or template validation with a port placeholder.
 package policy
 
 import (
@@ -417,4 +419,20 @@ func TestAuthenticate(t *testing.T) {
 func freshMasterKey(t *testing.T) string {
 	t.Helper()
 	return base64.StdEncoding.EncodeToString(make([]byte, 32))
+}
+
+// TestValidURITemplate_Port checks that a template with a port placeholder
+// is valid RFC 6570, and that a malformed one stays invalid.
+func TestValidURITemplate_Port(t *testing.T) {
+	for template, want := range map[string]bool{
+		"https://example.com:{port}/items/{id}": true,
+		"{scheme}://example.com/{id}":           true,
+		"doc://item/{id}":                       true,
+		"https://example.com:{port/items":       false,
+		"https://example.com:{}/items":          false,
+	} {
+		if got := validURITemplate(template); got != want {
+			t.Errorf("validURITemplate(%q) = %v, want %v", template, got, want)
+		}
+	}
 }

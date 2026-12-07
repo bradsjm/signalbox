@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -443,7 +444,6 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 				IsError: true,
 			}, nil
 		}
-		g.upstream.MarkActivity(serverID)
 		// routeKey maps upstream progress back to this request; release ends
 		// the route when the call ends.
 		routeKey, release, keyErr := g.progressRoute(ctx, req.Session, serverID, req.Params.GetProgressToken())
@@ -470,8 +470,8 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 			Name:           upstreamName,
 			InputResponses: req.Params.InputResponses, RequestState: upState,
 		}
-		// Omitted arguments stay nil so the SDK sends {} instead of null.
-		if len(req.Params.Arguments) > 0 {
+		// Omitted or null arguments stay nil so the SDK sends {} instead of null.
+		if len(req.Params.Arguments) > 0 && !bytes.Equal(req.Params.Arguments, []byte("null")) {
 			upParams.Arguments = req.Params.Arguments
 		}
 		if routeKey != "" {
@@ -482,6 +482,9 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 		if err != nil {
 			return g.toolCallError(callCtx, ctx, err, sm, report)
 		}
+		// The upstream answered, so health checks may skip it for a while.
+		g.upstream.MarkActivity(serverID)
+		res.Meta = withoutServerInfo(res.Meta)
 		if res.NeedsInput() {
 			// requests and sealed hold the input requests and the upstream state
 			// bound to this client, method, and name per TDS section 5.2.5.
@@ -544,7 +547,6 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 			report(OutcomeNotReady, text)
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
 		}
-		g.upstream.MarkActivity(serverID)
 		// routeKey maps upstream progress back to this request; release ends
 		// the route when the call ends.
 		routeKey, release, keyErr := g.progressRoute(ctx, req.Session, serverID, req.Params.GetProgressToken())
@@ -576,6 +578,9 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 		if err != nil {
 			return g.promptCallError(callCtx, ctx, err, sm, report)
 		}
+		// The upstream answered, so health checks may skip it for a while.
+		g.upstream.MarkActivity(serverID)
+		res.Meta = withoutServerInfo(res.Meta)
 		if res.NeedsInput() {
 			// requests and sealed hold the input requests and the upstream state
 			// bound to this client, method, and name.
@@ -637,7 +642,6 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 			report(OutcomeNotReady, text)
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
 		}
-		g.upstream.MarkActivity(serverID)
 		// routeKey maps upstream progress back to this request; release ends
 		// the route when the call ends.
 		routeKey, release, keyErr := g.progressRoute(ctx, req.Session, serverID, req.Params.GetProgressToken())
@@ -668,6 +672,8 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 		if err != nil {
 			return g.resourceCallError(callCtx, ctx, err, sm, report)
 		}
+		// The upstream answered, so health checks may skip it for a while.
+		g.upstream.MarkActivity(serverID)
 		if res.NeedsInput() {
 			// requests and sealed hold the input requests and the upstream state
 			// bound to this client, method, and URI.
@@ -687,6 +693,19 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 	}
 }
 
+// withoutServerInfo returns a copy of one upstream result _meta without the
+// upstream server identity, so the downstream client sees only the gateway
+// identity that the SDK adds. Other keys pass through; nil stays nil.
+func withoutServerInfo(meta mcp.Meta) mcp.Meta {
+	if meta == nil {
+		return nil
+	}
+	// out holds the copy that the caller may keep.
+	out := maps.Clone(meta)
+	delete(out, mcp.MetaKeyServerInfo)
+	return out
+}
+
 // cloneReadResult copies one upstream resource result. The SDK client caches
 // a cacheable result and hands the same pointer to every caller, while the
 // downstream server writes into the result it returns, so each downstream
@@ -694,7 +713,7 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 func cloneReadResult(res *mcp.ReadResourceResult) *mcp.ReadResourceResult {
 	// out holds the shallow copy with every scalar and unexported field.
 	out := *res
-	out.Meta = maps.Clone(res.Meta)
+	out.Meta = withoutServerInfo(res.Meta)
 	if res.Contents != nil {
 		out.Contents = make([]*mcp.ResourceContents, len(res.Contents))
 		// i holds the content index; c holds one upstream content item.
