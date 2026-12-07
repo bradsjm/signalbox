@@ -11,6 +11,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // MRTR envelope constants.
@@ -65,6 +67,20 @@ func (g *Gateway) mrtrSeal(st mrtrState) (string, error) {
 	// tag holds the base64url tag.
 	tag := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	return payload + "." + tag, nil
+}
+
+// mrtrForward prepares the downstream input-required fields for one
+// upstream input-required result. A result without input requests and
+// without state is load shedding: it passes through unsealed, with an empty
+// non-nil request map, so the SDK retry logic of the downstream client or
+// server still recognizes it and gives up early.
+func (g *Gateway) mrtrForward(inputRequests mcp.InputRequestMap, st mrtrState) (mcp.InputRequestMap, string, error) {
+	if len(inputRequests) == 0 && st.Rs == "" {
+		return mcp.InputRequestMap{}, "", nil
+	}
+	// sealed holds the state bound to this client, method, and name.
+	sealed, err := g.mrtrSeal(st)
+	return inputRequests, sealed, err
 }
 
 // mrtrUnwrap verifies one downstream requestState and returns the upstream
