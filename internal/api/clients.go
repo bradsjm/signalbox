@@ -160,9 +160,23 @@ func (s *service) requireProfile(ctx context.Context, id string) error {
 	return nil
 }
 
-// reloadAndDisconnect refreshes the token cache and ends the sessions of one client.
+// postCommitTimeout bounds the work that follows a committed store write.
+const postCommitTimeout = 30 * time.Second
+
+// postCommitContext returns a bounded context that a client disconnect cannot
+// cancel. The work that follows a committed write must finish, or a revoked
+// token stays valid.
+func postCommitContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), postCommitTimeout)
+}
+
+// reloadAndDisconnect refreshes the token cache and ends the sessions of one
+// client. It runs after a committed write, so a cancelled request cannot skip it.
 func (s *service) reloadAndDisconnect(ctx context.Context, clientID string) error {
-	if err := s.Policy.Reload(ctx); err != nil {
+	// reloadCtx outlives a request that is cancelled after the commit.
+	reloadCtx, cancel := postCommitContext(ctx)
+	defer cancel()
+	if err := s.Policy.Reload(reloadCtx); err != nil {
 		return err
 	}
 	s.Gateway.DisconnectClient(clientID)
@@ -213,7 +227,7 @@ func (s *service) createClient(ctx context.Context, in *CreateClientInput) (*Cli
 	}); err != nil {
 		return nil, err
 	}
-	if err := s.Policy.Reload(ctx); err != nil {
+	if err := s.reloadAndDisconnect(ctx, id); err != nil {
 		return nil, err
 	}
 	s.audit(ctx, "client.created", "client", id, "Client "+in.Body.Name+" created")

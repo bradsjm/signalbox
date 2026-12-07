@@ -8,11 +8,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/yosida95/uritemplate/v3"
 
 	"signalbox/internal/policy"
 	"signalbox/internal/upstream"
@@ -347,63 +347,15 @@ func viewOwner(view policy.ProfileView, kind, name string) (string, bool) {
 		}
 		// t holds one exposed template for the URI match.
 		for _, t := range view.Templates {
-			if templateMatch(t.URITemplate, name) {
+			// tmpl matches like the go-sdk resource router; BuildProfileView
+			// keeps only templates that parse.
+			tmpl, err := uritemplate.New(t.URITemplate)
+			if err == nil && tmpl.Regexp().MatchString(name) {
 				return t.ServerID, true
 			}
 		}
 	}
 	return "", false
-}
-
-// templateMatch reports whether one URI template with {placeholder} segments
-// matches a concrete URI. Literal segments must appear in order; the first
-// anchors the start and the last anchors the end.
-func templateMatch(tmpl, uri string) bool {
-	// parts holds the literal segments between placeholders.
-	var parts []string
-	// rest scans the template for the next placeholder.
-	rest := tmpl
-	for {
-		// open marks the next placeholder start.
-		open := strings.IndexByte(rest, '{')
-		if open < 0 {
-			parts = append(parts, rest)
-			break
-		}
-		parts = append(parts, rest[:open])
-		// close marks the placeholder end past the start.
-		close := strings.IndexByte(rest[open:], '}')
-		if close < 0 {
-			return false
-		}
-		rest = rest[open+close+1:]
-	}
-	// pos scans the URI for each literal segment in order.
-	pos := 0
-	// i holds the segment index; p holds one literal segment.
-	for i, p := range parts {
-		if p == "" {
-			continue
-		}
-		if i == 0 {
-			if !strings.HasPrefix(uri, p) {
-				return false
-			}
-			pos = len(p)
-			continue
-		}
-		// at marks the segment start at or after the scan position.
-		at := strings.Index(uri[pos:], p)
-		if at < 0 {
-			return false
-		}
-		pos += at + len(p)
-	}
-	// last holds the final literal segment for the end anchor.
-	if last := parts[len(parts)-1]; last != "" && !strings.HasSuffix(uri, last) {
-		return false
-	}
-	return true
 }
 
 // requestIdentity is implemented by every mcp.ServerRequest and reports the
@@ -783,7 +735,7 @@ func (g *Gateway) toolCallError(callCtx, ctx context.Context, err error, sm serv
 			IsError: true,
 		}, nil
 	}
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	if ctx.Err() != nil {
 		report(OutcomeCancelled, err.Error())
 		return nil, err
 	}
@@ -808,7 +760,7 @@ func (g *Gateway) promptCallError(callCtx, ctx context.Context, err error, sm se
 		report(OutcomeTimeout, text)
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
 	}
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	if ctx.Err() != nil {
 		report(OutcomeCancelled, err.Error())
 		return nil, err
 	}
@@ -832,7 +784,7 @@ func (g *Gateway) resourceCallError(callCtx, ctx context.Context, err error, sm 
 		report(OutcomeTimeout, text)
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: text}
 	}
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	if ctx.Err() != nil {
 		report(OutcomeCancelled, err.Error())
 		return nil, err
 	}

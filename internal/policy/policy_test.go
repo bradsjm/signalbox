@@ -243,6 +243,22 @@ func TestBuildProfileViewRules(t *testing.T) {
 		}
 	})
 
+	t.Run("template with invalid RFC 6570 syntax is skipped", func(t *testing.T) {
+		// profile holds the all-servers rule.
+		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}
+		// srv holds one valid template and one with a space in the variable name.
+		srv := caps("s1", "github", toolDef("ok"))
+		srv.Cached.Templates = []*mcp.ResourceTemplate{templateDef("good", "file:///docs/{id}"), templateDef("bad", "file:///{bad name}")}
+		// view holds the exposure.
+		view := BuildProfileView(profile, []ServerCaps{srv}, "__")
+		if len(view.Templates) != 1 || view.Templates[0].URITemplate != "file:///docs/{id}" {
+			t.Fatalf("templates = %+v, want only file:///docs/{id}", view.Templates)
+		}
+		if len(view.Skipped) != 1 || view.Skipped[0].Name != "bad" || view.Skipped[0].Reason != ReasonBadURITemplate {
+			t.Fatalf("skipped = %+v, want bad with %q", view.Skipped, ReasonBadURITemplate)
+		}
+	})
+
 	t.Run("dash separator", func(t *testing.T) {
 		// profile holds the all-servers rule.
 		profile := Profile{ID: "p", Rules: []ProfileRule{{Kind: RuleAll}}}

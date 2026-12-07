@@ -293,10 +293,14 @@ func (s *service) updateProfile(ctx context.Context, in *UpdateProfileInput) (*P
 	return s.getProfile(ctx, &IDInput{ID: in.ID})
 }
 
-// disconnectProfileClients ends the sessions of every client on a profile.
+// disconnectProfileClients ends the sessions of every client on a profile. It
+// runs after a committed write, so a cancelled request cannot skip it.
 func (s *service) disconnectProfileClients(ctx context.Context, profileID string) error {
+	// listCtx outlives a request that is cancelled after the commit.
+	listCtx, cancel := postCommitContext(ctx)
+	defer cancel()
 	// clients holds every client row.
-	clients, err := s.Store.ListClients(ctx)
+	clients, err := s.Store.ListClients(listCtx)
 	if err != nil {
 		return err
 	}

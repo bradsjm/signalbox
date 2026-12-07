@@ -55,6 +55,8 @@ type env struct {
 	mgr *upstream.Manager
 	// gw is the real gateway.
 	gw *gateway.Gateway
+	// cache is the real token cache.
+	cache *policy.Cache
 	// srv serves the real handler stack.
 	srv *httptest.Server
 	// setupDone feeds the Host check like serve does.
@@ -131,6 +133,7 @@ func newEnvOpts(t *testing.T, opts envOpts) *env {
 	}
 	// cache holds the real token cache.
 	cache := policy.NewCache(st)
+	e.cache = cache
 	if err := cache.Reload(e.ctx); err != nil {
 		t.Fatalf("cache.Reload() = %v", err)
 	}

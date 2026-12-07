@@ -464,12 +464,11 @@ func (g *Gateway) Handler() http.Handler {
 	authed := auth.RequireBearerToken(g.verifyToken, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(router)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g.authMode(r.Context()) == authModeNone {
-			// Without bearer auth the SDK still needs an Authorization
-			// header, so an absent one becomes the anonymous placeholder
-			// that the verifier maps to the anonymous client.
-			if r.Header.Get("Authorization") == "" {
-				r.Header.Set("Authorization", "Bearer signalbox-anonymous")
-			}
+			// Without bearer auth the SDK still needs a well-formed Bearer
+			// header, so every request carries the anonymous placeholder that
+			// the verifier maps to the anonymous client. Any header the caller
+			// sent is irrelevant in this mode.
+			r.Header.Set("Authorization", "Bearer signalbox-anonymous")
 		} else if r.Header.Get("Authorization") == "" {
 			// The SDK sends no challenge for a missing token, so add the
 			// Bearer challenge here per TDS section 5.2.2.

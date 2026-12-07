@@ -731,8 +731,8 @@ func TestGateway_Auth(t *testing.T) {
 	env.addClient(t, "c1", "default", "token-auth")
 	// discoverBody is a modern server/discover request.
 	discoverBody := `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"raw","version":"1"}}}}`
-	// post sends one raw /mcp POST with an optional token.
-	post := func(token string) (int, http.Header) {
+	// postAuth sends one raw /mcp POST with an optional Authorization header value.
+	postAuth := func(authorization string) (int, http.Header) {
 		// req holds the discover request with protocol headers.
 		req, err := http.NewRequest(http.MethodPost, env.url, strings.NewReader(discoverBody))
 		if err != nil {
@@ -742,8 +742,8 @@ func TestGateway_Auth(t *testing.T) {
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.Header.Set("MCP-Protocol-Version", "2026-07-28")
 		req.Header.Set("Mcp-Method", "server/discover")
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
 		}
 		// resp holds the response for the status check.
 		resp, err := http.DefaultClient.Do(req)
@@ -755,6 +755,13 @@ func TestGateway_Auth(t *testing.T) {
 		_ = resp.Body.Close()
 		_ = body
 		return resp.StatusCode, resp.Header
+	}
+	// post sends one raw /mcp POST with an optional bearer token.
+	post := func(token string) (int, http.Header) {
+		if token == "" {
+			return postAuth("")
+		}
+		return postAuth("Bearer " + token)
 	}
 	// a missing token fails with 401 and a Bearer challenge.
 	code, header := post("")
@@ -778,6 +785,10 @@ func TestGateway_Auth(t *testing.T) {
 	}
 	if code, _ := post(""); code != http.StatusOK {
 		t.Fatalf("none mode code = %d, want 200", code)
+	}
+	// auth mode none ignores a header that is not a Bearer token.
+	if code, _ := postAuth("Basic abc"); code != http.StatusOK {
+		t.Fatalf("none mode with a Basic header code = %d, want 200", code)
 	}
 }
 

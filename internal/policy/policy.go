@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/yosida95/uritemplate/v3"
 
 	"signalbox/internal/store"
 )
@@ -451,10 +452,14 @@ func validURI(uri string) bool {
 	return u.Scheme != "" || u.Path != "" || u.Host != ""
 }
 
-// validURITemplate reports whether one RFC 6570 template parses after
-// placeholder substitution, with balanced non-nested braces.
+// validURITemplate reports whether one template is valid RFC 6570 syntax, as
+// the go-sdk resource router requires, and parses after placeholder
+// substitution with balanced non-nested braces.
 func validURITemplate(template string) bool {
 	if template == "" {
+		return false
+	}
+	if _, err := uritemplate.New(template); err != nil {
 		return false
 	}
 	// depth tracks brace nesting; names must be non-empty and unnested.
