@@ -217,6 +217,14 @@ func (r *Runtime) StopAll(ctx context.Context) error {
 // tests can record waits without waiting.
 var eventsSleep = sleepOrDone
 
+// eventsNow reads the clock for stream lifetimes; a variable so unit tests
+// can move time without waiting.
+var eventsNow = time.Now
+
+// eventsStableAfter is how long a stream must stay open before its end counts
+// as a healthy cut, such as an idle proxy timeout, instead of a failure.
+const eventsStableAfter = 30 * time.Second
+
 // Events streams die and oom events of labeled containers, reconnecting
 // with backoff. The first subscription is established before Events returns:
 // the moby client blocks until the daemon accepts the stream, so the caller
@@ -226,13 +234,14 @@ func (r *Runtime) Events(ctx context.Context) <-chan Event {
 	out := make(chan Event, 64)
 	// res holds the first subscription, established before return.
 	// subscribed reports whether the first subscription opened.
-	res, subscribed := r.subscribeEvents(ctx)
+	res, subscribed := r.subscribeEvents(ctx, "")
 	go r.pumpEvents(ctx, r.subscribeEvents, res, subscribed, out)
 	return out
 }
 
-// subscribeEvents opens one daemon event stream with the install filter.
-func (r *Runtime) subscribeEvents(ctx context.Context) (client.EventsResult, bool) {
+// subscribeEvents opens one daemon event stream with the install filter. A
+// non-empty since replays the events from that Docker timestamp onward.
+func (r *Runtime) subscribeEvents(ctx context.Context, since string) (client.EventsResult, bool) {
 	// cli holds the connected engine client.
 	// cliOK reports whether the runtime is connected.
 	cli, cliOK := r.client()
@@ -241,6 +250,7 @@ func (r *Runtime) subscribeEvents(ctx context.Context) (client.EventsResult, boo
 	}
 	// res carries the daemon event stream and its error.
 	res := cli.Events(ctx, client.EventsListOptions{
+		Since: since,
 		Filters: make(client.Filters).
 			Add("label", LabelInstall+"="+r.installID).
 			Add("type", "container").
@@ -249,13 +259,41 @@ func (r *Runtime) subscribeEvents(ctx context.Context) (client.EventsResult, boo
 	return res, true
 }
 
+// dockerTimestamp formats t as a Docker event timestamp, whole seconds and
+// nanoseconds.
+func dockerTimestamp(t time.Time) string {
+	return fmt.Sprintf("%d.%09d", t.Unix(), t.Nanosecond())
+}
+
 // pumpEvents forwards event streams into out, reconnecting with backoff.
-// The backoff grows after each stream error and resets on each message.
-// subscribe opens each stream; eventsSleep spaces the reconnects.
-func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context) (client.EventsResult, bool), res client.EventsResult, subscribed bool, out chan<- Event) {
+// The backoff grows after each stream error and resets on each message and
+// when a stream stayed open for eventsStableAfter, so an idle proxy cut does
+// not ratchet it. Each reconnect asks the daemon to replay from the last
+// moment the stream was known good, so events in the gap are not lost.
+// subscribe opens each stream from a Docker timestamp; eventsSleep spaces the
+// reconnects.
+func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context, string) (client.EventsResult, bool), res client.EventsResult, subscribed bool, out chan<- Event) {
 	defer close(out)
 	// backoff spaces event stream reconnects between 1 s and 30 s.
 	backoff := time.Second
+	// openedAt is when the current stream opened.
+	openedAt := eventsNow()
+	// since is the Docker timestamp the next reconnect replays from; empty
+	// before any stream proved healthy.
+	since := ""
+	if subscribed {
+		since = dockerTimestamp(openedAt)
+	}
+	// streamEnded marks the current stream as gone. A stream that stayed open
+	// delivered everything up to now, so the backoff resets and a reconnect
+	// replays from now.
+	streamEnded := func() {
+		subscribed = false
+		if now := eventsNow(); now.Sub(openedAt) >= eventsStableAfter {
+			backoff = time.Second
+			since = dockerTimestamp(now)
+		}
+	}
 	for {
 		if !subscribed {
 			// proceed reports whether the reconnect wait survived ctx cancellation.
@@ -265,7 +303,8 @@ func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context
 			// backoff doubles toward the 30 s cap for the next attempt.
 			backoff = nextBackoff(backoff)
 			// res, subscribed hold the new subscription attempt.
-			res, subscribed = subscribe(ctx)
+			res, subscribed = subscribe(ctx, since)
+			openedAt = eventsNow()
 			continue
 		}
 		select {
@@ -273,13 +312,20 @@ func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context
 			return
 		case msg, msgOK := <-res.Messages:
 			if !msgOK {
-				subscribed = false
+				streamEnded()
 				continue
 			}
 			// action holds the daemon action for die and oom filtering.
 			action := string(msg.Action)
 			// backoff resets because at least one message arrived.
 			backoff = time.Second
+			// A reconnect replays from this event: the daemon stamps events in
+			// order, so nothing later than it was delivered.
+			if msg.TimeNano != 0 {
+				since = dockerTimestamp(time.Unix(0, msg.TimeNano))
+			} else {
+				since = dockerTimestamp(eventsNow())
+			}
 			if action != "die" && action != "oom" {
 				continue
 			}
@@ -294,7 +340,7 @@ func (r *Runtime) pumpEvents(ctx context.Context, subscribe func(context.Context
 				return
 			}
 		case <-res.Err:
-			subscribed = false
+			streamEnded()
 		}
 	}
 }

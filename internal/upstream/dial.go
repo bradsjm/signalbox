@@ -7,15 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"signalbox/internal/docker"
 )
+
+// legacyProtocolVersion is the newest pre-discover protocol version; a
+// session that requests it skips server/discover and sends initialize first.
+const legacyProtocolVersion = "2025-11-25"
 
 // newUpstreamClient builds the go-sdk client for one server: no declared
 // elicitation, sampling, or roots capabilities in M1, disabled MRTR
@@ -75,7 +81,8 @@ func (m *Manager) dialServer(ctx context.Context, row serverRow, sup *supervisor
 }
 
 // dialStdio starts a stdio container and connects legacy first, restarting
-// the container and connecting modern first when initialize fails.
+// the container and connecting modern first when the server answers
+// initialize with a protocol-level rejection.
 func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor) (dialResult, error) {
 	if m.rt == nil {
 		return dialResult{}, fmt.Errorf("upstream: docker is not configured")
@@ -99,7 +106,7 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 	if err != nil {
 		return dialResult{}, fmt.Errorf("upstream: start %q: %w", spec.Image, err)
 	}
-	m.setConnState(sup, StateConnecting)
+	m.setConnState(ctx, sup, StateConnecting)
 	row.probe.begin(stepConnect)
 	// hsTimeout bounds one handshake: 120 s for package downloads, 20 s otherwise.
 	hsTimeout := defaultHandshakeTimeout
@@ -111,7 +118,7 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 		// opts selects the legacy-first handshake for older stdio servers.
 		var opts *mcp.ClientSessionOptions
 		if legacyFirst {
-			opts = &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"}
+			opts = &mcp.ClientSessionOptions{ProtocolVersion: legacyProtocolVersion}
 		}
 		// hsCtx bounds one handshake attempt.
 		hsCtx, hsCancel := context.WithTimeout(ctx, hsTimeout)
@@ -134,6 +141,10 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 			row.probe.end(stepConnect, ctxErr)
 			return dialResult{}, ctxErr
 		}
+		if !legacyRejected(err) {
+			row.probe.end(stepConnect, err)
+			return dialResult{}, fmt.Errorf("upstream: connect %q: %v (stderr: %s)", spec.Image, err, tail)
+		}
 		// retry holds the restarted container for the modern-first attempt.
 		retry, rerr := m.rt.StartStdio(ctx, spec)
 		if rerr != nil {
@@ -141,7 +152,7 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 			// The restart error is wrapped so a Docker outage stays detectable.
 			return dialResult{}, fmt.Errorf("upstream: reconnect %q: %w (handshake: %v, stderr: %s)", spec.Image, rerr, err, tail)
 		}
-		m.setConnState(sup, StateConnecting)
+		m.setConnState(ctx, sup, StateConnecting)
 		// sess holds the modern-first session with a fresh timeout.
 		sess, merr := connect(&mcp.IOTransport{
 			Reader:        retry.Stdout,
@@ -161,6 +172,16 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 	}
 	row.probe.end(stepConnect, nil)
 	return m.stdioResult(row, sc, sess), nil
+}
+
+// legacyRejected reports whether a legacy-first handshake failed because the
+// server answered initialize with a rejection, such as a JSON-RPC error or an
+// unsupported protocol version, as a modern-only server does. A timeout or a
+// closed stream (container exit) says nothing about the protocol era, so a
+// modern-first retry would only repeat the failure and start a second container.
+func legacyRejected(err error) bool {
+	return !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) &&
+		!errors.Is(err, mcp.ErrConnectionClosed) && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe)
 }
 
 // pullImage ensures the image of one dial is present, reporting the pull
@@ -234,7 +255,7 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 	if err != nil {
 		return dialResult{}, fmt.Errorf("upstream: start %q: %w", spec.Image, err)
 	}
-	m.setConnState(sup, StateConnecting)
+	m.setConnState(ctx, sup, StateConnecting)
 	row.probe.begin(stepConnect)
 	// cleanup stops the container on every failure path below.
 	cleanup := func() {
@@ -248,7 +269,7 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 	defer readyCancel()
 	// connect runs one discovery attempt with the given context.
 	connect := func(attemptCtx context.Context) (*mcp.ClientSession, error) {
-		return m.newUpstreamClient(row.id).Connect(attemptCtx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
+		return m.connectDiscover(attemptCtx, row.id, endpoint, http.DefaultTransport)
 	}
 	// sess holds the session when one attempt connects.
 	sess, err := discoverLoop(ctx, readyCtx, endpoint, httpAttemptTimeout, httpAttemptInterval, connect)
@@ -276,6 +297,66 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 			_ = hc.Stop(ctx)
 		},
 	}, nil
+}
+
+// discoverGuard records whether the first request of one connection attempt,
+// the server/discover POST, got no HTTP response.
+type discoverGuard struct {
+	// base sends the requests.
+	base http.RoundTripper
+	// mu guards seen and err.
+	mu sync.Mutex
+	// seen is true once the first request started.
+	seen bool
+	// err holds the transport error of the first request, nil when it got a response.
+	err error
+}
+
+// RoundTrip sends one request and keeps the transport error of the first one.
+func (g *discoverGuard) RoundTrip(req *http.Request) (*http.Response, error) {
+	g.mu.Lock()
+	// first reports that this request is the discover POST.
+	first := !g.seen
+	g.seen = true
+	g.mu.Unlock()
+	// resp and err hold the HTTP exchange.
+	resp, err := g.base.RoundTrip(req)
+	if first && err != nil {
+		g.mu.Lock()
+		g.err = err
+		g.mu.Unlock()
+	}
+	return resp, err
+}
+
+// firstErr returns the transport error of the first request, nil when it got a response.
+func (g *discoverGuard) firstErr() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.err
+}
+
+// connectDiscover runs one modern-first attempt against a container endpoint.
+// The SDK falls back to initialize after any failed server/discover, also
+// when the port was not open yet. A session from that fallback would pin a
+// modern server to the legacy era, so it is closed and the attempt fails when
+// the discover request got no HTTP response. base sends the requests.
+func (m *Manager) connectDiscover(ctx context.Context, id, endpoint string, base http.RoundTripper) (*mcp.ClientSession, error) {
+	// guard watches the discover request of this attempt.
+	guard := &discoverGuard{base: base}
+	// sess holds the session when the attempt connects.
+	sess, err := m.newUpstreamClient(id).Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   endpoint,
+		HTTPClient: &http.Client{Transport: guard},
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	if ferr := guard.firstErr(); ferr != nil {
+		_ = sess.Close()
+		return nil, fmt.Errorf("discover request failed before the legacy fallback: %w", ferr)
+	}
+	return sess, nil
 }
 
 // discoverLoop runs short discovery attempts until one connects, the
@@ -321,7 +402,7 @@ func discoverLoop(ctx, readyCtx context.Context, endpoint string, attemptTimeout
 
 // dialRemote connects to a remote MCP server with header auth, modern first.
 func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor) (dialResult, error) {
-	m.setConnState(sup, StateConnecting)
+	m.setConnState(ctx, sup, StateConnecting)
 	row.probe.begin(stepConnect)
 	// header holds the resolved headers; bearer holds the token value.
 	header, bearer, err := resolveHeaders(ctx, row.spec.Remote, m.resolve)
@@ -343,26 +424,29 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	}
 	// httpClient sends every upstream request with the resolved headers.
 	httpClient := &http.Client{Transport: ht}
+	// sseOpts starts the legacy SSE handshake with initialize: an SSE server
+	// fails the connection on a rejected server/discover.
+	sseOpts := &mcp.ClientSessionOptions{ProtocolVersion: legacyProtocolVersion}
 	// connect runs one handshake over the transport with its own timeout.
-	connect := func(transport mcp.Transport) (*mcp.ClientSession, error) {
+	connect := func(transport mcp.Transport, opts *mcp.ClientSessionOptions) (*mcp.ClientSession, error) {
 		// hsCtx bounds one remote handshake attempt.
 		hsCtx, hsCancel := context.WithTimeout(ctx, defaultHandshakeTimeout)
 		defer hsCancel()
-		return m.newUpstreamClient(row.id).Connect(hsCtx, transport, nil)
+		return m.newUpstreamClient(row.id).Connect(hsCtx, transport, opts)
 	}
 	// mode holds the configured transport mode.
 	mode := row.spec.Remote.Transport
 	// sess holds the connected session.
 	var sess *mcp.ClientSession
 	if mode == TransportSSE {
-		sess, err = connect(&mcp.SSEClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient})
+		sess, err = connect(&mcp.SSEClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}, sseOpts)
 	} else {
-		sess, err = connect(&mcp.StreamableClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient})
+		sess, err = connect(&mcp.StreamableClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}, nil)
 		if err != nil && mode == TransportAuto && !ht.unauthorized() && ctx.Err() == nil {
 			// streamErr holds the Streamable HTTP failure for the combined report.
 			streamErr := err
 			// Auto mode falls back to legacy HTTP+SSE for servers without Streamable HTTP.
-			sess, err = connect(&mcp.SSEClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient})
+			sess, err = connect(&mcp.SSEClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}, sseOpts)
 			if err != nil {
 				err = fmt.Errorf("sse: %w (streamable-http: %v)", err, streamErr)
 			}

@@ -1,9 +1,12 @@
 // Contract: pumpEvents grows the reconnect wait across stream failures and
-// resets it on each received message, so a flapping daemon does not hot-spin
-// and a recovered stream reconnects fast.
+// resets it on each received message and when a stream stayed open for a
+// while, so a flapping daemon does not hot-spin and a recovered stream
+// reconnects fast. A reconnect replays from the last moment the stream was
+// known good, so a cut does not lose die events.
 // Defect: missing growth hot-spins against a dead daemon; a missing reset
-// keeps waits long after recovery. No stronger test covers this: the
-// integration events case only sees one healthy stream.
+// keeps waits at 30 s after every idle proxy cut; a missing Since loses the
+// events that happen between the cut and the reconnect. No stronger test
+// covers this: the integration events case only sees one healthy stream.
 //
 // Contract: RemoveOrphans removes stranded labeled containers but skips the
 // ones this runtime tracks. Defect: a late Docker connect removes containers
@@ -48,7 +51,7 @@ func TestPumpEventsBackoff(t *testing.T) {
 	// calls counts subscribe attempts for the script.
 	calls := 0
 	// subscribe scripts two failures, one message stream, then ends the run.
-	subscribe := func(ctx context.Context) (client.EventsResult, bool) {
+	subscribe := func(ctx context.Context, since string) (client.EventsResult, bool) {
 		calls++
 		switch calls {
 		case 1, 2:
@@ -85,6 +88,91 @@ func TestPumpEventsBackoff(t *testing.T) {
 	}
 }
 
+// TestPumpEventsReconnectAfterStableStream scripts two failed subscribes, a
+// short stream with one event, and a quiet stream that stays open 10 min and
+// ends. It asserts the quiet stream resets the backoff and each reconnect
+// replays from the right time.
+func TestPumpEventsReconnectAfterStableStream(t *testing.T) {
+	// oldSleep and oldNow hold the real seams restored after the test.
+	oldSleep, oldNow := eventsSleep, eventsNow
+	t.Cleanup(func() { eventsSleep, eventsNow = oldSleep, oldNow })
+	// waits records requested reconnect waits without waiting.
+	var waits []time.Duration
+	eventsSleep = func(ctx context.Context, d time.Duration) bool {
+		waits = append(waits, d)
+		return ctx.Err() == nil
+	}
+	// now is the fake clock; every reading moves it forward by step.
+	now := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+	// step is the time that passes at each clock reading.
+	step := 10 * time.Minute
+	eventsNow = func() time.Time {
+		now = now.Add(step)
+		return now
+	}
+	// ctx bounds the scripted pump run.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// sinces records the Since value of each subscribe call.
+	var sinces []string
+	// endedStream returns a stream that delivers its messages and then closes.
+	endedStream := func(msgs ...events.Message) client.EventsResult {
+		msgCh := make(chan events.Message, len(msgs))
+		for _, m := range msgs {
+			msgCh <- m
+		}
+		close(msgCh)
+		return client.EventsResult{Messages: msgCh, Err: make(chan error)}
+	}
+	// subscribe scripts: two failures, a stream with one event, a quiet stream, then the end.
+	subscribe := func(ctx context.Context, since string) (client.EventsResult, bool) {
+		sinces = append(sinces, since)
+		switch len(sinces) {
+		case 1, 2:
+			return client.EventsResult{}, false
+		case 3:
+			// The event stream is short, so only the event time moves Since.
+			step = time.Millisecond
+			return endedStream(events.Message{Type: "container", Action: "die", TimeNano: 1700000000123456789,
+				Actor: events.Actor{ID: "cid-1", Attributes: map[string]string{"name": "c1"}}}), true
+		case 4:
+			step = 10 * time.Minute
+			return endedStream(), true
+		default:
+			cancel()
+			return client.EventsResult{}, false
+		}
+	}
+	// out carries the pumped events.
+	out := make(chan Event, 8)
+	// r holds a runtime that never dials the daemon in this test.
+	r := New("stable-test")
+	r.pumpEvents(ctx, subscribe, client.EventsResult{}, false, out)
+	// wantWaits holds growth across the failures, a reset after the event,
+	// a reset after the long quiet stream, and the final wait that the
+	// cancelled context ends.
+	wantWaits := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, time.Second, time.Second, 2 * time.Second}
+	if !reflect.DeepEqual(waits, wantWaits) {
+		t.Fatalf("waits = %v, want %v", waits, wantWaits)
+	}
+	if len(sinces) != 5 {
+		t.Fatalf("subscribe calls = %d, want 5", len(sinces))
+	}
+	// The first three attempts have no healthy stream behind them; the
+	// reconnect after the stream with an event replays from that event.
+	if sinces[0] != "" || sinces[1] != "" || sinces[2] != "" {
+		t.Fatalf("early sinces = %q, want empty", sinces[:3])
+	}
+	if want := "1700000000.123456789"; sinces[3] != want {
+		t.Fatalf("since after event = %q, want %q", sinces[3], want)
+	}
+	// The quiet stream delivered nothing; the reconnect replays from its end,
+	// a fake-clock time in 2001, never from the empty or the event value.
+	if !strings.HasPrefix(sinces[4], "981") {
+		t.Fatalf("since after quiet stream = %q, want a 2001 fake-clock timestamp", sinces[4])
+	}
+}
+
 // TestPumpEventsDropsOtherActions checks that only die and oom reach out.
 func TestPumpEventsDropsOtherActions(t *testing.T) {
 	// oldSleep holds the real sleeper restored after the test.
@@ -107,7 +195,7 @@ func TestPumpEventsDropsOtherActions(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// subscribe keeps the runtime offline after the scripted stream.
-	subscribe := func(ctx context.Context) (client.EventsResult, bool) {
+	subscribe := func(ctx context.Context, since string) (client.EventsResult, bool) {
 		return client.EventsResult{}, false
 	}
 	// out carries the pumped events for the assertion.

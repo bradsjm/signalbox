@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"signalbox/internal/docker"
@@ -389,6 +390,7 @@ func (m *Manager) Apply(serverID string) {
 		if changed {
 			// A new spec restarts the failure history with the container.
 			sup.failures = 0
+			sup.outages = 0
 			sup.healthFails = 0
 			sup.evicted = false
 		}
@@ -408,6 +410,7 @@ func (m *Manager) Retry(serverID string) {
 		return
 	}
 	sup.failures = 0
+	sup.outages = 0
 	sup.healthFails = 0
 	sup.evicted = false
 	m.pokeLocked(sup)
@@ -425,6 +428,7 @@ func (m *Manager) Restart(serverID string) {
 		return
 	}
 	sup.failures = 0
+	sup.outages = 0
 	sup.healthFails = 0
 	sup.evicted = false
 	sup.restart = true
@@ -813,30 +817,29 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 		m.mu.Unlock()
 		select {
 		case <-m.runCtx.Done():
+			m.mu.Lock()
+			m.leaveReadyLocked(sup, res, StateStopping, "")
+			m.mu.Unlock()
 			m.teardownRes(res)
 			m.mu.Lock()
-			m.clearSessionLocked(sup, res)
-			m.setStateLocked(sup, StateStopping, false, "", "", "")
 			m.setStateLocked(sup, StateDisabled, false, "", "", "")
 			m.mu.Unlock()
 			return true
 		case <-res.done:
 			m.mu.Lock()
-			m.forgetContainerLocked(sup)
+			m.noteReadyExitLocked(sup)
+			// lost holds the state a lost connection ends in: Failed after
+			// five consecutive failures, else Starting.
+			lost, lostReason := StateStarting, ""
+			if sup.failures >= maxConsecutiveFailures {
+				lost, lostReason = StateFailed, "connection lost"
+			}
+			m.leaveReadyLocked(sup, res, lost, lostReason)
 			m.mu.Unlock()
 			// Cancel in-flight fetches before tearing down so a hung
 			// fetch cannot stall the restart.
 			m.cancelReady(sup)
 			m.teardownRes(res)
-			m.mu.Lock()
-			m.clearSessionLocked(sup, res)
-			m.noteReadyExitLocked(sup)
-			// latched reports five consecutive failures after the exit.
-			latched := sup.failures >= maxConsecutiveFailures
-			if latched {
-				m.setStateLocked(sup, StateFailed, false, "connection lost", "", "")
-			}
-			m.mu.Unlock()
 			return false
 		case <-sup.wake:
 			m.mu.Lock()
@@ -864,27 +867,25 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 				continue
 			}
 			m.mu.Lock()
-			m.forgetContainerLocked(sup)
+			// next holds the state this exit ends in: Stopping for disable,
+			// deletion, and Restart; Starting for a new revision or a dead
+			// container; Failed once a dead container latches the server.
+			next, nextReason := StateStarting, ""
+			if gone || restart {
+				next = StateStopping
+			}
+			if evicted {
+				m.noteReadyExitLocked(sup)
+				if sup.failures >= maxConsecutiveFailures {
+					next, nextReason = StateFailed, "container exited"
+				}
+			}
+			m.leaveReadyLocked(sup, res, next, nextReason)
 			m.mu.Unlock()
 			// Cancel in-flight fetches before tearing down so a hung
 			// fetch cannot stall the reload.
 			m.cancelReady(sup)
 			m.teardownRes(res)
-			m.mu.Lock()
-			m.clearSessionLocked(sup, res)
-			if restart && !gone {
-				m.setStateLocked(sup, StateStopping, false, "", "", "")
-			}
-			m.mu.Unlock()
-			if evicted {
-				m.mu.Lock()
-				m.noteReadyExitLocked(sup)
-				if sup.failures >= maxConsecutiveFailures {
-					// A latched supervisor must not keep reporting Ready.
-					m.setStateLocked(sup, StateFailed, false, "container exited", "", "")
-				}
-				m.mu.Unlock()
-			}
 			return false
 		case <-healthWait:
 			healthWait = m.after(healthInterval)
@@ -892,10 +893,14 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			// idle recomputes here because the parked wait can span
 			// activity that the loop-top read predates.
 			idle = m.now().Sub(sup.lastActivity) >= healthInterval
+			// failing reports an earlier failed check; traffic must not
+			// hide it, or a wedged upstream that clients keep calling
+			// never reaches the restart.
+			failing := sup.healthFails > 0
 			sess = sup.session
 			modern = sup.modern
 			m.mu.Unlock()
-			if !idle || sess == nil {
+			if (!idle && !failing) || sess == nil {
 				continue
 			}
 			if m.checkHealth(sess, modern) {
@@ -906,17 +911,13 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			// fails holds the consecutive health failures.
 			fails := sup.healthFails
 			if fails >= 3 {
-				m.forgetContainerLocked(sup)
+				m.noteReadyExitLocked(sup)
+				m.leaveReadyLocked(sup, res, StateFailed, "3 consecutive failed health checks")
 				m.mu.Unlock()
 				// Cancel in-flight fetches before tearing down so a
 				// hung fetch cannot stall the restart.
 				m.cancelReady(sup)
 				m.teardownRes(res)
-				m.mu.Lock()
-				m.clearSessionLocked(sup, res)
-				m.noteReadyExitLocked(sup)
-				m.setStateLocked(sup, StateFailed, false, "3 consecutive failed health checks", "", "")
-				m.mu.Unlock()
 				// Back off before the restart like any other Failed exit.
 				if !m.sleepOrWake(sup, backoffFor(m.failureCount(sup))) {
 					return true
@@ -1031,6 +1032,7 @@ func (m *Manager) parkDisabled(sup *supervisor) {
 	sup.session = nil
 	sup.cleanup = nil
 	sup.failures = 0
+	sup.outages = 0
 	sup.healthFails = 0
 	m.setStateLocked(sup, StateDisabled, false, "", "", "")
 	m.mu.Unlock()
@@ -1090,7 +1092,17 @@ func (m *Manager) teardownRes(res dialResult) {
 	res.cleanup(ctx)
 }
 
-// clearSessionLocked drops a torn-down session; the caller holds m.mu.
+// leaveReadyLocked ends the published Ready service of one supervisor before
+// its slow teardown: it forgets the container so a stale docker event cannot
+// match, drops the live session so Session and Ready stop being served, and
+// publishes the state the exit ends in. The caller holds m.mu.
+func (m *Manager) leaveReadyLocked(sup *supervisor, res dialResult, st State, reason string) {
+	m.forgetContainerLocked(sup)
+	m.clearSessionLocked(sup, res)
+	m.setStateLocked(sup, st, false, reason, "", "")
+}
+
+// clearSessionLocked drops an ended session; the caller holds m.mu.
 func (m *Manager) clearSessionLocked(sup *supervisor, res dialResult) {
 	if sup.session == res.session {
 		sup.session = nil
@@ -1255,13 +1267,20 @@ func (m *Manager) abandonDial(ch <-chan dialRes) {
 }
 
 // setConnState records a handshake state change from inside dial. A
-// wizard test dials without a supervisor and records nothing.
-func (m *Manager) setConnState(sup *supervisor, st State) {
+// wizard test dials without a supervisor and records nothing. A dial whose
+// context ended was abandoned by dialWatch, and the supervisor owns the
+// state from then on, so the change is dropped. The check runs under the
+// manager lock, so it orders against the supervisor's own state changes
+// after the abort.
+func (m *Manager) setConnState(ctx context.Context, sup *supervisor, st State) {
 	if sup == nil {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	m.setStateLocked(sup, st, false, "", "", "")
 }
 
@@ -1693,11 +1712,19 @@ func fetchAllResources(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.Res
 	})
 }
 
-// fetchAllTemplates returns every resource template across list pages.
+// fetchAllTemplates returns every resource template across list pages, and
+// none for an upstream that answers method not found.
 func fetchAllTemplates(ctx context.Context, sess *mcp.ClientSession) ([]*mcp.ResourceTemplate, error) {
 	return fetchPages(ctx, func(ctx context.Context, cursor string) ([]*mcp.ResourceTemplate, string, error) {
 		// page holds one template list page.
 		page, err := sess.ListResourceTemplates(ctx, &mcp.ListResourceTemplatesParams{Cursor: cursor})
+		// rpcErr holds the JSON-RPC error of the list call.
+		var rpcErr *jsonrpc.Error
+		if errors.As(err, &rpcErr) && rpcErr.Code == jsonrpc.CodeMethodNotFound {
+			// Templates are optional under the resources capability, so an
+			// upstream that does not implement the method has none.
+			return nil, "", nil
+		}
 		if err != nil {
 			return nil, "", err
 		}
