@@ -35,7 +35,7 @@ type CreateServerRequest struct {
 	// Enabled selects whether the gateway runs the server.
 	Enabled bool `json:"enabled"`
 	// CallTimeoutMs bounds one upstream call; zero uses the default call timeout setting.
-	CallTimeoutMs int `json:"callTimeoutMs,omitempty" minimum:"1000"`
+	CallTimeoutMs int `json:"callTimeoutMs,omitempty" minimum:"1000" maximum:"600000"`
 	// ProfileIDs lists the profiles that get a server rule for the new server.
 	ProfileIDs []string `json:"profileIds"`
 	// Spec is the server definition.
@@ -58,7 +58,7 @@ type UpdateServerRequest struct {
 	// Enabled selects whether the gateway runs the server.
 	Enabled bool `json:"enabled"`
 	// CallTimeoutMs bounds one upstream call; zero uses the default call timeout setting.
-	CallTimeoutMs int `json:"callTimeoutMs,omitempty" minimum:"1000"`
+	CallTimeoutMs int `json:"callTimeoutMs,omitempty" minimum:"1000" maximum:"600000"`
 	// Spec is the server definition.
 	Spec upstream.ServerSpec `json:"spec"`
 }
@@ -577,6 +577,7 @@ func (s *service) deleteServer(ctx context.Context, in *IDInput) (*struct{}, err
 		return nil, notFound(err, "server")
 	}
 	s.afterServerChange(ctx, in.ID)
+	s.Live.ForgetServer(in.ID)
 	s.audit(ctx, "server.deleted", "server", in.ID, "Server "+row.Slug+" deleted")
 	return nil, nil
 }

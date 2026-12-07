@@ -244,6 +244,10 @@ func (s *service) createClient(ctx context.Context, in *CreateClientInput) (*Cli
 // client's sessions when the write changed the profile or the cache served
 // another profile; a rename keeps them.
 func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*ClientOutput, error) {
+	// An unknown client is 404 before the profile check can reject the body.
+	if _, err := s.Store.GetClient(ctx, in.ID); err != nil {
+		return nil, notFound(err, "client")
+	}
 	if err := s.requireProfile(ctx, in.Body.ProfileID); err != nil {
 		return nil, err
 	}
@@ -287,6 +291,7 @@ func (s *service) deleteClient(ctx context.Context, in *IDInput) (*struct{}, err
 	if err := s.reloadAndDisconnect(ctx, in.ID); err != nil {
 		return nil, err
 	}
+	s.Live.ForgetClient(in.ID)
 	s.audit(ctx, "client.deleted", "client", in.ID, "Client "+old.Name+" deleted")
 	return nil, nil
 }

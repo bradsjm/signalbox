@@ -1,9 +1,12 @@
-// Contract: LogRing keeps the newest 5000 lines, copies on read, and never
-// blocks the producer when a subscriber is slow.
+// Contract: LogRing keeps the newest 5000 lines, copies on read, never
+// blocks the producer when a subscriber is slow, and Follow splits every line
+// into the backlog or the live channel, never both.
 // Defect: an unbounded buffer would grow with container output, and a
 // blocking fan-out would stall the attach demux goroutine behind one slow
 // SSE reader. No stronger test covers this: integration tests only check
-// that lines arrive, never the capacity bound or the drop behavior.
+// that lines arrive, never the capacity bound or the drop behavior. A
+// backlog read after the subscription repeats a line at the seam; no other
+// test covers the backlog and live split.
 package docker
 
 import (
@@ -102,5 +105,26 @@ func TestPushLinesCapsLongLines(t *testing.T) {
 		if len(l) > 4096 || !utf8.ValidString(l) {
 			t.Fatalf("line len %d valid=%v, want <= 4096 and valid UTF-8", len(l), utf8.ValidString(l))
 		}
+	}
+}
+
+// TestLogRingFollowSplitsBacklogAndLiveWithoutOverlap checks that a line is
+// either in the backlog or on the live channel. Defect: a backlog read after
+// the subscription can repeat a line that the channel also carries.
+func TestLogRingFollowSplitsBacklogAndLiveWithoutOverlap(t *testing.T) {
+	ring := NewLogRing()
+	ring.Push("before-1")
+	ring.Push("before-2")
+	backlog, live, cancel := ring.Follow()
+	defer cancel()
+	ring.Push("after-1")
+	if len(backlog) != 2 || backlog[0] != "before-1" || backlog[1] != "before-2" {
+		t.Fatalf("backlog = %v, want [before-1 before-2]", backlog)
+	}
+	if len(live) != 1 {
+		t.Fatalf("live holds %d lines, want only after-1", len(live))
+	}
+	if got := <-live; got != "after-1" {
+		t.Fatalf("live line = %q, want after-1", got)
 	}
 }

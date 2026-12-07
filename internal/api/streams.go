@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -37,6 +38,10 @@ type LiveSource interface {
 	Subscribe() (<-chan telemetry.LiveDelta, func())
 	// RecordActivity stores one activity event and streams it in the next delta.
 	RecordActivity(ctx context.Context, ev store.ActivityEvent) error
+	// ForgetServer drops a deleted server and its edges from the live state.
+	ForgetServer(serverID string)
+	// ForgetClient drops a deleted client and its edges from the live state.
+	ForgetClient(clientID string)
 }
 
 // LogLine is one container log line of the logs stream.
@@ -50,7 +55,7 @@ type TestServerRequest struct {
 	// Slug names the test container; it need not be unused.
 	Slug string `json:"slug" pattern:"^[a-z0-9][a-z0-9-]{0,31}$"`
 	// CallTimeoutMs bounds the capability requests of the test; zero means the default of 120000.
-	CallTimeoutMs int `json:"callTimeoutMs,omitempty" minimum:"1000"`
+	CallTimeoutMs int `json:"callTimeoutMs,omitempty" minimum:"1000" maximum:"600000"`
 	// Spec is the server definition to test.
 	Spec upstream.ServerSpec `json:"spec"`
 }
@@ -257,8 +262,8 @@ func (s *service) requireLogs(api huma.API) func(huma.Context, func(huma.Context
 }
 
 // streamLogs replays the newest buffered lines, then forwards live lines.
-// The subscription opens before the replay is read, so a line at the seam
-// can appear twice but never goes missing. The stream ends when the client
+// The ring hands out the backlog and the subscription atomically, so a line
+// at the seam is sent once. The stream ends when the client
 // leaves or the server runs in a new container, so the browser reconnects.
 func (s *service) streamLogs(ctx context.Context, in *IDInput, send sse.Sender) {
 	// ctx now also ends at shutdown; stopCtx releases it.
@@ -269,11 +274,10 @@ func (s *service) streamLogs(ctx context.Context, in *IDInput, send sse.Sender) 
 	if ring == nil {
 		return
 	}
-	// live receives new lines; cancel removes the subscription.
-	live, cancel := ring.Subscribe()
+	// backlog holds the buffered lines, oldest first; live receives new
+	// lines; cancel removes the subscription.
+	backlog, live, cancel := ring.Follow()
 	defer cancel()
-	// backlog holds the buffered lines, oldest first.
-	backlog := ring.Lines()
 	if len(backlog) > logBacklog {
 		backlog = backlog[len(backlog)-logBacklog:]
 	}
@@ -307,21 +311,49 @@ func (s *service) streamLogs(ctx context.Context, in *IDInput, send sse.Sender) 
 }
 
 // streamTest runs one server test and streams its steps, pull progress,
-// and the result or the failure. The probe always tears its connection and
+// and the result or the failure, with keep-alive comments while the probe
+// runs. The probe always tears its connection and
 // container down, also when the client leaves and ctx ends.
 func (s *service) streamTest(ctx context.Context, in *TestServerInput, send sse.Sender) {
 	// ctx now also ends at shutdown; stopCtx releases it.
 	ctx, stopCtx := s.untilShutdown(ctx)
 	defer stopCtx()
+	// writeMu serializes the keep-alive comments with the step and pull events.
+	var writeMu sync.Mutex
+	// probeDone stops the keep-alive goroutine; keepAliveDone reports that it exited.
+	probeDone, keepAliveDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(keepAliveDone)
+		// tick fires the keep-alive comments; stop releases the ticker.
+		tick, stop := s.keepAlive()
+		defer stop()
+		for {
+			select {
+			case <-probeDone:
+				return
+			case <-tick:
+				writeMu.Lock()
+				_ = send.Comment("keep-alive")
+				writeMu.Unlock()
+			}
+		}
+	}()
 	// res holds the test result; err holds the failure.
 	res, err := s.Upstream.Probe(ctx, in.Body.Slug, in.Body.Spec, time.Duration(callTimeout(in.Body.CallTimeoutMs))*time.Millisecond, upstream.ProbeHooks{
 		Step: func(name, status string) {
+			writeMu.Lock()
+			defer writeMu.Unlock()
 			_ = send.Data(TestStepEvent{Name: name, Status: status})
 		},
 		Pull: func(p docker.PullProgress) {
+			writeMu.Lock()
+			defer writeMu.Unlock()
 			_ = send.Data(TestPullProgressEvent{ID: p.ID, Status: p.Status, Current: p.Current, Total: p.Total})
 		},
 	})
+	// The goroutine ends before the final event, so no write overlaps it.
+	close(probeDone)
+	<-keepAliveDone
 	if ctx.Err() != nil {
 		return
 	}

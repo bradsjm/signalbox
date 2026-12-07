@@ -2,7 +2,8 @@
 // the last 60 s and 60 min with exact slot rollover, counts errors by the
 // outcome rule, takes the p95 from the last 64 durations, keeps the top 50
 // tool edges, derives presence from the last request, and publishes deltas
-// with increasing Seq that never block the producer.
+// with increasing Seq that never block the producer. A deleted server or
+// client leaves the snapshot together with its edges.
 //
 // Defects that fail these tests: a stale ring slot that is reused without
 // being cleared or a window off by one slot, cancelled or input_required
@@ -10,7 +11,8 @@
 // unsorted or uncut tool edge list, wrong presence boundaries, a slow
 // subscriber that blocks the producer, a subscriber that misses a delta but
 // stays open (its state goes stale), a hung channel operation (every one is
-// guarded by a deadline).
+// guarded by a deadline), a deleted server or client that stays in /live
+// snapshots until restart.
 //
 // No stronger test covers this: the recorder tests only check call_records,
 // and no other package computes live state.
@@ -253,5 +255,37 @@ func TestLive_SlowSubscriberNeverBlocksProducer(t *testing.T) {
 	cancelFast()
 	if _, ok := recvOK(t, fast); ok {
 		t.Fatal("fast channel still open after cancel")
+	}
+}
+
+// TestLive_ForgetRemovesDeletedServerAndClientWithTheirEdges checks that a
+// deleted server or client leaves the snapshot with its edges, and that
+// other entries stay. Defect: deleted entries stay in /live until restart.
+func TestLive_ForgetRemovesDeletedServerAndClientWithTheirEdges(t *testing.T) {
+	clock := &fakeClock{}
+	clock.Set(t0)
+	l := newLive(clock.Now)
+	l.recordCall(okCall("c1", "s1", "echo", time.Millisecond))
+	l.recordCall(okCall("c1", "s2", "echo", time.Millisecond))
+	l.recordCall(okCall("c2", "s2", "echo", time.Millisecond))
+	l.ServerState("s1", "Ready", true)
+	l.ServerState("s2", "Ready", true)
+
+	l.ForgetServer("s1")
+	snap := l.Snapshot()
+	if len(snap.Servers) != 1 || snap.Servers[0].ID != "s2" {
+		t.Fatalf("servers after ForgetServer(s1) = %+v, want only s2", snap.Servers)
+	}
+	if len(snap.Edges) != 2 || len(snap.ToolEdges) != 2 || len(snap.Clients) != 2 {
+		t.Fatalf("after ForgetServer(s1): edges %d, tool edges %d, clients %d; want 2, 2, 2", len(snap.Edges), len(snap.ToolEdges), len(snap.Clients))
+	}
+	l.ForgetClient("c2")
+	snap = l.Snapshot()
+	if len(snap.Clients) != 1 || snap.Clients[0].ID != "c1" {
+		t.Fatalf("clients after ForgetClient(c2) = %+v, want only c1", snap.Clients)
+	}
+	if len(snap.Edges) != 1 || snap.Edges[0].ClientID != "c1" || snap.Edges[0].ServerID != "s2" ||
+		len(snap.ToolEdges) != 1 || snap.ToolEdges[0].ClientID != "c1" {
+		t.Fatalf("after ForgetClient(c2): edges %+v, tool edges %+v; want only c1->s2", snap.Edges, snap.ToolEdges)
 	}
 }

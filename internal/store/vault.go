@@ -29,6 +29,8 @@ var (
 	ErrSecretNameTaken = errors.New("secret name already taken")
 	// ErrNotFound reports an unknown secret id.
 	ErrNotFound = errors.New("secret not found")
+	// ErrSecretInUse reports a delete of a secret that a server spec references.
+	ErrSecretInUse = errors.New("secret is used by a server")
 )
 
 // masterKeyEnv is the environment variable that overrides the key file.
@@ -326,6 +328,51 @@ func (s *Store) DeleteSecret(ctx context.Context, id string) error {
 	if rows == 0 {
 		return ErrNotFound
 	}
+	return nil
+}
+
+// DeleteSecretUnused removes the secret unless a server spec references it.
+// The reference scan and the delete run in one write transaction, so a
+// concurrent server write cannot slip a reference in between. referenced
+// reports whether one server spec JSON references the secret ID.
+func (s *Store) DeleteSecretUnused(ctx context.Context, id string, referenced func(spec string) bool) error {
+	// tx holds the write transaction for the scan and the delete.
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete secret: %w", err)
+	}
+	// done rolls the transaction back unless the commit clears it.
+	done := false
+	defer func() {
+		if !done {
+			_ = tx.Rollback()
+		}
+	}()
+	// q runs the generated queries inside the transaction.
+	q := s.writes.WithTx(tx)
+	// servers holds every server row for the reference scan.
+	servers, err := q.ListServers(ctx)
+	if err != nil {
+		return fmt.Errorf("list servers: %w", err)
+	}
+	// server holds one server row.
+	for _, server := range servers {
+		if referenced(server.Spec) {
+			return ErrSecretInUse
+		}
+	}
+	// rows holds the number of deleted secret rows.
+	rows, err := q.DeleteSecret(ctx, id)
+	if err != nil {
+		return fmt.Errorf("delete secret: %w", err)
+	}
+	if rows == 0 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete secret: %w", err)
+	}
+	done = true
 	return nil
 }
 

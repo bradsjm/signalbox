@@ -135,7 +135,12 @@ func (s *service) requireSession(api huma.API) func(huma.Context, func(huma.Cont
 		// hash holds the stored form of the session ID.
 		hash := sessionHash(cookie.Value)
 		if _, err := s.Store.GetAdminSession(ctx.Context(), hash); err != nil {
-			_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "authentication required")
+			// A missing or expired session is 401; any other store error is a server fault.
+			if errors.Is(err, sql.ErrNoRows) {
+				_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "authentication required")
+			} else {
+				_ = huma.WriteErr(api, ctx, http.StatusInternalServerError, "session lookup failed")
+			}
 			return
 		}
 		next(huma.WithValue(huma.WithValue(ctx, sessionKey{}, hash), hostKey{}, ctx.Host()))
