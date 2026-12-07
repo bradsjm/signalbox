@@ -47,6 +47,7 @@ export function LoadError({ queries, className }: LoadErrorProps) {
       <CircleX className="size-4 shrink-0 text-destructive" aria-hidden="true" />
       <span className="min-w-0 flex-1 break-words">Loading failed. {reason}</span>
       <Button
+        type="button"
         variant="outline"
         size="sm"
         disabled={retrying}
