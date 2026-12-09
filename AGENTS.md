@@ -106,8 +106,7 @@ Focused commands:
 
 - One Go package: `go test ./internal/policy/ -count=1`
 - One Go test: `go test ./internal/gateway/ -run 'TestName$' -count=1 -v`
-- Go integration tests with a real Docker daemon (build tag `integration`):
-  `SIGNALBOX_IT=1 DOCKER_HOST=<daemon or proxy> go test -tags integration ./internal/... -count=1`
+- Go integration tests with a real Docker engine (build tag `integration`): `scripts/integration.sh`. Run a subset: `scripts/integration.sh ./internal/docker/ -run TestIntegrationDockerModes -v`. The script starts a socket proxy and runs `go test` in a `golang` container (version from `go.mod`). Do not run `go test -tags integration` on the host: the tests skip without `SIGNALBOX_IT=1`, and when the host cannot route to Docker bridge networks (OrbStack Linux machine, Docker Desktop) the container-http tests time out.
 - Web unit tests (Vitest, files `web/src/**/*.test.ts`): `cd web && bun run test`, one file: `bunx vitest run src/lib/format.test.ts`
 - Web type check: `cd web && bun run typecheck`
 - Playwright e2e against a real gateway binary: `scripts/e2e.sh`. Run one spec: `E2E_ARGS="a6-profiles.spec.ts" scripts/e2e.sh`. The specs depend on each other's data and run in the fixed order in `web/playwright.config.ts`. Run `cd web && bunx playwright install chromium` once, or set `E2E_CHROMIUM` to a system Chromium.

@@ -24,7 +24,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -263,6 +262,13 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	if err := rt.Connect(connectCtx); err != nil {
 		t.Fatalf("Connect() = %v", err)
 	}
+	// cli is a separate engine client for the kill and the leak check. It
+	// reads the same environment as rt, so it reaches the same daemon.
+	cli, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Fatalf("client.New() = %v", err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
 	t.Cleanup(func() {
 		// stopCtx bounds test shutdown cleanup.
 		stopCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -378,10 +384,8 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 	// Killing the stdio container restarts it to Ready again.
 	// readyBefore counts Ready entries before the kill.
 	readyBefore := states.countState("it-stdio", StateReady)
-	// killOut holds the docker kill output for the failure report.
-	killOut, err := exec.CommandContext(ctx, "docker", "kill", stdioStatus.ContainerName).CombinedOutput()
-	if err != nil {
-		t.Fatalf("docker kill: %v\n%s", err, killOut)
+	if _, err := cli.ContainerKill(ctx, stdioStatus.ContainerName, client.ContainerKillOptions{}); err != nil {
+		t.Fatalf("ContainerKill() = %v", err)
 	}
 	// restartCtx bounds the restart wait for one more Ready entry.
 	restartCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
@@ -443,13 +447,15 @@ func TestIntegrationUpstreamManager(t *testing.T) {
 		t.Fatalf("StopAll() = %v", err)
 	}
 	// Label filter check: shutdown removes every container of this install.
-	// labelOut holds the labeled container list for the leak check.
-	labelOut, err := exec.CommandContext(ctx, "docker", "ps", "-a", "--filter", "label=dev.signalbox.install=it-upstream-manager", "--format", "{{.Names}}").CombinedOutput()
+	// labeled holds the containers that remain with the install label.
+	labeled, err := cli.ContainerList(ctx, client.ContainerListOptions{
+		All: true, Filters: make(client.Filters).Add("label", "dev.signalbox.install=it-upstream-manager"),
+	})
 	if err != nil {
-		t.Fatalf("docker ps: %v", err)
+		t.Fatalf("ContainerList() = %v", err)
 	}
-	if trimmed := strings.TrimSpace(string(labelOut)); trimmed != "" {
-		t.Fatalf("leaked containers: %q", trimmed)
+	if len(labeled.Items) != 0 {
+		t.Fatalf("leaked containers: %d, first %v", len(labeled.Items), labeled.Items[0].Names)
 	}
 	t.Logf("integration run took %s", time.Since(started).Round(time.Millisecond))
 }
