@@ -2,13 +2,17 @@ import { useRouter } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnsiUp } from "ansi_up";
 import { Download, Pause, Play } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatClock } from "@/lib/format";
 import { redirectToLogin } from "@/lib/session-redirect";
+import { cn } from "@/lib/utils";
 import { type LogEvents, streamSSE } from "@/live/sse";
 import type { ServerTabProps } from "./server-tab-props";
 
@@ -24,14 +28,74 @@ const RECONNECT_MS = 1000;
 /** Pattern of an ANSI color or style escape sequence. */
 const ANSI_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
+/**
+ * RFC 3339 time at the start of a line, with an explicit offset, so it converts to local time
+ * without guessing the zone. The gateway does not add one; many servers print one.
+ */
+const LEADING_TIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))[ \t]?/;
+
+/** Level filter of the viewer: every line, warnings and errors, or errors only. */
+type LevelFilter = "all" | "warnings" | "errors";
+
+/** Options of the level filter. */
+const LEVEL_OPTIONS: SegmentedOption<LevelFilter>[] = [
+  { value: "all", label: "All" },
+  { value: "warnings", label: "Warnings" },
+  { value: "errors", label: "Errors" },
+];
+
+/**
+ * Level words that each filter matches as whole words, case-insensitive. Log lines carry no
+ * level field, so the filter reads the words that common log formats print.
+ */
+const LEVEL_PATTERNS: Record<Exclude<LevelFilter, "all">, RegExp> = {
+  errors: /\b(?:error|err|fatal|panic)\b/i,
+  warnings: /\b(?:warn|warning|error|err|fatal|panic)\b/i,
+};
+
+/**
+ * Colors of the 16 ANSI classes that the converter emits, mapped to the design tokens, so log
+ * colors keep their contrast on the light and the dark code surface.
+ */
+const ANSI_COLORS = cn(
+  "[&_:is(.ansi-red-fg,.ansi-bright-red-fg)]:text-destructive",
+  "[&_:is(.ansi-green-fg,.ansi-bright-green-fg)]:text-success",
+  "[&_:is(.ansi-yellow-fg,.ansi-bright-yellow-fg)]:text-warning",
+  "[&_:is(.ansi-blue-fg,.ansi-bright-blue-fg,.ansi-cyan-fg,.ansi-bright-cyan-fg)]:text-link",
+  "[&_:is(.ansi-magenta-fg,.ansi-bright-magenta-fg)]:text-gateway",
+  "[&_:is(.ansi-black-fg,.ansi-bright-black-fg)]:text-muted-foreground",
+  "[&_:is(.ansi-white-fg,.ansi-bright-white-fg)]:text-foreground",
+);
+
 /** Removes ANSI escape sequences from a log line. */
 function stripAnsi(line: string): string {
   return line.replace(ANSI_PATTERN, "");
 }
 
-/** Converts one log line to HTML with inline colors; the converter escapes HTML in the text. */
+/** Converts one log line to HTML with color classes; the converter escapes HTML in the text. */
 function lineHtml(line: string): string {
-  return new AnsiUp().ansi_to_html(line);
+  /** Converter for this line; a new one per line keeps colors from leaking into the next line. */
+  const converter = new AnsiUp();
+  converter.use_classes = true;
+  return converter.ansi_to_html(line);
+}
+
+/** One log line split into its leading RFC 3339 time, if any, and the rest of the text. */
+type SplitLine = {
+  /** Leading time as printed, or undefined when the line has none. */
+  time?: string;
+  /** Text after the time. */
+  text: string;
+};
+
+/** Splits a valid leading RFC 3339 time from a log line. */
+function splitTime(line: string): SplitLine {
+  /** Match of the leading time. */
+  const match = LEADING_TIME.exec(line);
+  if (!match?.[1] || Number.isNaN(Date.parse(match[1]))) {
+    return { text: line };
+  }
+  return { time: match[1], text: line.slice(match[0].length) };
 }
 
 /** Message for a failed stream: a stopped server (409) or the API error text. */
@@ -42,10 +106,18 @@ function streamMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Logs tab: live container log with ANSI colors, search, follow, pause, and download. */
-export function LogsTab({ server }: ServerTabProps) {
+/** Props of `LogsTab`. */
+type LogsTabProps = ServerTabProps & {
+  /** Shorter viewer and toolbar for the Servers inspector. */
+  compact?: boolean;
+};
+
+/** Logs tab: live container log with ANSI colors, level filter, search, follow, pause, and download. */
+export function LogsTab({ server, compact = false }: LogsTabProps) {
   /** Router, for the redirect after the session ends. */
   const router = useRouter();
+  /** Unique base of the element IDs, so the tab and the inspector can both render. */
+  const baseId = useId();
   /** True for a remote server, which has no container. */
   const remote = server.spec.kind === "remote";
   /** Lines received so far. */
@@ -54,6 +126,8 @@ export function LogsTab({ server }: ServerTabProps) {
   const [message, setMessage] = useState<string>();
   /** Search text. */
   const [search, setSearch] = useState("");
+  /** Selected level filter. */
+  const [level, setLevel] = useState<LevelFilter>("all");
   /** True while the view follows new lines. */
   const [follow, setFollow] = useState(true);
   /** Copy of the lines taken when the user paused, or undefined while the view is live. */
@@ -120,16 +194,25 @@ export function LogsTab({ server }: ServerTabProps) {
     };
   }, [server.id, remote, server.status.containerName, server.status.state, router]);
 
-  /** Lines that the view shows: the frozen copy while paused, filtered by the search text. */
+  /** Lines that the view shows: the frozen copy while paused, filtered by level and search text. */
   const visible = useMemo(() => {
-    /** Lines before the filter. */
+    /** Lines before the filters. */
     const base = frozen ?? lines;
     /** Lower-case search text. */
     const needle = search.trim().toLowerCase();
-    return needle === ""
-      ? base
-      : base.filter((line) => stripAnsi(line).toLowerCase().includes(needle));
-  }, [lines, frozen, search]);
+    /** Pattern of the selected level, or undefined for every line. */
+    const pattern = level === "all" ? undefined : LEVEL_PATTERNS[level];
+    if (needle === "" && !pattern) {
+      return base;
+    }
+    return base.filter((line) => {
+      /** Line without color codes. */
+      const plain = stripAnsi(line);
+      return (
+        (!pattern || pattern.test(plain)) && (needle === "" || plain.toLowerCase().includes(needle))
+      );
+    });
+  }, [lines, frozen, search, level]);
 
   /** Virtual list over the visible lines. */
   const virtualizer = useVirtualizer({
@@ -146,62 +229,114 @@ export function LogsTab({ server }: ServerTabProps) {
     }
   }, [follow, frozen, visible.length, virtualizer]);
 
+  /** ID of the visually hidden section heading. */
+  const headingId = `${baseId}-heading`;
+  /** ID of the follow switch. */
+  const followId = `${baseId}-follow`;
+  /** Text of the pause button: it freezes the view, or returns it to the live lines. */
+  const pauseLabel = frozen === undefined ? "Pause" : "Resume";
+  /** Freezes the view on a copy of the lines, or returns it to the live lines. */
+  const togglePause = () =>
+    setFrozen((current) => (current === undefined ? [...lines] : undefined));
+  /** Saves the received lines as a plain-text file. */
+  const download = () => {
+    /** Plain-text file of the received lines. */
+    const blob = new Blob([`${lines.map(stripAnsi).join("\n")}\n`], { type: "text/plain" });
+    /** Temporary link that starts the download. */
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${server.slug}.log`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+
   if (remote) {
     return (
-      <section aria-labelledby="logs-heading" className="grid gap-3">
-        <h2 id="logs-heading" className="text-lg font-medium">
+      <section aria-labelledby={headingId} className="grid gap-3">
+        <h2 id={headingId} className="sr-only">
           Logs
         </h2>
-        <p>Remote servers have no container logs.</p>
+        <p className="text-muted-foreground">Remote servers have no container logs.</p>
       </section>
     );
   }
   return (
-    <section aria-labelledby="logs-heading" className="grid gap-3">
-      <h2 id="logs-heading" className="text-lg font-medium">
+    <section aria-labelledby={headingId} className="grid gap-3">
+      <h2 id={headingId} className="sr-only">
         Logs
       </h2>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           type="search"
           aria-label="Search logs"
           placeholder="Search logs"
-          className="w-64"
+          className={cn("min-h-7.5 py-1 text-xs", compact ? "w-full" : "w-56")}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
-        <div className="flex items-center gap-2">
-          <Switch id="logs-follow" checked={follow} onCheckedChange={setFollow} />
-          <Label htmlFor="logs-follow">Follow</Label>
-        </div>
-        <Button
-          variant="outline"
+        <SegmentedControl
           size="sm"
-          onClick={() => setFrozen((current) => (current === undefined ? [...lines] : undefined))}
-        >
-          {frozen === undefined ? <Pause /> : <Play />}
-          {frozen === undefined ? "Pause" : "Resume"}
-        </Button>
-        <Button
-          variant="outline"
-          disabled={lines.length === 0}
-          onClick={() => {
-            /** Plain-text file of the received lines. */
-            const blob = new Blob([`${lines.map(stripAnsi).join("\n")}\n`], { type: "text/plain" });
-            /** Temporary link that starts the download. */
-            const link = document.createElement("a");
-            link.href = URL.createObjectURL(blob);
-            link.download = `${server.slug}.log`;
-            link.click();
-            URL.revokeObjectURL(link.href);
-          }}
-        >
-          <Download />
-          Download
-        </Button>
+          aria-label="Log level"
+          options={LEVEL_OPTIONS}
+          value={level}
+          onValueChange={setLevel}
+        />
+        <div className="flex min-h-7.5 items-center gap-2 px-1">
+          <Switch id={followId} size="sm" checked={follow} onCheckedChange={setFollow} />
+          <Label htmlFor={followId} className="text-xs">
+            Follow
+          </Label>
+        </div>
+        {compact ? (
+          // The inspector pane is narrow, so its tool buttons show only their icons.
+          <div className="ml-auto flex items-center gap-1">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={`${pauseLabel} logs`}
+                    onClick={togglePause}
+                  />
+                }
+              >
+                {frozen === undefined ? <Pause /> : <Play />}
+              </TooltipTrigger>
+              <TooltipContent>{pauseLabel}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Download logs"
+                    disabled={lines.length === 0}
+                    onClick={download}
+                  />
+                }
+              >
+                <Download />
+              </TooltipTrigger>
+              <TooltipContent>Download</TooltipContent>
+            </Tooltip>
+          </div>
+        ) : (
+          <div className="ml-auto flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={togglePause}>
+              {frozen === undefined ? <Pause /> : <Play />}
+              {pauseLabel}
+            </Button>
+            <Button variant="outline" size="sm" disabled={lines.length === 0} onClick={download}>
+              <Download />
+              Download
+            </Button>
+          </div>
+        )}
       </div>
       {message ? (
-        <p>{message}</p>
+        <p className="text-muted-foreground">{message}</p>
       ) : (
         <section
           ref={scroller}
@@ -209,7 +344,11 @@ export function LogsTab({ server }: ServerTabProps) {
           // The viewer scrolls, so it takes the keyboard focus for scrolling.
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
           tabIndex={0}
-          className="h-[28rem] overflow-auto rounded-lg border bg-zinc-950 font-mono text-xs text-zinc-100"
+          className={cn(
+            "sb-scroll overflow-auto rounded-lg border bg-code-bg py-1.5 font-mono text-xs text-foreground shadow-[inset_0_1px_0_var(--specular)] outline-none focus-visible:ring-3 focus-visible:ring-ring/45",
+            compact ? "h-80" : "h-[28rem]",
+            ANSI_COLORS,
+          )}
           onScroll={(event) => {
             /** Scroll container of the event. */
             const element = event.currentTarget;
@@ -218,23 +357,37 @@ export function LogsTab({ server }: ServerTabProps) {
             }
           }}
         >
+          {visible.length === 0 ? (
+            <p className="px-3 py-1 font-sans text-muted-foreground">
+              {lines.length === 0 ? "No log lines yet." : "No log lines match the filters."}
+            </p>
+          ) : null}
           <div className="relative w-max min-w-full" style={{ height: virtualizer.getTotalSize() }}>
-            {virtualizer.getVirtualItems().map((item) => (
-              <div
-                key={item.key}
-                className="absolute left-0 w-full px-3 whitespace-pre"
-                style={{ top: item.start, height: ROW_HEIGHT, lineHeight: `${ROW_HEIGHT}px` }}
-                // The converter escapes HTML in the text, so only its color spans reach the DOM.
-                // biome-ignore lint/security/noDangerouslySetInnerHtml: escaped ANSI conversion output
-                dangerouslySetInnerHTML={{ __html: lineHtml(visible[item.index] ?? "") }}
-              />
-            ))}
+            {virtualizer.getVirtualItems().map((item) => {
+              /** Line split into its leading time and its text. */
+              const { time, text } = splitTime(visible[item.index] ?? "");
+              return (
+                <div
+                  key={item.key}
+                  className="absolute left-0 w-full px-3 whitespace-pre"
+                  style={{ top: item.start, height: ROW_HEIGHT, lineHeight: `${ROW_HEIGHT}px` }}
+                >
+                  {time ? (
+                    <time dateTime={time} title={time} className="mr-2 text-muted-foreground">
+                      {formatClock(time, true)}
+                    </time>
+                  ) : null}
+                  <span
+                    // The converter escapes HTML in the text, so only its color spans reach the DOM.
+                    // biome-ignore lint/security/noDangerouslySetInnerHtml: escaped ANSI conversion output
+                    dangerouslySetInnerHTML={{ __html: lineHtml(text) }}
+                  />
+                </div>
+              );
+            })}
           </div>
         </section>
       )}
-      {!message && lines.length === 0 ? (
-        <p className="text-muted-foreground">No log lines yet.</p>
-      ) : null}
     </section>
   );
 }

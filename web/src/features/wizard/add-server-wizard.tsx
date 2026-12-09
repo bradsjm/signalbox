@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { Box, Boxes, Globe, Package, Terminal } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Box, Boxes, Check, Globe, Package, Terminal } from "lucide-react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { fieldErrors } from "@/api/form-errors";
 import {
@@ -17,7 +17,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -39,8 +38,8 @@ import { TestPanel } from "./test-panel";
 import { focusFirstInvalid, useFieldErrors, useServerForm } from "./use-server-form";
 import { useServerTest } from "./use-server-test";
 
-/** Step names in the list on the left. */
-const STEP_NAMES = ["Source", "Configuration", "Identity, access", "Test and create"] as const;
+/** Step names in the step list and in the step headings. */
+const STEP_NAMES = ["Source", "Configuration", "Identity and access", "Test and create"] as const;
 
 /** One source card of step 1; npm and PyPI are two cards of the package kind. */
 type SourceCard = {
@@ -101,7 +100,10 @@ type AddServerWizardProps = {
   onClose: () => void;
 };
 
-/** Full-height dialog with the four wizard steps (TDS 6.4.5): source, configuration, identity, and test. */
+/**
+ * Dialog with the four wizard steps (TDS 6.4.5): source, configuration, identity, and test. The
+ * header and the footer stay in place, and only the step body scrolls.
+ */
 export function AddServerWizard({ onClose }: AddServerWizardProps) {
   /** Query client that refreshes the grid after a create. */
   const queryClient = useQueryClient();
@@ -135,6 +137,8 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
   const [creating, setCreating] = useState(false);
   /** Heading of the current step; focus moves here when the step changes. */
   const heading = useRef<HTMLHeadingElement>(null);
+  /** ID of the step form, which the footer buttons submit through their `form` attribute. */
+  const formId = useId();
   /** Docker mode, or an empty string while it loads. */
   const dockerMode = docker.data?.mode ?? "";
   /** True when no Docker access exists. */
@@ -261,6 +265,16 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
     if (key === "npm" || key === "pypi") {
       form.setFieldValue("spec.package.ecosystem", key);
     }
+    // An HTTP container always needs the network, and step 2 shows that choice as fixed text.
+    if (key === "container-http") {
+      form.setFieldValue("spec.runtime.network", "network");
+    }
+  };
+
+  /** Closes the wizard and stops a running test. */
+  const cancel = () => {
+    test.abort();
+    onClose();
   };
 
   return (
@@ -268,38 +282,82 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
       open
       onOpenChange={(open) => {
         if (!open) {
-          test.abort();
-          onClose();
+          cancel();
         }
       }}
     >
-      <DialogContent className="h-[calc(100svh-2rem)] grid-rows-[auto_1fr_auto] sm:max-w-5xl">
-        <DialogHeader>
+      <DialogContent
+        // The top edge stays where a 44rem dialog would be centered, so a taller step grows only
+        // downward and the title and step list never move. The minimum height keeps the short
+        // steps at one size, so the footer stays in place between them. Only the step body
+        // scrolls, so the dialog itself reserves no scrollbar gutter.
+        className="top-[max(1rem,calc(50svh-22rem))] max-h-[min(calc(100svh-2rem),calc(50svh+21rem))] min-h-[min(36rem,calc(100svh-2rem))] translate-y-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 [scrollbar-gutter:auto] sm:max-w-4xl"
+      >
+        <DialogHeader className="border-b px-5 py-3.5 pr-14">
           <DialogTitle>Add server</DialogTitle>
           <DialogDescription className="sr-only">
             Four steps: source, configuration, identity and access, then test and create.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid min-h-0 gap-6 sm:grid-cols-[12rem_1fr]">
-          <nav aria-label="Wizard steps">
-            <ol className="grid gap-1">
-              {STEP_NAMES.map((name, index) => (
-                <li
-                  key={name}
-                  aria-current={step === index + 1 ? "step" : undefined}
-                  className={cn(
-                    "rounded-md px-3 py-2 text-sm",
-                    step === index + 1 ? "bg-muted font-medium" : "text-muted-foreground",
-                  )}
-                >
-                  {index + 1}. {name}
-                </li>
-              ))}
+        <div className="grid min-h-0 sm:grid-cols-[13rem_minmax(0,1fr)]">
+          <nav aria-label="Wizard steps" className="hidden border-r bg-muted/30 p-3 sm:block">
+            <ol className="grid gap-0.5">
+              {STEP_NAMES.map((name, index) => {
+                /** Number of the step, from 1. */
+                const number = (index + 1) as WizardStep;
+                /** True for a step before the current one. */
+                const done = number < step;
+                /** True for the current step. */
+                const current = number === step;
+                /** Circle with the check of a done step or the number of another step. */
+                const marker = (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[0.6875rem] font-semibold tabular-nums",
+                      done && "bg-primary text-primary-foreground",
+                      current && "border border-primary text-primary",
+                      !done && !current && "border text-muted-foreground",
+                    )}
+                  >
+                    {done ? <Check className="size-3" strokeWidth={3} /> : number}
+                  </span>
+                );
+                return (
+                  <li key={name} aria-current={current ? "step" : undefined}>
+                    {done ? (
+                      <button
+                        type="button"
+                        disabled={creating}
+                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-left text-sm text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/45 disabled:cursor-default disabled:opacity-60"
+                        onClick={() => setStep(number)}
+                      >
+                        {marker}
+                        {name}
+                        <span className="sr-only"> (completed)</span>
+                      </button>
+                    ) : (
+                      <div
+                        className={cn(
+                          "flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm",
+                          current
+                            ? "bg-card font-medium text-foreground shadow-xs"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {marker}
+                        {name}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ol>
           </nav>
           <form
+            id={formId}
             noValidate
-            className="min-h-0 overflow-y-auto pr-2"
+            className="sb-scroll min-h-0 overflow-y-auto px-5 py-5 sm:px-6"
             onSubmit={(event) => {
               event.preventDefault();
               if (step !== 4) {
@@ -307,19 +365,14 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
               }
             }}
           >
-            <h3 ref={heading} tabIndex={-1} className="mb-4 text-lg font-medium outline-none">
-              {step === 1
-                ? "How does this server run?"
-                : step === 2
-                  ? "Configuration"
-                  : step === 3
-                    ? "Identity and access"
-                    : "Test and create"}
+            <p className="mb-1 text-xs text-muted-foreground sm:hidden">Step {step} of 4</p>
+            <h3 ref={heading} tabIndex={-1} className="sb-heading mb-4 text-base outline-none">
+              {STEP_NAMES[step - 1]}
             </h3>
             {step === 1 ? (
               <form.Subscribe selector={(state) => state.values.spec}>
                 {(spec) => (
-                  <fieldset className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <fieldset className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                     <legend className="sr-only">Source</legend>
                     {CARDS.map((card) => {
                       /** True when this card matches the form state. */
@@ -333,8 +386,10 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                         <label
                           key={card.key}
                           className={cn(
-                            "flex cursor-pointer flex-col gap-1 rounded-xl border p-4 has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
-                            selected && "border-primary bg-primary/5",
+                            "flex cursor-pointer flex-col gap-1 rounded-lg border bg-card p-3.5 transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/45",
+                            selected
+                              ? "border-primary bg-[color-mix(in_oklab,var(--primary)_6%,var(--card))]"
+                              : "hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_3%)]",
                             disabled && "cursor-not-allowed opacity-60",
                           )}
                         >
@@ -346,14 +401,14 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                             disabled={disabled}
                             onChange={() => selectCard(card.key)}
                           />
-                          <span className="flex items-center gap-2 font-medium [&_svg]:size-5">
+                          <span className="flex items-center gap-2 font-medium [&_svg]:size-4 [&_svg]:text-muted-foreground">
                             {card.icon}
                             {card.title}
                           </span>
                           {/* The selected card tints its background, so its text uses the full foreground color to keep the WCAG AA contrast (axe rule color-contrast). */}
                           <span
                             className={cn(
-                              "text-sm",
+                              "text-xs",
                               selected ? "text-foreground" : "text-muted-foreground",
                             )}
                           >
@@ -400,57 +455,50 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                 )}
               </form.Subscribe>
             ) : null}
-            <DialogFooter className="sticky bottom-0 mt-6 bg-popover pt-2">
+          </form>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
+          <Button type="button" variant="outline" className="mr-auto" onClick={cancel}>
+            Cancel
+          </Button>
+          {step > 1 ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={creating}
+              onClick={() => setStep((step - 1) as WizardStep)}
+            >
+              Back
+            </Button>
+          ) : null}
+          {step < 4 ? (
+            <Button type="submit" form={formId}>
+              Next
+            </Button>
+          ) : (
+            <>
+              {test.state.phase === "failed" ? (
+                <Button type="button" variant="outline" onClick={() => setRunKey((key) => key + 1)}>
+                  Run test again
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => {
-                  test.abort();
-                  onClose();
-                }}
+                disabled={creating || test.state.phase === "running"}
+                onClick={() => void submit(false)}
               >
-                Cancel
+                Create disabled
               </Button>
-              {step > 1 ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setStep((step - 1) as WizardStep)}
-                >
-                  Back
-                </Button>
-              ) : null}
-              {step < 4 ? <Button type="submit">Next</Button> : null}
-              {step === 4 ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={creating || test.state.phase === "running"}
-                    onClick={() => void submit(false)}
-                  >
-                    Create disabled
-                  </Button>
-                  <Button
-                    type="button"
-                    disabled={creating || test.state.phase !== "passed"}
-                    onClick={() => void submit(true)}
-                  >
-                    Create and start
-                  </Button>
-                  {test.state.phase === "failed" ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setRunKey((key) => key + 1)}
-                    >
-                      Run test again
-                    </Button>
-                  ) : null}
-                </>
-              ) : null}
-            </DialogFooter>
-          </form>
+              <Button
+                type="button"
+                disabled={creating || test.state.phase !== "passed"}
+                onClick={() => void submit(true)}
+              >
+                Create and start
+              </Button>
+            </>
+          )}
         </div>
       </DialogContent>
     </Dialog>

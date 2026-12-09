@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   getGetServerCapabilitiesQueryKey,
+  getListServersQueryKey,
   type ToolInfo,
   useGetServerCapabilities,
   useListProfiles,
@@ -79,6 +80,8 @@ function EnabledSwitch({ serverId, tool }: EnabledSwitchProps) {
           queryClient.invalidateQueries({
             queryKey: getGetServerCapabilitiesQueryKey(serverId),
           }),
+          // The Servers grid shows the enabled tool count of each server.
+          queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
           // A disabled tool leaves every profile preview that listed it.
           queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] }),
         ]);
@@ -144,10 +147,10 @@ function ToolDetail({ tool, onViewJson }: ToolDetailProps) {
   /** Parameters of the input schema. */
   const params = schemaParams(tool.inputSchema);
   return (
-    <div className="grid gap-2 py-2">
-      {tool.description ? <p>{tool.description}</p> : null}
+    <div className="grid gap-3 py-2 whitespace-normal">
+      {tool.description ? <p className="max-w-prose">{tool.description}</p> : null}
       {params.length === 0 ? (
-        <p className="text-muted-foreground">This tool takes no parameters.</p>
+        <p className="text-muted-foreground">No parameters.</p>
       ) : (
         <Table>
           <caption className="sr-only">Parameters of {tool.name}</caption>
@@ -209,20 +212,31 @@ export function ToolsTab({ server }: ServerTabProps) {
         sortFn: "text",
         cell: ({ row }) => <span className="font-mono">{row.original.name}</span>,
       },
-      { id: "title", header: "Title", accessorFn: (row) => row.title ?? "", sortFn: "text" },
+      {
+        id: "title",
+        header: "Title",
+        accessorFn: (row) => row.title ?? "",
+        sortFn: "text",
+        meta: { hideBelow: "lg" },
+        cell: ({ row }) => row.original.title || "-",
+      },
       {
         id: "annotations",
         header: "Annotations",
         enableSorting: false,
-        cell: ({ row }) => (
-          <div className="flex flex-wrap gap-1">
-            {annotationChips(row.original).map((chip) => (
-              <Badge key={chip} variant="outline">
-                {chip}
-              </Badge>
-            ))}
-          </div>
-        ),
+        meta: { hideBelow: "md" },
+        cell: ({ row }) =>
+          annotationChips(row.original).length === 0 ? (
+            "-"
+          ) : (
+            <div className="flex flex-wrap gap-1">
+              {annotationChips(row.original).map((chip) => (
+                <Badge key={chip} variant={chip === "destructive" ? "warning" : "secondary"}>
+                  {chip}
+                </Badge>
+              ))}
+            </div>
+          ),
       },
       {
         id: "enabled",
@@ -235,6 +249,7 @@ export function ToolsTab({ server }: ServerTabProps) {
         id: "profiles",
         header: "Profiles",
         enableSorting: false,
+        meta: { hideBelow: "xl" },
         cell: ({ row }) =>
           profilesIncluding(profiles.data ?? [], server.id, row.original.name).join(", ") || "-",
       },
@@ -243,7 +258,10 @@ export function ToolsTab({ server }: ServerTabProps) {
         header: "Calls 24h",
         accessorFn: (row) => row.calls ?? 0,
         sortFn: "basic",
-        cell: ({ row }) => row.original.calls ?? "-",
+        meta: { align: "end", hideBelow: "sm" },
+        cell: ({ row }) => (
+          <span className="font-mono tabular-nums">{row.original.calls ?? "-"}</span>
+        ),
       },
     ],
     [server.id, profiles.data],
@@ -257,7 +275,7 @@ export function ToolsTab({ server }: ServerTabProps) {
   }
   return (
     <section className="grid gap-3" aria-labelledby="tools-heading">
-      <h2 id="tools-heading" className="text-lg font-medium">
+      <h2 id="tools-heading" className="sr-only">
         Tools
       </h2>
       <DataTable
@@ -267,7 +285,9 @@ export function ToolsTab({ server }: ServerTabProps) {
         getRowId={(row) => row.name}
         expandLabel={(row) => `Show parameters of ${row.name}`}
         renderExpanded={(row) => <ToolDetail tool={row} onViewJson={() => setViewing(row)} />}
-        empty="This server has no cached tools. Start the server to fetch them."
+        empty={
+          server.enabled ? "No cached tools." : "No cached tools. Start the server to load them."
+        }
       />
       {viewing ? <JsonDialog tool={viewing} onClose={() => setViewing(undefined)} /> : null}
     </section>

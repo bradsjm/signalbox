@@ -1,8 +1,9 @@
-import { Plus, X } from "lucide-react";
+import { ChevronRight, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { FieldShell } from "@/components/field-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectContent,
@@ -13,7 +14,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { SecretSelect } from "./secret-select";
 import type { MountRow } from "./server-form";
-import { fieldId, TextField } from "./text-field";
+import { fieldId, StepperField, TextField } from "./text-field";
 import { TokenListEditor } from "./token-list-editor";
 import type { FieldGroupProps } from "./use-server-form";
 import { VarEditor } from "./var-editor";
@@ -24,8 +25,6 @@ type SelectOption = {
   value: string;
   /** Visible option text. */
   label: string;
-  /** True when the option cannot be chosen. */
-  disabled?: boolean;
 };
 
 /** Props of `SelectField`. */
@@ -57,12 +56,57 @@ function SelectField({ name, label, hint, error, value, options, onChange }: Sel
           </SelectTrigger>
           <SelectContent>
             {options.map((option) => (
-              <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
+              <SelectItem key={option.value} value={option.value}>
                 {option.label}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
+      )}
+    </FieldShell>
+  );
+}
+
+/** Props of `SegmentedField`. */
+type SegmentedFieldProps<T extends string> = {
+  /** Form field name; the control id derives from it. */
+  name: string;
+  /** Visible label; it is also the accessible name of the radio group. */
+  label: string;
+  /** Persistent help text under the control. */
+  hint?: string;
+  /** Error message of the field. */
+  error?: string;
+  /** Selected option value. */
+  value: T;
+  /** Two to four short options in display order. */
+  options: SegmentedOption<T>[];
+  /** Receives the value of the chosen option. */
+  onChange: (value: T) => void;
+};
+
+/** Labeled segmented control for a one-of-N choice with two to four short options. */
+function SegmentedField<T extends string>({
+  name,
+  label,
+  hint,
+  error,
+  value,
+  options,
+  onChange,
+}: SegmentedFieldProps<T>) {
+  return (
+    <FieldShell id={fieldId(name)} label={label} hint={hint} error={error}>
+      {(props) => (
+        <SegmentedControl
+          id={props.id}
+          aria-label={label}
+          aria-describedby={props["aria-describedby"]}
+          aria-invalid={props["aria-invalid"]}
+          options={options}
+          value={value}
+          onValueChange={onChange}
+        />
       )}
     </FieldShell>
   );
@@ -80,6 +124,12 @@ function mountHint(mode: string): string {
     ? "A bind source is a path in the dind container. Mounts are read-only by default."
     : "A bind source is a path on the Docker host, not in the gateway container. Mounts are read-only by default.";
 }
+
+/** Options of the mount type control. */
+const MOUNT_TYPES: SegmentedOption<MountRow["type"]>[] = [
+  { value: "bind", label: "Bind" },
+  { value: "volume", label: "Volume" },
+];
 
 /** Props of `MountsEditor`. */
 type MountsEditorProps = {
@@ -104,18 +154,12 @@ function MountsEditor({ value, onChange, mode, errors }: MountsEditorProps) {
       {value.map((row, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: rows have no IDs and the API reports errors by index
         <div key={index} className="flex flex-wrap items-center gap-1.5">
-          <Select
+          <SegmentedControl
+            aria-label={`Mount ${index + 1} type`}
+            options={MOUNT_TYPES}
             value={row.type}
-            onValueChange={(type) => onChange(patch(index, { type: type as MountRow["type"] }))}
-          >
-            <SelectTrigger aria-label={`Mount ${index + 1} type`} className="w-28">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="bind">Bind</SelectItem>
-              <SelectItem value="volume">Volume</SelectItem>
-            </SelectContent>
-          </Select>
+            onValueChange={(type) => onChange(patch(index, { type }))}
+          />
           <Input
             aria-label={`Mount ${index + 1} source`}
             aria-invalid={Boolean(errors["spec.runtime.mounts"])}
@@ -268,7 +312,7 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
             <>
               <form.Field name="spec.package.ecosystem">
                 {(field) => (
-                  <SelectField
+                  <SegmentedField
                     name="spec.package.ecosystem"
                     label="Ecosystem"
                     hint="npm packages run with npx. PyPI packages run with uvx."
@@ -280,7 +324,7 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                     ]}
                     onChange={(next) => {
                       clear("spec.package.ecosystem");
-                      field.handleChange(next as "npm" | "pypi");
+                      field.handleChange(next);
                     }}
                   />
                 )}
@@ -325,7 +369,7 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
               />
               <form.Field name="spec.remote.transport">
                 {(field) => (
-                  <SelectField
+                  <SegmentedField
                     name="spec.remote.transport"
                     label="Transport"
                     error={errors["spec.remote.transport"]}
@@ -337,7 +381,7 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                     ]}
                     onChange={(next) => {
                       clear("spec.remote.transport");
-                      field.handleChange(next as "auto" | "streamable-http" | "sse");
+                      field.handleChange(next);
                     }}
                   />
                 )}
@@ -426,55 +470,72 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
               <details
                 open={advancedOpen}
                 onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-                className="rounded-lg border p-3"
+                className="group/advanced border-t pt-3"
               >
-                <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
-                <div className="mt-3 grid gap-4">
+                <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-xs text-sm font-medium outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/45 [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    className="size-4 text-muted-foreground group-open/advanced:rotate-90 motion-safe:transition-transform motion-safe:duration-150"
+                    aria-hidden="true"
+                  />
+                  Advanced
+                </summary>
+                <div className="mt-4 grid gap-4">
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <TextField
+                    <StepperField
                       {...group}
                       name="spec.runtime.cpus"
                       label="CPU limit"
                       hint="0.25 to 8 CPUs."
-                      inputProps={{ type: "number", step: "0.25", min: "0.25", max: "8" }}
+                      unit="CPUs"
+                      min={0.25}
+                      max={8}
+                      step={0.25}
                     />
-                    <TextField
+                    <StepperField
                       {...group}
                       name="spec.runtime.memoryMiB"
-                      label="Memory limit (MiB)"
+                      label="Memory limit"
                       hint="128 to 16384 MiB."
-                      inputProps={{ type: "number", step: "1", min: "128", max: "16384" }}
+                      unit="MiB"
+                      min={128}
+                      max={16384}
+                      step={128}
                     />
                   </div>
-                  <form.Field name="spec.runtime.network">
-                    {(field) => (
-                      <SelectField
-                        name="spec.runtime.network"
-                        label="Network"
-                        hint={
-                          spec.kind === "container-http"
-                            ? "HTTP containers require network access."
-                            : spec.kind === "package" && field.state.value === "none"
+                  {spec.kind === "container-http" ? (
+                    // HTTP containers always need the network, so the choice is fixed.
+                    <div className="grid gap-1.5">
+                      <span className="text-sm font-medium">Network</span>
+                      <span>Network access</span>
+                      <span className="text-xs text-muted-foreground">
+                        HTTP containers require network access.
+                      </span>
+                    </div>
+                  ) : (
+                    <form.Field name="spec.runtime.network">
+                      {(field) => (
+                        <SegmentedField
+                          name="spec.runtime.network"
+                          label="Network"
+                          hint={
+                            spec.kind === "package" && field.state.value === "none"
                               ? "The runner cannot download the package without a network."
                               : undefined
-                        }
-                        error={errors["spec.runtime.network"]}
-                        value={field.state.value}
-                        options={[
-                          { value: "network", label: "Network access" },
-                          {
-                            value: "none",
-                            label: "No network",
-                            disabled: spec.kind === "container-http",
-                          },
-                        ]}
-                        onChange={(next) => {
-                          clear("spec.runtime.network");
-                          field.handleChange(next as "network" | "none");
-                        }}
-                      />
-                    )}
-                  </form.Field>
+                          }
+                          error={errors["spec.runtime.network"]}
+                          value={field.state.value}
+                          options={[
+                            { value: "network", label: "Network access" },
+                            { value: "none", label: "No network" },
+                          ]}
+                          onChange={(next) => {
+                            clear("spec.runtime.network");
+                            field.handleChange(next);
+                          }}
+                        />
+                      )}
+                    </form.Field>
+                  )}
                   <form.Field name="spec.runtime.mounts">
                     {(field) => (
                       <MountsEditor

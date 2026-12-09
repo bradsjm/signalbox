@@ -1,4 +1,6 @@
 import { CircleCheck, CircleDashed, CircleX, Loader, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import { CodeBlock } from "@/components/code-block";
 import { Button } from "@/components/ui/button";
 import { longToolNames } from "./server-form";
 import { type StepStatus, TEST_STEPS, type TestState, type TestStepName } from "./use-server-test";
@@ -60,6 +62,10 @@ function StepStatusLabel({ status }: StepStatusLabelProps) {
   );
 }
 
+/** Classes of a failure notice: a tinted danger surface, as in the call details sheet. */
+const FAILURE_NOTICE =
+  "grid gap-2 rounded-lg border border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_7%,var(--card))] p-3";
+
 /** Props of `TestPanel`. */
 type TestPanelProps = {
   /** State of the test run. */
@@ -86,10 +92,9 @@ export function TestPanel({ state, slug, separator, remote, onFix }: TestPanelPr
   const longNames = state.result ? longToolNames(slug, separator, state.result.tools ?? []) : [];
   return (
     <div className="grid gap-4" aria-live="polite">
-      <h3 className="font-medium">Test</h3>
-      <ol className="grid gap-1.5">
+      <ol aria-label="Test steps" className="sb-inset-group m-0 list-none p-0">
         {steps.map((name) => (
-          <li key={name} className="flex items-center justify-between gap-4">
+          <li key={name} className="sb-inset-row flex items-center justify-between gap-4 px-3 py-2">
             <span>{STEP_LABELS[name]}</span>
             <StepStatusLabel status={state.steps[name]} />
           </li>
@@ -98,35 +103,38 @@ export function TestPanel({ state, slug, separator, remote, onFix }: TestPanelPr
       {state.steps.pull === "running" && pullTotal > 0 ? (
         <progress
           aria-label="Image pull progress"
-          className="h-2 w-full"
+          className="h-1.5 w-full accent-primary"
           value={pullCurrent}
           max={pullTotal}
         />
       ) : null}
       {state.error ? (
-        <div className="grid gap-2 rounded-lg border border-destructive/40 p-3">
-          <p className="flex items-center gap-1.5 font-medium text-destructive">
-            <CircleX className="size-4" aria-hidden="true" />
-            The {STEP_LABELS[state.error.step].toLowerCase()} step failed.
-          </p>
-          <p className="break-words">{state.error.reason}</p>
-          {state.error.stderrTail ? (
-            <>
-              <h4 className="text-sm font-medium">Last container log lines</h4>
-              <pre className="max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-xs">
-                {state.error.stderrTail}
-              </pre>
-            </>
-          ) : null}
-          <div>
-            <Button type="button" variant="outline" onClick={onFix}>
-              Fix configuration
-            </Button>
+        <>
+          <div className={FAILURE_NOTICE}>
+            <p className="flex items-center gap-1.5 font-medium text-destructive">
+              <CircleX className="size-4" aria-hidden="true" />
+              The {STEP_LABELS[state.error.step].toLowerCase()} step failed.
+            </p>
+            <p className="break-words">{state.error.reason}</p>
+            <div>
+              <Button type="button" variant="outline" size="sm" onClick={onFix}>
+                Fix configuration
+              </Button>
+            </div>
           </div>
-        </div>
+          {state.error.stderrTail ? (
+            <CodeBlock
+              code={state.error.stderrTail}
+              language="text"
+              title="Last container log lines"
+              copyLabel="Copy log lines"
+              className="[&_.sb-scroll]:max-h-48"
+            />
+          ) : null}
+        </>
       ) : null}
       {state.message || state.problem ? (
-        <div className="grid gap-2 rounded-lg border border-destructive/40 p-3">
+        <div className={FAILURE_NOTICE}>
           <p className="flex items-center gap-1.5 font-medium text-destructive">
             <CircleX className="size-4" aria-hidden="true" />
             The test could not finish.
@@ -134,48 +142,65 @@ export function TestPanel({ state, slug, separator, remote, onFix }: TestPanelPr
           <p className="break-words">{state.message ?? state.problem?.message}</p>
           <p className="text-muted-foreground">Run the test again, or fix the configuration.</p>
           <div>
-            <Button type="button" variant="outline" onClick={onFix}>
+            <Button type="button" variant="outline" size="sm" onClick={onFix}>
               Fix configuration
             </Button>
           </div>
         </div>
       ) : null}
       {state.result ? (
-        <div className="grid gap-3">
-          <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
-            <dt className="text-muted-foreground">Era</dt>
-            <dd>{state.result.era}</dd>
-            <dt className="text-muted-foreground">Protocol version</dt>
-            <dd className="font-mono">{state.result.protocolVersion}</dd>
-            <dt className="text-muted-foreground">Server info</dt>
-            <dd>
-              {state.result.serverInfo.title || state.result.serverInfo.name}{" "}
-              <span className="font-mono text-muted-foreground">
-                {state.result.serverInfo.version}
-              </span>
-            </dd>
-            <dt className="text-muted-foreground">Prompts</dt>
-            <dd>{state.result.prompts}</dd>
-            <dt className="text-muted-foreground">Resources</dt>
-            <dd>{state.result.resources}</dd>
-          </dl>
-          <h4 className="font-medium">Tools ({(state.result.tools ?? []).length})</h4>
-          {/* The list scrolls, so it takes the keyboard focus for scrolling. */}
-          <ul
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
-            tabIndex={0}
-            aria-label="Discovered tools"
-            className="grid max-h-56 gap-1 overflow-auto rounded-md border p-2"
-          >
-            {(state.result.tools ?? []).map((tool) => (
-              <li key={tool.name}>
-                <span className="font-mono">{tool.name}</span>
-                {tool.description ? (
-                  <span className="text-muted-foreground"> {tool.description}</span>
-                ) : null}
-              </li>
+        <div className="grid gap-4">
+          <dl className="sb-inset-group m-0">
+            {(
+              [
+                ["Era", state.result.era],
+                [
+                  "Protocol version",
+                  <span key="pv" className="font-mono">
+                    {state.result.protocolVersion}
+                  </span>,
+                ],
+                [
+                  "Server info",
+                  <span key="si">
+                    {state.result.serverInfo.title || state.result.serverInfo.name}{" "}
+                    <span className="font-mono text-muted-foreground">
+                      {state.result.serverInfo.version}
+                    </span>
+                  </span>,
+                ],
+                ["Prompts", state.result.prompts],
+                ["Resources", state.result.resources],
+              ] satisfies [string, ReactNode][]
+            ).map(([label, value]) => (
+              <div
+                key={label}
+                className="sb-inset-row grid grid-cols-[minmax(7rem,10rem)_1fr] gap-4 px-3 py-2"
+              >
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="m-0 min-w-0">{value}</dd>
+              </div>
             ))}
-          </ul>
+          </dl>
+          <div className="grid gap-2">
+            <h4 className="sb-heading">Tools ({(state.result.tools ?? []).length})</h4>
+            {/* The list scrolls, so it takes the keyboard focus for scrolling. */}
+            <ul
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
+              tabIndex={0}
+              aria-label="Discovered tools"
+              className="sb-inset-group m-0 max-h-56 list-none overflow-auto overscroll-contain p-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/45"
+            >
+              {(state.result.tools ?? []).map((tool) => (
+                <li key={tool.name} className="sb-inset-row px-3 py-1.5">
+                  <span className="font-mono text-xs">{tool.name}</span>
+                  {tool.description ? (
+                    <span className="text-muted-foreground"> {tool.description}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
           {longNames.map((name) => (
             <p key={name} className="flex items-start gap-1.5 text-warning">
               <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />

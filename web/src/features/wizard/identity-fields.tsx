@@ -1,10 +1,78 @@
+import { useState } from "react";
 import { useListProfiles } from "@/api/gen/signalbox";
 import { LoadError } from "@/components/load-error";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { SERVER_ICONS } from "@/features/servers/server-icon";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SERVER_ICONS, ServerIcon } from "@/features/servers/server-icon";
 import { cn } from "@/lib/utils";
-import { fieldId, TextField } from "./text-field";
+import { fieldId, StepperField, TextField } from "./text-field";
 import type { FieldGroupProps } from "./use-server-form";
+
+/** Returns the readable name of a stored icon name, for example "file text". */
+function iconName(name: string): string {
+  return name.replaceAll("-", " ");
+}
+
+/** Props of `IconPicker`. */
+type IconPickerProps = {
+  /** Stored icon name; an empty name shows the default icon. */
+  value: string;
+  /** Receives the chosen icon name. */
+  onChange: (name: string) => void;
+};
+
+/** Icon field: one button that shows the current icon and opens a grid of the server icons. */
+function IconPicker({ value, onChange }: IconPickerProps) {
+  /** True while the icon grid is open. */
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={fieldId("icon")}>Icon</Label>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          render={
+            <Button
+              id={fieldId("icon")}
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={`Icon: ${iconName(value || "server")}`}
+            />
+          }
+        >
+          <ServerIcon name={value} />
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-auto p-2">
+          <fieldset className="m-0 grid grid-cols-6 gap-1 border-0 p-0">
+            <legend className="sr-only">Icons</legend>
+            {Object.entries(SERVER_ICONS).map(([name, Icon]) => (
+              <button
+                key={name}
+                type="button"
+                aria-label={iconName(name)}
+                aria-pressed={value === name}
+                title={iconName(name)}
+                className={cn(
+                  "inline-flex size-8 cursor-pointer items-center justify-center rounded-xs text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45",
+                  value === name &&
+                    "bg-primary/12 text-primary hover:bg-primary/12 hover:text-primary",
+                )}
+                onClick={() => {
+                  onChange(name);
+                  setOpen(false);
+                }}
+              >
+                <Icon className="size-4" aria-hidden="true" />
+              </button>
+            ))}
+          </fieldset>
+        </PopoverContent>
+      </Popover>
+    </div>
+  );
+}
 
 /** Props of `IdentityFields`. */
 type IdentityFieldsProps = FieldGroupProps & {
@@ -50,36 +118,20 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
         onEdit={onSlugEdit}
         inputProps={{ autoCapitalize: "none", spellCheck: false, className: "font-mono" }}
       />
-      <TextField {...group} name="displayName" label="Display name" />
-      <form.Field name="icon">
-        {(field) => (
-          <fieldset className="grid gap-1.5">
-            <legend className="text-sm font-medium">Icon</legend>
-            <div className="flex flex-wrap gap-1">
-              {Object.entries(SERVER_ICONS).map(([name, Icon]) => (
-                <button
-                  key={name}
-                  type="button"
-                  aria-label={name.replaceAll("-", " ")}
-                  aria-pressed={field.state.value === name}
-                  className={cn(
-                    "inline-flex size-9 items-center justify-center rounded-md border outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-                    field.state.value === name
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "hover:bg-muted",
-                  )}
-                  onClick={() => {
-                    clear("icon");
-                    field.handleChange(name);
-                  }}
-                >
-                  <Icon className="size-4" aria-hidden="true" />
-                </button>
-              ))}
-            </div>
-          </fieldset>
-        )}
-      </form.Field>
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3">
+        <form.Field name="icon">
+          {(field) => (
+            <IconPicker
+              value={field.state.value}
+              onChange={(name) => {
+                clear("icon");
+                field.handleChange(name);
+              }}
+            />
+          )}
+        </form.Field>
+        <TextField {...group} name="displayName" label="Display name" />
+      </div>
       <TextField {...group} name="description" label="Description" multiline />
       {existing ? null : (
         <form.Field name="profileIds">
@@ -163,12 +215,15 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
           }}
         </form.Field>
       )}
-      <TextField
+      <StepperField
         {...group}
         name="callTimeoutSec"
-        label="Call timeout (seconds)"
+        label="Call timeout"
         hint="Leave empty to use the default call timeout from Settings."
-        inputProps={{ type: "number", min: "1", step: "1" }}
+        unit="s"
+        min={1}
+        max={600}
+        step={1}
       />
     </div>
   );

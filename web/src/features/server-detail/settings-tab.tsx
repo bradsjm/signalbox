@@ -9,6 +9,7 @@ import {
   useUpdateServer,
 } from "@/api/gen/signalbox";
 import { reportSubmitError } from "@/api/submit-error";
+import { FormActionBar } from "@/components/form-action-bar";
 import { Button } from "@/components/ui/button";
 import { ConfigurationFields } from "@/features/wizard/configuration-fields";
 import { IdentityFields } from "@/features/wizard/identity-fields";
@@ -25,7 +26,10 @@ import {
 } from "@/features/wizard/use-server-form";
 import type { ServerTabProps } from "./server-tab-props";
 
-/** Settings tab: the wizard configuration and identity fields as one form with a save footer. */
+/**
+ * Settings tab: the wizard configuration and identity fields as one form, with the shared save
+ * bar that adds Save and restart (TDS 6).
+ */
 export function SettingsTab({ server }: ServerTabProps) {
   /** Query client that refreshes the server after a save. */
   const queryClient = useQueryClient();
@@ -107,7 +111,7 @@ export function SettingsTab({ server }: ServerTabProps) {
       }}
     >
       <section className="grid gap-4" aria-labelledby="settings-config-heading">
-        <h2 id="settings-config-heading" className="text-lg font-medium">
+        <h2 id="settings-config-heading" className="sb-heading">
           Configuration
         </h2>
         <ConfigurationFields
@@ -118,39 +122,31 @@ export function SettingsTab({ server }: ServerTabProps) {
         />
       </section>
       <section className="grid gap-4" aria-labelledby="settings-identity-heading">
-        <h2 id="settings-identity-heading" className="text-lg font-medium">
+        <h2 id="settings-identity-heading" className="sb-heading">
           Identity
         </h2>
         <IdentityFields form={form} errors={errors} clear={clear} existing />
       </section>
       <form.Subscribe selector={(state) => state.isDefaultValue}>
         {(pristine) => (
-          <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t bg-background py-3">
-            {pristine ? null : (
-              <span className="mr-auto text-sm text-muted-foreground">Unsaved changes</span>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pristine || saving}
-              onClick={() => {
-                form.reset();
-                setErrors({});
-              }}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={pristine || saving}>
-              Save
-            </Button>
-            <Button
-              type="button"
-              disabled={pristine || saving || !server.enabled}
-              onClick={() => void save(true)}
-            >
-              Save and restart
-            </Button>
-          </div>
+          <FormActionBar
+            dirty={!pristine}
+            saving={saving}
+            onCancel={() => {
+              form.reset();
+              setErrors({});
+            }}
+            extraActions={
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pristine || saving || !server.enabled}
+                onClick={() => void save(true)}
+              >
+                Save and restart
+              </Button>
+            }
+          />
         )}
       </form.Subscribe>
     </form>

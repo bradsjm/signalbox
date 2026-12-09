@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { FieldShell } from "@/components/field-shell";
 import { Input } from "@/components/ui/input";
+import { NumberStepper } from "@/components/ui/number-field";
 import { Textarea } from "@/components/ui/textarea";
 import type { FieldGroupProps } from "./use-server-form";
 
@@ -9,16 +10,16 @@ export type TextFieldName =
   | "slug"
   | "displayName"
   | "description"
-  | "callTimeoutSec"
   | "spec.container.image"
   | "spec.container.port"
   | "spec.container.path"
   | "spec.package.name"
   | "spec.package.version"
   | "spec.remote.url"
-  | "spec.runtime.cpus"
-  | "spec.runtime.memoryMiB"
   | "spec.runtime.user";
+
+/** Names of the number fields that `StepperField` edits; the form keeps them as text. */
+export type StepperFieldName = "callTimeoutSec" | "spec.runtime.cpus" | "spec.runtime.memoryMiB";
 
 /** Returns the element id of a field: the field name with every run of other characters as `-`. */
 export function fieldId(name: string): string {
@@ -42,6 +43,73 @@ type TextFieldProps = FieldGroupProps & {
   /** Called after the user edits the value; the slug field uses it to stop generating. */
   onEdit?: () => void;
 };
+
+/** Props of `StepperField`. */
+type StepperFieldProps = FieldGroupProps & {
+  /** Name of the number field in the form values. */
+  name: StepperFieldName;
+  /** Visible label. */
+  label: string;
+  /** Persistent help text under the control. */
+  hint?: string;
+  /** Unit shown inside the field, for example `s` or `MiB`. */
+  unit: string;
+  /** Smallest value that the buttons and the arrow keys reach. */
+  min: number;
+  /** Largest value that the buttons and the arrow keys reach. */
+  max: number;
+  /** Amount of one button press or arrow key. */
+  step: number;
+};
+
+/**
+ * Labeled number stepper of the server form. The form keeps the value as text, so an empty field
+ * stays empty (for example a call timeout that uses the default) and validation reads the text.
+ */
+export function StepperField({
+  form,
+  errors,
+  clear,
+  name,
+  label,
+  hint,
+  unit,
+  min,
+  max,
+  step,
+}: StepperFieldProps) {
+  return (
+    <form.Field name={name}>
+      {(field) => {
+        /** Stored text of the field. */
+        const text = field.state.value as string;
+        /** Number of the text, or null for an empty or non-numeric text. */
+        const number = text.trim() === "" || Number.isNaN(Number(text)) ? null : Number(text);
+        return (
+          <FieldShell id={fieldId(name)} label={label} hint={hint} error={errors[name]}>
+            {(props) => (
+              <NumberStepper
+                {...props}
+                name={name}
+                unit={unit}
+                min={min}
+                max={max}
+                step={step}
+                format={{ useGrouping: false, maximumFractionDigits: 2 }}
+                value={number}
+                onValueChange={(next) => {
+                  clear(name);
+                  field.handleChange(next === null ? "" : String(next));
+                }}
+                className="justify-self-start"
+              />
+            )}
+          </FieldShell>
+        );
+      }}
+    </form.Field>
+  );
+}
 
 /** Labeled text field of the server form with its error message from `errors`. */
 export function TextField({

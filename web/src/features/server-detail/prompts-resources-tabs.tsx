@@ -46,7 +46,8 @@ const PROMPT_COLUMNS: DataColumn<PromptRow>[] = [
     header: "Calls 24h",
     accessorFn: (row) => row.calls ?? 0,
     sortFn: "basic",
-    cell: ({ row }) => row.original.calls ?? "-",
+    meta: { align: "end" },
+    cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.calls ?? "-"}</span>,
   },
 ];
 
@@ -62,6 +63,7 @@ const RESOURCE_COLUMNS: DataColumn<ResourceInfo>[] = [
   { id: "name", header: "Name", accessorFn: (row) => row.name, sortFn: "text" },
   {
     id: "mimeType",
+    meta: { hideBelow: "md" },
     header: "MIME type",
     accessorFn: (row) => row.mimeType ?? "",
     sortFn: "text",
@@ -105,7 +107,7 @@ export function PromptsTab({ server }: ServerTabProps) {
   }
   return (
     <section className="grid gap-3" aria-labelledby="prompts-heading">
-      <h2 id="prompts-heading" className="text-lg font-medium">
+      <h2 id="prompts-heading" className="sr-only">
         Prompts
       </h2>
       <DataTable
@@ -133,7 +135,7 @@ export function ResourcesTab({ server }: ServerTabProps) {
   return (
     <section className="grid gap-6" aria-labelledby="resources-heading">
       <div className="grid gap-3">
-        <h2 id="resources-heading" className="text-lg font-medium">
+        <h2 id="resources-heading" className="sr-only">
           Resources
         </h2>
         <DataTable
@@ -145,7 +147,7 @@ export function ResourcesTab({ server }: ServerTabProps) {
         />
       </div>
       <div className="grid gap-3">
-        <h3 className="text-base font-medium">Templates</h3>
+        <h3 className="sb-heading">Templates</h3>
         <DataTable
           caption="Resource templates"
           columns={TEMPLATE_COLUMNS}

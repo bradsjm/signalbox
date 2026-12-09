@@ -1,10 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Play, RotateCw, Square, Trash2 } from "lucide-react";
+import { Play, RotateCw, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
 import { ApiError } from "@/api/errors";
 import { useGetServer } from "@/api/gen/signalbox";
 import { SubjectActivity } from "@/components/activity-list";
+import { DetailHeader, DetailHeaderSkeleton } from "@/components/detail-header";
 import { LoadError } from "@/components/load-error";
 import { StatePill } from "@/components/state-pill";
 import {
@@ -18,7 +19,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LogsTab } from "@/features/server-detail/logs-tab";
 import { OverviewTab } from "@/features/server-detail/overview-tab";
@@ -51,7 +52,10 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
   component: ServerPage,
 });
 
-/** Server page: header with state and lifecycle actions, then one tab per aspect of the server. */
+/**
+ * Server page: the shared detail header with state, Start or Stop, Restart, and Delete in the
+ * overflow menu, then one tab per aspect of the server.
+ */
 function ServerPage() {
   /** Server ID from the path. */
   const { serverId } = Route.useParams();
@@ -68,70 +72,76 @@ function ServerPage() {
 
   if (server.error instanceof ApiError && server.error.status === 404) {
     return (
-      <div className="grid gap-3">
-        <h1 className="text-xl font-semibold">Server not found</h1>
-        <p>The server does not exist or was deleted.</p>
-        <Link to="/servers" className="text-primary underline">
+      <div className="grid justify-items-start gap-3">
+        <h1 className="sb-title">Server not found</h1>
+        <p className="text-muted-foreground">The server does not exist or was deleted.</p>
+        <Button variant="outline" render={<Link to="/servers" />}>
           Back to servers
-        </Link>
+        </Button>
       </div>
     );
   }
   if (!server.data) {
-    return server.isError ? <LoadError queries={[server]} /> : <Skeleton className="h-64" />;
+    return server.isError ? <LoadError queries={[server]} /> : <DetailHeaderSkeleton />;
   }
   /** Loaded server. */
   const data = server.data;
   return (
-    <div className="grid gap-4">
-      <Link
-        to="/servers"
-        className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:underline"
-      >
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        Servers
-      </Link>
-      <div className="flex flex-wrap items-center gap-3">
-        <ServerIcon name={data.icon} className="size-5" />
-        <div>
-          <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">{data.displayName}</h1>
-          <div className="font-mono text-xs text-muted-foreground">{data.slug}</div>
-        </div>
-        <StatePill state={data.status.state} healthy={data.status.healthy} />
-        <div className="ml-auto flex gap-2">
-          {data.enabled ? (
-            <Button variant="outline" onClick={() => void actions.stop(data)}>
-              <Square />
-              Stop
+    // One `minmax(0, 1fr)` column, so the wide tab row scrolls instead of widening the page.
+    <div className="grid grid-cols-1 gap-5">
+      <DetailHeader
+        backTo="/servers"
+        backLabel="Servers"
+        icon={<ServerIcon name={data.icon} className="size-5" />}
+        title={data.displayName}
+        subtitle={data.slug}
+        status={<StatePill state={data.status.state} healthy={data.status.healthy} />}
+        actions={
+          <>
+            {data.enabled ? (
+              <Button variant="outline" onClick={() => void actions.stop(data)}>
+                <Square />
+                Stop
+              </Button>
+            ) : (
+              <Button variant="outline" onClick={() => void actions.start(data)}>
+                <Play />
+                Start
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              disabled={!data.enabled}
+              onClick={() => void actions.restart(data)}
+            >
+              <RotateCw />
+              Restart
             </Button>
-          ) : (
-            <Button variant="outline" onClick={() => void actions.start(data)}>
-              <Play />
-              Start
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            disabled={!data.enabled}
-            onClick={() => void actions.restart(data)}
-          >
-            <RotateCw />
-            Restart
-          </Button>
-          <Button variant="outline" onClick={() => setDeleting(true)}>
+          </>
+        }
+        menu={
+          <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}>
             <Trash2 />
-            Delete
-          </Button>
-        </div>
-      </div>
+            Delete server
+          </DropdownMenuItem>
+        }
+        menuLabel={`More actions for ${data.displayName}`}
+      />
       <Tabs
         value={tab}
         onValueChange={(value) =>
           void navigate({ search: { tab: value as (typeof TABS)[number]["id"] } })
         }
       >
-        <TabsList variant="line">
-          {TABS.map((item) => (
+        <TabsList
+          variant="line"
+          // Seven tabs exceed a phone width, so the tab row scrolls sideways there.
+          className="overflow-x-auto [scrollbar-width:none]"
+        >
+          {TABS.filter(
+            // A remote server has no container, so it has no Logs tab.
+            (item) => !(item.id === "logs" && data.spec.kind === "remote"),
+          ).map((item) => (
             <TabsTrigger key={item.id} value={item.id}>
               {item.label}
             </TabsTrigger>
