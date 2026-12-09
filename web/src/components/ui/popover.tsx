@@ -55,11 +55,10 @@ function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
   );
 }
 
-/** Popover secondary description. */
-function PopoverDescription({ className, ...props }: React.ComponentProps<"p">) {
-  return (
-    <p data-slot="popover-description" className={cn("text-xs text-muted-foreground", className)} {...props} />
-  );
-}
-
-export { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger };
+export {
+  Popover,
+  PopoverContent,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+};

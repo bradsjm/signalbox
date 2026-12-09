@@ -243,7 +243,7 @@ function TopologyPage() {
         <p className="text-sm text-muted-foreground">Select a server to show its tools.</p>
       ) : null}
       {search.view === "graph" ? (
-        <TopologyGraph {...input} compact={false} onSelect={select} />
+        <TopologyGraph {...input} onSelect={select} />
       ) : (
         <TopologyTable {...input} onSelect={select} />
       )}

@@ -401,8 +401,6 @@ function Legend() {
 
 /** Props of `TopologyGraph`. */
 export type TopologyGraphProps = TopologyInput & {
-  /** True for the small read-only graph of the Dashboard: no controls, legend, pan, or zoom. */
-  compact: boolean;
   /** Height of the graph in pixels; omit it to fill the height that the parent flex column leaves. */
   height?: number;
   /** Called when the user selects a client, server, or edge; omit it for a read-only graph. */
@@ -411,7 +409,6 @@ export type TopologyGraphProps = TopologyInput & {
 
 /** React Flow view of the topology: clients, the gateway, servers, and optionally tools. */
 export function TopologyGraph({
-  compact,
   height,
   onSelect,
   clients,
@@ -471,16 +468,11 @@ export function TopologyGraph({
               fitView
               fitViewOptions={FIT_OPTIONS}
               minZoom={0.2}
-              maxZoom={compact ? 1 : 2}
+              maxZoom={2}
               nodesDraggable={false}
               nodesConnectable={false}
               nodesFocusable={false}
               edgesFocusable={false}
-              panOnDrag={!compact}
-              zoomOnScroll={!compact}
-              zoomOnPinch={!compact}
-              zoomOnDoubleClick={!compact}
-              preventScrolling={!compact}
               onEdgeClick={(_, edge: TopologyEdge) => {
                 if (edge.data?.clientId) {
                   onSelect?.({
@@ -492,17 +484,15 @@ export function TopologyGraph({
               }}
             >
               <FitOnMeasure />
-              {compact ? null : (
-                <Controls
-                  showInteractive={false}
-                  orientation="horizontal"
-                  fitViewOptions={FIT_OPTIONS}
-                />
-              )}
+              <Controls
+                showInteractive={false}
+                orientation="horizontal"
+                fitViewOptions={FIT_OPTIONS}
+              />
             </ReactFlow>
           </div>
         </div>
-        {compact ? null : <Legend />}
+        <Legend />
       </div>
     </SelectContext.Provider>
   );

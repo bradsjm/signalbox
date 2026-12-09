@@ -50,20 +50,6 @@ function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
   );
 }
 
-/** Table footer summary row group. */
-function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
-  return (
-    <tfoot
-      data-slot="table-footer"
-      className={cn(
-        "border-t border-border bg-muted/40 font-medium [&>tr]:last:border-b-0",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
 /** Single table row with calm hover highlight; `aria-current="true"` marks the row shown in a side inspector. */
 function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   return (
@@ -103,15 +89,11 @@ function TableCell({ className, ...props }: React.ComponentProps<"td">) {
   );
 }
 
-/** Table caption slot. */
-function TableCaption({ className, ...props }: React.ComponentProps<"caption">) {
-  return (
-    <caption
-      data-slot="table-caption"
-      className={cn("mt-4 text-xs text-muted-foreground", className)}
-      {...props}
-    />
-  );
-}
-
-export { Table, TableBody, TableCaption, TableCell, TableFooter, TableHead, TableHeader, TableRow };
+export {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+};
