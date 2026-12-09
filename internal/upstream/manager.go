@@ -156,6 +156,9 @@ type dialResult struct {
 	containerName string
 	// logs holds the container log lines, nil for remote servers.
 	logs *docker.LogRing
+	// statuses keeps the HTTP error status of the latest request of an HTTP
+	// session, nil for stdio servers; a server test reads it for list failures.
+	statuses *statusRecorder
 	// done closes when the connection is lost.
 	done <-chan struct{}
 	// cleanup closes the session and stops the container.

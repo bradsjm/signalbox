@@ -705,6 +705,20 @@ export interface SystemOutputBody {
   version: string;
 }
 
+export type TestErrorEventKind = typeof TestErrorEventKind[keyof typeof TestErrorEventKind];
+
+
+export const TestErrorEventKind = {
+  config: 'config',
+  auth: 'auth',
+  mcp: 'mcp',
+  http: 'http',
+  container: 'container',
+  timeout: 'timeout',
+  network: 'network',
+  other: 'other',
+} as const;
+
 export type TestErrorEventStep = typeof TestErrorEventStep[keyof typeof TestErrorEventStep];
 
 
@@ -717,6 +731,10 @@ export const TestErrorEventStep = {
 } as const;
 
 export interface TestErrorEvent {
+  httpStatus?: number;
+  kind: TestErrorEventKind;
+  mcpCode?: number;
+  mcpMessage?: string;
   reason: string;
   stderrTail: string;
   step: TestErrorEventStep;
@@ -730,13 +748,16 @@ export interface TestPullProgressEvent {
 }
 
 export interface TestServerInfo {
+  description?: string;
   name: string;
   title?: string;
   version: string;
+  websiteUrl?: string;
 }
 
 export interface TestResultEvent {
   era: string;
+  instructions?: string;
   prompts: number;
   protocolVersion: string;
   resources: number;

@@ -175,6 +175,83 @@ type errUnauthorized struct {
 // Error returns the unauthorized server message.
 func (e *errUnauthorized) Error() string { return "upstream: unauthorized at " + e.url }
 
+// errHTTPStatus marks a failed connection after the server returned an
+// HTTP error status. Its text is the wrapped error, so state reasons stay
+// the same; a server test reads the status to describe the failure.
+type errHTTPStatus struct {
+	// status is the first HTTP error status of the connection.
+	status int
+	// err is the connection failure.
+	err error
+}
+
+// Error returns the text of the wrapped connection failure.
+func (e *errHTTPStatus) Error() string { return e.err.Error() }
+
+// Unwrap returns the connection failure.
+func (e *errHTTPStatus) Unwrap() error { return e.err }
+
+// statusRecorder keeps the HTTP error status of the latest request of one
+// connection. Only the latest outcome counts: the SDK discards some planned
+// rejections, such as a 400 to server/discover from a legacy server before
+// its initialize fallback, so an earlier status says nothing about the
+// failure that ends the connection.
+type statusRecorder struct {
+	// last holds the error status of the latest request, zero after a
+	// success or a transport error.
+	last atomic.Int32
+}
+
+// record keeps the outcome of one request: the status of an HTTP error
+// response, else zero. Long-lived stream requests run beside the request
+// that fails, so they never clear a status: a GET (standalone, SSE, or
+// reconnect stream) and a subscriptions/listen POST record only an error
+// status. A 405 to a GET is skipped too: Streamable HTTP clients probe the
+// optional standalone stream with it, and servers without that stream
+// return 405.
+func (r *statusRecorder) record(req *http.Request, resp *http.Response, err error) {
+	// stream reports a long-lived stream request.
+	stream := req.Method == http.MethodGet || req.Header.Get("Mcp-Method") == "subscriptions/listen"
+	if err != nil || resp == nil || resp.StatusCode < 400 {
+		if !stream {
+			r.last.Store(0)
+		}
+		return
+	}
+	if req.Method == http.MethodGet && resp.StatusCode == http.StatusMethodNotAllowed {
+		return
+	}
+	r.last.Store(int32(resp.StatusCode))
+}
+
+// wrap adds the recorded status to a failure; without a recorder or a
+// recorded status it returns err unchanged.
+func (r *statusRecorder) wrap(err error) error {
+	if r == nil {
+		return err
+	}
+	if status := int(r.last.Load()); status != 0 {
+		return &errHTTPStatus{status: status, err: err}
+	}
+	return err
+}
+
+// statusTransport sends requests through base and records their status.
+type statusTransport struct {
+	// base carries the wrapped round tripper.
+	base http.RoundTripper
+	// statuses receives the outcome of every request.
+	statuses *statusRecorder
+}
+
+// RoundTrip sends one request and records its outcome.
+func (t *statusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// resp and err hold the HTTP exchange.
+	resp, err := t.base.RoundTrip(req)
+	t.statuses.record(req, resp, err)
+	return resp, err
+}
+
 // headerTransport adds fixed headers and an optional bearer token to the
 // upstream requests that go to the configured origin.
 type headerTransport struct {
@@ -189,6 +266,8 @@ type headerTransport struct {
 	bearer string
 	// saw401 records whether any request received HTTP 401.
 	saw401 atomic.Bool
+	// statuses keeps the HTTP error status of the latest request for the failure report.
+	statuses statusRecorder
 }
 
 // originKey returns the comparable origin of u: lower-case scheme and host
@@ -246,6 +325,7 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err == nil && resp != nil && resp.StatusCode == http.StatusUnauthorized {
 		t.saw401.Store(true)
 	}
+	t.statuses.record(req, resp, err)
 	return resp, err
 }
 

@@ -145,7 +145,7 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 		}
 		if !legacyRejected(err) {
 			row.probe.end(stepConnect, err)
-			return dialResult{}, fmt.Errorf("upstream: connect %q: %v (stderr: %s)", spec.Image, err, tail)
+			return dialResult{}, fmt.Errorf("upstream: connect %q: %w (stderr: %s)", spec.Image, err, tail)
 		}
 		// retry holds the restarted container for the modern-first attempt.
 		retry, rerr := m.rt.StartStdio(ctx, spec)
@@ -167,7 +167,7 @@ func (m *Manager) dialStdio(ctx context.Context, row serverRow, sup *supervisor)
 			row.probe.setTail(retry.Logs.Lines())
 			row.probe.end(stepConnect, merr)
 			_ = retry.Stop(context.Background())
-			return dialResult{}, fmt.Errorf("upstream: connect %q: %v (stderr: %s)", spec.Image, merr, tail)
+			return dialResult{}, fmt.Errorf("upstream: connect %q: %w (stderr: %s)", spec.Image, merr, tail)
 		}
 		row.probe.end(stepConnect, nil)
 		return m.stdioResult(row, retry, sess), nil
@@ -293,9 +293,21 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 	// any handshake timeout.
 	readyCtx, readyCancel := context.WithDeadline(ctx, time.Now().Add(httpReadinessWindow))
 	defer readyCancel()
-	// connect runs one discovery attempt with the given context.
+	// statuses keeps the HTTP error status of the latest request of every
+	// attempt and of the session, for the failure report of a server test.
+	statuses := &statusRecorder{}
+	// base sends the requests and records their status.
+	base := &statusTransport{base: http.DefaultTransport, statuses: statuses}
+	// connect runs one discovery attempt with the given context. Its error
+	// carries the status of this attempt, because the loop may report an
+	// earlier attempt than the last one.
 	connect := func(attemptCtx context.Context) (*mcp.ClientSession, error) {
-		return m.connectDiscover(attemptCtx, row.id, endpoint, http.DefaultTransport)
+		// sess holds the session when the attempt connects.
+		sess, err := m.connectDiscover(attemptCtx, row.id, endpoint, base)
+		if err != nil {
+			return nil, statuses.wrap(err)
+		}
+		return sess, nil
 	}
 	// sess holds the session when one attempt connects.
 	sess, err := discoverLoop(ctx, readyCtx, endpoint, httpAttemptTimeout, httpAttemptInterval, hc.Done, connect)
@@ -320,6 +332,7 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 		containerID:     hc.ID,
 		containerName:   hc.Name,
 		logs:            hc.Logs,
+		statuses:        statuses,
 		done:            waitChan(sess),
 		// The container stops first, as for stdio containers. Close runs in the
 		// background: its session DELETE goes to a container that is gone and
@@ -421,7 +434,7 @@ func discoverLoop(ctx, readyCtx context.Context, endpoint string, attemptTimeout
 		}
 		select {
 		case <-exited:
-			return nil, fmt.Errorf("upstream: discover %q: container exited: %w", endpoint, attemptErr)
+			return nil, fmt.Errorf("upstream: discover %q: %w: %w", endpoint, errContainerExited, attemptErr)
 		default:
 		}
 		if readyCtx.Err() != nil {
@@ -488,7 +501,7 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 			// Auto mode falls back to legacy HTTP+SSE for servers without Streamable HTTP.
 			sess, err = connect(&mcp.SSEClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}, sseOpts)
 			if err != nil {
-				err = fmt.Errorf("sse: %w (streamable-http: %v)", err, streamErr)
+				err = fmt.Errorf("sse: %w (streamable-http: %w)", err, streamErr)
 			}
 		}
 	}
@@ -497,7 +510,7 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 		if ht.unauthorized() {
 			return dialResult{}, &errUnauthorized{url: row.spec.Remote.URL}
 		}
-		return dialResult{}, fmt.Errorf("upstream: connect %q: %w", row.spec.Remote.URL, err)
+		return dialResult{}, fmt.Errorf("upstream: connect %q: %w", row.spec.Remote.URL, ht.statuses.wrap(err))
 	}
 	// version holds the negotiated protocol version.
 	version, info, instructions, modern, changed := sessionFacts(sess)
@@ -509,6 +522,7 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 		serverInfo:      info,
 		instructions:    instructions,
 		listChanged:     changed,
+		statuses:        &ht.statuses,
 		done:            waitChan(sess),
 		cleanup: func(ctx context.Context) {
 			closeSession(ctx, sess)

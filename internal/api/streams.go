@@ -99,6 +99,10 @@ type TestServerInfo struct {
 	Version string `json:"version"`
 	// Title is the display title, when the server sets one.
 	Title string `json:"title,omitempty"`
+	// Description is the server description, when the server sets one.
+	Description string `json:"description,omitempty"`
+	// WebsiteURL is the server website, when the server sets one.
+	WebsiteURL string `json:"websiteUrl,omitempty"`
 }
 
 // TestResultEvent is the successful end of a server test.
@@ -109,6 +113,8 @@ type TestResultEvent struct {
 	ProtocolVersion string `json:"protocolVersion"`
 	// ServerInfo is the name and version that the server reported.
 	ServerInfo TestServerInfo `json:"serverInfo"`
+	// Instructions is the instructions text of the server, empty when it sends none.
+	Instructions string `json:"instructions,omitempty"`
 	// Tools lists the tools of the server.
 	Tools []upstream.ProbeTool `json:"tools"`
 	// Prompts counts the prompts of the server.
@@ -121,8 +127,19 @@ type TestResultEvent struct {
 type TestErrorEvent struct {
 	// Step is the step that failed.
 	Step string `json:"step" enum:"pull,start,connect,discover,list"`
+	// Kind is the failure class: config (missing secret), auth (HTTP 401),
+	// mcp (JSON-RPC error from the server), http (HTTP error status),
+	// container (Docker failure or ended process), timeout, network (DNS,
+	// TCP, TLS, or closed connection), or other.
+	Kind string `json:"kind" enum:"config,auth,mcp,http,container,timeout,network,other"`
 	// Reason is the failure text.
 	Reason string `json:"reason"`
+	// HTTPStatus is the HTTP error status of an auth or http failure.
+	HTTPStatus int `json:"httpStatus,omitempty"`
+	// MCPCode is the JSON-RPC error code of an mcp failure.
+	MCPCode int64 `json:"mcpCode,omitempty"`
+	// MCPMessage is the JSON-RPC error message of an mcp failure.
+	MCPMessage string `json:"mcpMessage,omitempty"`
 	// StderrTail holds the last container log lines, empty without a container.
 	StderrTail string `json:"stderrTail"`
 }
@@ -361,16 +378,19 @@ func (s *service) streamTest(ctx context.Context, in *TestServerInput, send sse.
 		// pe holds the failed step and the container log tail.
 		var pe *upstream.ProbeError
 		if !errors.As(err, &pe) {
-			pe = &upstream.ProbeError{Step: "start", Reason: err.Error()}
+			pe = &upstream.ProbeError{Step: "start", Kind: upstream.FailOther, Reason: err.Error()}
 		}
-		_ = send.Data(TestErrorEvent{Step: pe.Step, Reason: pe.Reason, StderrTail: pe.StderrTail})
+		_ = send.Data(TestErrorEvent{
+			Step: pe.Step, Kind: pe.Kind, Reason: pe.Reason, HTTPStatus: pe.HTTPStatus,
+			MCPCode: pe.MCPCode, MCPMessage: pe.MCPMessage, StderrTail: pe.StderrTail,
+		})
 		return
 	}
 	// info holds the server name and version; a malformed value stays empty.
 	var info TestServerInfo
 	_ = json.Unmarshal(res.ServerInfo, &info)
 	_ = send.Data(TestResultEvent{
-		Era: res.Era, ProtocolVersion: res.ProtocolVersion, ServerInfo: info,
+		Era: res.Era, ProtocolVersion: res.ProtocolVersion, ServerInfo: info, Instructions: res.Instructions,
 		Tools: res.Tools, Prompts: res.Prompts, Resources: res.Resources,
 	})
 }

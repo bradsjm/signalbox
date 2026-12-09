@@ -4,9 +4,17 @@ package upstream
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"strings"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"signalbox/internal/docker"
 )
@@ -56,6 +64,8 @@ type ProbeResult struct {
 	ProtocolVersion string
 	// ServerInfo is the server info JSON.
 	ServerInfo json.RawMessage
+	// Instructions is the instructions text of the server, empty when it sends none.
+	Instructions string
 	// Tools lists the tools of the server.
 	Tools []ProbeTool
 	// Prompts counts the prompts of the server.
@@ -64,14 +74,137 @@ type ProbeResult struct {
 	Resources int
 }
 
+// Failure kinds of a server test, from the most specific cause to the least.
+const (
+	// FailConfig is a missing or undecryptable secret.
+	FailConfig = "config"
+	// FailAuth is an HTTP 401 from a remote server.
+	FailAuth = "auth"
+	// FailMCP is a JSON-RPC error that the MCP server returned.
+	FailMCP = "mcp"
+	// FailHTTP is an HTTP error status from the server.
+	FailHTTP = "http"
+	// FailContainer is a Docker failure or a server process or container that ended.
+	FailContainer = "container"
+	// FailTimeout is a request or handshake that ran past its time limit.
+	FailTimeout = "timeout"
+	// FailNetwork is a DNS, TCP, or TLS failure, or a connection that closed.
+	FailNetwork = "network"
+	// FailOther is any other failure.
+	FailOther = "other"
+)
+
+// errContainerExited marks a container that exited before it accepted a connection.
+var errContainerExited = errors.New("container exited")
+
 // ProbeError is a failed test with the step that failed.
 type ProbeError struct {
 	// Step is the step that failed.
 	Step string
+	// Kind is the failure class, one of the Fail constants.
+	Kind string
 	// Reason is the compacted failure text.
 	Reason string
+	// HTTPStatus is the HTTP error status of an auth or http failure, else zero.
+	HTTPStatus int
+	// MCPCode is the JSON-RPC error code of an mcp failure, else zero.
+	MCPCode int64
+	// MCPMessage is the JSON-RPC error message of an mcp failure.
+	MCPMessage string
 	// StderrTail holds the last container log lines, empty without a container.
 	StderrTail string
+}
+
+// classify sets the failure kind and its structured details from the error
+// chain of err. stdio reports a server that talks over stdin and stdout, where
+// a closed stream means the process ended, not that the network failed.
+func (e *ProbeError) classify(err error, stdio bool) {
+	// ncfg, unauth, status hold the typed causes that errors.As finds.
+	var (
+		ncfg   *errNeedsConfig
+		unauth *errUnauthorized
+		status *errHTTPStatus
+	)
+	// rpc holds the JSON-RPC error that the server returned, if any.
+	rpc := serverRPCError(err)
+	switch {
+	case errors.As(err, &ncfg):
+		e.Kind = FailConfig
+	case errors.As(err, &unauth):
+		e.Kind, e.HTTPStatus = FailAuth, 401
+	case rpc != nil:
+		e.Kind, e.MCPCode, e.MCPMessage = FailMCP, rpc.Code, rpc.Message
+	case isTimeout(err):
+		e.Kind = FailTimeout
+	case errors.As(err, &status):
+		e.Kind, e.HTTPStatus = FailHTTP, status.status
+	case errors.Is(err, errContainerExited), e.Step == stepPull, e.Step == stepStart:
+		e.Kind = FailContainer
+	case isClosed(err):
+		e.Kind = FailNetwork
+		if stdio {
+			e.Kind = FailContainer
+		}
+	case !stdio && isNetwork(err):
+		e.Kind = FailNetwork
+	default:
+		e.Kind = FailOther
+	}
+}
+
+// serverRPCError returns the first JSON-RPC error in the error tree of err
+// that came from the server. The SDK wraps transport failures in its own
+// JSON-RPC sentinels, "rejected by transport" (-32005) and "connection is
+// closing" (-32004); those are skipped so the real cause decides the kind.
+func serverRPCError(err error) *jsonrpc.Error {
+	switch e := err.(type) {
+	case nil:
+		return nil
+	case *jsonrpc.Error:
+		if e.Code != -32005 && e.Code != -32004 {
+			return e
+		}
+		return nil
+	case interface{ Unwrap() error }:
+		return serverRPCError(e.Unwrap())
+	case interface{ Unwrap() []error }:
+		// inner holds one wrapped error.
+		for _, inner := range e.Unwrap() {
+			if rpc := serverRPCError(inner); rpc != nil {
+				return rpc
+			}
+		}
+	}
+	return nil
+}
+
+// isTimeout reports a deadline or a network timeout in the error chain.
+func isTimeout(err error) bool {
+	// ne holds a network error that can report a timeout.
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
+}
+
+// isClosed reports a stream or connection that the peer closed.
+func isClosed(err error) bool {
+	return errors.Is(err, mcp.ErrConnectionClosed) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, net.ErrClosed)
+}
+
+// isNetwork reports a DNS, TCP, or TLS failure in the error chain.
+func isNetwork(err error) bool {
+	// The targets hold the network and certificate error types.
+	var (
+		op      *net.OpError
+		dns     *net.DNSError
+		verify  *tls.CertificateVerificationError
+		record  tls.RecordHeaderError
+		authErr x509.UnknownAuthorityError
+		hostErr x509.HostnameError
+		certErr x509.CertificateInvalidError
+	)
+	return errors.As(err, &op) || errors.As(err, &dns) || errors.As(err, &verify) ||
+		errors.As(err, &record) || errors.As(err, &authErr) || errors.As(err, &hostErr) || errors.As(err, &certErr)
 }
 
 // Error returns the failure reason.
@@ -159,7 +292,10 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 				tail = stderrTail(lines)
 			}
 		}
-		return &ProbeError{Step: run.failedStep, Reason: compactError(err), StderrTail: tail}
+		// pe holds the failure report.
+		pe := &ProbeError{Step: run.failedStep, Reason: compactError(err), StderrTail: tail}
+		pe.classify(err, spec.Kind == KindContainerStdio || spec.Kind == KindPackage)
+		return pe
 	}
 	// dial holds the connection function, overridden by unit tests.
 	dial := m.dialFn
@@ -185,13 +321,13 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 	}
 	run.begin(stepList)
 	// out holds the result under construction.
-	out := ProbeResult{Era: res.era, ProtocolVersion: res.protocolVersion, ServerInfo: json.RawMessage(res.serverInfo), Tools: []ProbeTool{}}
+	out := ProbeResult{Era: res.era, ProtocolVersion: res.protocolVersion, ServerInfo: json.RawMessage(res.serverInfo), Instructions: res.instructions, Tools: []ProbeTool{}}
 	if wantTools {
 		// tools holds every listed tool; err reports the list failure.
 		tools, err := fetchAllTools(callCtx, res.session)
 		if err != nil {
 			run.end(stepList, err)
-			return ProbeResult{}, fail(err)
+			return ProbeResult{}, fail(res.statuses.wrap(err))
 		}
 		// t holds one listed tool.
 		for _, t := range tools {
@@ -203,7 +339,7 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 		prompts, err := fetchAllPrompts(callCtx, res.session)
 		if err != nil {
 			run.end(stepList, err)
-			return ProbeResult{}, fail(err)
+			return ProbeResult{}, fail(res.statuses.wrap(err))
 		}
 		out.Prompts = len(prompts)
 	}
@@ -212,7 +348,7 @@ func (m *Manager) Probe(ctx context.Context, slug string, spec ServerSpec, callT
 		resources, err := fetchAllResources(callCtx, res.session)
 		if err != nil {
 			run.end(stepList, err)
-			return ProbeResult{}, fail(err)
+			return ProbeResult{}, fail(res.statuses.wrap(err))
 		}
 		out.Resources = len(resources)
 	}

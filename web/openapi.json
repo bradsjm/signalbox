@@ -1911,6 +1911,30 @@
       "TestErrorEvent": {
         "additionalProperties": false,
         "properties": {
+          "httpStatus": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "config",
+              "auth",
+              "mcp",
+              "http",
+              "container",
+              "timeout",
+              "network",
+              "other"
+            ],
+            "type": "string"
+          },
+          "mcpCode": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mcpMessage": {
+            "type": "string"
+          },
           "reason": {
             "type": "string"
           },
@@ -1930,6 +1954,7 @@
         },
         "required": [
           "step",
+          "kind",
           "reason",
           "stderrTail"
         ],
@@ -1965,6 +1990,9 @@
         "additionalProperties": false,
         "properties": {
           "era": {
+            "type": "string"
+          },
+          "instructions": {
             "type": "string"
           },
           "prompts": {
@@ -2004,6 +2032,9 @@
       "TestServerInfo": {
         "additionalProperties": false,
         "properties": {
+          "description": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -2011,6 +2042,9 @@
             "type": "string"
           },
           "version": {
+            "type": "string"
+          },
+          "websiteUrl": {
             "type": "string"
           }
         },
