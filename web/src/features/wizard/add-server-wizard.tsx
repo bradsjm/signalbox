@@ -291,7 +291,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
         // downward and the title and step list never move. The minimum height keeps the short
         // steps at one size, so the footer stays in place between them. Only the step body
         // scrolls, so the dialog itself reserves no scrollbar gutter.
-        className="top-[max(1rem,calc(50svh-22rem))] max-h-[min(calc(100svh-2rem),calc(50svh+21rem))] min-h-[min(36rem,calc(100svh-2rem))] translate-y-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 [scrollbar-gutter:auto] sm:max-w-4xl"
+        className="top-[max(1rem,calc(50svh-22rem))] max-h-[min(calc(100svh-2rem),calc(50svh+21rem))] min-h-[min(36rem,calc(100svh-2rem))] translate-y-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-4xl"
       >
         <DialogHeader className="border-b px-5 py-3.5 pr-14">
           <DialogTitle>Add server</DialogTitle>

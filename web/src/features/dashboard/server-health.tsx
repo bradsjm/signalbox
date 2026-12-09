@@ -67,8 +67,7 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
       {enabled.length === 0 ? (
         <p className="px-4 py-6 text-sm text-muted-foreground">No enabled servers.</p>
       ) : (
-        // The table never scrolls sideways here, so it keeps no scrollbar gutter.
-        <Table containerProps={{ className: "[scrollbar-gutter:auto]" }}>
+        <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead scope="col" className="pl-4">

@@ -415,11 +415,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        showCloseButton={false}
-        // Only the result list scrolls, so the dialog keeps no scrollbar gutter of its own.
-        className="gap-0 overflow-hidden p-0 [scrollbar-gutter:auto] sm:max-w-lg"
-      >
+      <DialogContent showCloseButton={false} className="gap-0 overflow-hidden p-0 sm:max-w-lg">
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <DialogDescription className="sr-only">
           Go to servers, logs, clients, profiles, and pages, or run an action.
