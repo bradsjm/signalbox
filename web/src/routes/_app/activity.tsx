@@ -88,7 +88,7 @@ function ActivityPage() {
       value={search.range}
       onValueChange={(value) => update({ range: value as ActivityRange })}
     >
-      <SelectTrigger aria-label="Range" className="w-40">
+      <SelectTrigger aria-label="Range" className="w-full sm:w-40">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -112,12 +112,12 @@ function ActivityPage() {
           <TabsTrigger value="events">System events</TabsTrigger>
         </TabsList>
         <TabsContent value="calls" className="grid gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center">
             <Select
               value={search.client ?? ALL}
               onValueChange={(value) => update({ client: value === ALL ? undefined : value })}
             >
-              <SelectTrigger aria-label="Client filter" className="w-44">
+              <SelectTrigger aria-label="Client filter" className="w-full sm:w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -133,7 +133,7 @@ function ActivityPage() {
               value={search.server ?? ALL}
               onValueChange={(value) => update({ server: value === ALL ? undefined : value })}
             >
-              <SelectTrigger aria-label="Server filter" className="w-44">
+              <SelectTrigger aria-label="Server filter" className="w-full sm:w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -149,7 +149,7 @@ function ActivityPage() {
               value={search.outcome ?? ALL}
               onValueChange={(value) => update({ outcome: value === ALL ? undefined : value })}
             >
-              <SelectTrigger aria-label="Outcome filter" className="w-44">
+              <SelectTrigger aria-label="Outcome filter" className="w-full sm:w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -166,7 +166,7 @@ function ActivityPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="max-w-full font-mono"
+                className="col-span-2 w-fit max-w-full font-mono sm:col-auto"
                 aria-label={`Clear tool filter ${search.tool}`}
                 onClick={() => update({ tool: undefined })}
               >
@@ -191,12 +191,12 @@ function ActivityPage() {
           />
         </TabsContent>
         <TabsContent value="events" className="grid gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center">
             <Select
               value={search.type}
               onValueChange={(value) => update({ type: value as EventType })}
             >
-              <SelectTrigger aria-label="Type filter" className="w-44">
+              <SelectTrigger aria-label="Type filter" className="w-full sm:w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

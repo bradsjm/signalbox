@@ -298,7 +298,8 @@ export function ServerInspector({ server, actions, onClose, className }: ServerI
             onValueChange={(value) => setTab(value as InspectorTab)}
             className="gap-0 border-t"
           >
-            <TabsList variant="line" className="px-2 pt-1">
+            {/* The 4px inset plus the 12px tab padding puts the tab text on the 16px edge of the rows. */}
+            <TabsList variant="line" className="px-1 pt-1">
               <TabsTrigger value="tools">Tools</TabsTrigger>
               <TabsTrigger value="logs">Live logs</TabsTrigger>
             </TabsList>

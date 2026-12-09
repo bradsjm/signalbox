@@ -44,7 +44,7 @@ const VIEWS: SegmentedOption<"graph" | "table">[] = [
   { value: "table", label: "Table" },
 ];
 
-/** Media query of the `md` breakpoint, from which the graph is the default view. */
+/** Media query of the `md` breakpoint, from which the graph view is available and the default. */
 const WIDE_QUERY = "(min-width: 48rem)";
 
 /** Subscribes to changes of the `md` media query. */
@@ -79,7 +79,7 @@ export const Route = createFileRoute("/_app/topology")({
 function TopologyPage() {
   /** Search parameters as the URL holds them. */
   const urlSearch = Route.useSearch();
-  /** True on a screen wide enough for a readable graph; a phone shows the table by default. */
+  /** True on a screen wide enough for a readable graph; a narrower screen shows only the table. */
   const wide = useSyncExternalStore(subscribeWide, readWide);
   /** Search parameters with their defaults filled in. */
   const search = {
@@ -87,7 +87,8 @@ function TopologyPage() {
     window: urlSearch.window ?? "5m",
     tools: urlSearch.tools ?? false,
     active: urlSearch.active ?? false,
-    view: urlSearch.view ?? (wide ? "graph" : "table"),
+    // Below `md` the fitted graph is too small to read or tap, so the page shows only the table.
+    view: wide ? (urlSearch.view ?? "graph") : "table",
   };
   /** Navigation function that changes the search parameters. */
   const navigate = useNavigate({ from: Route.fullPath });
@@ -157,10 +158,11 @@ function TopologyPage() {
     >
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="sb-title">Topology</h1>
-        <div className="ml-auto flex flex-wrap items-center gap-2.5">
+        <div className="grid w-full grid-cols-2 items-center gap-2.5 sm:ml-auto sm:flex sm:w-auto sm:flex-wrap">
           <SegmentedControl
             aria-label="Window"
             size="sm"
+            className="col-span-2 sm:col-auto"
             options={WINDOWS}
             value={search.window}
             onValueChange={(value) => update({ window: value })}
@@ -169,7 +171,7 @@ function TopologyPage() {
             value={search.client ?? ALL}
             onValueChange={(value) => update({ client: value === ALL ? undefined : value })}
           >
-            <SelectTrigger aria-label="Client filter" size="sm" className="w-40">
+            <SelectTrigger aria-label="Client filter" size="sm" className="w-full sm:w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -185,7 +187,7 @@ function TopologyPage() {
             value={search.server ?? ALL}
             onValueChange={(value) => update({ server: value === ALL ? undefined : value })}
           >
-            <SelectTrigger aria-label="Server filter" size="sm" className="w-40">
+            <SelectTrigger aria-label="Server filter" size="sm" className="w-full sm:w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -219,13 +221,15 @@ function TopologyPage() {
               Active only
             </Label>
           </div>
-          <SegmentedControl
-            aria-label="Topology view"
-            size="sm"
-            options={VIEWS}
-            value={search.view}
-            onValueChange={(value) => update({ view: value })}
-          />
+          {wide ? (
+            <SegmentedControl
+              aria-label="Topology view"
+              size="sm"
+              options={VIEWS}
+              value={search.view}
+              onValueChange={(value) => update({ view: value })}
+            />
+          ) : null}
         </div>
       </div>
       {status === "offline" ? (

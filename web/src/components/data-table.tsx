@@ -170,7 +170,10 @@ export function DataTable<TData extends RowData>({
                         variant="ghost"
                         size="sm"
                         aria-description="Sortable"
-                        className={cn("h-7 gap-1 px-2", meta?.align === "end" ? "-mr-2" : "-ml-2")}
+                        className={cn(
+                          "h-7 min-h-7 gap-1 px-2",
+                          meta?.align === "end" ? "-mr-2" : "-ml-2",
+                        )}
                         onClick={header.column.getToggleSortingHandler()}
                       >
                         <table.FlexRender header={header} />

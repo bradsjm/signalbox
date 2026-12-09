@@ -191,7 +191,7 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "sticky top-0 hidden h-svh shrink-0 flex-col self-start border-r border-border bg-chrome duration-150 motion-safe:transition-[width] md:flex",
+        "sticky top-0 hidden h-svh shrink-0 flex-col self-start border-r border-border bg-chrome motion-safe:transition-[width] motion-safe:duration-150 md:flex",
         rail ? "w-14" : "w-56",
       )}
     >

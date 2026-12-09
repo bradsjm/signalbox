@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, ListFilter } from "lucide-react";
-import type { KeyboardEvent, ReactNode } from "react";
+import { type KeyboardEvent, type ReactNode, useRef } from "react";
 import type { CallRecord } from "@/api/gen/signalbox";
 import { EraBadge } from "@/components/era-badge";
 import { Outcome } from "@/components/outcome";
@@ -163,6 +163,9 @@ export function CallDetailsSheet({
       </Link>
     ) : null;
 
+  /** Title of the sheet; it takes the focus when the sheet opens. */
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
   /** Moves to the newer or older call on Arrow Up or Arrow Down, outside text fields. */
   const onKeyDown = (event: KeyboardEvent) => {
     if (
@@ -184,10 +187,13 @@ export function CallDetailsSheet({
 
   return (
     <Sheet open={call !== undefined} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent onKeyDown={onKeyDown}>
+      {/* Focus starts on the title, so no step tooltip covers the facts and one Escape closes the sheet. */}
+      <SheetContent initialFocus={titleRef} onKeyDown={onKeyDown}>
         <SheetHeader className="flex-row items-center gap-2 pr-14">
           <div className="grid min-w-0 gap-1">
-            <SheetTitle>Call details</SheetTitle>
+            <SheetTitle ref={titleRef} tabIndex={-1} className="outline-none">
+              Call details
+            </SheetTitle>
             <SheetDescription className="sr-only">Facts of the selected call.</SheetDescription>
           </div>
           <div className="ml-auto flex items-center gap-0.5">

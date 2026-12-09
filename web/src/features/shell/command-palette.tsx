@@ -415,7 +415,11 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="gap-0 overflow-hidden p-0 sm:max-w-lg">
+      {/* The top edge is fixed, so the search field stays under the cursor while the list changes height. */}
+      <DialogContent
+        showCloseButton={false}
+        className="top-[12svh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg"
+      >
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <DialogDescription className="sr-only">
           Go to servers, logs, clients, profiles, and pages, or run an action.

@@ -73,7 +73,7 @@ function ClientPage() {
   /** True for the built-in anonymous client, which has no token to rotate and cannot be deleted. */
   const anonymous = data.id === ANONYMOUS_CLIENT_ID;
   return (
-    <div className="grid grid-cols-1 gap-6">
+    <div className="grid grid-cols-1 gap-5">
       <DetailHeader
         backTo="/clients"
         backLabel="Clients"

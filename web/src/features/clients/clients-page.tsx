@@ -269,20 +269,7 @@ export function ClientsPage() {
         <Badge variant="secondary" aria-label={`${rows.length} clients`}>
           {rows.length}
         </Badge>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Input
-            ref={searchRef}
-            type="search"
-            aria-label="Search clients"
-            placeholder="Search clients"
-            className="w-56"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <Button onClick={() => setCreating(true)}>
-            <Plus />
-            New client
-          </Button>
+        <div className="ml-auto flex items-center gap-2">
           <Button
             variant="outline"
             size="icon"
@@ -291,8 +278,24 @@ export function ClientsPage() {
           >
             <RefreshCw />
           </Button>
+          <Button onClick={() => setCreating(true)}>
+            <Plus />
+            New client
+          </Button>
         </div>
       </div>
+      {/* Search sits on its own row, as on the Servers page, so a phone keeps the title row whole. */}
+      <search className="flex sm:justify-end">
+        <Input
+          ref={searchRef}
+          type="search"
+          aria-label="Search clients"
+          placeholder="Search clients"
+          className="w-full sm:w-56"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </search>
       <DataTable
         caption="Clients"
         columns={columns}

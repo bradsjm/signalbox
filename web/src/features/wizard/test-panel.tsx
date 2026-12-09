@@ -48,7 +48,7 @@ function StepStatusLabel({ status }: StepStatusLabelProps) {
   }
   if (status === "running") {
     return (
-      <span className="inline-flex items-center gap-1 text-primary">
+      <span className="inline-flex items-center gap-1 text-link">
         <Loader className="size-4 motion-safe:animate-spin" aria-hidden="true" />
         {STATUS_TEXT[status]}
       </span>

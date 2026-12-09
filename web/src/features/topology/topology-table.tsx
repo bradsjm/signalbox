@@ -53,13 +53,26 @@ function columnsOf(onSelect: (selection: TopologySelection) => void): DataColumn
       ),
     },
     { id: "server", header: "Server", accessorFn: (row) => row.serverName, sortFn: "text" },
-    { id: "calls", header: "Calls", accessorFn: (row) => row.calls, sortFn: "basic" },
-    { id: "errors", header: "Errors", accessorFn: (row) => row.errors, sortFn: "basic" },
+    {
+      id: "calls",
+      header: "Calls",
+      accessorFn: (row) => row.calls,
+      sortFn: "basic",
+      meta: { align: "end" },
+    },
+    {
+      id: "errors",
+      header: "Errors",
+      accessorFn: (row) => row.errors,
+      sortFn: "basic",
+      meta: { align: "end" },
+    },
     {
       id: "p95",
       header: "p95",
       accessorFn: (row) => row.p95Ms,
       sortFn: "basic",
+      meta: { align: "end" },
       cell: ({ row }) =>
         row.original.calls === 0 ? (
           <span className="text-muted-foreground">-</span>

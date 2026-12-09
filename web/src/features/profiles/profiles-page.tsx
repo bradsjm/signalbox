@@ -178,20 +178,7 @@ export function ProfilesPage() {
         <Badge variant="secondary" aria-label={`${profiles.data.length} profiles`}>
           {profiles.data.length}
         </Badge>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Input
-            ref={searchRef}
-            type="search"
-            aria-label="Search profiles"
-            placeholder="Search profiles"
-            className="w-56"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <Button render={<Link to="/profiles/new" />}>
-            <Plus />
-            New profile
-          </Button>
+        <div className="ml-auto flex items-center gap-2">
           <Button
             variant="outline"
             size="icon"
@@ -205,8 +192,24 @@ export function ProfilesPage() {
           >
             <RefreshCw />
           </Button>
+          <Button render={<Link to="/profiles/new" />}>
+            <Plus />
+            New profile
+          </Button>
         </div>
       </div>
+      {/* Search sits on its own row, as on the Servers page, so a phone keeps the title row whole. */}
+      <search className="flex sm:justify-end">
+        <Input
+          ref={searchRef}
+          type="search"
+          aria-label="Search profiles"
+          placeholder="Search profiles"
+          className="w-full sm:w-56"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </search>
       <DataTable
         caption="Profiles"
         columns={columns}

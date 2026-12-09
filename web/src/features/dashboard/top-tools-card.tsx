@@ -55,7 +55,7 @@ export function TopToolsCard({ window }: TopToolsCardProps) {
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
                   <div
-                    className="h-full rounded-full bg-primary/85 transition-[width] duration-200"
+                    className="h-full rounded-full bg-primary/85 motion-safe:transition-[width] motion-safe:duration-200"
                     style={{ width: `${(item.calls / max) * 100}%` }}
                   />
                 </div>

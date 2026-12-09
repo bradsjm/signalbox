@@ -387,7 +387,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
                 aria-disabled={tree.all || undefined}
                 tabIndex={row.key === stopKey ? 0 : -1}
                 className={cn(
-                  "flex min-h-8 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "flex min-h-8 cursor-pointer items-start gap-x-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
                   row.kind === "tool" && "ml-6",
                   tree.all && "cursor-default opacity-70",
                 )}
@@ -412,37 +412,42 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
                     ) : null}
                   </span>
                 ) : null}
-                <CheckIcon state={state} />
-                {row.kind === "server" ? (
-                  <>
-                    <span className="font-medium">{row.node.displayName}</span>
-                    {row.node.tools.length > 0 ? (
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {count}/{row.node.tools.length}
+                <span className="grid h-5 place-items-center">
+                  <CheckIcon state={state} />
+                </span>
+                {/* Only the name and its chips wrap, so the checkbox keeps its own column. */}
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                  {row.kind === "server" ? (
+                    <>
+                      <span className="font-medium">{row.node.displayName}</span>
+                      {row.node.tools.length > 0 ? (
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {count}/{row.node.tools.length}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          0 tools · {row.node.resources}{" "}
+                          {row.node.resources === 1 ? "resource" : "resources"}
+                        </span>
+                      )}
+                      {full && parent ? (
+                        <span className="text-xs text-muted-foreground">(new tools included)</span>
+                      ) : null}
+                      <span className="ml-auto">
+                        <DestructiveCount count={destructiveCount(row.node.tools)} />
                       </span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">
-                        0 tools · {row.node.resources}{" "}
-                        {row.node.resources === 1 ? "resource" : "resources"}
-                      </span>
-                    )}
-                    {full && parent ? (
-                      <span className="text-xs text-muted-foreground">(new tools included)</span>
-                    ) : null}
-                    <span className="ml-auto">
-                      <DestructiveCount count={destructiveCount(row.node.tools)} />
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="font-mono">{row.name}</span>
-                    {row.tool ? (
-                      <ToolChips tool={row.tool} />
-                    ) : (
-                      <Badge variant="outline">Not listed by the server</Badge>
-                    )}
-                  </>
-                )}
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-mono">{row.name}</span>
+                      {row.tool ? (
+                        <ToolChips tool={row.tool} />
+                      ) : (
+                        <Badge variant="outline">Not listed by the server</Badge>
+                      )}
+                    </>
+                  )}
+                </span>
               </div>
             );
           })}

@@ -316,7 +316,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                     className={cn(
                       "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[0.6875rem] font-semibold tabular-nums",
                       done && "bg-primary text-primary-foreground",
-                      current && "border border-primary text-primary",
+                      current && "border border-link text-link",
                       !done && !current && "border text-muted-foreground",
                     )}
                   >
