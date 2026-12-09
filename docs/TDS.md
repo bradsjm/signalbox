@@ -829,7 +829,8 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | --- | --- |
 | `/auth` | `POST /login`, `POST /logout`, `GET /me`, `POST /setup` (first run only), `GET /setup` (public: `{required}` while no admin user exists), `POST /password` (`{currentPassword, newPassword}`; revokes every other session of the admin) |
 | `/system` | `GET` returns the gateway version and start time |
-| `/servers` | list, create, get, update, delete. Actions: `start`, `stop`, `restart`, `pull`, `test`. Sub-resources: `capabilities`, `tools/{name}/settings`, `logs` (SSE) |
+| `/servers` | list, create, get, update, delete. Actions: `start`, `stop`, `restart`, `pull`, `test`. Sub-resources: `capabilities`, `tools/{name}/settings`, `logs` (SSE), `tools/call`, `resources/read`, `prompts/get` |
+| `/servers/{id}/tools/call`, `/resources/read`, `/prompts/get` | `POST`. Calls the upstream directly through the supervisor session with the server call timeout. Profiles and the tool enabled flag do not apply. The response holds `outcome`, `durationMs`, the MCP `result` or the JSON-RPC `error`. Calls are not recorded as calls or activity; each writes one log line without arguments. The Try runner in the UI uses them. |
 | `/servers/test` | `POST` with `{slug, callTimeoutMs, spec}`. The response is an SSE stream with typed events: `step`, `pull_progress`, `result`, `error`. The wizard and the server Settings tab use it. The browser reads it with `fetch` (`EventSource` cannot send `POST`). |
 | `/profiles` | list, create, get, update, delete. `preview` returns the exposed tool set, the client instructions, and a token estimate. |
 | `/clients` | list, create (returns the token once), get, update, delete, `rotate` |
@@ -999,9 +1000,9 @@ Tabs:
 | Tab | Content |
 | --- | --- |
 | Overview | Current state and last state change, connection facts (era, protocol version, server info, image reference or URL, container name), resource limits, call timeout (or the default from Settings), call and latency charts (slice 7), last failure reason with stderr lines. The image digest is M2. |
-| Tools | Grid: name, title, annotation chips (read-only, destructive, idempotent, open world), enabled switch, profiles that include the tool, calls 24 h. An expanded row shows the input and output schema as a parameter table. "View JSON" opens a read-only, formatted `<pre>` view with a copy button. M2: "Try tool" form generated from `inputSchema`. |
-| Prompts | Grid: name, arguments, calls |
-| Resources | Grid: URI, name, MIME type. Templates in a second section. URI conflicts at the top. |
+| Tools | Grid: name, title, annotation chips (read-only, destructive, idempotent, open world), enabled switch, profiles that include the tool, calls 24 h. An expanded row shows the input and output schema as a parameter table. "View JSON" opens a read-only, formatted `<pre>` view with a copy button. "Try" opens a sheet with a form generated from `inputSchema`, then shows the result as formatted content, structured content, and raw JSON. Destructive tools ask for confirmation. Elicitation requests show a form and the runner retries. |
+| Prompts | Grid: name, arguments, calls, "Preview" |
+| Resources | Grid: URI, name, MIME type, "Read". Templates in a second section; "Read" asks for their variables. URI conflicts at the top. |
 | Logs | Live log viewer: ANSI colors, search, follow toggle, pause, download |
 | Settings | The wizard sections as one form. Footer: "Unsaved changes", Cancel, Save, and "Save & restart" (the Dockhand "Save & redeploy" pattern) |
 | Activity | Activity events for this server |
@@ -1506,7 +1507,7 @@ M1 build order. Each slice ends in a working, tested state.
 - Upstream OAuth: authorization code with PKCE, Client ID Metadata Documents first, Dynamic Client Registration as fallback, pre-registered clients. `NeedsAuth` flow in the UI.
 - Legacy upstream elicitation bridged to MRTR (A9 for all combinations).
 - Tool alias, description override, and parameter presets.
-- "Try tool" runner with a form generated from `inputSchema`.
+- (done) "Try tool" runner with a form generated from `inputSchema`, resource reading, and prompt preview.
 - Snippet prefill in the wizard.
 - Private registry credentials. Container CPU and memory statistics on server cards.
 - Master key rotation.
