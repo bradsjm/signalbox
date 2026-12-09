@@ -12,6 +12,12 @@ import { type LiveEvents, streamSSE } from "./sse";
 const INVALIDATE_MS = 5000;
 
 /**
+ * Milliseconds between invalidations of the 24 h and 7 d call statistics. Those queries scan many
+ * stored calls, so a dashboard that refetches them every few seconds loads the database.
+ */
+export const LONG_WINDOW_INVALIDATE_MS = 60_000;
+
+/**
  * Milliseconds after a snapshot before the Activity feeds load again. It is longer than the 1 s
  * batch interval in which the gateway stores finished calls, so calls that finished just before
  * the stream opened are stored by then.
@@ -26,13 +32,40 @@ export function reconnectLive(): void {
   current?.reconnect();
 }
 
-/** Invalidates every query whose first key element starts with `prefix`. */
-function invalidatePrefix(queryClient: QueryClient, prefix: string): void {
+/**
+ * Reports whether `queryKey` belongs to a 24 h or 7 d call statistics or summary query. The key is
+ * `["/calls/stats" | "/calls/summary", { window }]`; a missing window means 1 h on the server.
+ */
+export function isLongWindowCallQuery(queryKey: readonly unknown[]): boolean {
+  /** First element of the query key. */
+  const head = queryKey[0];
+  /** Parameters element of the query key. */
+  const params = queryKey[1];
+  if (head !== "/calls/stats" && head !== "/calls/summary") {
+    return false;
+  }
+  if (typeof params !== "object" || params === null) {
+    return false;
+  }
+  /** Time window that the query asks for. */
+  const window = (params as { window?: unknown }).window;
+  return window === "24h" || window === "7d";
+}
+
+/**
+ * Invalidates every query whose first key element starts with `prefix` and whose key passes
+ * `accept`.
+ */
+function invalidatePrefix(
+  queryClient: QueryClient,
+  prefix: string,
+  accept: (queryKey: readonly unknown[]) => boolean = () => true,
+): void {
   void queryClient.invalidateQueries({
     predicate: (query) => {
       /** First element of the query key. */
       const head = query.queryKey[0];
-      return typeof head === "string" && head.startsWith(prefix);
+      return typeof head === "string" && head.startsWith(prefix) && accept(query.queryKey);
     },
   });
 }
@@ -68,8 +101,16 @@ export function LiveProvider() {
   /** Router that the 401 handler navigates. */
   const router = useRouter();
   useEffect(() => {
-    /** Invalidation of call queries, throttled. */
-    const calls = throttleTrailing(() => invalidatePrefix(queryClient, "/calls"), INVALIDATE_MS);
+    /** Invalidation of the call queries that are not long-window statistics, throttled. */
+    const calls = throttleTrailing(
+      () => invalidatePrefix(queryClient, "/calls", (key) => !isLongWindowCallQuery(key)),
+      INVALIDATE_MS,
+    );
+    /** Invalidation of the 24 h and 7 d call statistics, throttled. */
+    const longCalls = throttleTrailing(
+      () => invalidatePrefix(queryClient, "/calls", isLongWindowCallQuery),
+      LONG_WINDOW_INVALIDATE_MS,
+    );
     /** Invalidation of activity queries, throttled. */
     const activity = throttleTrailing(
       () => invalidatePrefix(queryClient, "/activity"),
@@ -109,6 +150,7 @@ export function LiveProvider() {
         }
         if (delta.calls && delta.calls.length > 0) {
           calls.call();
+          longCalls.call();
         }
         if (delta.activity && delta.activity.length > 0) {
           activity.call();
@@ -121,6 +163,7 @@ export function LiveProvider() {
       connection.stop();
       clearTimeout(feedTimer);
       calls.cancel();
+      longCalls.cancel();
       activity.cancel();
       feeds.cancel();
       current = undefined;

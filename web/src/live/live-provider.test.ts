@@ -1,12 +1,16 @@
 /**
  * Contract: `invalidateServers` marks the server list and the detail and capability queries of the
- * changed servers stale, and no other server's detail or capability query.
- * Defect: a prefix invalidation refetches the capabilities of every server on each state change.
+ * changed servers stale, and no other server's detail or capability query. `isLongWindowCallQuery`
+ * is true only for 24 h and 7 d call statistics and summary queries, so the 5 s call throttle and
+ * the 60 s long-window throttle each match their own queries.
+ * Defect: a prefix invalidation refetches the capabilities of every server on each state change;
+ * a wrong long-window predicate refetches 7 d statistics every 5 s, or never refreshes the call
+ * list or 1 h statistics.
  * No stronger test covers this: no other test runs the live provider.
  */
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
-import { invalidateServers } from "./live-provider";
+import { invalidateServers, isLongWindowCallQuery } from "./live-provider";
 
 describe("invalidateServers", () => {
   it("invalidates the list and the changed servers only", () => {
@@ -30,5 +34,21 @@ describe("invalidateServers", () => {
       "/servers/a",
       "/servers/a/capabilities",
     ]);
+  });
+});
+
+describe("isLongWindowCallQuery", () => {
+  /** Query key and the expected result for each case. */
+  const cases: [readonly unknown[], boolean][] = [
+    [["/calls/summary", { window: "1h" }], false],
+    [["/calls/summary", { window: "24h" }], true],
+    [["/calls/stats", { window: "7d" }], true],
+    [["/calls", { window: "7d" }], false],
+    [["/calls/summary", {}], false],
+    [["/calls/summary"], false],
+    [["/callsX", { window: "7d" }], false],
+  ];
+  it.each(cases)("%j -> %s", (key, expected) => {
+    expect(isLongWindowCallQuery(key)).toBe(expected);
   });
 });
