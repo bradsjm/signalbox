@@ -176,6 +176,17 @@ export function setServerScope(
 }
 
 /**
+ * Returns the tool names that a server's selection includes, as the start of a tool edit: every
+ * listed tool under a server rule, else the tool rules, including orphan names that the server no
+ * longer lists. Unlike `checkedTools`, it keeps orphan names, so an edit does not drop their rules.
+ */
+function selectedNames(tree: ProfileTree, server: TreeServer): string[] {
+  /** Selection of the server, if any. */
+  const selection = tree.servers[server.id];
+  return selection?.full ? server.tools : (selection?.tools ?? []);
+}
+
+/**
  * Returns a tree with one tool checked or unchecked. The result is always explicit tool rules: a
  * server rule turns into tool rules when one of its tools is unchecked, and checking every tool
  * never turns back into a server rule, because only the `all` scope may include tools that the
@@ -190,10 +201,8 @@ export function setToolChecked(
   if (checked && tree.servers[server.id]?.full) {
     return tree;
   }
-  /** Tools included before the change; unknown names that a tool rule keeps stay in the list. */
-  const current = tree.servers[server.id]?.full
-    ? server.tools
-    : (tree.servers[server.id]?.tools ?? []);
+  /** Tools included before the change. */
+  const current = selectedNames(tree, server);
   /** Tools included after the change. */
   const next = checked
     ? current.includes(toolName)
@@ -210,9 +219,7 @@ export function setToolChecked(
  */
 export function checkTools(tree: ProfileTree, server: TreeServer, names: string[]): ProfileTree {
   /** Tools included before the change. */
-  const current = tree.servers[server.id]?.full
-    ? server.tools
-    : (tree.servers[server.id]?.tools ?? []);
+  const current = selectedNames(tree, server);
   /** Names that the selection does not include yet. */
   const added = names.filter((name) => !current.includes(name));
   if (added.length === 0) {
