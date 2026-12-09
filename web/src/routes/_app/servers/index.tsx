@@ -16,9 +16,13 @@ export const Route = createFileRoute("/_app/servers/")({
       inspect: text(search.inspect),
       add: flag(search.add),
     }),
-  /** Starts the server list. */
-  loader: ({ context }) =>
-    Promise.all([context.queryClient.prefetchQuery(getListServersQueryOptions())]),
+  /**
+   * Starts the server list.
+   * It starts the prefetches without waiting, so navigation never waits for data or retries.
+   */
+  loader: ({ context }) => {
+    void Promise.all([context.queryClient.prefetchQuery(getListServersQueryOptions())]);
+  },
   /** Renders the Servers page. */
   component: ServersPage,
 });

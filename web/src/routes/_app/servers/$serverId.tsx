@@ -59,12 +59,16 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
         "settings",
       ]) ?? "overview",
   }),
-  /** Starts the server and the settings that the Overview tab reads. */
-  loader: ({ context, params }) =>
-    Promise.all([
+  /**
+   * Starts the server and the settings that the Overview tab reads.
+   * It starts the prefetches without waiting, so navigation never waits for data or retries.
+   */
+  loader: ({ context, params }) => {
+    void Promise.all([
       context.queryClient.prefetchQuery(getGetServerQueryOptions(params.serverId)),
       context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
-    ]),
+    ]);
+  },
   /** Renders the header and the tabs. */
   component: ServerPage,
 });

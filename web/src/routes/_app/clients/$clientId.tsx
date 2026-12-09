@@ -40,13 +40,17 @@ export const Route = createFileRoute("/_app/clients/$clientId")({
   validateSearch: (search: Record<string, unknown>) => ({
     tab: oneOf(search.tab, ["overview", "usage", "connect", "access", "activity"]) ?? "overview",
   }),
-  /** Starts the client and the lists that its tabs need. */
-  loader: ({ context, params }) =>
-    Promise.all([
+  /**
+   * Starts the client and the lists that its tabs need.
+   * It starts the prefetches without waiting, so navigation never waits for data or retries.
+   */
+  loader: ({ context, params }) => {
+    void Promise.all([
       context.queryClient.prefetchQuery(getGetClientQueryOptions(params.clientId)),
       context.queryClient.prefetchQuery(getListServersQueryOptions()),
       context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
-    ]),
+    ]);
+  },
   /** Renders the header and the tabs. */
   component: ClientPage,
 });

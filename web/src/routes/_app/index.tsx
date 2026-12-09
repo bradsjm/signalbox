@@ -36,13 +36,17 @@ export const Route = createFileRoute("/_app/")({
   /** Search parameter `window` defaults to one hour when absent. */
   validateSearch: (search: Record<string, unknown>) =>
     optional({ window: oneOf(search.window, ["1h", "24h", "7d"]) }),
-  /** Starts the lists that the dashboard needs, so they load with the route code. */
-  loader: ({ context }) =>
-    Promise.all([
+  /**
+   * Starts the lists that the dashboard needs, so they load with the route code.
+   * It starts the prefetches without waiting, so navigation never waits for data or retries.
+   */
+  loader: ({ context }) => {
+    void Promise.all([
       context.queryClient.prefetchQuery(getListServersQueryOptions()),
       context.queryClient.prefetchQuery(getListClientsQueryOptions()),
       context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
-    ]),
+    ]);
+  },
   /** Renders the dashboard. */
   component: Dashboard,
 });

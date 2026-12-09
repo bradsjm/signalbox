@@ -11,13 +11,17 @@ import { flag, optional } from "@/routes/-search";
 export const Route = createFileRoute("/_app/clients/")({
   /** URL state of the page: `add` opens the New client dialog, for example from the command palette. */
   validateSearch: (search: Record<string, unknown>) => optional({ add: flag(search.add) }),
-  /** Starts the lists that the Clients page needs. */
-  loader: ({ context }) =>
-    Promise.all([
+  /**
+   * Starts the lists that the Clients page needs.
+   * It starts the prefetches without waiting, so navigation never waits for data or retries.
+   */
+  loader: ({ context }) => {
+    void Promise.all([
       context.queryClient.prefetchQuery(getListClientsQueryOptions()),
       context.queryClient.prefetchQuery(getListProfilesQueryOptions()),
       context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
-    ]),
+    ]);
+  },
   /** Renders the Clients page. */
   component: ClientsPage,
 });

@@ -76,14 +76,18 @@ export const Route = createFileRoute("/_app/topology")({
       active: flag(search.active),
       view: oneOf(search.view, ["graph", "table"]),
     }),
-  /** Starts the lists that the topology needs. */
-  loader: ({ context }) =>
-    Promise.all([
+  /**
+   * Starts the lists that the topology needs.
+   * It starts the prefetches without waiting, so navigation never waits for data or retries.
+   */
+  loader: ({ context }) => {
+    void Promise.all([
       context.queryClient.prefetchQuery(getListClientsQueryOptions()),
       context.queryClient.prefetchQuery(getListServersQueryOptions()),
       context.queryClient.prefetchQuery(getListProfilesQueryOptions()),
       context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
-    ]),
+    ]);
+  },
   /** Renders the Topology page. */
   component: TopologyPage,
 });

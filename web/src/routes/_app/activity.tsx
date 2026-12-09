@@ -62,13 +62,17 @@ export const Route = createFileRoute("/_app/activity")({
       tool: text(search.tool),
     }),
   }),
-  /** Starts the lists that the filters need; the feeds load their own pages. */
-  loader: ({ context }) =>
-    Promise.all([
+  /**
+   * Starts the lists that the filters need; the feeds load their own pages.
+   * It starts the prefetches without waiting, so navigation never waits for data or retries.
+   */
+  loader: ({ context }) => {
+    void Promise.all([
       context.queryClient.prefetchQuery(getListClientsQueryOptions()),
       context.queryClient.prefetchQuery(getListServersQueryOptions()),
       context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
-    ]),
+    ]);
+  },
   /** Renders the Activity page. */
   component: ActivityPage,
 });

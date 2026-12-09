@@ -27,9 +27,13 @@ export const Route = createFileRoute("/_app/settings")({
       oneOf(search.section, ["general", "security", "docker", "secrets", "data", "about"]) ??
       "general",
   }),
-  /** Starts the settings that most sections read. */
-  loader: ({ context }) =>
-    Promise.all([context.queryClient.prefetchQuery(getGetSettingsQueryOptions())]),
+  /**
+   * Starts the settings that most sections read.
+   * It starts the prefetches without waiting, so navigation never waits for data or retries.
+   */
+  loader: ({ context }) => {
+    void Promise.all([context.queryClient.prefetchQuery(getGetSettingsQueryOptions())]);
+  },
   /** Renders the tabs. */
   component: SettingsPage,
 });
