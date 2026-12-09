@@ -127,7 +127,13 @@ export function DataTable<TData extends RowData>({
     <div className="sb-surface overflow-clip">
       <Table
         // The wrapper scrolls sideways on narrow screens, so it is a named, focusable region.
-        containerProps={{ role: "region", "aria-label": caption, tabIndex: 0 }}
+        containerProps={{
+          role: "region",
+          "aria-label": caption,
+          tabIndex: 0,
+          className:
+            "outline-none focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset",
+        }}
       >
         <caption className="sr-only">{caption}</caption>
         <TableHeader>

@@ -353,18 +353,21 @@
       z-index: 1;
     }
   }
+}
 
-  /* Without anchor positioning, the selected radio draws its own thumb. */
-  @supports not (position-anchor: --a) {
-    .sb-segmented {
-      &::before {
-        content: none;
-      }
+/*
+ * Without anchor positioning, the selected radio draws its own thumb. The rule is unlayered, so it
+ * wins over the radio's `border-transparent` utility.
+ */
+@supports not (position-anchor: --a) {
+  .sb-segmented {
+    &::before {
+      content: none;
+    }
 
-      & > [data-checked] {
-        border: 1px solid var(--border);
-        background-color: var(--card);
-      }
+    & > [data-checked] {
+      border: 1px solid var(--border);
+      background-color: var(--card);
     }
   }
 }

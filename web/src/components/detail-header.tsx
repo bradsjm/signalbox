@@ -61,9 +61,9 @@ export function DetailHeader({
       </Link>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {icon ? <span className="flex size-6 items-center justify-center">{icon}</span> : null}
-        <div className="grid min-w-0 gap-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="sb-title truncate">{title}</h1>
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h1 className="sb-title max-w-full truncate">{title}</h1>
             {status}
           </div>
           {subtitle ? (

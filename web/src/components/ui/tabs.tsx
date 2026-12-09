@@ -53,7 +53,7 @@ function TabsList({
       <TabsPrimitive.Indicator
         data-slot="tabs-indicator"
         className={cn(
-          "pointer-events-none absolute duration-200 ease-out motion-safe:transition-[translate,width,height]",
+          "pointer-events-none absolute motion-safe:transition-[translate,width,height] motion-safe:duration-200 motion-safe:ease-out",
           variant === "line"
             ? "bottom-[-1px] left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-primary"
             : "top-0.5 left-0 z-0 h-[calc(100%-4px)] w-(--active-tab-width) translate-x-(--active-tab-left) rounded-xs border border-border bg-card shadow-xs",
