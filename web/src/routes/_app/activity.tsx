@@ -187,7 +187,7 @@ function ActivityPage() {
             }}
             clients={clients.data}
             servers={servers.data}
-            onFilterTool={(call) => update({ server: call.serverId, tool: call.name })}
+            onFilterTool={(call) => update({ server: call.serverId || undefined, tool: call.name })}
           />
         </TabsContent>
         <TabsContent value="events" className="grid gap-3">

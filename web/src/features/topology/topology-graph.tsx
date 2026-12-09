@@ -61,10 +61,8 @@ const GLOW_WINDOW_MS = 1000;
  */
 const FIT_OPTIONS = { padding: { top: 24, x: 32, bottom: 56 }, maxZoom: 1 } as const;
 
-/** Select handler that the edge labels call; the graph provides it. */
-const SelectContext = createContext<((selection: TopologySelection) => void) | undefined>(
-  undefined,
-);
+/** Select handler that the node cards and edge labels call; the graph provides it. */
+const SelectContext = createContext<(selection: TopologySelection) => void>(() => {});
 
 /** Icon of each server source kind. */
 const KIND_ICONS: Record<string, typeof Cloud> = {
@@ -180,10 +178,9 @@ function RouteEdge({
   }
   /** Place of the label on the line. */
   const at = data.labelAt;
-  if (data.calls === 0 && onSelect) {
-    // On the Topology page an idle edge is only its line: a click on it still opens the route, and
-    // the Table view lists every route with its count. The read-only Dashboard graph keeps its
-    // "0 calls" labels, which the A5 live spec reads.
+  if (data.calls === 0) {
+    // An idle edge is only its line: a click on it still opens the route, and the Table view lists
+    // every route with its count.
     return <BaseEdge id={id} path={path} style={style} interactionWidth={interactionWidth} />;
   }
   /** Label text and style, shared by the button and the plain variant. */
@@ -218,7 +215,7 @@ function RouteEdge({
       <EdgeLabelRenderer>
         <div className="nodrag nopan pointer-events-auto absolute" style={labelStyle}>
           <Tooltip>
-            {onSelect && selection ? (
+            {selection ? (
               <TooltipTrigger
                 render={
                   <button
@@ -259,9 +256,8 @@ type NodeCardProps = {
 };
 
 /**
- * Card of a client or server node. With a select handler the card is one button named by its content, so the keyboard
- * reaches it with Tab and opens the details with Enter or Space, as a click does. Without a
- * handler (the read-only Dashboard graph) it is a plain block.
+ * Card of a client or server node: one button named by its content, so the keyboard reaches it
+ * with Tab and opens the details with Enter or Space, as a click does.
  */
 function NodeCard({ selection, children }: NodeCardProps) {
   /** Select handler of the graph. */
@@ -269,9 +265,6 @@ function NodeCard({ selection, children }: NodeCardProps) {
   /** Classes of the card. */
   const className =
     "block min-h-14 w-60 rounded-lg border border-border bg-card px-3 py-2 text-left text-card-foreground shadow-[inset_0_1px_0_var(--specular),0_1px_2px_rgb(0_0_0/0.06)]";
-  if (!onSelect) {
-    return <div className={className}>{children}</div>;
-  }
   return (
     <button
       type="button"
@@ -401,15 +394,12 @@ function Legend() {
 
 /** Props of `TopologyGraph`. */
 export type TopologyGraphProps = TopologyInput & {
-  /** Height of the graph in pixels; omit it to fill the height that the parent flex column leaves. */
-  height?: number;
-  /** Called when the user selects a client, server, or edge; omit it for a read-only graph. */
-  onSelect?: ((selection: TopologySelection) => void) | undefined;
+  /** Called when the user selects a client, server, or edge. */
+  onSelect: (selection: TopologySelection) => void;
 };
 
 /** React Flow view of the topology: clients, the gateway, servers, and optionally tools. */
 export function TopologyGraph({
-  height,
   onSelect,
   clients,
   servers,
@@ -449,15 +439,10 @@ export function TopologyGraph({
     .join(",")}`;
   return (
     <SelectContext.Provider value={onSelect}>
-      <div className={height === undefined ? "flex min-h-0 flex-1 flex-col gap-2" : "grid gap-2"}>
-        <div
-          style={height === undefined ? undefined : { height }}
-          className={cn(
-            "relative w-full overflow-hidden rounded-lg border border-border",
-            height === undefined && "min-h-80 flex-1",
-          )}
-        >
-          {/* The flow fills the box; absolute positioning gives it a definite height in fill mode. */}
+      {/* The graph fills the height that the parent flex column leaves. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div className="relative min-h-80 w-full flex-1 overflow-hidden rounded-lg border border-border">
+          {/* The flow fills the box; absolute positioning gives it a definite height. */}
           <div className="absolute inset-0">
             <ReactFlow
               key={layoutKey}
@@ -475,7 +460,7 @@ export function TopologyGraph({
               edgesFocusable={false}
               onEdgeClick={(_, edge: TopologyEdge) => {
                 if (edge.data?.clientId) {
-                  onSelect?.({
+                  onSelect({
                     kind: "edge",
                     clientId: edge.data.clientId,
                     serverId: edge.data.serverId,

@@ -58,7 +58,10 @@ function StepButton({ label, shortcut, onClick, children }: StepButtonProps) {
             size="icon-sm"
             aria-label={label}
             aria-keyshortcuts={shortcut === "↑" ? "ArrowUp" : "ArrowDown"}
-            disabled={!onClick}
+            // aria-disabled keeps focus on the button at the first or last call; disabled would drop
+            // focus to the page and stop the arrow keys of the sheet.
+            aria-disabled={!onClick}
+            className="aria-disabled:cursor-default aria-disabled:opacity-50"
             onClick={onClick}
           />
         }
@@ -109,15 +112,22 @@ export function CallDetailsSheet({
         ["Era", <EraBadge key="era" era={call.era} />],
         [
           "Server",
-          <Link
-            key="server"
-            to="/servers/$serverId"
-            params={{ serverId: call.serverId }}
-            search={{ tab: "overview" }}
-            className="text-link hover:underline"
-          >
-            {serverName}
-          </Link>,
+          // A denied or unknown call has no server, so the row shows a hyphen and no link.
+          call.serverId ? (
+            <Link
+              key="server"
+              to="/servers/$serverId"
+              params={{ serverId: call.serverId }}
+              search={{ tab: "overview" }}
+              className="text-link hover:underline"
+            >
+              {serverName}
+            </Link>
+          ) : (
+            <span key="server" className="text-muted-foreground">
+              -
+            </span>
+          ),
         ],
         [
           "Tool",
@@ -142,7 +152,7 @@ export function CallDetailsSheet({
 
   /** Link to the Logs tab of the server, for an outcome that the server caused. */
   const logsLink =
-    call && SERVER_FAULTS.has(call.outcome) ? (
+    call?.serverId && SERVER_FAULTS.has(call.outcome) ? (
       <Link
         to="/servers/$serverId"
         params={{ serverId: call.serverId }}
