@@ -124,7 +124,8 @@ export function logStream(db: MockDb, id: string, signal: AbortSignal): Response
 /**
  * Returns the `POST /servers/test` stream: pull with layer progress for container kinds, then
  * start, connect, discover, and list, then the result. A remote URL that contains "fail" fails at
- * the connect step, so the error view can be refined too.
+ * the connect step, so the error view can be refined too: "fail-401" is an auth failure,
+ * "fail-404" an HTTP status, "fail-rpc" a JSON-RPC error, and any other "fail" a network failure.
  */
 export function testStream(db: MockDb, body: TestServerRequest, signal: AbortSignal): Response {
   return eventStream(signal, (send, close) => {
@@ -162,14 +163,44 @@ export function testStream(db: MockDb, body: TestServerRequest, signal: AbortSig
           }
         }
       }
-      if (step === "connect" && body.spec.remote?.url.includes("fail")) {
+      /** Remote URL, which selects the simulated failure. */
+      const url = body.spec.remote?.url ?? "";
+      if (step === "connect" && url.includes("fail")) {
         then(900, () => {
           send("step", { name: step, status: "failed" });
-          send("error", {
-            step,
-            reason: "connection refused: dial tcp 203.0.113.7:443",
-            stderrTail: "",
-          });
+          if (url.includes("fail-401")) {
+            send("error", {
+              step,
+              kind: "auth",
+              httpStatus: 401,
+              reason: `upstream: unauthorized at ${url}`,
+              stderrTail: "",
+            });
+          } else if (url.includes("fail-404")) {
+            send("error", {
+              step,
+              kind: "http",
+              httpStatus: 404,
+              reason: `upstream: connect "${url}": calling "initialize": sending "initialize": Not Found`,
+              stderrTail: "",
+            });
+          } else if (url.includes("fail-rpc")) {
+            send("error", {
+              step,
+              kind: "mcp",
+              mcpCode: -32601,
+              mcpMessage: "Method not found: server/discover",
+              reason: `upstream: connect "${url}": calling "initialize": Method not found: server/discover`,
+              stderrTail: "",
+            });
+          } else {
+            send("error", {
+              step,
+              kind: "network",
+              reason: `upstream: connect "${url}": dial tcp 203.0.113.7:443: connect: connection refused`,
+              stderrTail: "",
+            });
+          }
           close();
         });
         return () => timers.forEach(clearTimeout);
@@ -182,7 +213,13 @@ export function testStream(db: MockDb, body: TestServerRequest, signal: AbortSig
       send("result", {
         era: "modern",
         protocolVersion: MODERN_VERSION,
-        serverInfo: { name: body.slug || "mcp-server", version: "1.0.0" },
+        serverInfo: {
+          name: body.slug || "mcp-server",
+          version: "1.0.0",
+          description: "Mock MCP server for UI work.",
+          websiteUrl: "https://example.com/mcp-server",
+        },
+        instructions: "Call list_items before get_item. IDs are case sensitive.",
         tools: (caps.tools ?? []).map((t) => ({ name: t.name, description: t.description ?? "" })),
         prompts: caps.prompts?.length ?? 0,
         resources: caps.resources?.length ?? 0,
