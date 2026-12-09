@@ -62,6 +62,7 @@ Use `bun` for all web package work. Do not use npm, pnpm, or yarn.
 
   `/data`, `*.db*`, and the `signalbox` binary are gitignored. Without `DOCKER_HOST` and without a local socket, the Docker mode is `none`, and only remote servers work.
 - Run the UI dev server with hot reload: `cd web && bun run dev`. Vite proxies `/api` and `/mcp` to `http://localhost:8080`.
+- Run the UI without a gateway (mock mode, for UI refinement): `cd web && bun run dev:mock`. `src/mock/` replaces `fetch` for `/api/v1` with an in-browser gateway: a typical install with seven servers, simulated live traffic and logs, and in-memory changes that a reload resets. `src/main.tsx` loads it only in the `mock` Vite mode, so production builds do not contain it. When you add or change an API operation, update the route in `src/mock/install.ts` and the data in `src/mock/db.ts`.
 - The binary embeds `web/dist/app`. After UI changes, run `cd web && bun run build` before you build or run the Go binary, or the binary serves an old UI.
 
 Environment variables (TDS 9.4):
@@ -133,7 +134,7 @@ Web (`web/`):
 
 - Biome: 2-space indent, 100-column lines, recommended rules, organized imports. Check with `bun run lint`; fix with `bunx biome check --write .`.
 - Biome ignores `src/api/gen`, `src/routeTree.gen.ts`, `src/components/ui` (copied shadcn components), and `dist`.
-- Put routes in `src/routes/` (TanStack file routes), screens in `src/features/<area>/`, shared widgets in `src/components/`, live SSE code in `src/live/`, and API helpers in `src/api/`.
+- Put routes in `src/routes/` (TanStack file routes), screens in `src/features/<area>/`, shared widgets in `src/components/`, live SSE code in `src/live/`, API helpers in `src/api/`, and the mock gateway in `src/mock/`.
 - Call the API through the generated hooks; they route requests through `src/api/fetcher.ts` (`apiFetch`).
 - Write JSDoc comments on declarations and config properties, as the existing files do.
 - The UI never asks the user to edit JSON (TDS 6). Use forms, wizards, and editors.

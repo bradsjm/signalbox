@@ -11,6 +11,14 @@ import { ApiError } from "@/api/errors";
 import { redirectToLogin } from "@/lib/session-redirect";
 import { routeTree } from "./routeTree.gen";
 
+// Mock mode (`bun run dev:mock`) answers the API in the browser. Production builds drop this
+// branch, because Vite replaces the mode with a constant.
+if (import.meta.env.MODE === "mock") {
+  /** Mock gateway module. */
+  const { installMockApi } = await import("./mock/install");
+  installMockApi();
+}
+
 /** Sends the app to `/login` when a request fails because the session is gone. */
 function onSessionLost(error: Error): void {
   if (error instanceof ApiError && error.status === 401) {

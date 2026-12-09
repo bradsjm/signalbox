@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:mock": "vite --mode mock",
     "gen:openapi": "go run ../cmd/signalbox openapi > openapi.json",
     "gen:api": "orval",
     "gen": "bun run gen:openapi && bun run gen:api",

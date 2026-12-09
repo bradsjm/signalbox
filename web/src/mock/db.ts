@@ -1,0 +1,1451 @@
+import type {
+  ActivityEvent,
+  CallRecord,
+  CallStats,
+  CallSummaryItem,
+  CallSummaryResult,
+  Client,
+  ClientBody,
+  ClientLive,
+  ClientWithToken,
+  CreateServerRequest,
+  EdgeLive,
+  LiveDelta,
+  LiveSnapshot,
+  PreviewOutputBody,
+  Profile,
+  ProfileBody,
+  PruneResult,
+  Rule,
+  Secret,
+  Server,
+  ServerCapabilities,
+  ServerLive,
+  ServerSpec,
+  SettingsPatch,
+  ToolEdgeLive,
+  ToolInfo,
+  UpdateServerRequest,
+} from "@/api/gen/signalbox";
+import {
+  DAY,
+  HOUR,
+  isoAgo,
+  MINUTE,
+  MODERN_VERSION,
+  type MockAgent,
+  type MockSecret,
+  type MockSeed,
+  type MockServer,
+} from "./fixtures";
+
+/** Error that a mock handler throws to answer with RFC 9457 problem details. */
+export class HttpError extends Error {
+  /** HTTP status code of the response. */
+  readonly status: number;
+  /** Field errors of the problem. */
+  readonly errors: { location: string; message: string; value?: unknown }[];
+
+  /** Creates an error with a status, a title, and optional field errors. */
+  constructor(
+    status: number,
+    title: string,
+    errors: { location: string; message: string; value?: unknown }[] = [],
+  ) {
+    super(title);
+    this.status = status;
+    this.errors = errors;
+  }
+}
+
+/** Returns a seeded pseudo-random generator (mulberry32), so every reload shows the same data. */
+function seededRandom(seed: number): () => number {
+  /** Generator state. */
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    /** Mixed state. */
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Crockford base-32 alphabet of ULIDs. */
+const ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/** Install tag that container names carry, as the gateway derives it from the install ID. */
+const INSTALL_TAG = "a3f9c1";
+/** Outcomes that count as errors, as `telemetry.IsErrorOutcome` defines them. */
+const NON_ERROR_OUTCOMES = new Set(["ok", "cancelled", "input_required"]);
+/** Window lengths of the call statistics and summaries. */
+const WINDOWS: Record<string, number> = { "1h": HOUR, "24h": DAY, "7d": 7 * DAY };
+/** Number of buckets in the call statistics. */
+const STAT_BUCKETS = 60;
+
+/** Returns true when an outcome counts as an error. */
+function isError(outcome: string): boolean {
+  return !NON_ERROR_OUTCOMES.has(outcome);
+}
+
+/** Returns the nearest-rank 95th percentile of the durations, or 0 for none. */
+function p95(durations: number[]): number {
+  if (durations.length === 0) {
+    return 0;
+  }
+  /** Durations in ascending order. */
+  const sorted = durations.toSorted((a, b) => a - b);
+  return sorted[Math.ceil(sorted.length * 0.95) - 1] ?? 0;
+}
+
+/** Tool that a profile exposes, with its exposed name and its server. */
+type ExposedTool = {
+  /** Exposed name: server slug, separator, tool name. */
+  name: string;
+  /** Server that owns the tool. */
+  entry: MockServer;
+  /** Tool definition. */
+  tool: ToolInfo;
+};
+
+/** Counters of one live edge over the last 60 seconds, 5 minutes, and 60 minutes. */
+type EdgeCounters = Omit<EdgeLive, "clientId" | "serverId" | "inFlight">;
+
+/** Listener of live deltas. */
+export type DeltaListener = (delta: LiveDelta) => void;
+
+/**
+ * In-memory replacement of the gateway state. It answers the admin API, keeps a generated call
+ * history, simulates live traffic, and publishes live deltas the way the gateway does.
+ */
+export class MockDb {
+  /** Seeded random generator. */
+  readonly random: () => number;
+  /** Servers by ID. */
+  readonly servers = new Map<string, MockServer>();
+  /** Profiles in creation order. */
+  profiles: Profile[];
+  /** Clients in creation order. */
+  clients: Client[];
+  /** Agents that generate traffic. */
+  readonly agents: MockAgent[];
+  /** Stored secrets. */
+  secrets: MockSecret[];
+  /** Gateway settings. */
+  settings: MockSeed["settings"];
+  /** Docker engine status. */
+  readonly docker: MockSeed["docker"];
+  /** Admin activity, newest first. */
+  activity: ActivityEvent[];
+  /** Call records, oldest first. */
+  readonly calls: CallRecord[] = [];
+  /** Failure state that a server returns to after each start until its secret or spec changes. */
+  readonly failures = new Map<string, { state: string; reason: string }>();
+  /** True while the admin session is valid. */
+  signedIn = true;
+  /** Gateway start time. */
+  readonly startedAt: string;
+  /** Sequence number of the last published delta. */
+  private seq = 1;
+  /** Live delta listeners. */
+  private readonly listeners = new Set<DeltaListener>();
+  /** Last published state of each edge, by client and server, to publish only changes. */
+  private readonly sentEdges = new Map<string, EdgeLive>();
+  /** Last published state of each tool edge, by client, server, and tool. */
+  private readonly sentToolEdges = new Map<string, ToolEdgeLive>();
+  /** Start or stop generation of each server; a newer start or stop cancels pending steps. */
+  private readonly generations = new Map<string, number>();
+  /** Number of orphaned objects that the next prune removes. */
+  private orphans: PruneResult = { containers: 1, networks: 1, volumes: 0 };
+
+  /** Creates the database from a seed and generates seven days of call history before `now`. */
+  constructor(seed: MockSeed, now: number) {
+    this.random = seededRandom(20261209);
+    /** One seed server. */
+    for (const entry of seed.servers) {
+      this.servers.set(entry.server.id, entry);
+    }
+    this.profiles = seed.profiles;
+    this.clients = seed.clients;
+    this.agents = seed.agents;
+    this.secrets = seed.secrets;
+    this.settings = seed.settings;
+    this.docker = seed.docker;
+    this.activity = seed.activity;
+    this.startedAt = isoAgo(now, 3 * DAY + 5 * HOUR);
+    /** The Linear server fails with NeedsAuth until its token changes. */
+    const linear = [...this.servers.values()].find((e) => e.server.status.state === "NeedsAuth");
+    if (linear) {
+      this.failures.set(linear.server.id, {
+        state: linear.server.status.state,
+        reason: linear.server.status.reason,
+      });
+    }
+    this.generateHistory(now);
+  }
+
+  // ---- Helpers ----
+
+  /** Returns a new ULID-shaped ID. */
+  newId(): string {
+    /** Time part, 10 characters. */
+    let time = "";
+    /** Remaining time value to encode. */
+    let value = Date.now();
+    /** Position of one time character. */
+    for (let i = 0; i < 10; i++) {
+      time = ULID_ALPHABET[value % 32] + time;
+      value = Math.floor(value / 32);
+    }
+    /** Random part, 16 characters. */
+    let rest = "";
+    /** Position of one random character. */
+    for (let i = 0; i < 16; i++) {
+      rest += ULID_ALPHABET[Math.floor(this.random() * 32)];
+    }
+    return time + rest;
+  }
+
+  /** Returns a random element weighted by `weight`, or undefined for an empty list. */
+  private pick<T>(items: T[], weight: (item: T) => number): T | undefined {
+    /** Sum of all weights. */
+    const total = items.reduce((sum, item) => sum + weight(item), 0);
+    /** Random point in the weight range. */
+    let point = this.random() * total;
+    /** One candidate item. */
+    for (const item of items) {
+      point -= weight(item);
+      if (point < 0) {
+        return item;
+      }
+    }
+    return items.at(-1);
+  }
+
+  /** Returns a standard normal random value (Box-Muller). */
+  private gaussian(): number {
+    return Math.sqrt(-2 * Math.log(1 - this.random())) * Math.cos(2 * Math.PI * this.random());
+  }
+
+  /** Returns the server or throws 404. */
+  serverEntry(id: string): MockServer {
+    /** Stored server. */
+    const entry = this.servers.get(id);
+    if (!entry) {
+      throw new HttpError(404, "server not found");
+    }
+    return entry;
+  }
+
+  /** Returns the profile or throws 404. */
+  profile(id: string): Profile {
+    /** Stored profile. */
+    const found = this.profiles.find((p) => p.id === id);
+    if (!found) {
+      throw new HttpError(404, "profile not found");
+    }
+    return found;
+  }
+
+  /** Returns the client or throws 404. */
+  client(id: string): Client {
+    /** Stored client. */
+    const found = this.clients.find((c) => c.id === id);
+    if (!found) {
+      throw new HttpError(404, "client not found");
+    }
+    return found;
+  }
+
+  /** Returns the secret or throws 404. */
+  private secretEntry(id: string): MockSecret {
+    /** Stored secret. */
+    const found = this.secrets.find((s) => s.id === id);
+    if (!found) {
+      throw new HttpError(404, "secret not found");
+    }
+    return found;
+  }
+
+  /** Records an admin activity event and publishes it. */
+  private audit(type: string, subjectType: string, subjectId: string, summary: string): void {
+    /** New event. */
+    const event: ActivityEvent = {
+      id: this.newId(),
+      at: new Date().toISOString(),
+      actor: "admin",
+      type,
+      subjectType,
+      subjectId,
+      summary,
+    };
+    this.activity.unshift(event);
+    this.publish({ activity: [event] });
+  }
+
+  // ---- Live deltas ----
+
+  /** Adds a listener of live deltas and returns the function that removes it. */
+  subscribe(listener: DeltaListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Publishes one delta with the given changes to every listener. */
+  private publish(changes: Partial<LiveDelta>): void {
+    this.seq += 1;
+    /** Complete delta. */
+    const delta: LiveDelta = {
+      seq: this.seq,
+      at: new Date().toISOString(),
+      calls: [],
+      callsTruncated: false,
+      edges: [],
+      toolEdges: [],
+      activity: [],
+      clients: [],
+      servers: [],
+      ...changes,
+    };
+    /** One delta listener. */
+    for (const listener of this.listeners) {
+      listener(delta);
+    }
+  }
+
+  /** Returns the live state of one server. */
+  private serverLive(entry: MockServer): ServerLive {
+    return {
+      id: entry.server.id,
+      state: entry.server.status.state,
+      healthy: entry.server.status.healthy,
+    };
+  }
+
+  /** Returns the full live state, as the first event of `GET /live` carries it. */
+  snapshot(now: number): LiveSnapshot {
+    /** Edges with calls in the last 60 minutes. */
+    const edges = this.edges(now);
+    return {
+      seq: this.seq,
+      at: new Date(now).toISOString(),
+      clients: this.clientsLive(now),
+      servers: [...this.servers.values()].map((entry) => this.serverLive(entry)),
+      edges: edges.edges,
+      toolEdges: edges.toolEdges.toSorted((a, b) => b.calls60m - a.calls60m).slice(0, 50),
+    };
+  }
+
+  /** Returns the live state of every client that has made a call. */
+  private clientsLive(now: number, only?: Set<string>): ClientLive[] {
+    /** Live clients. */
+    const result: ClientLive[] = [];
+    /** One agent and its client. */
+    for (const agent of this.agents) {
+      if (only && !only.has(agent.clientId)) {
+        continue;
+      }
+      /** Client of the agent; a deleted client has no live state. */
+      const client = this.clients.find((c) => c.id === agent.clientId);
+      if (!client?.lastSeenAt) {
+        continue;
+      }
+      /** Time since the last call. */
+      const age = now - Date.parse(client.lastSeenAt);
+      /** Open sessions: agents that still run keep one session open. */
+      const sessions = agent.quietForMs === 0 ? 1 : 0;
+      result.push({
+        id: client.id,
+        agentName: agent.agentName,
+        agentVersion: agent.agentVersion,
+        era: agent.era,
+        lastSeen: client.lastSeenAt,
+        openSessions: sessions,
+        presence: sessions > 0 || age < MINUTE ? "active" : age < DAY ? "idle" : "offline",
+      });
+    }
+    return result;
+  }
+
+  /** Computes the client-server edges and tool edges from the calls of the last 60 minutes. */
+  private edges(now: number): { edges: EdgeLive[]; toolEdges: ToolEdgeLive[] } {
+    /** Counters and durations by edge key. */
+    const edgeMap = new Map<string, EdgeCounters & { durations: number[] }>();
+    /** Counters and durations by tool edge key. */
+    const toolMap = new Map<string, EdgeCounters & { durations: number[]; tool: string }>();
+    /** Adds one call to a counter set. */
+    const add = (c: EdgeCounters & { durations: number[] }, call: CallRecord, at: number) => {
+      /** True for an error outcome. */
+      const failed = isError(call.outcome) ? 1 : 0;
+      c.calls60m += 1;
+      c.errors60m += failed;
+      if (at >= now - 5 * MINUTE) {
+        c.calls5m += 1;
+        c.errors5m += failed;
+      }
+      if (at >= now - MINUTE) {
+        c.calls60s += 1;
+        c.errors60s += failed;
+      }
+      c.durations.push(call.durationMs);
+      // Calls arrive newest first, so the first call of each kind sets the last-call fields.
+      if (call.kind === "tool" && !c.lastTool) {
+        c.lastTool = call.name;
+      }
+      if (!c.lastCallAt) {
+        c.lastCallAt = call.startedAt;
+      }
+    };
+    /** Returns empty counters. */
+    const empty = (): EdgeCounters & { durations: number[] } => ({
+      calls60s: 0,
+      errors60s: 0,
+      calls5m: 0,
+      errors5m: 0,
+      calls60m: 0,
+      errors60m: 0,
+      p95Ms: 0,
+      lastTool: "",
+      lastCallAt: "",
+      durations: [],
+    });
+    /** Index of one call, from the newest. */
+    for (let i = this.calls.length - 1; i >= 0; i--) {
+      /** One call, newest first. */
+      const call = this.calls[i];
+      if (!call) {
+        continue;
+      }
+      /** Start time of the call. */
+      const at = Date.parse(call.startedAt);
+      if (at < now - HOUR) {
+        break;
+      }
+      /** Edge key. */
+      const key = `${call.clientId} ${call.serverId}`;
+      if (!call.serverId) {
+        continue;
+      }
+      /** Counters of the edge. */
+      const edge = edgeMap.get(key) ?? empty();
+      edgeMap.set(key, edge);
+      add(edge, call, at);
+      if (call.kind === "tool") {
+        /** Tool edge key. */
+        const toolKey = `${key} ${call.name}`;
+        /** Counters of the tool edge. */
+        const toolEdge = toolMap.get(toolKey) ?? { ...empty(), tool: call.name };
+        toolMap.set(toolKey, toolEdge);
+        add(toolEdge, call, at);
+      }
+    }
+    /** Returns the edge fields of a counter set, with the p95 in place of the durations. */
+    const finish = ({ durations, ...rest }: EdgeCounters & { durations: number[] }) => ({
+      ...rest,
+      p95Ms: p95(durations),
+    });
+    return {
+      edges: [...edgeMap].map(([key, c]) => {
+        /** Client and server of the edge. */
+        const [clientId = "", serverId = ""] = key.split(" ");
+        /** One call is in flight on an edge whose last call started in the last 3 seconds. */
+        const inFlight = Date.parse(c.lastCallAt) >= now - 3_000 ? 1 : 0;
+        return { clientId, serverId, inFlight, ...finish(c) };
+      }),
+      toolEdges: [...toolMap].map(([key, { tool, ...counters }]) => {
+        /** Client and server of the tool edge. */
+        const [clientId = "", serverId = ""] = key.split(" ");
+        return { clientId, serverId, tool, ...finish(counters) };
+      }),
+    };
+  }
+
+  // ---- Traffic ----
+
+  /** Returns the tools that a set of rules exposes, like `policy.BuildProfileView`. */
+  exposedTools(rules: Rule[] | null): ExposedTool[] {
+    /** Exposed tools, ordered by server slug and then by tool order. */
+    const result: ExposedTool[] = [];
+    /** Servers ordered by slug. */
+    const ordered = [...this.servers.values()].toSorted((a, b) =>
+      a.server.slug.localeCompare(b.server.slug),
+    );
+    /** One server, in slug order. */
+    for (const entry of ordered) {
+      if (!entry.server.enabled || !entry.server.capabilities.fetchedAt) {
+        continue;
+      }
+      /** True when a rule exposes every tool of the server. */
+      const all = (rules ?? []).some(
+        (r) => r.kind === "all" || (r.kind === "server" && r.serverId === entry.server.id),
+      );
+      /** Tool names that tool rules expose. */
+      const allowed = new Set(
+        (rules ?? [])
+          .filter((r) => r.kind === "tool" && r.serverId === entry.server.id)
+          .map((r) => r.toolName),
+      );
+      /** One cached tool of the server. */
+      for (const tool of entry.caps.tools ?? []) {
+        if ((all || allowed.has(tool.name)) && tool.enabled) {
+          result.push({
+            name: entry.server.slug + this.settings.toolSeparator + tool.name,
+            entry,
+            tool,
+          });
+        }
+      }
+    }
+    return result;
+  }
+
+  /** Creates one call of an agent at time `at`, or undefined when its profile exposes nothing. */
+  private makeCall(agent: MockAgent, at: number): CallRecord | undefined {
+    /** Client of the agent. */
+    const client = this.clients.find((c) => c.id === agent.clientId);
+    if (!client) {
+      return undefined;
+    }
+    /** Tools of the client's profile. */
+    const tools = this.exposedTools(
+      this.profiles.find((p) => p.id === client.profileId)?.rules ?? [],
+    );
+    /** Chosen tool; earlier tools of a server are more popular. */
+    const chosen = this.pick(tools, (t) => {
+      /** Position of the tool in its server. */
+      const index = t.entry.caps.tools?.indexOf(t.tool) ?? 0;
+      return t.entry.weight / (index + 1) ** 0.8;
+    });
+    if (!chosen) {
+      return undefined;
+    }
+    /** Server of the call. */
+    const { server, caps } = chosen.entry;
+    /** Kind and exposed name of the call. */
+    let kind = "tool";
+    /** Exposed name of the call. */
+    let name = chosen.name;
+    /** Roll for the kind of the call. */
+    const roll = this.random();
+    if (caps.prompts?.length && roll < 0.04) {
+      kind = "prompt";
+      name = server.slug + this.settings.toolSeparator + (caps.prompts[0]?.name ?? "prompt");
+    } else if (caps.resources?.length && roll < 0.1) {
+      kind = "resource";
+      name = caps.resources[Math.floor(this.random() * caps.resources.length)]?.uri ?? "";
+    }
+    /** Duration around the server's typical latency. */
+    let durationMs = Math.max(
+      3,
+      Math.round(chosen.entry.latencyMs * Math.exp(this.gaussian() * 0.55)),
+    );
+    /** Outcome of the call. */
+    let outcome = "ok";
+    /** Error text of the call. */
+    let error = "";
+    /** True when the server was not ready at the call time. */
+    const notReady = server.status.state !== "Ready" && at >= Date.parse(server.status.changedAt);
+    /** Roll for the outcome. */
+    const fate = this.random();
+    if (notReady) {
+      outcome = "not_ready";
+      error = `server ${server.slug} is ${server.status.state}`;
+      durationMs = Math.round(1 + this.random() * 3);
+    } else if (fate < 0.02) {
+      outcome = "tool_error";
+      error = chosen.tool.readOnly ? "resource not found" : "permission denied by upstream";
+    } else if (fate < 0.023) {
+      outcome = "timeout";
+      error = `call exceeded the timeout of ${server.callTimeoutMs / 1000} s`;
+      durationMs = server.callTimeoutMs;
+    } else if (fate < 0.027) {
+      outcome = "protocol_error";
+      error = "upstream closed the connection";
+    } else if (fate < 0.035) {
+      outcome = "cancelled";
+    } else if (fate < 0.042 && agent.era === "modern") {
+      outcome = "input_required";
+    }
+    return {
+      id: this.newId(),
+      startedAt: new Date(at).toISOString(),
+      durationMs,
+      clientId: client.id,
+      agentName: agent.agentName,
+      agentVersion: agent.agentVersion,
+      era: agent.era,
+      serverId: server.id,
+      kind,
+      name,
+      outcome,
+      error,
+    };
+  }
+
+  /** Generates seven days of calls with a day and night rhythm. */
+  private generateHistory(now: number): void {
+    /** Time of the next call. */
+    let at = now - 7 * DAY;
+    while (at < now) {
+      /** Local hour of the call time. */
+      const hour = new Date(at).getHours();
+      /** Mean gap between calls at this hour, in milliseconds. */
+      const gap = hour >= 9 && hour < 18 ? 25_000 : hour >= 18 && hour < 23 ? 60_000 : 200_000;
+      at += -Math.log(1 - this.random()) * gap;
+      /** Agents that were running at this time. */
+      const running = this.agents.filter((a) => at <= now - a.quietForMs);
+      /** Agent that makes the call. */
+      const agent = this.pick(running, (a) => a.weight);
+      /** New call. */
+      const call = agent && at < now ? this.makeCall(agent, at) : undefined;
+      if (call) {
+        this.calls.push(call);
+      }
+    }
+    /** One client whose last-seen time comes from the history. */
+    for (const client of this.clients) {
+      client.lastSeenAt = this.calls.findLast((c) => c.clientId === client.id)?.startedAt;
+    }
+  }
+
+  /** Simulates one second of live traffic and publishes the changes. */
+  tick(now: number): void {
+    /** Agents that still run. */
+    const running = this.agents.filter((a) => a.quietForMs === 0);
+    /** Number of new calls in this tick: about six per minute, sometimes in a burst. */
+    const count = this.random() < 0.9 ? 0 : this.random() < 0.7 ? 1 : 2;
+    /** New calls. */
+    const fresh: CallRecord[] = [];
+    /** Number of the new call in this tick. */
+    for (let i = 0; i < count; i++) {
+      /** Agent that makes the call. */
+      const agent = this.pick(running, (a) => a.weight);
+      /** New call; it ends now. */
+      const call = agent ? this.makeCall(agent, now) : undefined;
+      if (call) {
+        call.startedAt = new Date(now - Math.min(call.durationMs, 5_000)).toISOString();
+        fresh.push(call);
+      }
+    }
+    fresh.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    this.calls.push(...fresh);
+    // Live calls may start before the newest stored call; keep the list ordered by start time.
+    this.calls.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    /** Clients with new calls. */
+    const touchedClients = new Set(fresh.map((c) => c.clientId));
+    /** One new call. */
+    for (const call of fresh) {
+      /** Client of the call. */
+      const client = this.clients.find((c) => c.id === call.clientId);
+      if (client) {
+        client.lastSeenAt = new Date(now).toISOString();
+      }
+    }
+    /** Edges and tool edges with their counters at this tick. */
+    const current = this.edges(now);
+    // Like the gateway, a delta carries every edge whose counters changed, so the counters of
+    // idle edges also fall back to zero.
+    this.publish({
+      calls: fresh,
+      clients: this.clientsLive(now, touchedClients),
+      edges: changedEdges(this.sentEdges, current.edges, (e) => `${e.clientId} ${e.serverId}`),
+      toolEdges: changedEdges(
+        this.sentToolEdges,
+        current.toolEdges,
+        (e) => `${e.clientId} ${e.serverId} ${e.tool}`,
+      ),
+    });
+  }
+
+  // ---- Calls and activity queries ----
+
+  /** Lists calls newest first with the filters and the offset cursor of `GET /calls`. */
+  listCalls(query: URLSearchParams): { items: CallRecord[]; nextCursor?: string } {
+    /** Filter values. */
+    const [clientId, serverId, outcome, kind, from, to] = [
+      "clientId",
+      "serverId",
+      "outcome",
+      "kind",
+      "from",
+      "to",
+    ].map((key) => query.get(key) || undefined);
+    /** Matching calls, newest first. */
+    const matching = this.calls
+      .filter(
+        (c) =>
+          (!clientId || c.clientId === clientId) &&
+          (!serverId || c.serverId === serverId) &&
+          (!outcome || c.outcome === outcome) &&
+          (!kind || c.kind === kind) &&
+          (!from || c.startedAt >= new Date(from).toISOString()) &&
+          (!to || c.startedAt < new Date(to).toISOString()),
+      )
+      .toReversed();
+    return page(matching, query);
+  }
+
+  /** Returns one call or throws 404. */
+  call(id: string): CallRecord {
+    /** Stored call. */
+    const found = this.calls.find((c) => c.id === id);
+    if (!found) {
+      throw new HttpError(404, "call not found");
+    }
+    return found;
+  }
+
+  /** Returns the 60-bucket statistics of `GET /calls/stats`. */
+  callStats(query: URLSearchParams, now: number): CallStats {
+    /** Window name. */
+    const window = query.get("window") ?? "1h";
+    /** Window length. */
+    const length = WINDOWS[window] ?? HOUR;
+    /** Bucket length. */
+    const width = length / STAT_BUCKETS;
+    /** End of the open last bucket. */
+    const end = (Math.floor(now / width) + 1) * width;
+    /** Start of the first bucket. */
+    const start = end - length;
+    /** Buckets with their durations. */
+    const buckets = Array.from({ length: STAT_BUCKETS }, (_, i) => ({
+      start: new Date(start + i * width).toISOString(),
+      calls: 0,
+      errors: 0,
+      durations: [] as number[],
+    }));
+    /** One call in the window. */
+    for (const call of this.filtered(query, start, end)) {
+      /** Bucket of the call. */
+      const bucket = buckets[Math.floor((Date.parse(call.startedAt) - start) / width)];
+      if (bucket) {
+        bucket.calls += 1;
+        bucket.errors += isError(call.outcome) ? 1 : 0;
+        bucket.durations.push(call.durationMs);
+      }
+    }
+    return {
+      window,
+      bucketSeconds: width / 1000,
+      buckets: buckets.map(({ durations, ...b }) => ({ ...b, p95Ms: p95(durations) })),
+    };
+  }
+
+  /** Returns the grouped totals of `GET /calls/summary`. */
+  callSummary(query: URLSearchParams, now: number): CallSummaryResult {
+    /** Window name. */
+    const window = query.get("window") ?? "1h";
+    /** Grouping. */
+    const groupBy = query.get("groupBy") ?? "none";
+    /** Groups by key. */
+    const groups = new Map<
+      string,
+      { item: CallSummaryItem; durations: number[]; clients: Set<string> }
+    >();
+    /** One call in the window. */
+    for (const call of this.filtered(query, now - (WINDOWS[window] ?? HOUR), now)) {
+      /** Group key fields. */
+      const key: CallSummaryItem = {
+        serverId: groupBy === "server" || groupBy === "name" ? call.serverId : "",
+        clientId: groupBy === "client" ? call.clientId : "",
+        kind: groupBy === "name" ? call.kind : "",
+        name: groupBy === "name" ? call.name : "",
+        calls: 0,
+        errors: 0,
+        p95Ms: 0,
+        clients: 0,
+      };
+      /** Map key of the group. */
+      const id = [key.serverId, key.clientId, key.kind, key.name].join(" ");
+      /** Accumulator of the group. */
+      const group = groups.get(id) ?? { item: key, durations: [], clients: new Set() };
+      groups.set(id, group);
+      group.item.calls += 1;
+      group.item.errors += isError(call.outcome) ? 1 : 0;
+      group.durations.push(call.durationMs);
+      group.clients.add(call.clientId);
+    }
+    if (groupBy === "none" && groups.size === 0) {
+      groups.set("", {
+        item: {
+          serverId: "",
+          clientId: "",
+          kind: "",
+          name: "",
+          calls: 0,
+          errors: 0,
+          p95Ms: 0,
+          clients: 0,
+        },
+        durations: [],
+        clients: new Set(),
+      });
+    }
+    return {
+      window,
+      items: [...groups.values()]
+        .map((g) => ({ ...g.item, p95Ms: p95(g.durations), clients: g.clients.size }))
+        .toSorted(
+          (a, b) =>
+            b.calls - a.calls ||
+            a.serverId.localeCompare(b.serverId) ||
+            a.clientId.localeCompare(b.clientId) ||
+            a.kind.localeCompare(b.kind) ||
+            a.name.localeCompare(b.name),
+        ),
+    };
+  }
+
+  /** Returns the calls in `[from, to)` that match the server, client, and kind filters. */
+  private filtered(query: URLSearchParams, from: number, to: number): CallRecord[] {
+    /** Filter values. */
+    const [serverId, clientId, kind] = ["serverId", "clientId", "kind"].map(
+      (key) => query.get(key) || undefined,
+    );
+    /** Window bounds as ISO strings, which sort like times. */
+    const [fromIso, toIso] = [new Date(from).toISOString(), new Date(to).toISOString()];
+    return this.calls.filter(
+      (c) =>
+        c.startedAt >= fromIso &&
+        c.startedAt < toIso &&
+        (!serverId || c.serverId === serverId) &&
+        (!clientId || c.clientId === clientId) &&
+        (!kind || c.kind === kind),
+    );
+  }
+
+  /** Lists activity newest first with the filters and the offset cursor of `GET /activity`. */
+  listActivity(query: URLSearchParams): { items: ActivityEvent[]; nextCursor?: string } {
+    /** Filter values. */
+    const [type, actor, subjectId, from, to] = ["type", "actor", "subjectId", "from", "to"].map(
+      (key) => query.get(key) || undefined,
+    );
+    return page(
+      this.activity.filter(
+        (e) =>
+          (!type || e.type.startsWith(type)) &&
+          (!actor || e.actor === actor) &&
+          (!subjectId || e.subjectId === subjectId) &&
+          (!from || e.at >= new Date(from).toISOString()) &&
+          (!to || e.at < new Date(to).toISOString()),
+      ),
+      query,
+    );
+  }
+
+  // ---- Servers ----
+
+  /** Lists the servers ordered by slug. */
+  listServers(): Server[] {
+    return [...this.servers.values()]
+      .map((e) => e.server)
+      .toSorted((a, b) => a.slug.localeCompare(b.slug));
+  }
+
+  /** Returns the cached definitions of a server. */
+  capabilities(id: string): ServerCapabilities {
+    return this.serverEntry(id).caps;
+  }
+
+  /** Creates a server and starts it when it is enabled. */
+  createServer(body: CreateServerRequest): Server {
+    if ([...this.servers.values()].some((e) => e.server.slug === body.slug)) {
+      throw new HttpError(409, "slug already in use", [
+        { location: "body.slug", message: "already in use", value: body.slug },
+      ]);
+    }
+    /** Index and ID of one requested profile. */
+    for (const [i, id] of (body.profileIds ?? []).entries()) {
+      if (!this.profiles.some((p) => p.id === id)) {
+        throw new HttpError(422, "validation failed", [
+          { location: `body.profileIds[${i}]`, message: "unknown profile" },
+        ]);
+      }
+    }
+    /** Creation time. */
+    const now = new Date().toISOString();
+    /** Cached definitions that the first connect returns. */
+    const caps = probeCapabilities(body.spec, body.slug, this.servers);
+    /** New server. */
+    const entry: MockServer = {
+      server: {
+        id: this.newId(),
+        slug: body.slug,
+        displayName: body.displayName,
+        description: body.description ?? "",
+        icon: body.icon ?? "",
+        enabled: body.enabled,
+        callTimeoutMs: body.callTimeoutMs ?? this.settings.defaultCallTimeoutMs,
+        revision: 1,
+        spec: body.spec,
+        status: {
+          state: "Disabled",
+          healthy: false,
+          reason: "",
+          era: "",
+          protocolVersion: "",
+          changedAt: now,
+          containerName: "",
+        },
+        capabilities: {
+          serverInfo: { name: body.slug, version: "1.0.0" },
+          tools: caps.tools?.length ?? 0,
+          prompts: caps.prompts?.length ?? 0,
+          resources: caps.resources?.length ?? 0,
+          templates: caps.templates?.length ?? 0,
+        },
+        createdAt: now,
+        updatedAt: now,
+      },
+      caps,
+      latencyMs: 250,
+      weight: 3,
+    };
+    this.servers.set(entry.server.id, entry);
+    /** ID of one profile that gets the server. */
+    for (const id of body.profileIds ?? []) {
+      /** Profile that gets a server rule. */
+      const target = this.profile(id);
+      target.rules = [...(target.rules ?? []), { kind: "server", serverId: entry.server.id }];
+    }
+    this.audit("server.created", "server", entry.server.id, `Server ${body.slug} created`);
+    if (entry.server.enabled) {
+      this.start(entry);
+    }
+    return entry.server;
+  }
+
+  /** Replaces the settings of a server and restarts it with the new revision. */
+  updateServer(id: string, body: UpdateServerRequest): Server {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    /** Server record with the new fields. */
+    const server = entry.server;
+    server.displayName = body.displayName;
+    server.description = body.description ?? "";
+    server.icon = body.icon ?? "";
+    server.enabled = body.enabled;
+    server.callTimeoutMs = body.callTimeoutMs ?? server.callTimeoutMs;
+    server.spec = body.spec;
+    server.revision += 1;
+    server.updatedAt = new Date().toISOString();
+    this.failures.delete(id);
+    this.audit("server.updated", "server", id, `Server ${server.slug} updated`);
+    if (server.enabled) {
+      this.start(entry);
+    } else {
+      this.stop(entry);
+    }
+    return server;
+  }
+
+  /** Deletes a server and the profile rules that name it. */
+  deleteServer(id: string): void {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    this.servers.delete(id);
+    /** One profile whose rules may name the server. */
+    for (const p of this.profiles) {
+      p.rules = (p.rules ?? []).filter((r) => r.serverId !== id);
+    }
+    this.audit("server.deleted", "server", id, `Server ${entry.server.slug} deleted`);
+  }
+
+  /** Enables or disables a server. */
+  setEnabled(id: string, enabled: boolean): Server {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    entry.server.enabled = enabled;
+    /** Activity type. */
+    const event = enabled ? "server.started" : "server.stopped";
+    this.audit(event, "server", id, `Server ${event.slice("server.".length)}`);
+    if (enabled) {
+      this.start(entry);
+    } else {
+      this.stop(entry);
+    }
+    return entry.server;
+  }
+
+  /** Restarts an enabled server. */
+  restart(id: string): Server {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    if (!entry.server.enabled) {
+      throw new HttpError(409, "server is stopped");
+    }
+    this.audit("server.restarted", "server", id, `Server ${entry.server.slug} restarted`);
+    this.start(entry);
+    return entry.server;
+  }
+
+  /** Switches one tool of a server on or off. */
+  setToolEnabled(id: string, name: string, enabled: boolean): void {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    /** Tool to change. */
+    const target = entry.caps.tools?.find((t) => t.name === name);
+    if (!target) {
+      throw new HttpError(404, "tool not found");
+    }
+    target.enabled = enabled;
+    this.audit(
+      "server.tool_updated",
+      "server",
+      id,
+      `Tool ${name} of ${entry.server.slug} settings changed`,
+    );
+  }
+
+  /** Sets the state of a server and publishes it. */
+  private setState(entry: MockServer, state: string, reason = ""): void {
+    /** Status of the server. */
+    const status = entry.server.status;
+    status.state = state;
+    status.reason = reason;
+    status.healthy = state === "Ready";
+    status.changedAt = new Date().toISOString();
+    this.publish({ servers: [this.serverLive(entry)] });
+  }
+
+  /** Runs the start sequence of a server: container start, connect, and the final state. */
+  private start(entry: MockServer): void {
+    /** Server to start. */
+    const { server } = entry;
+    /** True for a server that runs in a container. */
+    const local = server.spec.kind !== "remote";
+    /** Runs a step only while no later start or stop happened. */
+    const later = this.sequence(server.id);
+    if (local) {
+      server.status.containerName = `sb-${INSTALL_TAG}-${server.slug}-${server.revision}`;
+      this.setState(entry, "Starting");
+    } else {
+      server.status.containerName = "";
+      this.setState(entry, "Connecting");
+    }
+    later(local ? 1500 : 400, () => this.setState(entry, "Connecting"));
+    later(local ? 2800 : 1600, () => {
+      /** Stored failure of the server, if any. */
+      const failure = this.failures.get(server.id);
+      if (failure) {
+        this.setState(entry, failure.state, failure.reason);
+        return;
+      }
+      server.status.era = server.status.era || "modern";
+      server.status.protocolVersion =
+        server.status.protocolVersion ||
+        (server.status.era === "modern" ? MODERN_VERSION : "2025-11-25");
+      server.capabilities.fetchedAt = new Date().toISOString();
+      this.setState(entry, "Ready");
+    });
+  }
+
+  /** Runs the stop sequence of a server. */
+  private stop(entry: MockServer): void {
+    /** Runs a step only while no later start or stop happened. */
+    const later = this.sequence(entry.server.id);
+    this.setState(entry, "Stopping");
+    later(900, () => {
+      entry.server.status.containerName = "";
+      this.setState(entry, "Disabled");
+    });
+  }
+
+  /**
+   * Starts a new state sequence of a server and returns its step scheduler. A step runs only when
+   * no later sequence started and the server still exists.
+   */
+  private sequence(id: string): (ms: number, step: () => void) => void {
+    /** Generation of this sequence. */
+    const generation = (this.generations.get(id) ?? 0) + 1;
+    this.generations.set(id, generation);
+    return (ms, step) => {
+      setTimeout(() => {
+        if (this.generations.get(id) === generation && this.servers.has(id)) {
+          step();
+        }
+      }, ms);
+    };
+  }
+
+  // ---- Profiles ----
+
+  /** Throws 422 when a rule names an unknown server. */
+  private checkRules(rules: Rule[] | null): void {
+    /** Index and value of one rule. */
+    for (const [i, rule] of (rules ?? []).entries()) {
+      if (rule.kind !== "all" && !this.servers.has(rule.serverId ?? "")) {
+        throw new HttpError(422, "validation failed", [
+          { location: `body.rules[${i}].serverId`, message: "unknown server" },
+        ]);
+      }
+    }
+  }
+
+  /** Lists profiles ordered by name, like the gateway query. */
+  listProfiles(): Profile[] {
+    return this.profiles.toSorted((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Creates a profile. */
+  createProfile(body: ProfileBody): Profile {
+    this.checkRules(body.rules);
+    /** Creation time. */
+    const now = new Date().toISOString();
+    /** New profile. */
+    const created: Profile = {
+      id: this.newId(),
+      name: body.name,
+      description: body.description ?? "",
+      builtIn: false,
+      rules: body.rules ?? [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.profiles.push(created);
+    this.audit("profile.created", "profile", created.id, `Profile ${body.name} created`);
+    return created;
+  }
+
+  /** Replaces the name, description, and rules of a profile. */
+  updateProfile(id: string, body: ProfileBody): Profile {
+    /** Stored profile. */
+    const target = this.profile(id);
+    this.checkRules(body.rules);
+    target.name = body.name;
+    target.description = body.description ?? "";
+    target.rules = body.rules ?? [];
+    target.updatedAt = new Date().toISOString();
+    this.audit("profile.updated", "profile", id, `Profile ${body.name} updated`);
+    return target;
+  }
+
+  /** Deletes a profile that no client uses. */
+  deleteProfile(id: string): void {
+    /** Stored profile. */
+    const target = this.profile(id);
+    if (this.clients.some((c) => c.profileId === id)) {
+      throw new HttpError(409, "profile is used by a client");
+    }
+    if (target.builtIn) {
+      throw new HttpError(409, "the default profile cannot be deleted");
+    }
+    this.profiles = this.profiles.filter((p) => p.id !== id);
+    this.audit("profile.deleted", "profile", id, `Profile ${target.name} deleted`);
+  }
+
+  /** Returns the exposed tool names and the token estimate of candidate rules. */
+  preview(rules: Rule[] | null): PreviewOutputBody {
+    this.checkRules(rules);
+    /** Exposed tools. */
+    const tools = this.exposedTools(rules);
+    /** JSON size of the tool definitions that a client receives. */
+    const size = tools.reduce(
+      (sum, t) =>
+        sum +
+        JSON.stringify({
+          name: t.name,
+          description: t.tool.description,
+          inputSchema: t.tool.inputSchema,
+        }).length,
+      0,
+    );
+    return { tools: tools.map((t) => t.name), tokenEstimate: Math.ceil(size / 4) };
+  }
+
+  // ---- Clients ----
+
+  /** Lists clients ordered by name. */
+  listClients(): Client[] {
+    return this.clients.toSorted((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Throws 422 when a profile ID is unknown. */
+  private checkProfile(profileId: string): void {
+    if (!this.profiles.some((p) => p.id === profileId)) {
+      throw new HttpError(422, "validation failed", [
+        { location: "body.profileId", message: "unknown profile" },
+      ]);
+    }
+  }
+
+  /** Returns a new client token and its display prefix. */
+  private newToken(): { token: string; tokenPrefix: string } {
+    /** Base64url alphabet. */
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    /** Token: "sb_" and 43 random characters, like 32 random bytes in base64url. */
+    let token = "sb_";
+    /** Position of one token character. */
+    for (let i = 0; i < 43; i++) {
+      token += alphabet[Math.floor(this.random() * alphabet.length)];
+    }
+    return { token, tokenPrefix: token.slice(0, 8) };
+  }
+
+  /** Creates a client and returns it with its token. */
+  createClient(body: ClientBody): ClientWithToken {
+    this.checkProfile(body.profileId);
+    /** New token. */
+    const token = this.newToken();
+    /** New client. */
+    const created: Client = {
+      id: this.newId(),
+      name: body.name,
+      description: body.description ?? "",
+      profileId: body.profileId,
+      tokenPrefix: token.tokenPrefix,
+      createdAt: new Date().toISOString(),
+    };
+    this.clients.push(created);
+    this.audit("client.created", "client", created.id, `Client ${body.name} created`);
+    return { ...created, token: token.token };
+  }
+
+  /** Replaces the name, description, and profile of a client. */
+  updateClient(id: string, body: ClientBody): Client {
+    /** Stored client. */
+    const target = this.client(id);
+    this.checkProfile(body.profileId);
+    target.name = body.name;
+    target.description = body.description ?? "";
+    target.profileId = body.profileId;
+    this.audit("client.updated", "client", id, `Client ${body.name} updated`);
+    return target;
+  }
+
+  /** Deletes a client other than the anonymous client. */
+  deleteClient(id: string): void {
+    /** Stored client. */
+    const target = this.client(id);
+    if (id === "anonymous") {
+      throw new HttpError(409, "the anonymous client cannot be deleted");
+    }
+    this.clients = this.clients.filter((c) => c.id !== id);
+    this.audit("client.deleted", "client", id, `Client ${target.name} deleted`);
+  }
+
+  /** Replaces the token of a client. */
+  rotateClient(id: string): ClientWithToken {
+    /** Stored client. */
+    const target = this.client(id);
+    if (id === "anonymous") {
+      throw new HttpError(409, "the anonymous client has no token");
+    }
+    /** New token. */
+    const token = this.newToken();
+    target.tokenPrefix = token.tokenPrefix;
+    this.audit("client.rotated", "client", id, `Token of client ${target.name} rotated`);
+    return { ...target, token: token.token };
+  }
+
+  // ---- Secrets ----
+
+  /** Returns the IDs of the servers whose spec names a secret. */
+  private secretUsers(secretId: string): string[] {
+    return [...this.servers.values()]
+      .filter(({ server: { spec } }) => specSecrets(spec).includes(secretId))
+      .map((e) => e.server.id);
+  }
+
+  /** Returns the API view of a secret, without its value. */
+  private secretView(secret: MockSecret): Secret {
+    return {
+      id: secret.id,
+      name: secret.name,
+      createdAt: secret.createdAt,
+      updatedAt: secret.updatedAt,
+      usedBy: this.secretUsers(secret.id),
+    };
+  }
+
+  /** Lists secrets ordered by name. */
+  listSecrets(): Secret[] {
+    return this.secrets
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+      .map((s) => this.secretView(s));
+  }
+
+  /** Throws 409 when another secret has the name. */
+  private checkSecretName(name: string, exceptId?: string): void {
+    if (this.secrets.some((s) => s.name === name && s.id !== exceptId)) {
+      throw new HttpError(409, "secret name already taken");
+    }
+  }
+
+  /** Creates a secret. */
+  createSecret(name: string, value: string): Secret {
+    this.checkSecretName(name);
+    /** Creation time. */
+    const now = new Date().toISOString();
+    /** New secret. */
+    const created: MockSecret = { id: this.newId(), name, value, createdAt: now, updatedAt: now };
+    this.secrets.push(created);
+    this.audit("secret.created", "secret", created.id, `Secret ${name} created`);
+    return this.secretView(created);
+  }
+
+  /** Renames a secret. */
+  renameSecret(id: string, name: string): Secret {
+    /** Stored secret. */
+    const target = this.secretEntry(id);
+    this.checkSecretName(name, id);
+    target.name = name;
+    target.updatedAt = new Date().toISOString();
+    this.audit("secret.renamed", "secret", id, `Secret renamed to ${name}`);
+    return this.secretView(target);
+  }
+
+  /** Replaces the value of a secret; servers that use it recover at their next restart. */
+  updateSecretValue(id: string, value: string): Secret {
+    /** Stored secret. */
+    const target = this.secretEntry(id);
+    target.value = value;
+    target.updatedAt = new Date().toISOString();
+    /** ID of one server that uses the secret. */
+    for (const serverId of this.secretUsers(id)) {
+      this.failures.delete(serverId);
+    }
+    this.audit("secret.updated", "secret", id, `Secret ${target.name} value changed`);
+    return this.secretView(target);
+  }
+
+  /** Deletes a secret that no server uses. */
+  deleteSecret(id: string): void {
+    /** Stored secret. */
+    const target = this.secretEntry(id);
+    if (this.secretUsers(id).length > 0) {
+      throw new HttpError(409, "secret is used by a server");
+    }
+    this.secrets = this.secrets.filter((s) => s.id !== id);
+    this.audit("secret.deleted", "secret", id, `Secret ${target.name} deleted`);
+  }
+
+  // ---- Settings and Docker ----
+
+  /** Applies a settings patch. */
+  updateSettings(patch: SettingsPatch): MockSeed["settings"] {
+    this.settings = { ...this.settings, ...patch };
+    this.audit("settings.updated", "settings", "", "Settings changed");
+    return this.settings;
+  }
+
+  /** Removes the orphaned Docker objects and returns their counts. */
+  prune(): PruneResult {
+    /** Counts of this prune. */
+    const removed = this.orphans;
+    this.orphans = { containers: 0, networks: 0, volumes: 0 };
+    return removed;
+  }
+}
+
+/**
+ * Returns the edges whose state differs from the last published state, and records them as
+ * published. An edge without calls in the last hour comes back once with zero counters.
+ */
+function changedEdges<T extends EdgeLive | ToolEdgeLive>(
+  sent: Map<string, T>,
+  current: T[],
+  key: (edge: T) => string,
+): T[] {
+  /** Edges to publish. */
+  const changed: T[] = [];
+  /** Keys of the edges that still have calls. */
+  const seen = new Set<string>();
+  /** One edge with its current counters. */
+  for (const edge of current) {
+    /** Key of this edge. */
+    const id = key(edge);
+    seen.add(id);
+    if (JSON.stringify(sent.get(id)) !== JSON.stringify(edge)) {
+      sent.set(id, edge);
+      changed.push(edge);
+    }
+  }
+  /** Key and last published state of one edge. */
+  for (const [id, edge] of sent) {
+    if (!seen.has(id)) {
+      sent.delete(id);
+      changed.push({
+        ...edge,
+        ...("inFlight" in edge ? { inFlight: 0 } : {}),
+        calls60s: 0,
+        errors60s: 0,
+        calls5m: 0,
+        errors5m: 0,
+        calls60m: 0,
+        errors60m: 0,
+        p95Ms: 0,
+      });
+    }
+  }
+  return changed;
+}
+
+/** Returns one page of items for the `cursor` and `limit` query parameters; the cursor is an offset. */
+function page<T>(items: T[], query: URLSearchParams): { items: T[]; nextCursor?: string } {
+  /** Offset of the page. */
+  const offset = Number(query.get("cursor") ?? 0) || 0;
+  /** Page size. */
+  const limit = Number(query.get("limit") ?? 50) || 50;
+  /** Items of the page. */
+  const slice = items.slice(offset, offset + limit);
+  return offset + limit < items.length
+    ? { items: slice, nextCursor: String(offset + limit) }
+    : { items: slice };
+}
+
+/** Returns the secret IDs that a server spec names. */
+export function specSecrets(spec: ServerSpec): string[] {
+  return [
+    ...(spec.env ?? []).map((v) => v.secretId),
+    ...(spec.remote?.headers ?? []).map((h) => h.secretId),
+    spec.remote?.auth.secretId,
+  ].filter((id): id is string => Boolean(id));
+}
+
+/**
+ * Returns the definitions that a new server reports. A spec that names a fixture server (by
+ * image, package, URL, or slug) reports that server's definitions; any other spec reports a small
+ * echo server.
+ */
+export function probeCapabilities(
+  spec: ServerSpec,
+  slug: string,
+  servers: Map<string, MockServer>,
+): ServerCapabilities {
+  /** Text that identifies the upstream. */
+  const identity = [spec.container?.image, spec.package?.name, spec.remote?.url, slug]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  /** Fixture server that the spec names. */
+  const known = [...servers.values()].find((e) => identity.includes(e.server.slug));
+  if (known) {
+    return structuredClone(known.caps);
+  }
+  /** Builds an echo tool. */
+  const echo = (name: string, description: string, readOnly: boolean): ToolInfo => ({
+    name,
+    description,
+    enabled: true,
+    readOnly,
+    destructive: false,
+    idempotent: readOnly,
+    openWorld: false,
+    inputSchema: {
+      type: "object",
+      properties: { text: { type: "string", description: "Input text." } },
+      required: ["text"],
+    },
+  });
+  return {
+    tools: [
+      echo("echo", "Return the input text.", true),
+      echo("reverse", "Return the input text reversed.", true),
+      echo("store_note", "Store the text as a note.", false),
+    ],
+    prompts: [],
+    resources: [],
+    templates: [],
+  };
+}
