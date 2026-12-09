@@ -51,8 +51,12 @@ else
 fi
 gateway_url="http://$host:$gateway_port"
 
-# Temporary directory for the env file, the state file, and the database copies.
-work="$(mktemp -d)"
+# Temporary directory for the env file, the state file, and the database copies. It is under the
+# home directory, not /tmp: the docker CLI of an OrbStack Linux machine runs on the macOS host and
+# can read home paths of the machine, but not its /tmp, for `--env-file` and bind mounts.
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
+mkdir -p "$cache_dir"
+work="$(mktemp -d "$cache_dir/sb-acc.XXXXXX")"
 printf 'SIGNALBOX_IMAGE=%s\nSIGNALBOX_HOST_PORT=%s\nSIGNALBOX_PUBLIC_URL=%s\n' \
   "$gateway_image" "$gateway_port" "$gateway_url" >"$work/compose.env"
 # Install ID of the gateway; empty until a phase reads it from the gateway log.
