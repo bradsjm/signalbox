@@ -927,7 +927,7 @@ The pill always shows the state label, so color is never the only signal.
 ```
 
 - Sidebar items: Dashboard, Topology, Servers, Clients, Profiles, Activity, Settings. The footer shows the version and the collapse button.
-- Top bar: the MCP endpoint URL with a copy button, the protocol revisions served, a Docker chip (mode and engine version; red when not connected), uptime, the live connection indicator (slice 7), the theme menu (System, Light, Dark), and the user menu. M1 has no global search: list pages have a page search field that `/` focuses. Global search (`⌘K`) is M2.
+- Top bar: a `⌘K` command palette trigger (jumps to degraded servers, logs, clients, profiles, and settings), the MCP endpoint URL with a copy button, a consolidated Gateway Runtime status popover (Docker mode/engine version, protocol revisions, and uptime; turns red when Docker is offline), the live connection indicator, the theme menu (System, Light, Dark), and the user menu. List pages also retain a page search field focused by `/`.
 - Live indicator states: "Connecting" (amber, until the first snapshot), "Live" (green), "Reconnecting" (amber, retries after 1, 2, 4, 8, then every 15 s), "Offline" (red, after 30 s without a stream). The chip is one button in every state; it acts only while offline, where it retries at once (accessible name "Offline, reconnect live data").
 
 ### 6.4 Screens

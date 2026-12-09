@@ -94,7 +94,7 @@ function ServerPage() {
       <div className="flex flex-wrap items-center gap-3">
         <ServerIcon name={data.icon} className="size-5" />
         <div>
-          <h1 className="text-xl font-semibold">{data.displayName}</h1>
+          <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">{data.displayName}</h1>
           <div className="font-mono text-xs text-muted-foreground">{data.slug}</div>
         </div>
         <StatePill state={data.status.state} healthy={data.status.healthy} />

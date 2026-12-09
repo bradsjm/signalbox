@@ -16,8 +16,8 @@ export function RelativeTime({ iso, never = "Never" }: RelativeTimeProps) {
   }
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <time dateTime={iso}>{formatRelative(iso)}</time>
+      <TooltipTrigger render={<time dateTime={iso} className="tabular-nums" />}>
+        {formatRelative(iso)}
       </TooltipTrigger>
       <TooltipContent>{new Date(iso).toLocaleString()}</TooltipContent>
     </Tooltip>

@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* The color-scheme meta element in index.html is the source of truth; these rules map it to the CSS property. */
+/* The color-scheme meta element in index.html is the source of truth; these rules map it to CSS. */
 :root {
   color-scheme: light dark;
 
@@ -14,7 +14,7 @@
   }
 }
 
-/* The dark variant follows the meta element, so it needs no JavaScript class. */
+/* The dark variant follows the meta element, so it needs no JavaScript class on <html>. */
 @custom-variant dark {
   &:where(:root:has(> head > meta[name="color-scheme"][content="dark"]) *) {
     @slot;
@@ -27,45 +27,55 @@
   }
 }
 
-/* State variants that the shadcn components use; they match the Radix `data-state` attribute or a plain boolean data attribute. */
+/* Base UI state variants matching boolean data attributes and orientation attributes. */
 @custom-variant data-open {
-  &:where([data-state="open"]),
-  &:where([data-open]:not([data-open="false"])) {
+  &:where([data-open]:not([data-open="false"])),
+  &:where([data-popup-open]:not([data-popup-open="false"])),
+  &:where([data-state="open"]) {
     @slot;
   }
 }
 
 @custom-variant data-closed {
-  &:where([data-state="closed"]),
-  &:where([data-closed]:not([data-closed="false"])) {
+  &:where([data-closed]:not([data-closed="false"])),
+  &:where([data-ending-style]),
+  &:where([data-state="closed"]) {
     @slot;
   }
 }
 
 @custom-variant data-checked {
-  &:where([data-state="checked"]),
-  &:where([data-checked]:not([data-checked="false"])) {
+  &:where([data-checked]:not([data-checked="false"])),
+  &:where([data-state="checked"]) {
     @slot;
   }
 }
 
 @custom-variant data-unchecked {
-  &:where([data-state="unchecked"]),
-  &:where([data-unchecked]:not([data-unchecked="false"])) {
+  &:where([data-unchecked]:not([data-unchecked="false"])),
+  &:where([data-state="unchecked"]) {
     @slot;
   }
 }
 
 @custom-variant data-active {
-  &:where([data-state="active"]),
-  &:where([data-active]:not([data-active="false"])) {
+  &:where([data-active]:not([data-active="false"])),
+  &:where([data-selected]:not([data-selected="false"])),
+  &:where([data-pressed]:not([data-pressed="false"])),
+  &:where([data-state="active"]) {
+    @slot;
+  }
+}
+
+@custom-variant data-highlighted {
+  &:where([data-highlighted]:not([data-highlighted="false"])) {
     @slot;
   }
 }
 
 @custom-variant data-disabled {
-  &:where([data-disabled="true"]),
-  &:where([data-disabled]:not([data-disabled="false"])) {
+  &:where([data-disabled]:not([data-disabled="false"])),
+  &:where(:disabled) {
     @slot;
   }
 }
@@ -82,36 +92,44 @@
   }
 }
 
-/* Color tokens pick the light or dark value from the active color scheme. */
+/* Quiet Precision design tokens: Apple-calibrated surfaces and WCAG 2.2 AA semantic signals. */
 :root {
-  --background: light-dark(var(--color-zinc-50), var(--color-zinc-950));
-  --foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
-  --card: light-dark(var(--color-white), var(--color-zinc-900));
-  --card-foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
-  --popover: light-dark(var(--color-white), var(--color-zinc-900));
-  --popover-foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
-  --muted: light-dark(var(--color-zinc-100), var(--color-zinc-800));
-  --muted-foreground: light-dark(var(--color-zinc-500), var(--color-zinc-400));
-  --secondary: light-dark(var(--color-zinc-100), var(--color-zinc-800));
-  --secondary-foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
-  --accent: light-dark(var(--color-zinc-100), var(--color-zinc-800));
-  --accent-foreground: light-dark(var(--color-zinc-900), var(--color-zinc-100));
+  --background: light-dark(#f5f5f7, #121316);
+  --chrome: light-dark(#ececef, #17181c);
+  --foreground: light-dark(#1d1d1f, #f5f5f7);
+  --card: light-dark(#ffffff, #1c1e23);
+  --card-foreground: light-dark(#1d1d1f, #f5f5f7);
+  --popover: light-dark(#ffffff, #23262e);
+  --popover-foreground: light-dark(#1d1d1f, #f5f5f7);
+  --muted: light-dark(#ebebf0, #252830);
+  --muted-foreground: light-dark(#5a5a5f, #a1a1aa);
+  --secondary: light-dark(#ebebf0, #252830);
+  --secondary-foreground: light-dark(#1d1d1f, #f5f5f7);
+  --accent: light-dark(#e5e5ea, #2b2f3a);
+  --accent-foreground: light-dark(#1d1d1f, #f5f5f7);
+  --code-bg: light-dark(#f0f1f4, #14161b);
+  --border: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.09));
+  --input: light-dark(rgb(0 0 0 / 0.16), rgb(255 255 255 / 0.17));
+  --specular: light-dark(rgb(255 255 255 / 0), rgb(255 255 255 / 0.05));
+  --primary: light-dark(#0066cc, #0071e3);
+  --primary-foreground: #ffffff;
+  --ring: light-dark(#0066cc, #4da3ff);
+  --link: light-dark(#0066cc, #4da3ff);
+  --destructive: light-dark(#c41e1e, #ff6b6b);
+  --success: light-dark(#166534, #34d399);
+  --warning: light-dark(#92400e, #fbbf24);
+  --gateway: light-dark(#6d28d9, #c084fc);
   --radius: 0.5rem;
-  --border: light-dark(var(--color-zinc-200), var(--color-zinc-800));
-  --input: light-dark(var(--color-zinc-200), var(--color-zinc-800));
-  --primary: light-dark(var(--color-blue-600), var(--color-blue-600));
-  --primary-foreground: light-dark(var(--color-white), var(--color-white));
-  --ring: light-dark(var(--color-blue-600), var(--color-blue-500));
-  --link: light-dark(var(--color-blue-600), var(--color-blue-500));
-  --destructive: light-dark(var(--color-red-700), var(--color-red-500));
-  --success: light-dark(var(--color-emerald-800), var(--color-emerald-500));
-  --warning: light-dark(var(--color-amber-800), var(--color-amber-500));
-  --gateway: light-dark(var(--color-violet-600), var(--color-violet-500));
+  --scrollbar-thumb: light-dark(rgb(0 0 0 / 0.28), rgb(255 255 255 / 0.28));
+  --scrollbar-track: transparent;
+  accent-color: var(--primary);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-/* The theme maps each token to a Tailwind color utility and sets radii and fonts. */
+/* Maps every semantic token to Tailwind utilities, concentric radii, and typography stacks. */
 @theme inline {
   --color-background: var(--background);
+  --color-chrome: var(--chrome);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -123,6 +141,7 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-code-bg: var(--code-bg);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-primary: var(--primary);
@@ -133,30 +152,99 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-gateway: var(--gateway);
-  --radius-md: 0.5rem;
-  --radius-xl: 0.75rem;
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --radius-xs: 0.375rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 0.875rem;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", ui-sans-serif, system-ui,
+    sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono Variable", ui-monospace, monospace;
 }
 
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans);
-  font-size: 0.875rem;
-  font-size-adjust: from-font;
-}
-
-/* Reduced motion removes animation and smooth scrolling; !important must beat component styles. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  ::before,
-  ::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+@layer base {
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.45;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Elevated Apple-style panel surface with dark-mode top specular hairline. */
+.sb-surface {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow:
+    inset 0 1px 0 var(--specular),
+    0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+/* Inset grouped container for macOS System Settings style rows. */
+.sb-inset-group {
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: inset 0 1px 0 var(--specular);
+  overflow: clip;
+}
+
+.sb-inset-row:not(:last-child) {
+  border-bottom: 1px solid var(--border);
+}
+
+/* Scroll containers keep stable gutters and avoid scroll chaining into the page. */
+.sb-scroll {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+/* Keyboard shortcut cap matching macOS command surfaces. */
+.sb-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.25rem;
+  padding: 0.0625rem 0.375rem;
+  border-radius: 0.3125rem;
+  border: 1px solid var(--border);
+  background-color: var(--card);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.3;
+}
+
+/* Shiki dual-theme token colors adapt automatically through CSS color-scheme and light-dark(). */
+.sb-shiki pre {
+  margin: 0;
+  background-color: transparent !important;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.6;
+}
+
+.sb-shiki span[style*="--shiki-dark"] {
+  color: light-dark(var(--shiki-light), var(--shiki-dark)) !important;
 }
 
 /* Topology graph: transparent canvas and a glow on a busy edge. */
@@ -164,17 +252,27 @@ body {
   --xy-background-color: transparent;
 }
 
-/* A new row of the Dashboard call list shows a highlight that fades in one second. */
-.row-new {
-  animation: row-new 1s ease-out;
+/* Opt into non-essential animations only when the user allows motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .row-new {
+    animation: row-new 1s ease-out;
+  }
+
+  .react-flow__edge-path.edge-glow {
+    filter: drop-shadow(0 0 4px var(--ring));
+  }
 }
 
 @keyframes row-new {
   from {
-    background-color: color-mix(in oklab, var(--primary) 25%, transparent);
+    background-color: color-mix(in oklab, var(--primary) 22%, transparent);
   }
 }
 
-.react-flow__edge-path.edge-glow {
-  filter: drop-shadow(0 0 4px var(--primary));
+/* Reinforce boundaries in Forced Colors Mode where box shadows are removed. */
+@media (forced-colors: active) {
+  .sb-surface,
+  .sb-inset-group {
+    border: 1px solid CanvasText;
+  }
 }

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { CheckCircle2, Container, Copy, LogOut, User, XCircle } from "lucide-react";
+import { Check, CheckCircle2, Container, Copy, LogOut, Search, User, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useGetDockerStatus, useGetSettings, useGetSystem, useLogout } from "@/api/gen/signalbox";
@@ -11,6 +11,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { copyText } from "@/lib/clipboard";
 import { formatUptime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -21,84 +28,131 @@ import { ThemeMenu } from "./theme-menu";
 /** Protocol label of the gateway. */
 export const MCP_LABEL = "MCP 2026-07-28 + legacy";
 
-/** Shows the MCP endpoint URL with a button that copies it. */
+/** Compact endpoint URL pill with inline copy confirmation. */
 function EndpointCopy() {
   /** Settings that hold the public URL. */
   const settings = useGetSettings();
+  /** Briefly true right after copying. */
+  const [copied, setCopied] = useState(false);
   if (!settings.data) {
     return null;
   }
   /** Full MCP endpoint URL of the gateway. */
   const endpoint = `${settings.data.publicURL.replace(/\/+$/, "")}/mcp`;
+  /** Shortened display URL without the protocol scheme. */
+  const display = endpoint.replace(/^https?:\/\//, "");
   return (
-    <div className="flex min-w-0 items-center gap-1">
-      <code className="truncate rounded-md bg-muted px-2 py-1 font-mono text-xs">{endpoint}</code>
+    <div className="hidden min-h-7.5 max-w-64 items-center gap-1 rounded-sm border border-border bg-muted/60 py-0.5 pr-1 pl-2.5 lg:inline-flex">
+      <code title={endpoint} className="truncate font-mono text-xs text-muted-foreground">
+        {display}
+      </code>
       <Button
         variant="ghost"
-        size="icon"
+        size="icon-xs"
         aria-label="Copy MCP endpoint URL"
         onClick={() => {
           copyText(endpoint).then(
-            () => toast.success("Endpoint URL copied."),
+            () => {
+              setCopied(true);
+              toast.success("Endpoint URL copied.");
+              setTimeout(() => setCopied(false), 1600);
+            },
             () => toast.error("Copy failed. Select the URL and copy it by hand."),
           );
         }}
       >
-        <Copy />
+        {copied ? (
+          <Check className="size-3.5 text-success" aria-hidden="true" />
+        ) : (
+          <Copy className="size-3.5 text-link" aria-hidden="true" />
+        )}
       </Button>
     </div>
   );
 }
 
-/** Chip with the Docker mode and engine version; red with an icon when Docker is not connected. */
-function DockerChip() {
+/** Consolidated Gateway Status popover combining Docker runtime status, uptime, and MCP era info. */
+function RuntimeStatusPopover() {
   /** Container runtime status. */
   const docker = useGetDockerStatus();
-  if (!docker.data) {
-    return null;
-  }
-  /** True when Docker access is configured. */
-  const enabled = docker.data.mode !== "none";
-  /** True when Docker is configured but the daemon does not answer. */
-  const failed = enabled && !docker.data.connected;
-  /** Status icon: a check for connected, a cross for failed, the Docker mark when disabled. */
-  const Icon = failed ? XCircle : enabled ? CheckCircle2 : Container;
-  return (
-    <span
-      className={
-        failed
-          ? "inline-flex items-center gap-1 rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive"
-          : "inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs"
-      }
-    >
-      <Icon className="size-3.5" aria-hidden="true" />
-      {failed
-        ? `Docker ${docker.data.mode}: not connected`
-        : enabled
-          ? `Docker ${docker.data.mode} ${docker.data.engineVersion}`
-          : "Docker: none"}
-    </span>
-  );
-}
-
-/** Shows the time since the gateway started and refreshes it every 30 seconds. */
-function Uptime() {
-  /** System information that holds the start time. */
+  /** System information that holds version and start time. */
   const system = useGetSystem();
-  /** Current time in milliseconds, refreshed by the interval. */
+  /** Current time in milliseconds, refreshed every 30 seconds. */
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    /** Interval that refreshes the displayed time. */
+    /** Interval that refreshes displayed uptime. */
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
-  if (!system.data) {
+
+  if (!docker.data && !system.data) {
     return null;
   }
+  /** True when Docker access is configured. */
+  const enabled = docker.data ? docker.data.mode !== "none" : false;
+  /** True when Docker is configured but unreachable. */
+  const failed = Boolean(docker.data && enabled && !docker.data.connected);
+  /** Status icon matching the Docker connection state. */
+  const Icon = failed ? XCircle : enabled ? CheckCircle2 : Container;
+  /** Formatted uptime string once system metadata loads. */
+  const uptime = system.data ? formatUptime(now - new Date(system.data.startedAt).getTime()) : "-";
+
   return (
-    <span className="text-xs text-muted-foreground">
-      Up {formatUptime(now - new Date(system.data.startedAt).getTime())}
-    </span>
+    <Popover>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            className={cn(
+              "inline-flex min-h-7.5 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:ring-ring/45 outline-none",
+              failed
+                ? "border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_12%,transparent)] text-destructive"
+                : "border-border bg-muted/60 text-foreground hover:bg-muted",
+            )}
+          />
+        }
+      >
+        <Icon
+          className={cn("size-3.5 shrink-0", !failed && enabled && "text-success")}
+          aria-hidden="true"
+        />
+        <span className="sr-only">Gateway runtime: </span>
+        <span className="hidden sm:inline">
+          {failed
+            ? `Docker ${docker.data?.mode}: offline`
+            : enabled
+              ? `Docker ${docker.data?.engineVersion || docker.data?.mode}`
+              : "Remote only"}
+        </span>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 gap-3 p-3.5">
+        <PopoverHeader>
+          <PopoverTitle>Gateway runtime</PopoverTitle>
+        </PopoverHeader>
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-xs">
+          <dt className="text-muted-foreground">Protocol</dt>
+          <dd className="text-right font-medium">{MCP_LABEL}</dd>
+          <dt className="text-muted-foreground">Uptime</dt>
+          <dd className="text-right font-mono tabular-nums">{uptime}</dd>
+          {docker.data ? (
+            <>
+              <dt className="text-muted-foreground">Docker mode</dt>
+              <dd className="text-right font-mono">{docker.data.mode}</dd>
+              {enabled ? (
+                <>
+                  <dt className="text-muted-foreground">Engine</dt>
+                  <dd className="text-right font-mono">
+                    {docker.data.connected
+                      ? docker.data.engineVersion || "Connected"
+                      : "Not connected"}
+                  </dd>
+                </>
+              ) : null}
+            </>
+          ) : null}
+        </dl>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -119,9 +173,8 @@ const LIVE_ANNOUNCEMENT: Record<LiveStatus, string> = {
 };
 
 /**
- * Chip with the status of the live stream. It is always the same button element, so keyboard focus
- * stays on it when a click changes the status; it acts only while offline, where it retries now. A
- * hidden polite region announces later status changes, but not the first connect.
+ * Chip with the status of the live stream. Keeps a single button element so keyboard focus stays
+ * intact across transitions; acts when offline to reconnect immediately.
  */
 function LiveChip() {
   /** Status of the live stream. */
@@ -152,8 +205,10 @@ function LiveChip() {
         data-status={status}
         onClick={offline ? reconnectLive : undefined}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-xs",
-          offline ? "hover:bg-accent" : "cursor-default",
+          "inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:ring-ring/45 outline-none",
+          offline
+            ? "cursor-pointer border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_12%,transparent)] text-destructive hover:bg-[color-mix(in_oklab,var(--destructive)_18%,transparent)]"
+            : "cursor-default border-border bg-muted/60 text-foreground",
         )}
       >
         <span aria-hidden="true" className={cn("size-2 rounded-full", display.dot)} />
@@ -176,19 +231,19 @@ function UserMenu() {
   const logout = useLogout();
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label="User menu">
-          <User />
-        </Button>
+      <DropdownMenuTrigger
+        render={<Button variant="ghost" size="icon-sm" aria-label="User menu" />}
+      >
+        <User />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuItem
           onSelect={async () => {
-            // A failed logout request still clears the local state and opens the login page.
+            // A failed logout request still clears local state and opens the login page.
             try {
               await logout.mutateAsync();
             } catch {
-              // The session is unusable either way, so the error needs no report.
+              // Session is unusable either way, so no extra toast is needed.
             }
             queryClient.clear();
             await navigate({ to: "/login", search: {} });
@@ -202,15 +257,28 @@ function UserMenu() {
   );
 }
 
-/** Top bar: MCP endpoint, protocol label, Docker chip, uptime, live chip, theme menu, and user menu. */
-export function TopBar() {
+/** Props of `TopBar`. */
+type TopBarProps = {
+  /** Opens the global `⌘K` command palette. */
+  onOpenCommand: () => void;
+};
+
+/** Consolidated top utility bar: `⌘K` quick switcher, endpoint copy, runtime popover, live chip, theme, and user menu. */
+export function TopBar({ onOpenCommand }: TopBarProps) {
   return (
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card px-4">
-      <EndpointCopy />
-      <span className="hidden text-xs text-muted-foreground md:inline">{MCP_LABEL}</span>
-      <div className="ml-auto flex items-center gap-3">
-        <DockerChip />
-        <Uptime />
+    <header className="sticky top-0 z-20 flex min-h-12 shrink-0 items-center gap-2.5 border-b border-border bg-card/85 px-4 py-1.5 backdrop-blur-md">
+      <button
+        type="button"
+        onClick={onOpenCommand}
+        className="flex min-h-8 w-full max-w-xs cursor-pointer items-center gap-2 rounded-sm border border-border bg-muted/65 px-2.5 text-left text-xs text-muted-foreground transition-colors hover:border-input hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45 outline-none"
+      >
+        <Search className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">Search servers, logs, actions…</span>
+        <kbd className="sb-kbd ml-auto hidden sm:inline-flex">⌘K</kbd>
+      </button>
+      <div className="ml-auto flex items-center gap-2">
+        <EndpointCopy />
+        <RuntimeStatusPopover />
         <LiveChip />
         <ThemeMenu />
         <UserMenu />

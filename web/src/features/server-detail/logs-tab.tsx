@@ -176,7 +176,7 @@ export function LogsTab({ server }: ServerTabProps) {
         </div>
         <Button
           variant="outline"
-          aria-pressed={frozen !== undefined}
+          size="sm"
           onClick={() => setFrozen((current) => (current === undefined ? [...lines] : undefined))}
         >
           {frozen === undefined ? <Pause /> : <Play />}

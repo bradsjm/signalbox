@@ -1,5 +1,4 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { LayoutGrid, Table2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { z } from "zod";
 import {
@@ -11,6 +10,7 @@ import {
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectContent,
@@ -31,11 +31,17 @@ import { useLive, useLiveStatus } from "@/live/live-store";
 /** Value of the filter selects that stands for no filter. */
 const ALL = "all";
 
-/** Windows that the Window select offers, with their labels. */
-const WINDOWS: { value: TopologyWindow; label: string }[] = [
-  { value: "1m", label: "1 min" },
-  { value: "5m", label: "5 min" },
-  { value: "1h", label: "1 h" },
+/** Windows that the segmented control offers, with their labels. */
+const WINDOWS: SegmentedOption<TopologyWindow>[] = [
+  { value: "1m", label: "1m" },
+  { value: "5m", label: "5m" },
+  { value: "1h", label: "1h" },
+];
+
+/** View mode options for the topology segmented control. */
+const VIEWS: SegmentedOption<"graph" | "table">[] = [
+  { value: "graph", label: "Graph" },
+  { value: "table", label: "Table" },
 ];
 
 /** Topology route; the search parameters keep the filters in the URL. */
@@ -125,28 +131,20 @@ function TopologyPage() {
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-xl font-semibold">Topology</h1>
-        <div className="ml-auto flex flex-wrap items-center gap-3">
-          <Select
+        <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">Topology</h1>
+        <div className="ml-auto flex flex-wrap items-center gap-2.5">
+          <SegmentedControl
+            aria-label="Window"
+            size="sm"
+            options={WINDOWS}
             value={search.window}
-            onValueChange={(value) => update({ window: value as TopologyWindow })}
-          >
-            <SelectTrigger aria-label="Window" className="w-28">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {WINDOWS.map((window) => (
-                <SelectItem key={window.value} value={window.value}>
-                  {window.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onValueChange={(value) => update({ window: value })}
+          />
           <Select
             value={search.client ?? ALL}
             onValueChange={(value) => update({ client: value === ALL ? undefined : value })}
           >
-            <SelectTrigger aria-label="Client filter" className="w-44">
+            <SelectTrigger aria-label="Client filter" size="sm" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -162,7 +160,7 @@ function TopologyPage() {
             value={search.server ?? ALL}
             onValueChange={(value) => update({ server: value === ALL ? undefined : value })}
           >
-            <SelectTrigger aria-label="Server filter" className="w-44">
+            <SelectTrigger aria-label="Server filter" size="sm" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -174,29 +172,35 @@ function TopologyPage() {
               ))}
             </SelectContent>
           </Select>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 px-1">
             <Switch
               id="topology-tools"
+              size="sm"
               checked={search.tools}
               onCheckedChange={(checked) => update({ tools: checked })}
             />
-            <Label htmlFor="topology-tools">Show tools</Label>
+            <Label htmlFor="topology-tools" className="text-xs">
+              Show tools
+            </Label>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 px-1">
             <Switch
               id="topology-active"
+              size="sm"
               checked={search.active}
               onCheckedChange={(checked) => update({ active: checked })}
             />
-            <Label htmlFor="topology-active">Active only</Label>
+            <Label htmlFor="topology-active" className="text-xs">
+              Active only
+            </Label>
           </div>
-          <Button
-            variant="outline"
-            onClick={() => update({ view: search.view === "graph" ? "table" : "graph" })}
-          >
-            {search.view === "graph" ? <Table2 /> : <LayoutGrid />}
-            {search.view === "graph" ? "View as table" : "View as graph"}
-          </Button>
+          <SegmentedControl
+            aria-label="Topology view"
+            size="sm"
+            options={VIEWS}
+            value={search.view}
+            onValueChange={(value) => update({ view: value })}
+          />
         </div>
       </div>
       {status === "offline" ? (

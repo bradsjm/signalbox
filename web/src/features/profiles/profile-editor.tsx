@@ -24,9 +24,11 @@ import { reportSubmitError } from "@/api/submit-error";
 import { errorText, FieldShell } from "@/components/field-shell";
 import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { BudgetMeter, type MeterTone } from "@/components/ui/meter";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { compactCount } from "@/lib/format";
@@ -51,7 +53,10 @@ type SummaryCardProps = {
   clients: Client[];
 };
 
-/** Summary card: tool count and token estimate of the rules (debounced), and the clients that use the profile. */
+/** Soft context-window token reference ceiling for the profile budget meter. */
+const TOKEN_BUDGET_REF = 20_000;
+
+/** Summary card: tool count, context-token budget meter (debounced), and assigned clients. */
 function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
   /** Rules as a string, so the debounce compares by value. */
   const key = useDebounced(JSON.stringify(rules), PREVIEW_DEBOUNCE_MS);
@@ -59,31 +64,52 @@ function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
   const settled = useMemo(() => JSON.parse(key) as typeof rules, [key]);
   /** Preview of the settled rules. */
   const preview = useProfilePreview(profileId, settled);
+  /** Estimated tokens of the exposed tool definitions. */
+  const tokens = preview.data?.tokenEstimate ?? 0;
+  /** Budget health status derived from the estimated token footprint. */
+  const health: { label: string; tone: MeterTone; badge: "success" | "warning" | "destructive" } =
+    tokens <= 8_000
+      ? { label: "Optimal", tone: "success", badge: "success" }
+      : tokens <= 16_000
+        ? { label: "Moderate", tone: "warning", badge: "warning" }
+        : { label: "Heavy", tone: "danger", badge: "destructive" };
   return (
-    <Card className="h-fit">
-      <CardHeader>
-        <h2 className="font-medium">Summary</h2>
+    <Card className="h-fit sticky top-16">
+      <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border pb-3">
+        <h2 className="text-sm font-semibold tracking-[-0.01em]">Context budget</h2>
+        {preview.data ? <Badge variant={health.badge}>{health.label}</Badge> : null}
       </CardHeader>
-      <CardContent className="grid gap-2 text-sm">
+      <CardContent className="grid gap-3.5 text-sm">
         {preview.data ? (
-          <>
-            <div>
-              <span className="text-lg font-semibold">{preview.data.tools?.length ?? 0}</span>{" "}
-              {preview.data.tools?.length === 1 ? "tool" : "tools"}
+          <div className="grid gap-2">
+            <div className="flex items-baseline justify-between gap-2 tabular-nums">
+              <span className="text-xl font-semibold tracking-[-0.02em]">
+                ≈ {compactCount(tokens)}{" "}
+                <span className="text-xs font-normal text-muted-foreground">tokens</span>
+              </span>
+              <span className="font-mono text-xs text-muted-foreground">
+                {preview.data.tools?.length ?? 0}{" "}
+                {preview.data.tools?.length === 1 ? "tool" : "tools"}
+              </span>
             </div>
-            <div>≈ {compactCount(preview.data.tokenEstimate)} tokens</div>
-          </>
+            <BudgetMeter
+              value={tokens}
+              max={TOKEN_BUDGET_REF}
+              label="Estimated context tokens"
+              tone={health.tone}
+            />
+          </div>
         ) : preview.isError ? (
           <LoadError queries={[preview]} />
         ) : (
-          <Skeleton className="h-10" />
+          <Skeleton className="h-12" />
         )}
-        <div>
-          <div className="font-medium">
+        <div className="border-t border-border pt-3">
+          <div className="text-xs font-medium text-foreground">
             {clients.length} {clients.length === 1 ? "client" : "clients"}
           </div>
-          <div className="text-muted-foreground">
-            {clients.map((client) => client.name).join(", ")}
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            {clients.length > 0 ? clients.map((client) => client.name).join(", ") : "None assigned"}
           </div>
         </div>
       </CardContent>

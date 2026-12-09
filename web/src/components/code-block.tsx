@@ -1,0 +1,131 @@
+import { useEffect, useState } from "react";
+import { createHighlighterCore, type HighlighterCore } from "shiki/core";
+import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+import bashLang from "shiki/langs/bash.mjs";
+import jsonLang from "shiki/langs/json.mjs";
+import githubDarkDefault from "shiki/themes/github-dark-default.mjs";
+import githubLight from "shiki/themes/github-light.mjs";
+import { CopyButton } from "@/components/copy-button";
+import { cn } from "@/lib/utils";
+
+/** Supported syntax languages for the fine-grained Shiki bundle. */
+export type CodeLanguage = "json" | "bash" | "text";
+
+/** Shared singleton promise for the JS-engine Shiki highlighter with JSON and Bash grammars only. */
+let highlighterPromise: Promise<HighlighterCore> | undefined;
+
+/** Returns the lazily initialized fine-grained Shiki highlighter (no WASM required). */
+function getHighlighter(): Promise<HighlighterCore> {
+  if (!highlighterPromise) {
+    highlighterPromise = createHighlighterCore({
+      themes: [githubLight, githubDarkDefault],
+      langs: [jsonLang, bashLang],
+      engine: createJavaScriptRegexEngine(),
+    });
+  }
+  return highlighterPromise;
+}
+
+/** Props of `CodeBlock`. */
+type CodeBlockProps = {
+  /** Raw source text to render and copy. */
+  code: string;
+  /** Syntax language; `text` renders plain monospace without highlighting. */
+  language: CodeLanguage;
+  /** Optional header label (e.g., `.mcp.json` or `Command`). */
+  title?: string;
+  /** Optional heading ID referenced by an enclosing `aria-labelledby`. */
+  titleId?: string;
+  /** Accessible label for the integrated copy button; omit to hide the copy button. */
+  copyLabel?: string;
+  /** Optional extra classes on the outer code surface. */
+  className?: string;
+};
+
+/**
+ * Integrated Apple-style code surface with fine-grained Shiki dual-theme highlighting and an
+ * inline header copy button. Falls back immediately to plain monospace while highlighting runs.
+ */
+export function CodeBlock({
+  code,
+  language,
+  title,
+  titleId,
+  copyLabel,
+  className,
+}: CodeBlockProps) {
+  /** Highlighted HTML produced by Shiki, or undefined before the highlighter resolves. */
+  const [html, setHtml] = useState<string>();
+
+  useEffect(() => {
+    if (language === "text") {
+      setHtml(undefined);
+      return;
+    }
+    /** Cancellation flag so stale async highlights never overwrite newer text. */
+    let active = true;
+    void getHighlighter().then((highlighter) => {
+      if (!active) {
+        return;
+      }
+      /** Dual-theme Shiki HTML using CSS custom properties for automatic light/dark switching. */
+      const rendered = highlighter.codeToHtml(code, {
+        lang: language,
+        themes: { light: "github-light", dark: "github-dark-default" },
+        defaultColor: false,
+        transformers: [
+          {
+            /** Removes Shiki's inner pre tabindex so the outer scroll container is the single tab stop. */
+            pre(node) {
+              delete node.properties.tabindex;
+            },
+          },
+        ],
+      });
+      setHtml(rendered);
+    });
+    return () => {
+      active = false;
+    };
+  }, [code, language]);
+
+  return (
+    <div
+      className={cn(
+        "overflow-hidden rounded-lg border border-border bg-code-bg shadow-[inset_0_1px_0_var(--specular)]",
+        className,
+      )}
+    >
+      {title || copyLabel ? (
+        <div className="flex min-h-9 items-center justify-between gap-2 border-b border-border bg-muted/45 px-3 py-1.5">
+          {title ? (
+            <span id={titleId} className="font-mono text-xs font-medium text-muted-foreground">
+              {title}
+            </span>
+          ) : (
+            <span />
+          )}
+          {copyLabel ? <CopyButton text={code} label={copyLabel} size="xs" /> : null}
+        </div>
+      ) : null}
+      <div
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code block must be keyboard reachable
+        tabIndex={0}
+        className="sb-scroll overflow-x-auto p-3.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset"
+      >
+        {html ? (
+          <div
+            className="sb-shiki"
+            // Shiki escapes source text and emits only themed span/pre/code markup.
+            // biome-ignore lint/security/noDangerouslySetInnerHtml: Shiki sanitized syntax output
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        ) : (
+          <pre className="m-0 font-mono text-xs leading-relaxed text-foreground">
+            <code>{code}</code>
+          </pre>
+        )}
+      </div>
+    </div>
+  );
+}

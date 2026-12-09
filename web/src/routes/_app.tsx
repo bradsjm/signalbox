@@ -1,6 +1,8 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { useState } from "react";
 import { ApiError } from "@/api/errors";
 import { getSetupStatus, me } from "@/api/gen/signalbox";
+import { CommandPalette } from "@/features/shell/command-palette";
 import { Sidebar } from "@/features/shell/sidebar";
 import { TopBar } from "@/features/shell/top-bar";
 import { LiveProvider } from "@/live/live-provider";
@@ -30,18 +32,21 @@ export const Route = createFileRoute("/_app")({
   component: AppLayout,
 });
 
-/** Shell with the live stream, the sidebar, the top bar, and the page content. */
+/** Shell with the live stream, sidebar, consolidated top bar, `⌘K` palette, and page canvas. */
 function AppLayout() {
+  /** True while the global `⌘K` command palette is open. */
+  const [commandOpen, setCommandOpen] = useState(false);
   return (
-    <div className="flex min-h-svh">
+    <div className="flex min-h-svh bg-background">
       <LiveProvider />
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar />
-        <main className="flex-1 p-6">
+        <TopBar onOpenCommand={() => setCommandOpen(true)} />
+        <main className="mx-auto w-full max-w-[90rem] flex-1 p-5 sm:p-6">
           <Outlet />
         </main>
       </div>
+      <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
     </div>
   );
 }

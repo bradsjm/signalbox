@@ -115,22 +115,24 @@ export function SecretsTab() {
                       Rename
                     </Button>
                     <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Delete ${secret.name}`}
-                          aria-disabled={usedBy.length > 0}
-                          className={usedBy.length > 0 ? "opacity-50" : undefined}
-                          onClick={() => {
-                            if (usedBy.length === 0) {
-                              setDialog({ kind: "delete", secret });
-                            }
-                          }}
-                        >
-                          <Trash2 />
-                          Delete
-                        </Button>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Delete ${secret.name}`}
+                            aria-disabled={usedBy.length > 0}
+                            className={usedBy.length > 0 ? "opacity-50" : undefined}
+                            onClick={() => {
+                              if (usedBy.length === 0) {
+                                setDialog({ kind: "delete", secret });
+                              }
+                            }}
+                          />
+                        }
+                      >
+                        <Trash2 />
+                        Delete
                       </TooltipTrigger>
                       {usedBy.length > 0 ? (
                         <TooltipContent>Used by {usedBy.join(", ")}</TooltipContent>

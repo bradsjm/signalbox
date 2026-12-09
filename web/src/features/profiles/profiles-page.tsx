@@ -133,14 +133,18 @@ export function ProfilesPage() {
         enableSorting: false,
         cell: ({ row }) => (
           <div className="flex justify-end gap-0.5">
-            <Button variant="ghost" size="icon-sm" asChild>
-              <Link
-                to="/profiles/$profileId"
-                params={{ profileId: row.original.id }}
-                aria-label={`Edit ${row.original.name}`}
-              >
-                <Pencil />
-              </Link>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              render={
+                <Link
+                  to="/profiles/$profileId"
+                  params={{ profileId: row.original.id }}
+                  aria-label={`Edit ${row.original.name}`}
+                />
+              }
+            >
+              <Pencil />
             </Button>
             {row.original.builtIn ? null : (
               <Button
@@ -179,7 +183,7 @@ export function ProfilesPage() {
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-xl font-semibold">Profiles</h1>
+        <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">Profiles</h1>
         <Badge variant="secondary" aria-label={`${profiles.data.length} profiles`}>
           {profiles.data.length}
         </Badge>
@@ -193,11 +197,9 @@ export function ProfilesPage() {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
-          <Button asChild>
-            <Link to="/profiles/new">
-              <Plus />
-              New profile
-            </Link>
+          <Button render={<Link to="/profiles/new" />}>
+            <Plus />
+            New profile
           </Button>
           <Button
             variant="outline"

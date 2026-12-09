@@ -70,10 +70,10 @@ export function DockerTab() {
       </dl>
       <div>
         <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button variant="outline" disabled={!docker.data.connected}>
-              Remove orphaned containers
-            </Button>
+          <AlertDialogTrigger
+            render={<Button variant="outline" disabled={!docker.data.connected} />}
+          >
+            Remove orphaned containers
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>

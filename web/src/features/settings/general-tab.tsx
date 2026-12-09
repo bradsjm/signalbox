@@ -10,15 +10,17 @@ import { errorText, FieldShell } from "@/components/field-shell";
 import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { NumberStepper } from "@/components/ui/number-field";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+
+/** Segmented options for the exposed tool-name separator. */
+const SEPARATOR_OPTIONS: SegmentedOption<"__" | "-">[] = [
+  { value: "__", label: "server__tool" },
+  { value: "-", label: "server-tool" },
+];
+
 import { zodCheck } from "@/lib/zod-check";
 import { SettingsFooter } from "./settings-footer";
 import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
@@ -110,144 +112,158 @@ function GeneralForm({ settings }: SettingsFormProps) {
   });
 
   return (
-    <form noValidate className="grid max-w-xl gap-4" onSubmit={(event) => submitForm(event, form)}>
-      <form.Field
-        name="publicURL"
-        validators={{
-          onChange: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
-          onSubmit: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
-        }}
-      >
-        {(field) => (
-          <FieldShell
-            id="general-public-url"
-            label="Public URL"
-            error={
-              (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-              serverErrors.publicURL
-            }
-          >
-            {(props) => (
-              <Input
-                {...props}
-                name="publicURL"
-                type="url"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => {
-                  setServerErrors({});
-                  field.handleChange(event.target.value);
-                }}
-              />
-            )}
-          </FieldShell>
-        )}
-      </form.Field>
-      <form.Field name="toolSeparator">
-        {(field) => (
-          <FieldShell
-            id="general-separator"
-            label="Tool name separator"
-            hint="Changes every exposed tool name. Connected clients get the new names after they reconnect."
-            error={serverErrors.toolSeparator}
-          >
-            {(props) => (
-              <Select
-                name="toolSeparator"
-                value={field.state.value}
-                onValueChange={field.handleChange}
-              >
-                <SelectTrigger {...props} className="w-32 font-mono">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__" className="font-mono">
-                    __
-                  </SelectItem>
-                  <SelectItem value="-" className="font-mono">
-                    -
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-          </FieldShell>
-        )}
-      </form.Field>
-      <form.Field name="extraAllowedHosts">
-        {(field) => (
-          <FieldShell
-            id="general-hosts"
-            label="Extra allowed hosts"
-            hint="Host names or IP addresses that may serve the UI and the API, without scheme or port."
-            error={hostsError(serverErrors, field.state.value)}
-          >
-            {(props) => (
-              <Textarea
-                {...props}
-                name="extraAllowedHosts"
-                rows={4}
-                autoCapitalize="none"
-                spellCheck={false}
-                className="font-mono"
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => {
-                  setServerErrors({});
-                  field.handleChange(event.target.value);
-                }}
-              />
-            )}
-          </FieldShell>
-        )}
-      </form.Field>
-      <form.Field
-        name="timeoutSeconds"
-        validators={{ onChange: checkSeconds, onSubmit: checkSeconds }}
-      >
-        {(field) => (
-          <FieldShell
-            id="general-timeout"
-            label="Default call timeout"
-            hint="Seconds. Applies to servers without their own call timeout."
-            error={
-              (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-              serverErrors.defaultCallTimeoutMs
-            }
-          >
-            {(props) => (
-              <Input
-                {...props}
-                name="timeoutSeconds"
-                type="number"
-                min={MIN_SECONDS}
-                max={MAX_SECONDS}
-                step={1}
-                className="w-32"
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => {
-                  setServerErrors({});
-                  field.handleChange(event.target.value);
-                }}
-              />
-            )}
-          </FieldShell>
-        )}
-      </form.Field>
-      <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => (
-          <SettingsFooter
-            dirty={dirty}
-            saving={saving}
-            onCancel={() => {
-              setServerErrors({});
-              form.reset();
-            }}
-          />
-        )}
-      </form.Subscribe>
+    <form
+      noValidate
+      className="sb-inset-group grid max-w-2xl"
+      onSubmit={(event) => submitForm(event, form)}
+    >
+      <div className="sb-inset-row p-4">
+        <form.Field
+          name="publicURL"
+          validators={{
+            onChange: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
+            onSubmit: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
+          }}
+        >
+          {(field) => (
+            <FieldShell
+              id="general-public-url"
+              label="Public URL"
+              error={
+                (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
+                serverErrors.publicURL
+              }
+            >
+              {(props) => (
+                <Input
+                  {...props}
+                  name="publicURL"
+                  type="url"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={(event) => {
+                    setServerErrors({});
+                    field.handleChange(event.target.value);
+                  }}
+                />
+              )}
+            </FieldShell>
+          )}
+        </form.Field>
+      </div>
+      <div className="sb-inset-row p-4">
+        <form.Field name="toolSeparator">
+          {(field) => (
+            <FieldShell
+              id="general-separator"
+              label="Tool name separator"
+              hint="Changes every exposed tool name. Connected clients get the new names after they reconnect."
+              error={serverErrors.toolSeparator}
+            >
+              {(props) => (
+                <SegmentedControl
+                  id={props.id}
+                  aria-label="Tool name separator"
+                  aria-describedby={props["aria-describedby"]}
+                  aria-invalid={props["aria-invalid"]}
+                  options={SEPARATOR_OPTIONS}
+                  value={field.state.value as "__" | "-"}
+                  onValueChange={(next) => {
+                    setServerErrors({});
+                    field.handleChange(next);
+                  }}
+                />
+              )}
+            </FieldShell>
+          )}
+        </form.Field>
+      </div>
+      <div className="sb-inset-row p-4">
+        <form.Field name="extraAllowedHosts">
+          {(field) => (
+            <FieldShell
+              id="general-hosts"
+              label="Extra allowed hosts"
+              hint="Host names or IP addresses that may serve the UI and the API, without scheme or port."
+              error={hostsError(serverErrors, field.state.value)}
+            >
+              {(props) => (
+                <Textarea
+                  {...props}
+                  name="extraAllowedHosts"
+                  rows={4}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  className="font-mono"
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={(event) => {
+                    setServerErrors({});
+                    field.handleChange(event.target.value);
+                  }}
+                />
+              )}
+            </FieldShell>
+          )}
+        </form.Field>
+      </div>
+      <div className="sb-inset-row p-4">
+        <form.Field
+          name="timeoutSeconds"
+          validators={{ onChange: checkSeconds, onSubmit: checkSeconds }}
+        >
+          {(field) => (
+            <FieldShell
+              id="general-timeout"
+              label="Default call timeout"
+              hint="Seconds. Applies to servers without their own call timeout."
+              error={
+                (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
+                serverErrors.defaultCallTimeoutMs
+              }
+            >
+              {(props) => (
+                <NumberStepper
+                  id={props.id}
+                  aria-invalid={props["aria-invalid"]}
+                  aria-describedby={props["aria-describedby"]}
+                  min={MIN_SECONDS}
+                  max={MAX_SECONDS}
+                  step={5}
+                  unit="s"
+                  value={
+                    field.state.value.trim() === ""
+                      ? null
+                      : Number.isFinite(Number(field.state.value))
+                        ? Number(field.state.value)
+                        : null
+                  }
+                  onValueChange={(next) => {
+                    setServerErrors({});
+                    field.handleChange(next === null ? "" : String(next));
+                  }}
+                />
+              )}
+            </FieldShell>
+          )}
+        </form.Field>
+      </div>
+      <div className="p-4">
+        <form.Subscribe selector={(state) => !state.isDefaultValue}>
+          {(dirty) => (
+            <SettingsFooter
+              dirty={dirty}
+              saving={saving}
+              onCancel={() => {
+                setServerErrors({});
+                form.reset();
+              }}
+            />
+          )}
+        </form.Subscribe>
+      </div>
     </form>
   );
 }

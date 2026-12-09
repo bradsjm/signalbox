@@ -36,7 +36,7 @@ function SettingsPage() {
   const navigate = useNavigate({ from: Route.fullPath });
   return (
     <div className="grid gap-4">
-      <h1 className="text-xl font-semibold">Settings</h1>
+      <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">Settings</h1>
       <Tabs
         value={section}
         onValueChange={(value) =>

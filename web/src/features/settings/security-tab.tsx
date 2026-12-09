@@ -14,15 +14,15 @@ import { LoadError } from "@/components/load-error";
 import { PasswordInput } from "@/components/password-input";
 import { submitForm } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
+
+/** Client authentication mode options for the segmented control. */
+const AUTH_MODES: SegmentedOption<"token" | "none">[] = [
+  { value: "token", label: "Bearer token" },
+  { value: "none", label: "None" },
+];
+
 import { zodCheck } from "@/lib/zod-check";
 import { SettingsFooter } from "./settings-footer";
 import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
@@ -42,39 +42,45 @@ function AuthModeForm({ settings }: SettingsFormProps) {
     },
   });
   return (
-    <form noValidate className="grid max-w-xl gap-4" onSubmit={(event) => submitForm(event, form)}>
-      <form.Field name="clientAuthMode">
-        {(field) => (
-          <FieldShell
-            id="security-auth-mode"
-            label="Client authentication"
-            hint={
-              field.state.value === "none"
-                ? "Any client that reaches /mcp gets the Default profile."
-                : undefined
-            }
-          >
-            {(props) => (
-              <Select
-                name="clientAuthMode"
-                value={field.state.value}
-                onValueChange={field.handleChange}
-              >
-                <SelectTrigger {...props} className="w-40">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="token">Token</SelectItem>
-                  <SelectItem value="none">None</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-          </FieldShell>
-        )}
-      </form.Field>
-      <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <SettingsFooter dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
-      </form.Subscribe>
+    <form
+      noValidate
+      className="sb-inset-group grid max-w-2xl"
+      onSubmit={(event) => submitForm(event, form)}
+    >
+      <div className="sb-inset-row p-4">
+        <form.Field name="clientAuthMode">
+          {(field) => (
+            <FieldShell
+              id="security-auth-mode"
+              label="Client authentication"
+              hint={
+                field.state.value === "none"
+                  ? "Any client that reaches /mcp gets the Default profile."
+                  : "Every request to /mcp requires a valid client bearer token."
+              }
+            >
+              {(props) => (
+                <SegmentedControl
+                  id={props.id}
+                  aria-label="Client authentication"
+                  aria-describedby={props["aria-describedby"]}
+                  aria-invalid={props["aria-invalid"]}
+                  options={AUTH_MODES}
+                  value={field.state.value as "token" | "none"}
+                  onValueChange={field.handleChange}
+                />
+              )}
+            </FieldShell>
+          )}
+        </form.Field>
+      </div>
+      <div className="p-4">
+        <form.Subscribe selector={(state) => !state.isDefaultValue}>
+          {(dirty) => (
+            <SettingsFooter dirty={dirty} saving={saving} onCancel={() => form.reset()} />
+          )}
+        </form.Subscribe>
+      </div>
     </form>
   );
 }
@@ -109,10 +115,10 @@ function PasswordForm() {
     <form
       noValidate
       aria-labelledby="change-password-heading"
-      className="grid max-w-xl gap-4"
+      className="sb-surface grid max-w-2xl gap-4 p-5"
       onSubmit={(event) => submitForm(event, form)}
     >
-      <h2 id="change-password-heading" className="font-medium">
+      <h2 id="change-password-heading" className="text-sm font-semibold tracking-[-0.01em]">
         Change password
       </h2>
       <form.Field
@@ -227,15 +233,14 @@ export function SecurityTab() {
   /** Current settings. */
   const settings = useGetSettings();
   return (
-    <div className="grid gap-8">
+    <div className="grid gap-6">
       {settings.data ? (
         <AuthModeForm key={JSON.stringify(settings.data)} settings={settings.data} />
       ) : settings.isError ? (
-        <LoadError queries={[settings]} className="max-w-xl" />
+        <LoadError queries={[settings]} className="max-w-2xl" />
       ) : (
-        <Skeleton className="h-24 max-w-xl" />
+        <Skeleton className="h-24 max-w-2xl" />
       )}
-      <Separator />
       <PasswordForm />
     </div>
   );

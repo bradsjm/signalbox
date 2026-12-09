@@ -172,7 +172,7 @@ function RouteEdge({
   const at = data.labelAt;
   /** Label text and style, shared by the button and the plain variant. */
   const labelClass =
-    "inline-flex min-h-6 items-center rounded-md border bg-card px-1.5 py-0.5 text-xs text-card-foreground shadow-xs tabular-nums";
+    "inline-flex min-h-6 items-center rounded-md border border-border bg-card px-1.5 py-0.5 text-xs text-card-foreground shadow-xs tabular-nums";
   /** Label position in the viewport. */
   const labelStyle = {
     transform: `translate(-50%, -50%) translate(${sourceX + (targetX - sourceX) * at}px, ${sourceY + (targetY - sourceY) * at}px)`,
@@ -202,23 +202,25 @@ function RouteEdge({
       <EdgeLabelRenderer>
         <div className="nodrag nopan pointer-events-auto absolute" style={labelStyle}>
           <Tooltip>
-            <TooltipTrigger asChild>
-              {onSelect && selection ? (
-                <button
-                  type="button"
-                  data-testid={testId}
-                  className={cn(labelClass, "cursor-pointer hover:bg-muted")}
-                  aria-label={`${callsLabel(data.calls)}, ${data.clientName} to ${data.serverName}`}
-                  onClick={() => onSelect(selection)}
-                >
-                  {callsLabel(data.calls)}
-                </button>
-              ) : (
-                <span data-testid={testId} className={labelClass}>
-                  {callsLabel(data.calls)}
-                </span>
-              )}
-            </TooltipTrigger>
+            {onSelect && selection ? (
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-testid={testId}
+                    className={cn(labelClass, "cursor-pointer hover:bg-muted")}
+                    aria-label={`${callsLabel(data.calls)}, ${data.clientName} to ${data.serverName}`}
+                    onClick={() => onSelect(selection)}
+                  />
+                }
+              >
+                {callsLabel(data.calls)}
+              </TooltipTrigger>
+            ) : (
+              <TooltipTrigger render={<span data-testid={testId} className={labelClass} />}>
+                {callsLabel(data.calls)}
+              </TooltipTrigger>
+            )}
             <TooltipContent>
               <EdgeFacts data={data} />
             </TooltipContent>
@@ -247,7 +249,7 @@ function NodeCard({ selection, children }: NodeCardProps) {
   const onSelect = useContext(SelectContext);
   /** Classes of the card. */
   const className =
-    "block h-14 w-60 rounded-lg border bg-card px-3 py-1.5 text-left text-card-foreground shadow-xs";
+    "block min-h-14 w-60 rounded-lg border border-border bg-card px-3 py-2 text-left text-card-foreground shadow-[inset_0_1px_0_var(--specular),0_1px_2px_rgb(0_0_0/0.06)]";
   if (!onSelect) {
     return <div className={className}>{children}</div>;
   }
@@ -319,7 +321,7 @@ function ToolNode({ data }: NodeProps<TopologyNode>) {
   /** Typed data of the node. */
   const tool = data as ToolNodeData;
   return (
-    <div className="flex h-14 w-60 items-center rounded-lg border bg-card px-3 text-card-foreground shadow-xs">
+    <div className="flex min-h-14 w-60 items-center rounded-lg border border-border bg-card px-3 text-card-foreground shadow-xs">
       <Handle type="target" position={Position.Left} isConnectable={false} className="opacity-0" />
       <span className="truncate font-mono text-xs">{tool.tool}</span>
     </div>
@@ -411,7 +413,7 @@ export function TopologyGraph({
   return (
     <SelectContext.Provider value={onSelect}>
       <div className="grid gap-2">
-        <div style={{ height }} className="w-full overflow-hidden rounded-lg border">
+        <div style={{ height }} className="w-full overflow-hidden rounded-lg border border-border">
           <ReactFlow
             key={layoutKey}
             nodes={topology.nodes}

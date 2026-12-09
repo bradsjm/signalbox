@@ -1,6 +1,17 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { FileText, Pencil, Play, Plus, RefreshCw, RotateCw, Square, Trash2 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import {
+  FileText,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCw,
+  Square,
+  Trash2,
+} from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { Group, Panel, Separator } from "react-resizable-panels";
 import {
   type CallSummaryItem,
   type Server,
@@ -23,7 +34,15 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectContent,
@@ -38,19 +57,21 @@ import { formatErrorRate, formatLatency } from "@/lib/format";
 import { stateDisplay } from "@/lib/state-display";
 import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { ServerIcon } from "./server-icon";
+import { ServerInspector } from "./server-inspector";
 import { type ServerActions, useServerActions } from "./use-server-actions";
 
-/** Server states that the state filter offers. */
-const STATE_FILTERS = [
-  "Ready",
-  "Starting",
-  "Connecting",
-  "NeedsConfig",
-  "NeedsAuth",
-  "Failed",
-  "Disabled",
-  "Stopping",
-];
+/** Segmented triage filter buckets for the Servers page. */
+type StateBucket = "all" | "ready" | "attention" | "stopped";
+
+/** Returns true when a server requires admin attention. */
+function isAttention(server: Server): boolean {
+  return (
+    server.status.state === "Failed" ||
+    server.status.state === "NeedsAuth" ||
+    server.status.state === "NeedsConfig" ||
+    (server.status.state === "Ready" && !server.status.healthy)
+  );
+}
 
 /**
  * One grid row: the server plus its hour totals. The table caches values per row object, so a
@@ -84,7 +105,7 @@ function ToolsCount({ server }: ToolsCountProps) {
   /** Tools with their enabled flag. */
   const tools = capabilities.data.tools ?? [];
   return (
-    <span className="font-mono">
+    <span className="font-mono tabular-nums">
       {tools.filter((tool) => tool.enabled).length}/{tools.length}
     </span>
   );
@@ -100,102 +121,153 @@ type RowActionsProps = {
   onDelete: (server: Server) => void;
 };
 
-/** Row actions of one server: Logs, Restart, Stop or Start, Edit, and Delete. */
+/**
+ * Safe row actions: one direct Logs link plus a single overflow menu that separates destructive
+ * deletion from everyday lifecycle actions.
+ */
 function RowActions({ server, actions, onDelete }: RowActionsProps) {
   return (
-    <div className="flex justify-end gap-0.5">
-      <Button variant="ghost" size="icon-sm" asChild>
-        <Link
-          to="/servers/$serverId"
-          params={{ serverId: server.id }}
-          search={{ tab: "logs" }}
-          aria-label={`Logs of ${server.displayName}`}
-        >
-          <FileText />
-        </Link>
-      </Button>
+    <div className="flex items-center justify-end gap-1">
       <Button
         variant="ghost"
-        size="icon-sm"
-        aria-label={`Restart ${server.displayName}`}
-        disabled={!server.enabled}
-        onClick={() => void actions.restart(server)}
+        size="xs"
+        render={
+          <Link
+            to="/servers/$serverId"
+            params={{ serverId: server.id }}
+            search={{ tab: server.spec.kind === "remote" ? "settings" : "logs" }}
+            aria-label={
+              server.spec.kind === "remote"
+                ? `Settings of ${server.displayName}`
+                : `Logs of ${server.displayName}`
+            }
+          />
+        }
       >
-        <RotateCw />
+        {server.spec.kind === "remote" ? "Settings" : "Logs"}
       </Button>
-      {server.enabled ? (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={`Stop ${server.displayName}`}
-          onClick={() => void actions.stop(server)}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={`Actions for ${server.displayName}`}
+            />
+          }
         >
-          <Square />
-        </Button>
-      ) : (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={`Start ${server.displayName}`}
-          onClick={() => void actions.start(server)}
-        >
-          <Play />
-        </Button>
-      )}
-      <Button variant="ghost" size="icon-sm" asChild>
-        <Link
-          to="/servers/$serverId"
-          params={{ serverId: server.id }}
-          search={{ tab: "settings" }}
-          aria-label={`Edit ${server.displayName}`}
-        >
-          <Pencil />
-        </Link>
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`Delete ${server.displayName}`}
-        onClick={() => onDelete(server)}
-      >
-        <Trash2 />
-      </Button>
+          <MoreHorizontal className="size-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem
+            render={
+              <Link
+                to="/servers/$serverId"
+                params={{ serverId: server.id }}
+                search={{ tab: "logs" }}
+              />
+            }
+          >
+            <FileText />
+            View logs
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!server.enabled}
+            onSelect={() => void actions.restart(server)}
+          >
+            <RotateCw />
+            Restart
+          </DropdownMenuItem>
+          {server.enabled ? (
+            <DropdownMenuItem onSelect={() => void actions.stop(server)}>
+              <Square />
+              Stop
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onSelect={() => void actions.start(server)}>
+              <Play />
+              Start
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            render={
+              <Link
+                to="/servers/$serverId"
+                params={{ serverId: server.id }}
+                search={{ tab: "settings" }}
+              />
+            }
+          >
+            <Pencil />
+            Edit settings
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => onDelete(server)}>
+            <Trash2 />
+            Delete server
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
 
-/** Servers page: the grid with search, filters, and row actions, plus the Add server wizard. */
+/** Servers page: segmented triage filters, resizable master-detail inspector, and Add server wizard. */
 export function ServersPage() {
   /** Server list; the live stream invalidates it when a server changes. */
   const servers = useListServers();
-  /** Call totals of the last hour per server, for the Clients, Calls 1h, Errors, and p95 columns. */
+  /** Call totals of the last hour per server. */
   const summary = useGetCallSummary({ window: "1h", groupBy: "server" });
-  /** Hour totals by server ID; a server without calls has no entry. */
+  /** Hour totals by server ID. */
   const totals = useMemo(
     () => new Map((summary.data?.items ?? []).map((item) => [item.serverId, item])),
     [summary.data],
   );
-  /** True when the summary loaded; a failed or pending request leaves the totals unknown. */
+  /** True when the summary loaded. */
   const hasTotals = summary.data !== undefined;
-  /** Lifecycle actions shared with the server header. */
+  /** Lifecycle actions shared with the server header and inspector. */
   const actions = useServerActions();
-  /** Navigation function for row clicks. */
-  const navigate = useNavigate();
   /** Search field that the `/` key focuses. */
   const searchRef = useRef<HTMLInputElement>(null);
   useSearchShortcut(searchRef);
   /** Text typed into the search field. */
   const [search, setSearch] = useState("");
-  /** Selected state filter; `all` shows every state. */
-  const [stateFilter, setStateFilter] = useState("all");
+  /** Selected state triage bucket. */
+  const [stateFilter, setStateFilter] = useState<StateBucket>("all");
   /** Selected kind filter; `all` shows every kind. */
   const [kindFilter, setKindFilter] = useState("all");
   /** True while the wizard is open. */
   const [wizardOpen, setWizardOpen] = useState(false);
   /** Server that the delete confirmation is open for. */
   const [deleting, setDeleting] = useState<Server>();
+  /** ID of the server open in the side inspector, or undefined when closed. */
+  const [inspectedId, setInspectedId] = useState<string>();
 
-  /** Grid columns; the cell renderers read only the row and the stable actions. */
+  /** Segmented filter options with live counts. */
+  const bucketOptions = useMemo<SegmentedOption<StateBucket>[]>(() => {
+    /** Full list of servers. */
+    const all = servers.data ?? [];
+    return [
+      { value: "all", label: "All", count: all.length },
+      {
+        value: "ready",
+        label: "Ready",
+        count: all.filter((s) => s.status.state === "Ready" && s.status.healthy).length,
+      },
+      {
+        value: "attention",
+        label: "Attention",
+        count: all.filter(isAttention).length,
+      },
+      {
+        value: "stopped",
+        label: "Stopped",
+        count: all.filter((s) => !s.enabled || s.status.state === "Disabled").length,
+      },
+    ];
+  }, [servers.data]);
+
+  /** Grid columns. */
   const columns = useMemo<DataColumn<ServerRow>[]>(
     () => [
       {
@@ -204,18 +276,25 @@ export function ServersPage() {
         accessorFn: (row) => row.displayName,
         sortFn: "text",
         cell: ({ row }) => (
-          <div className="flex items-center gap-2">
-            <ServerIcon name={row.original.icon} className="size-4 shrink-0" />
+          <div className="flex items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-xs border border-border bg-muted/60 text-foreground"
+            >
+              <ServerIcon name={row.original.icon} className="size-3.5" />
+            </span>
             <div className="min-w-0">
               <Link
                 to="/servers/$serverId"
                 params={{ serverId: row.original.id }}
                 search={{ tab: "overview" }}
-                className="font-medium hover:underline"
+                className="font-semibold text-foreground hover:text-link hover:underline"
               >
                 {row.original.displayName}
               </Link>
-              <div className="font-mono text-xs text-muted-foreground">{row.original.slug}</div>
+              <div className="font-mono text-[0.6875rem] text-muted-foreground">
+                {row.original.slug}
+              </div>
             </div>
           </div>
         ),
@@ -225,6 +304,9 @@ export function ServersPage() {
         header: "Kind",
         accessorFn: (row) => kindLabel(row.spec),
         sortFn: "text",
+        cell: ({ row }) => (
+          <span className="text-muted-foreground">{kindLabel(row.original.spec)}</span>
+        ),
       },
       {
         id: "state",
@@ -243,38 +325,41 @@ export function ServersPage() {
         cell: ({ row }) => <ToolsCount server={row.original} />,
       },
       {
-        id: "clients",
-        header: "Clients",
-        accessorFn: (row) => row.totals.clients,
-        sortFn: "basic",
-        cell: ({ row }) => (row.original.hasTotals ? row.original.totals.clients : "-"),
-      },
-      {
         id: "calls",
         header: "Calls 1h",
         accessorFn: (row) => row.totals.calls,
         sortFn: "basic",
-        cell: ({ row }) => (row.original.hasTotals ? row.original.totals.calls : "-"),
+        cell: ({ row }) => (
+          <span className="font-mono tabular-nums">
+            {row.original.hasTotals ? row.original.totals.calls : "-"}
+          </span>
+        ),
       },
       {
         id: "errors",
         header: "Errors",
         accessorFn: (row) => (row.totals.calls > 0 ? row.totals.errors / row.totals.calls : 0),
         sortFn: "basic",
-        cell: ({ row }) =>
-          row.original.hasTotals
-            ? formatErrorRate(row.original.totals.calls, row.original.totals.errors)
-            : "-",
+        cell: ({ row }) => (
+          <span className="font-mono tabular-nums">
+            {row.original.hasTotals
+              ? formatErrorRate(row.original.totals.calls, row.original.totals.errors)
+              : "-"}
+          </span>
+        ),
       },
       {
         id: "p95",
         header: "p95",
         accessorFn: (row) => row.totals.p95Ms,
         sortFn: "basic",
-        cell: ({ row }) =>
-          row.original.hasTotals && row.original.totals.calls > 0
-            ? formatLatency(row.original.totals.p95Ms)
-            : "-",
+        cell: ({ row }) => (
+          <span className="font-mono tabular-nums">
+            {row.original.hasTotals && row.original.totals.calls > 0
+              ? formatLatency(row.original.totals.p95Ms)
+              : "-"}
+          </span>
+        ),
       },
       {
         id: "actions",
@@ -288,19 +373,31 @@ export function ServersPage() {
     [actions],
   );
 
-  /** Rows after the search and both filters, with the hour totals added. */
+  /** Rows after search and faceted filters. */
   const rows = useMemo<ServerRow[]>(() => {
     /** Lower-case search text. */
     const needle = search.trim().toLowerCase();
     return (servers.data ?? [])
-      .filter(
-        (server) =>
-          (stateFilter === "all" || server.status.state === stateFilter) &&
+      .filter((server) => {
+        if (
+          stateFilter === "ready" &&
+          !(server.status.state === "Ready" && server.status.healthy)
+        ) {
+          return false;
+        }
+        if (stateFilter === "attention" && !isAttention(server)) {
+          return false;
+        }
+        if (stateFilter === "stopped" && server.enabled && server.status.state !== "Disabled") {
+          return false;
+        }
+        return (
           (kindFilter === "all" || kindLabel(server.spec) === kindFilter) &&
           (needle === "" ||
             server.displayName.toLowerCase().includes(needle) ||
-            server.slug.includes(needle)),
-      )
+            server.slug.includes(needle))
+        );
+      })
       .map((server) => ({
         ...server,
         totals: totals.get(server.id) ?? emptyTotals(server.id),
@@ -308,52 +405,44 @@ export function ServersPage() {
       }));
   }, [servers.data, search, stateFilter, kindFilter, totals, hasTotals]);
 
+  /** Server object currently shown in the inspector, if still present. */
+  const inspected = useMemo(
+    () => (servers.data ?? []).find((server) => server.id === inspectedId),
+    [servers.data, inspectedId],
+  );
+
   if (!servers.data) {
     return servers.isError ? <LoadError queries={[servers]} /> : <Skeleton className="h-64" />;
   }
+
+  /** Main servers data table shared by full-width and split-pane views. */
+  const tableView = (
+    <DataTable
+      caption="Servers"
+      columns={columns}
+      data={rows}
+      getRowId={(row) => row.id}
+      onRowClick={(row) => setInspectedId((current) => (current === row.id ? undefined : row.id))}
+      empty={
+        servers.data.length === 0
+          ? "No servers yet. Select Add server to connect the first one."
+          : "No servers match the search and filters."
+      }
+    />
+  );
+
   return (
     <div className="grid gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-xl font-semibold">Servers</h1>
-        <Badge variant="secondary" aria-label={`${servers.data.length} servers`}>
-          {servers.data.length}
-        </Badge>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-2">
+          <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em] text-foreground">
+            Servers
+          </h1>
+          <Badge variant="secondary" aria-label={`${servers.data.length} servers`}>
+            {servers.data.length}
+          </Badge>
+        </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Input
-            ref={searchRef}
-            type="search"
-            aria-label="Search servers"
-            placeholder="Search servers"
-            className="w-56"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <Select value={stateFilter} onValueChange={setStateFilter}>
-            <SelectTrigger aria-label="State filter" className="w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All states</SelectItem>
-              {STATE_FILTERS.map((state) => (
-                <SelectItem key={state} value={state}>
-                  {stateDisplay(state, true).label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={kindFilter} onValueChange={setKindFilter}>
-            <SelectTrigger aria-label="Kind filter" className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All kinds</SelectItem>
-              {KIND_FILTERS.map((label) => (
-                <SelectItem key={label} value={label}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           <Button onClick={() => setWizardOpen(true)}>
             <Plus />
             Add server
@@ -368,24 +457,63 @@ export function ServersPage() {
           </Button>
         </div>
       </div>
-      <DataTable
-        caption="Servers"
-        columns={columns}
-        data={rows}
-        getRowId={(row) => row.id}
-        onRowClick={(row) =>
-          void navigate({
-            to: "/servers/$serverId",
-            params: { serverId: row.id },
-            search: { tab: "overview" },
-          })
-        }
-        empty={
-          servers.data.length === 0
-            ? "No servers yet. Select Add server to connect the first one."
-            : "No servers match the search and filters."
-        }
-      />
+
+      <div className="flex flex-wrap items-center gap-2.5">
+        <SegmentedControl
+          aria-label="Filter servers by state"
+          options={bucketOptions}
+          value={stateFilter}
+          onValueChange={setStateFilter}
+        />
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Input
+            ref={searchRef}
+            type="search"
+            aria-label="Search servers"
+            placeholder="Search servers"
+            className="w-52"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          <Select value={kindFilter} onValueChange={setKindFilter}>
+            <SelectTrigger aria-label="Kind filter" className="w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All kinds</SelectItem>
+              {KIND_FILTERS.map((label) => (
+                <SelectItem key={label} value={label}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <Group orientation="horizontal" className="min-h-[28rem] items-start gap-0">
+        <Panel id="servers-table" defaultSize={inspected ? "58%" : "100%"} minSize="38%">
+          <div className={inspected ? "pr-2" : undefined}>{tableView}</div>
+        </Panel>
+        {inspected ? (
+          <>
+            <Separator
+              aria-label="Resize inspector pane"
+              className="mx-1 w-1.5 self-stretch rounded-full bg-transparent transition-colors hover:bg-primary/25 focus-visible:bg-primary/40 outline-none"
+            />
+            <Panel id="servers-inspector" defaultSize="42%" minSize="28%">
+              <div className="pl-2">
+                <ServerInspector
+                  server={inspected}
+                  actions={actions}
+                  onClose={() => setInspectedId(undefined)}
+                />
+              </div>
+            </Panel>
+          </>
+        ) : null}
+      </Group>
+
       {wizardOpen ? <AddServerWizard onClose={() => setWizardOpen(false)} /> : null}
       <AlertDialog
         open={deleting !== undefined}
@@ -403,6 +531,9 @@ export function ServersPage() {
             <AlertDialogAction
               onClick={() => {
                 if (deleting) {
+                  if (inspectedId === deleting.id) {
+                    setInspectedId(undefined);
+                  }
                   void actions.remove(deleting);
                 }
               }}

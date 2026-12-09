@@ -22,13 +22,16 @@ const ICONS: Record<StateIcon, LucideIcon> = {
   "triangle-alert": TriangleAlert,
 };
 
-/** Tailwind classes of each tone: tinted background with the token color as text. */
+/** Semantic pill tones mixed in oklab for WCAG 2.2 AA contrast in light and dark modes. */
 const TONES: Record<StateTone, string> = {
-  success: "bg-success/10 text-success",
-  info: "bg-primary/10 text-primary",
-  warning: "bg-warning/10 text-warning",
-  danger: "bg-destructive/10 text-destructive",
-  neutral: "bg-muted text-muted-foreground",
+  success:
+    "bg-[color-mix(in_oklab,var(--success)_13%,transparent)] text-success border-[color-mix(in_oklab,var(--success)_24%,transparent)]",
+  info: "bg-[color-mix(in_oklab,var(--primary)_13%,transparent)] text-link border-[color-mix(in_oklab,var(--primary)_24%,transparent)]",
+  warning:
+    "bg-[color-mix(in_oklab,var(--warning)_14%,transparent)] text-warning border-[color-mix(in_oklab,var(--warning)_26%,transparent)]",
+  danger:
+    "bg-[color-mix(in_oklab,var(--destructive)_13%,transparent)] text-destructive border-[color-mix(in_oklab,var(--destructive)_24%,transparent)]",
+  neutral: "bg-muted text-muted-foreground border-border",
 };
 
 /** Props of `StatePill`. */
@@ -48,15 +51,15 @@ export function StatePill({ state, healthy }: StatePillProps) {
   /** Icon component of the badge, when the state has one. */
   const BadgeIcon = display.badge ? ICONS[display.badge.icon] : undefined;
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex flex-wrap items-center gap-1.5">
       <span
         className={cn(
-          "inline-flex h-5 items-center gap-1 rounded-4xl px-2 text-xs font-medium whitespace-nowrap",
+          "inline-flex min-h-5.5 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap",
           TONES[display.tone],
         )}
       >
         <Icon
-          className={cn("size-3", display.spin && "motion-safe:animate-spin")}
+          className={cn("size-3 shrink-0", display.spin && "motion-safe:animate-spin")}
           aria-hidden="true"
         />
         {display.label}
@@ -64,11 +67,11 @@ export function StatePill({ state, healthy }: StatePillProps) {
       {display.badge && BadgeIcon ? (
         <span
           className={cn(
-            "inline-flex h-5 items-center gap-1 rounded-4xl px-2 text-xs font-medium whitespace-nowrap",
+            "inline-flex min-h-5.5 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap",
             TONES[display.badge.tone],
           )}
         >
-          <BadgeIcon className="size-3" aria-hidden="true" />
+          <BadgeIcon className="size-3 shrink-0" aria-hidden="true" />
           {display.badge.label}
         </span>
       ) : null}

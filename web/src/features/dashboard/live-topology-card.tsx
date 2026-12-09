@@ -1,6 +1,5 @@
 import { Link } from "@tanstack/react-router";
 import type { Client, Profile, Server } from "@/api/gen/signalbox";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { TopologyGraph } from "@/features/topology/topology-graph";
 import { useLive } from "@/live/live-store";
 
@@ -22,14 +21,22 @@ export function LiveTopologyCard({ clients, servers, profiles }: LiveTopologyCar
   /** Live state. */
   const live = useLive((state) => state);
   return (
-    <Card size="sm">
-      <CardHeader className="flex flex-row items-center justify-between">
-        <h2 className="font-medium">Live topology</h2>
-        <Link to="/topology" className="text-link hover:underline">
-          Open
+    <section
+      aria-labelledby="live-topology-heading"
+      className="sb-surface flex flex-col overflow-hidden"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <h2
+          id="live-topology-heading"
+          className="text-sm font-semibold tracking-[-0.01em] text-foreground"
+        >
+          Live topology
+        </h2>
+        <Link to="/topology" className="text-xs font-medium text-link hover:underline">
+          Open full view
         </Link>
-      </CardHeader>
-      <CardContent>
+      </div>
+      <div className="p-3">
         <TopologyGraph
           compact
           height={GRAPH_HEIGHT}
@@ -40,7 +47,7 @@ export function LiveTopologyCard({ clients, servers, profiles }: LiveTopologyCar
           window="5m"
           activeOnly={false}
         />
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }

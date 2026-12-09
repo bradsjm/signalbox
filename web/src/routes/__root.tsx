@@ -1,21 +1,26 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, Outlet } from "@tanstack/react-router";
+import { domMax, LazyMotion, MotionConfig } from "motion/react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-/** Root route that renders the matched child route, the toast region, and the not-found page. */
+/** Root route that wraps the app in motion, tooltip, and toast providers. */
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  /** Renders the matched child route inside the tooltip provider, with the toast region. */
+  /** Renders the matched child route inside LazyMotion, reduced-motion config, tooltips, and toasts. */
   component: () => (
-    <TooltipProvider>
-      <Outlet />
-      <Toaster />
-    </TooltipProvider>
+    <LazyMotion features={domMax}>
+      <MotionConfig reducedMotion="user">
+        <TooltipProvider>
+          <Outlet />
+          <Toaster />
+        </TooltipProvider>
+      </MotionConfig>
+    </LazyMotion>
   ),
   /** Renders when no route matches the path. */
   notFoundComponent: () => (
-    <main>
-      <p>Page not found.</p>
+    <main className="p-8">
+      <p className="text-muted-foreground">Page not found.</p>
     </main>
   ),
 });

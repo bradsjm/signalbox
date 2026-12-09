@@ -96,7 +96,7 @@ export function DataTable<TData extends RowData>({
   return (
     // The region scrolls sideways on narrow screens, so it takes the keyboard focus.
     // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
-    <section aria-label={caption} tabIndex={0} className="overflow-x-auto rounded-lg border">
+    <section aria-label={caption} tabIndex={0} className="sb-surface overflow-x-auto">
       <Table>
         <caption className="sr-only">{caption}</caption>
         <TableHeader>
@@ -165,8 +165,9 @@ export function DataTable<TData extends RowData>({
                   onClick={(event) => {
                     if (
                       onRowClick &&
+                      event.currentTarget.contains(event.target as Node) &&
                       !(event.target as HTMLElement).closest(
-                        "a,button,input,[role=switch],[role=menuitem]",
+                        "a,button,input,[role=switch],[role=menuitem],[role=menu]",
                       )
                     ) {
                       onRowClick(row.original);

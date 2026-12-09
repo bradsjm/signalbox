@@ -10,23 +10,17 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 
-/** Statistics windows that the select offers, with their labels. */
-const WINDOWS = [
-  { value: "1h", label: "1 h" },
-  { value: "24h", label: "24 h" },
-  { value: "7d", label: "7 d" },
-] as const;
+/** Statistics windows that the control offers, with their labels. */
+const WINDOWS: SegmentedOption<"1h" | "24h" | "7d">[] = [
+  { value: "1h", label: "1h" },
+  { value: "24h", label: "24h" },
+  { value: "7d", label: "7d" },
+];
 
 /** Statistics window of the call charts. */
-export type StatsWindow = (typeof WINDOWS)[number]["value"];
+export type StatsWindow = "1h" | "24h" | "7d";
 
 /** Series of the call chart: successful calls and errors share the stacked bars, so the bar height is the total. */
 const CALLS_CONFIG = {
@@ -45,21 +39,16 @@ type WindowSelectProps = {
   onChange: (value: StatsWindow) => void;
 };
 
-/** Select for the statistics window of the call charts. */
+/** Segmented window switcher for the call charts. */
 export function WindowSelect({ value, onChange }: WindowSelectProps) {
   return (
-    <Select value={value} onValueChange={(next) => onChange(next as StatsWindow)}>
-      <SelectTrigger aria-label="Window" className="w-28">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {WINDOWS.map((window) => (
-          <SelectItem key={window.value} value={window.value}>
-            {window.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <SegmentedControl
+      aria-label="Window"
+      size="sm"
+      options={WINDOWS}
+      value={value}
+      onValueChange={onChange}
+    />
   );
 }
 
@@ -121,8 +110,10 @@ export function CallsChart({ query }: CallsChartProps) {
   }
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <figure className="grid gap-1">
-        <figcaption className="text-sm font-medium">Calls and errors</figcaption>
+      <figure className="sb-surface grid gap-2 p-4">
+        <figcaption className="text-sm font-semibold tracking-[-0.01em]">
+          Calls and errors
+        </figcaption>
         <ChartContainer config={CALLS_CONFIG} className="aspect-auto h-48 w-full">
           <BarChart data={rows} accessibilityLayer>
             <CartesianGrid vertical={false} />
@@ -140,8 +131,10 @@ export function CallsChart({ query }: CallsChartProps) {
           </BarChart>
         </ChartContainer>
       </figure>
-      <figure className="grid gap-1">
-        <figcaption className="text-sm font-medium">p95 (ms)</figcaption>
+      <figure className="sb-surface grid gap-2 p-4">
+        <figcaption className="text-sm font-semibold tracking-[-0.01em]">
+          p95 latency (ms)
+        </figcaption>
         <ChartContainer config={P95_CONFIG} className="aspect-auto h-48 w-full">
           <LineChart data={rows} accessibilityLayer>
             <CartesianGrid vertical={false} />

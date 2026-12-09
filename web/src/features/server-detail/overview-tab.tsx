@@ -56,12 +56,14 @@ export function OverviewTab({ server }: ServerTabProps) {
     [
       "Last change",
       <Tooltip key="change">
-        <TooltipTrigger asChild>
-          {/* The tooltip trigger takes the keyboard focus so the absolute time is reachable. */}
-          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: tooltip trigger must be keyboard reachable */}
-          <time dateTime={status.changedAt} tabIndex={0}>
-            {formatRelative(status.changedAt)}
-          </time>
+        <TooltipTrigger
+          render={
+            /* The tooltip trigger takes keyboard focus so the absolute time is reachable. */
+            /* biome-ignore lint/a11y/noNoninteractiveTabindex: tooltip trigger must be keyboard reachable */
+            <time dateTime={status.changedAt} tabIndex={0} className="tabular-nums" />
+          }
+        >
+          {formatRelative(status.changedAt)}
         </TooltipTrigger>
         <TooltipContent>{new Date(status.changedAt).toLocaleString()}</TooltipContent>
       </Tooltip>,

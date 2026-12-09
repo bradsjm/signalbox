@@ -8,6 +8,7 @@ import {
   useListProfiles,
   useUpdateToolSettings,
 } from "@/api/gen/signalbox";
+import { CodeBlock } from "@/components/code-block";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { Badge } from "@/components/ui/badge";
@@ -31,7 +32,6 @@ import {
 } from "@/components/ui/table";
 import { profilesIncluding } from "@/features/profiles/profile-rules";
 import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
-import { copyText } from "@/lib/clipboard";
 import { annotationChips } from "./annotation-chips";
 import { schemaParams } from "./schema-params";
 import type { ServerTabProps } from "./server-tab-props";
@@ -95,7 +95,7 @@ type JsonDialogProps = {
   onClose: () => void;
 };
 
-/** Read-only dialog with the formatted JSON schemas of one tool and a Copy button. */
+/** Read-only dialog with Shiki-highlighted JSON schemas of one tool and integrated Copy buttons. */
 function JsonDialog({ tool, onClose }: JsonDialogProps) {
   /** Formatted input schema. */
   const input = JSON.stringify(tool.inputSchema, null, 2);
@@ -110,35 +110,21 @@ function JsonDialog({ tool, onClose }: JsonDialogProps) {
             Formatted JSON of the tool schemas.
           </DialogDescription>
         </DialogHeader>
-        <div className="grid max-h-[60svh] gap-3 overflow-auto">
-          <h3 className="text-sm font-medium">Input schema</h3>
-          {/* The block scrolls, so it takes the keyboard focus. */}
-          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable */}
-          <pre tabIndex={0} className="overflow-auto rounded-md bg-muted p-3 font-mono text-xs">
-            {input}
-          </pre>
+        <div className="sb-scroll grid max-h-[65svh] gap-4 overflow-auto">
+          <CodeBlock
+            code={input}
+            language="json"
+            title="Input schema"
+            copyLabel="Copy input schema"
+          />
           {output ? (
-            <>
-              <h3 className="text-sm font-medium">Output schema</h3>
-              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable */}
-              <pre tabIndex={0} className="overflow-auto rounded-md bg-muted p-3 font-mono text-xs">
-                {output}
-              </pre>
-            </>
+            <CodeBlock
+              code={output}
+              language="json"
+              title="Output schema"
+              copyLabel="Copy output schema"
+            />
           ) : null}
-        </div>
-        <div>
-          <Button
-            variant="outline"
-            onClick={() => {
-              copyText(output ? `${input}\n\n${output}` : input).then(
-                () => toast.success("Schema copied."),
-                () => toast.error("Copy failed. Select the text and copy it by hand."),
-              );
-            }}
-          >
-            Copy
-          </Button>
         </div>
       </DialogContent>
     </Dialog>
