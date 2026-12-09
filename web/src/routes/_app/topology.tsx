@@ -1,7 +1,10 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
-import { z } from "zod";
 import {
+  getGetSettingsQueryOptions,
+  getListClientsQueryOptions,
+  getListProfilesQueryOptions,
+  getListServersQueryOptions,
   useGetSettings,
   useListClients,
   useListProfiles,
@@ -27,6 +30,7 @@ import { TopologyPanel } from "@/features/topology/topology-panel";
 import { TopologyTable } from "@/features/topology/topology-table";
 import { reconnectLive } from "@/live/live-provider";
 import { useLive, useLiveStatus } from "@/live/live-store";
+import { flag, oneOf, optional, text } from "@/routes/-search";
 
 /** Value of the filter selects that stands for no filter. */
 const ALL = "all";
@@ -63,14 +67,23 @@ function readWide(): boolean {
 /** Topology route; the search parameters keep the filters in the URL. */
 export const Route = createFileRoute("/_app/topology")({
   /** Search parameters: the window, the client and server filters, the two switches, and the view; a missing one means its default, so a plain link keeps a clean URL. */
-  validateSearch: z.object({
-    window: z.enum(["1m", "5m", "1h"]).optional().catch(undefined),
-    client: z.string().optional().catch(undefined),
-    server: z.string().optional().catch(undefined),
-    tools: z.boolean().optional().catch(undefined),
-    active: z.boolean().optional().catch(undefined),
-    view: z.enum(["graph", "table"]).optional().catch(undefined),
-  }),
+  validateSearch: (search: Record<string, unknown>) =>
+    optional({
+      window: oneOf(search.window, ["1m", "5m", "1h"]),
+      client: text(search.client),
+      server: text(search.server),
+      tools: flag(search.tools),
+      active: flag(search.active),
+      view: oneOf(search.view, ["graph", "table"]),
+    }),
+  /** Starts the lists that the topology needs. */
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.prefetchQuery(getListClientsQueryOptions()),
+      context.queryClient.prefetchQuery(getListServersQueryOptions()),
+      context.queryClient.prefetchQuery(getListProfilesQueryOptions()),
+      context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
+    ]),
   /** Renders the Topology page. */
   component: TopologyPage,
 });

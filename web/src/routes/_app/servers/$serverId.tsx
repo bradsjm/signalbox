@@ -1,9 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Play, RotateCw, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { z } from "zod";
 import { ApiError } from "@/api/errors";
-import { useGetServer } from "@/api/gen/signalbox";
+import {
+  getGetServerQueryOptions,
+  getGetSettingsQueryOptions,
+  useGetServer,
+} from "@/api/gen/signalbox";
 import { SubjectActivity } from "@/components/activity-list";
 import { DetailHeader, DetailHeaderSkeleton } from "@/components/detail-header";
 import { LoadError } from "@/components/load-error";
@@ -28,6 +31,7 @@ import { SettingsTab } from "@/features/server-detail/settings-tab";
 import { ToolsTab } from "@/features/server-detail/tools-tab";
 import { ServerIcon } from "@/features/servers/server-icon";
 import { useServerActions } from "@/features/servers/use-server-actions";
+import { oneOf } from "@/routes/-search";
 
 /** Tabs of the server page in display order. */
 const TABS = [
@@ -43,11 +47,24 @@ const TABS = [
 /** Server detail route; the search parameter `tab` selects the open tab. */
 export const Route = createFileRoute("/_app/servers/$serverId")({
   /** Search parameter `tab` defaults to Overview. */
-  validateSearch: z.object({
-    tab: z
-      .enum(["overview", "tools", "prompts", "resources", "logs", "activity", "settings"])
-      .catch("overview"),
+  validateSearch: (search: Record<string, unknown>) => ({
+    tab:
+      oneOf(search.tab, [
+        "overview",
+        "tools",
+        "prompts",
+        "resources",
+        "logs",
+        "activity",
+        "settings",
+      ]) ?? "overview",
   }),
+  /** Starts the server and the settings that the Overview tab reads. */
+  loader: ({ context, params }) =>
+    Promise.all([
+      context.queryClient.prefetchQuery(getGetServerQueryOptions(params.serverId)),
+      context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
+    ]),
   /** Renders the header and the tabs. */
   component: ServerPage,
 });

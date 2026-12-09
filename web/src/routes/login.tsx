@@ -1,7 +1,6 @@
 import { useForm } from "@tanstack/react-form";
 import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
-import { z } from "zod";
 import { ApiError } from "@/api/errors";
 import { getSetupStatus, useLogin } from "@/api/gen/signalbox";
 import { LoginBody } from "@/api/gen/signalbox.zod";
@@ -13,11 +12,13 @@ import { submitForm } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import { safeRedirect } from "@/lib/redirect";
 import { zodCheck } from "@/lib/zod-check";
+import { optional, text } from "@/routes/-search";
 
 /** Login route; it redirects to the setup page while no admin exists. */
 export const Route = createFileRoute("/login")({
   /** Search parameter `redirect` holds the path to open after login. */
-  validateSearch: z.object({ redirect: z.string().optional() }),
+  validateSearch: (search: Record<string, unknown>) =>
+    optional({ redirect: text(search.redirect) }),
   /** Sends the visitor to `/setup` while first-run setup is open. */
   beforeLoad: async () => {
     /** Current setup state from the API. */

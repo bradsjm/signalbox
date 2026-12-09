@@ -1,9 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { CheckCircle2, Circle } from "lucide-react";
 import { useMemo } from "react";
-import { z } from "zod";
 import {
   type GetCallSummaryWindow,
+  getGetSettingsQueryOptions,
+  getListClientsQueryOptions,
+  getListServersQueryOptions,
   useGetDockerStatus,
   useGetSettings,
   useListClients,
@@ -20,6 +22,7 @@ import { RecentCallsCard } from "@/features/dashboard/recent-calls-card";
 import { ServerHealth } from "@/features/dashboard/server-health";
 import { TopToolsCard } from "@/features/dashboard/top-tools-card";
 import { useLive } from "@/live/live-store";
+import { oneOf, optional } from "@/routes/-search";
 
 /** Time window options for the dashboard segmented control. */
 const WINDOWS: SegmentedOption<GetCallSummaryWindow>[] = [
@@ -31,9 +34,15 @@ const WINDOWS: SegmentedOption<GetCallSummaryWindow>[] = [
 /** Dashboard route; the search parameter `window` sets the window of the totals. */
 export const Route = createFileRoute("/_app/")({
   /** Search parameter `window` defaults to one hour when absent. */
-  validateSearch: z.object({
-    window: z.enum(["1h", "24h", "7d"]).optional().catch(undefined),
-  }),
+  validateSearch: (search: Record<string, unknown>) =>
+    optional({ window: oneOf(search.window, ["1h", "24h", "7d"]) }),
+  /** Starts the lists that the dashboard needs, so they load with the route code. */
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.prefetchQuery(getListServersQueryOptions()),
+      context.queryClient.prefetchQuery(getListClientsQueryOptions()),
+      context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
+    ]),
   /** Renders the dashboard. */
   component: Dashboard,
 });

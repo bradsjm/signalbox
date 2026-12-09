@@ -1,13 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
+import {
+  getGetSettingsQueryOptions,
+  getListClientsQueryOptions,
+  getListProfilesQueryOptions,
+} from "@/api/gen/signalbox";
 import { ClientsPage } from "@/features/clients/clients-page";
+import { flag, optional } from "@/routes/-search";
 
 /** Clients route: the client grid, the New client dialog, and the one-time token dialog. */
 export const Route = createFileRoute("/_app/clients/")({
   /** URL state of the page: `add` opens the New client dialog, for example from the command palette. */
-  validateSearch: z.object({
-    add: z.boolean().optional().catch(undefined),
-  }),
+  validateSearch: (search: Record<string, unknown>) => optional({ add: flag(search.add) }),
+  /** Starts the lists that the Clients page needs. */
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.prefetchQuery(getListClientsQueryOptions()),
+      context.queryClient.prefetchQuery(getListProfilesQueryOptions()),
+      context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
+    ]),
   /** Renders the Clients page. */
   component: ClientsPage,
 });

@@ -46,6 +46,13 @@ const queryClient = new QueryClient({
   defaultOptions: {
     /** Defaults for every query. */
     queries: {
+      /**
+       * Time in milliseconds that fetched data counts as fresh. A route loader prefetches the data
+       * of a page when the pointer rests on a link, so a click right after must not fetch it twice.
+       * The live stream and the mutations invalidate the queries whose data changes, so a fresh
+       * entry is not out of date for longer than the stream is down.
+       */
+      staleTime: 10_000,
       /** Retries only failures that are not an API error with a status below 500. */
       retry: (failureCount, error) =>
         !(error instanceof ApiError && error.status < 500) && failureCount < 2,
@@ -61,6 +68,8 @@ const router = createRouter({
   context: { queryClient },
   /** Preloads a route when the pointer rests on a link to it. */
   defaultPreload: "intent",
+  /** Runs a loader on every preload, because the query client decides whether its data is fresh. */
+  defaultPreloadStaleTime: 0,
 });
 
 declare module "@tanstack/react-router" {

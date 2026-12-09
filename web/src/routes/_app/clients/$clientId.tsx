@@ -1,9 +1,13 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Activity, KeyRound, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { z } from "zod";
 import { ApiError } from "@/api/errors";
-import { useGetClient } from "@/api/gen/signalbox";
+import {
+  getGetClientQueryOptions,
+  getGetSettingsQueryOptions,
+  getListServersQueryOptions,
+  useGetClient,
+} from "@/api/gen/signalbox";
 import { SubjectActivity } from "@/components/activity-list";
 import { DetailHeader, DetailHeaderSkeleton } from "@/components/detail-header";
 import { LoadError } from "@/components/load-error";
@@ -19,6 +23,7 @@ import {
 import { ClientUsageTab } from "@/features/clients/client-usage-tab";
 import { ANONYMOUS_CLIENT_ID } from "@/features/clients/visible-clients";
 import { useLive } from "@/live/live-store";
+import { oneOf } from "@/routes/-search";
 
 /** Tabs of the client page in display order. */
 const TABS = [
@@ -32,9 +37,16 @@ const TABS = [
 /** Client detail route; the search parameter `tab` selects the open tab. */
 export const Route = createFileRoute("/_app/clients/$clientId")({
   /** Search parameter `tab` defaults to Overview. */
-  validateSearch: z.object({
-    tab: z.enum(["overview", "usage", "connect", "access", "activity"]).catch("overview"),
+  validateSearch: (search: Record<string, unknown>) => ({
+    tab: oneOf(search.tab, ["overview", "usage", "connect", "access", "activity"]) ?? "overview",
   }),
+  /** Starts the client and the lists that its tabs need. */
+  loader: ({ context, params }) =>
+    Promise.all([
+      context.queryClient.prefetchQuery(getGetClientQueryOptions(params.clientId)),
+      context.queryClient.prefetchQuery(getListServersQueryOptions()),
+      context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
+    ]),
   /** Renders the header and the tabs. */
   component: ClientPage,
 });

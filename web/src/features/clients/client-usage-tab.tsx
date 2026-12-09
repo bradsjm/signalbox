@@ -5,7 +5,7 @@ import {
   useGetCallSummary,
   useListServers,
 } from "@/api/gen/signalbox";
-import { CallsChart, type StatsWindow, WindowSelect } from "@/components/calls-chart";
+import { LazyCallsChart, type StatsWindow, WindowSelect } from "@/components/calls-chart-lazy";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -105,7 +105,7 @@ export function ClientUsageTab({ client }: ClientTabProps) {
           <WindowSelect value={window} onChange={setWindow} />
         </div>
       </div>
-      <CallsChart query={stats} />
+      <LazyCallsChart query={stats} />
       <div className="grid grid-cols-1 gap-3">
         <h3 className="sb-heading">By server</h3>
         {byServer.data && servers.data ? (

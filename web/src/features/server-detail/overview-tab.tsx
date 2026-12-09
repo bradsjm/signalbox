@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { type Server, useGetCallStats, useGetSettings } from "@/api/gen/signalbox";
-import { CallsChart, type StatsWindow, WindowSelect } from "@/components/calls-chart";
+import { LazyCallsChart, type StatsWindow, WindowSelect } from "@/components/calls-chart-lazy";
 import { RelativeTime } from "@/components/relative-time";
 import { StatePill } from "@/components/state-pill";
 import { kindLabel } from "@/features/wizard/server-form";
@@ -31,7 +31,7 @@ function CallsSection({ server }: ServerTabProps) {
           <WindowSelect value={window} onChange={setWindow} />
         </div>
       </div>
-      <CallsChart query={stats} />
+      <LazyCallsChart query={stats} />
     </section>
   );
 }

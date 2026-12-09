@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
+import { getListServersQueryOptions } from "@/api/gen/signalbox";
 import { ServersPage } from "@/features/servers/servers-page";
+import { flag, oneOf, optional, text } from "@/routes/-search";
 
 /** Servers route: the server grid, the inspector, and the Add server wizard. */
 export const Route = createFileRoute("/_app/servers/")({
@@ -9,11 +10,15 @@ export const Route = createFileRoute("/_app/servers/")({
    * palette restore it: `state` is the triage filter, `inspect` the server ID in the inspector,
    * and `add` opens the Add server wizard. Every key is optional; a bad value is dropped.
    */
-  validateSearch: z.object({
-    state: z.enum(["all", "ready", "attention", "stopped"]).optional().catch(undefined),
-    inspect: z.string().optional().catch(undefined),
-    add: z.boolean().optional().catch(undefined),
-  }),
+  validateSearch: (search: Record<string, unknown>) =>
+    optional({
+      state: oneOf(search.state, ["all", "ready", "attention", "stopped"]),
+      inspect: text(search.inspect),
+      add: flag(search.add),
+    }),
+  /** Starts the server list. */
+  loader: ({ context }) =>
+    Promise.all([context.queryClient.prefetchQuery(getListServersQueryOptions())]),
   /** Renders the Servers page. */
   component: ServersPage,
 });
