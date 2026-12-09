@@ -131,6 +131,8 @@ type CapabilitySummary struct {
 	ServerInfo ServerInfoSummary `json:"serverInfo"`
 	// Tools is the number of cached tools.
 	Tools int `json:"tools"`
+	// EnabledTools is the number of cached tools that the admin has not disabled for all profiles.
+	EnabledTools int `json:"enabledTools"`
 	// Prompts is the number of cached prompts.
 	Prompts int `json:"prompts"`
 	// Resources is the number of cached resources.
@@ -379,7 +381,8 @@ func encodeSpec(spec upstream.ServerSpec) (string, error) {
 }
 
 // serverOf converts a server row to the response type. caps may be nil.
-func (s *service) serverOf(row db.Server, caps *db.ServerCapability) (Server, error) {
+// disabled holds the names of the server's disabled tools; nil means none.
+func (s *service) serverOf(row db.Server, caps *db.ServerCapability, disabled map[string]bool) (Server, error) {
 	// spec holds the decoded stored spec.
 	var spec upstream.ServerSpec
 	if err := json.Unmarshal([]byte(row.Spec), &spec); err != nil {
@@ -406,6 +409,12 @@ func (s *service) serverOf(row db.Server, caps *db.ServerCapability) (Server, er
 			out.Capabilities = CapabilitySummary{
 				Tools: len(lists.Tools), Prompts: len(lists.Prompts),
 				Resources: len(lists.Resources), Templates: len(lists.Templates),
+			}
+			// t holds one cached tool for the enabled count.
+			for _, t := range lists.Tools {
+				if !disabled[t.Name] {
+					out.Capabilities.EnabledTools++
+				}
 			}
 		}
 		// An undecodable server info counts as empty.
@@ -434,7 +443,29 @@ func (s *service) serverByID(ctx context.Context, id string) (Server, error) {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return Server{}, err
 	}
-	return s.serverOf(row, caps)
+	// flags holds the tool enabled flags of the server.
+	flags, err := s.Store.ListToolSettings(ctx, id)
+	if err != nil {
+		return Server{}, err
+	}
+	return s.serverOf(row, caps, disabledTools(flags)[id])
+}
+
+// disabledTools maps each server ID to the names of its disabled tools.
+func disabledTools(flags []db.ToolSetting) map[string]map[string]bool {
+	// out holds the disabled names per server.
+	out := map[string]map[string]bool{}
+	// f holds one tool flag row.
+	for _, f := range flags {
+		if f.Enabled != 0 {
+			continue
+		}
+		if out[f.ServerID] == nil {
+			out[f.ServerID] = map[string]bool{}
+		}
+		out[f.ServerID][f.ToolName] = true
+	}
+	return out
 }
 
 // listServers returns all servers with status and capability counts.
@@ -455,12 +486,19 @@ func (s *service) listServers(ctx context.Context, _ *struct{}) (*ServerListOutp
 	for i := range capRows {
 		capsByServer[capRows[i].ServerID] = &capRows[i]
 	}
+	// flags holds the tool enabled flags of every server.
+	flags, err := s.Store.ListAllToolSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// disabled holds the disabled tool names per server.
+	disabled := disabledTools(flags)
 	// out holds the list response.
 	out := &ServerListOutput{Body: make([]Server, 0, len(rows))}
 	// row holds one server row.
 	for _, row := range rows {
 		// sv holds the converted server.
-		sv, err := s.serverOf(row, capsByServer[row.ID])
+		sv, err := s.serverOf(row, capsByServer[row.ID], disabled[row.ID])
 		if err != nil {
 			return nil, err
 		}

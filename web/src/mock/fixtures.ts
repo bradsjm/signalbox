@@ -198,6 +198,7 @@ export function typicalInstall(now: number): MockSeed {
       fetchedAt: ago(3 * HOUR),
       serverInfo: { name: fields.info[0], version: fields.info[1], title: fields.info[2] },
       tools: 0,
+      enabledTools: 0,
       prompts: 0,
       resources: 0,
       templates: 0,
@@ -836,18 +837,19 @@ export function typicalInstall(now: number): MockSeed {
       weight: 2,
     },
   ];
-  /** One server whose capability counts come from its cached definitions. */
-  for (const entry of servers) {
-    entry.server.capabilities.tools = entry.caps.tools?.length ?? 0;
-    entry.server.capabilities.prompts = entry.caps.prompts?.length ?? 0;
-    entry.server.capabilities.resources = entry.caps.resources?.length ?? 0;
-    entry.server.capabilities.templates = entry.caps.templates?.length ?? 0;
-  }
   // The filesystem server has one tool switched off, so the tools tab shows both states.
   /** The move tool of the filesystem server. */
   const moveTool = servers[1]?.caps.tools?.find((t) => t.name === "move_file");
   if (moveTool) {
     moveTool.enabled = false;
+  }
+  /** One server whose capability counts come from its cached definitions. */
+  for (const entry of servers) {
+    entry.server.capabilities.tools = entry.caps.tools?.length ?? 0;
+    entry.server.capabilities.enabledTools = entry.caps.tools?.filter((t) => t.enabled).length ?? 0;
+    entry.server.capabilities.prompts = entry.caps.prompts?.length ?? 0;
+    entry.server.capabilities.resources = entry.caps.resources?.length ?? 0;
+    entry.server.capabilities.templates = entry.caps.templates?.length ?? 0;
   }
 
   /** Profiles: the built-in default and three custom ones. */

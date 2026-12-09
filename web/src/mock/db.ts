@@ -890,6 +890,7 @@ export class MockDb {
         capabilities: {
           serverInfo: { name: body.slug, version: "1.0.0" },
           tools: caps.tools?.length ?? 0,
+          enabledTools: caps.tools?.filter((t) => t.enabled).length ?? 0,
           prompts: caps.prompts?.length ?? 0,
           resources: caps.resources?.length ?? 0,
           templates: caps.templates?.length ?? 0,
@@ -989,6 +990,7 @@ export class MockDb {
       throw new HttpError(404, "tool not found");
     }
     target.enabled = enabled;
+    entry.server.capabilities.enabledTools = entry.caps.tools?.filter((t) => t.enabled).length ?? 0;
     this.audit(
       "server.tool_updated",
       "server",

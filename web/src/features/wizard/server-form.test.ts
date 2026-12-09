@@ -168,6 +168,7 @@ describe("formFromServer", () => {
         resources: 0,
         templates: 0,
         tools: 0,
+        enabledTools: 0,
         serverInfo: { name: "", version: "" },
       },
       status: {

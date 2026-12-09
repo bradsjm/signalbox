@@ -622,6 +622,7 @@ export const listServersResponseSpecRemoteHeadersItemNameRegExp = new RegExp('^[
 export const ListServersResponseItem = zod.object({
   "callTimeoutMs": zod.int(),
   "capabilities": zod.object({
+  "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
@@ -781,6 +782,7 @@ export const createServerResponseSpecRemoteHeadersItemNameRegExp = new RegExp('^
 export const CreateServerResponse = zod.object({
   "callTimeoutMs": zod.int(),
   "capabilities": zod.object({
+  "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
@@ -885,6 +887,7 @@ export const getServerResponseSpecRemoteHeadersItemNameRegExp = new RegExp('^[A-
 export const GetServerResponse = zod.object({
   "callTimeoutMs": zod.int(),
   "capabilities": zod.object({
+  "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
@@ -1044,6 +1047,7 @@ export const updateServerResponseSpecRemoteHeadersItemNameRegExp = new RegExp('^
 export const UpdateServerResponse = zod.object({
   "callTimeoutMs": zod.int(),
   "capabilities": zod.object({
+  "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
@@ -1182,6 +1186,7 @@ export const restartServerResponseSpecRemoteHeadersItemNameRegExp = new RegExp('
 export const RestartServerResponse = zod.object({
   "callTimeoutMs": zod.int(),
   "capabilities": zod.object({
+  "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
@@ -1276,6 +1281,7 @@ export const startServerResponseSpecRemoteHeadersItemNameRegExp = new RegExp('^[
 export const StartServerResponse = zod.object({
   "callTimeoutMs": zod.int(),
   "capabilities": zod.object({
+  "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
@@ -1370,6 +1376,7 @@ export const stopServerResponseSpecRemoteHeadersItemNameRegExp = new RegExp('^[A
 export const StopServerResponse = zod.object({
   "callTimeoutMs": zod.int(),
   "capabilities": zod.object({
+  "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
   "prompts": zod.int(),
   "resources": zod.int(),

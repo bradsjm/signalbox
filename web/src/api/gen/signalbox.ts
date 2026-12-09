@@ -125,6 +125,7 @@ export interface ServerInfoSummary {
 }
 
 export interface CapabilitySummary {
+  enabledTools: number;
   fetchedAt?: string;
   prompts: number;
   resources: number;

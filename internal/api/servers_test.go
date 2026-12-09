@@ -181,6 +181,34 @@ func TestServer_CreateUpdateRevisionCapabilities(t *testing.T) {
 	if want := []string{"add_tool", "ask_name", "echo", "fail", "progress", "slow"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("cached tools = %v, want %v", names, want)
 	}
+	// A disabled tool lowers the enabled count of the server and of its list entry; the Servers grid
+	// shows enabled/total from these counts without a capabilities request per row.
+	if r := e.do(http.MethodPut, "/api/v1/servers/"+id+"/tools/echo/settings", map[string]bool{"enabled": false}, cookie); r.status != http.StatusNoContent {
+		t.Fatalf("disable tool status = %d: %s", r.status, r.body)
+	}
+	// counts holds the capability counts of one server.
+	type counts struct {
+		ID           string `json:"id"`
+		Capabilities struct {
+			Tools        int `json:"tools"`
+			EnabledTools int `json:"enabledTools"`
+		} `json:"capabilities"`
+	}
+	// one holds the single-server response.
+	var one counts
+	e.do(http.MethodGet, "/api/v1/servers/"+id, nil, cookie).decode(t, &one)
+	// list holds the list response.
+	var list []counts
+	e.do(http.MethodGet, "/api/v1/servers", nil, cookie).decode(t, &list)
+	if one.Capabilities.Tools != 6 || one.Capabilities.EnabledTools != 5 {
+		t.Fatalf("server counts = %+v, want 6 tools with 5 enabled", one.Capabilities)
+	}
+	if len(list) != 1 || list[0].Capabilities.EnabledTools != 5 {
+		t.Fatalf("list counts = %+v, want one server with 5 enabled tools", list)
+	}
+	if r := e.do(http.MethodPut, "/api/v1/servers/"+id+"/tools/echo/settings", map[string]bool{"enabled": true}, cookie); r.status != http.StatusNoContent {
+		t.Fatalf("enable tool status = %d: %s", r.status, r.body)
+	}
 	// update changes the display name only: the revision stays.
 	update := func(mut func(spec map[string]any)) resp {
 		// spec holds the stored remote spec.
