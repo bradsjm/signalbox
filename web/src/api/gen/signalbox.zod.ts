@@ -511,6 +511,7 @@ export const PreviewProfileBody = zod.object({
 })
 
 export const PreviewProfileResponse = zod.object({
+  "instructions": zod.string(),
   "tokenEstimate": zod.int(),
   "tools": zod.array(zod.string()).nullable()
 })

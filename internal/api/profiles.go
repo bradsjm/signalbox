@@ -131,8 +131,12 @@ type PreviewOutput struct {
 	Body struct {
 		// Tools holds the exposed tool names sorted by name.
 		Tools []string `json:"tools"`
-		// TokenEstimate is the size of the exposed tool definitions in bytes
-		// divided by 4, rounded up: a rough count of context tokens.
+		// Instructions is the MCP server instructions text that clients of
+		// the profile receive; empty when the rules include no server.
+		Instructions string `json:"instructions"`
+		// TokenEstimate is the size of the exposed tool definitions and the
+		// instructions in bytes divided by 4, rounded up: a rough count of
+		// context tokens.
 		TokenEstimate int `json:"tokenEstimate"`
 	}
 }
@@ -377,8 +381,9 @@ func (s *service) previewProfile(ctx context.Context, in *PreviewInput) (*Previe
 	// out holds the response.
 	out := &PreviewOutput{}
 	out.Body.Tools = make([]string, 0, len(view.Tools))
-	// size sums the JSON bytes of the definitions that the client receives.
-	size := 0
+	out.Body.Instructions = view.Instructions
+	// size sums the bytes of the instructions and the JSON definitions that the client receives.
+	size := len(view.Instructions)
 	// t holds one exposed tool.
 	for _, t := range view.Tools {
 		out.Body.Tools = append(out.Body.Tools, t.Name)
@@ -418,8 +423,11 @@ func (s *service) serverCaps(ctx context.Context) ([]policy.ServerCaps, error) {
 	}
 	// decoded maps server IDs to their decoded lists.
 	decoded := map[string]*store.CachedLists{}
+	// instructions maps server IDs to their cached upstream instructions.
+	instructions := map[string]string{}
 	// c holds one capability row; an undecodable row contributes nothing.
 	for _, c := range caps {
+		instructions[c.ServerID] = c.Instructions
 		lists, err := store.UnmarshalLists(c.Tools, c.Prompts, c.Resources, c.Templates)
 		if err != nil {
 			continue
@@ -447,6 +455,7 @@ func (s *service) serverCaps(ctx context.Context) ([]policy.ServerCaps, error) {
 		out = append(out, policy.ServerCaps{
 			ServerID: sv.ID, Slug: sv.Slug, Enabled: sv.Enabled != 0,
 			ToolsEnabled: byServer[sv.ID], Cached: decoded[sv.ID],
+			DisplayName: sv.DisplayName, Description: sv.Description, Instructions: instructions[sv.ID],
 		})
 	}
 	return out, nil

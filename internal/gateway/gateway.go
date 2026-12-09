@@ -718,8 +718,11 @@ func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) 
 	// decoded maps server IDs to decoded capability lists; a row that does
 	// not decode contributes nothing, like a server with no cache.
 	decoded := map[string]*store.CachedLists{}
+	// instructions maps server IDs to their cached upstream instructions.
+	instructions := map[string]string{}
 	// row holds one capability row for decoding.
 	for _, row := range caps {
+		instructions[row.ServerID] = row.Instructions
 		// lists holds the decoded tools, prompts, resources, and templates.
 		lists, err := store.UnmarshalLists(row.Tools, row.Prompts, row.Resources, row.Templates)
 		if err != nil {
@@ -764,6 +767,7 @@ func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) 
 		inputs = append(inputs, policy.ServerCaps{
 			ServerID: row.ID, Slug: row.Slug, Enabled: row.Enabled != 0,
 			ToolsEnabled: toolsByServer[row.ID], Cached: decoded[row.ID],
+			DisplayName: row.DisplayName, Description: row.Description, Instructions: instructions[row.ID],
 		})
 	}
 	g.meta = meta

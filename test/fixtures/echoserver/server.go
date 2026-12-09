@@ -19,13 +19,17 @@ import (
 // objectSchema is the empty object input schema shared by argument-free tools.
 const objectSchema = `{"type":"object"}`
 
+// Instructions is the fixed server instructions text of the fixture, so
+// tests can follow it from the upstream to the gateway clients.
+const Instructions = "Echo fixture: call echo to check a round trip."
+
 // New creates the fixture server with its tools, prompt, and resources.
 // Era selects both eras or legacy-only protocol versions.
 func New(era string) *mcp.Server {
-	// opts narrows the supported protocol versions in legacy era mode.
-	var opts *mcp.ServerOptions
+	// opts sets the instructions and narrows the supported protocol versions in legacy era mode.
+	opts := &mcp.ServerOptions{Instructions: Instructions}
 	if era == "legacy" {
-		opts = &mcp.ServerOptions{SupportedProtocolVersions: []string{"2025-11-25", "2025-06-18"}}
+		opts.SupportedProtocolVersions = []string{"2025-11-25", "2025-06-18"}
 	}
 	// server is the fixture MCP server under construction.
 	server := mcp.NewServer(&mcp.Implementation{Name: "echo-mcp", Version: "0.1.0"}, opts)

@@ -1,10 +1,13 @@
 // Contract: the gateway exposes the union of enabled upstream tools,
 // prompts, and resources per profile with prefixed deterministic names,
-// forwards calls with error and MRTR pass-through, and reports denied and
-// unknown names. Defect: a wrong name map, a dropped prefix, a wrapped
-// upstream error, or a missing state binding silently misroutes or hides
-// failures. No stronger test covers it: policy tests stop at the view, and
-// upstream tests stop at the cached lists.
+// forwards calls with error and MRTR pass-through, reports denied and
+// unknown names, and sends each profile's current instructions to both eras.
+// Defect: a wrong name map, a dropped prefix, a wrapped upstream error, or a
+// missing state binding silently misroutes or hides failures; instructions
+// that miss an era, leak another profile's servers, drop the upstream text,
+// or keep a stale description mislead the client's model. No stronger test
+// covers it: policy tests stop at the view, and upstream tests stop at the
+// cached lists.
 package gateway
 
 import (
@@ -564,6 +567,78 @@ func TestGateway_DeniedUnknown(t *testing.T) {
 	unknown := waitForCall(t, "unknown", 10*time.Second, env.calls, "zzz__nope", OutcomeUnknown)
 	if unknown.ServerID != "" || unknown.ClientID != "cb" {
 		t.Fatalf("unknown event = %+v, want empty server client cb", unknown)
+	}
+}
+
+// catalogLines returns the server catalog lines of an instructions text:
+// the lines that start with "- ", in order.
+func catalogLines(instructions string) []string {
+	// out holds the catalog lines in order.
+	var out []string
+	// line holds one instructions line.
+	for _, line := range strings.Split(instructions, "\n") {
+		if strings.HasPrefix(line, "- ") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// TestGateway_Instructions checks that modern and legacy clients receive
+// their profile's instructions: one catalog line per included server with
+// its prefix, the upstream instructions captured from each included server,
+// and a changed description after the next sync.
+func TestGateway_Instructions(t *testing.T) {
+	// env holds two echo upstreams; the fixture sends fixed instructions.
+	env := newTestEnv(t, 2)
+	env.addProfile(t, "pb", "PB", "srv-bbb")
+	env.addClient(t, "c-all", "default", "token-instr-all")
+	env.addClient(t, "c-b", "pb", "token-instr-b")
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	// sessions holds one modern and one legacy session of the all-servers client.
+	sessions := map[string]*mcp.ClientSession{
+		"modern": dialModern(t, env.url, "token-instr-all", nil),
+		"legacy": dialLegacy(t, env.url, "token-instr-all", nil),
+	}
+	// era names one session; cs holds it.
+	for era, cs := range sessions {
+		// got holds the instructions that the session received.
+		got := cs.InitializeResult().Instructions
+		if lines := catalogLines(got); !equalNames(lines, []string{"- aaa__ (aaa)", "- bbb__ (bbb)"}) {
+			t.Fatalf("%s catalog = %q, want aaa__ and bbb__ lines", era, lines)
+		}
+		if n := strings.Count(got, echoserver.Instructions); n != 2 {
+			t.Fatalf("%s upstream instructions count = %d, want 2 in %q", era, n, got)
+		}
+	}
+	// onlyB holds the instructions of the client whose profile includes bbb only.
+	onlyB := dialModern(t, env.url, "token-instr-b", nil).InitializeResult().Instructions
+	if lines := catalogLines(onlyB); !equalNames(lines, []string{"- bbb__ (bbb)"}) {
+		t.Fatalf("profile pb catalog = %q, want only the bbb__ line", lines)
+	}
+	if n := strings.Count(onlyB, echoserver.Instructions); n != 1 {
+		t.Fatalf("profile pb upstream instructions count = %d, want 1", n)
+	}
+	// row holds the bbb server for the description update.
+	row, err := env.st.GetServer(env.ctx, "srv-bbb")
+	if err != nil {
+		t.Fatalf("GetServer() = %v", err)
+	}
+	if err := env.st.UpdateServer(env.ctx, row.ID, store.UpdateServerParams{
+		DisplayName: row.DisplayName, Description: "Echo tools\n  for tests.", Icon: row.Icon, Kind: row.Kind,
+		Enabled: true, Spec: row.Spec, CallTimeoutMs: row.CallTimeoutMs,
+	}); err != nil {
+		t.Fatalf("UpdateServer() = %v", err)
+	}
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	// updated holds the instructions of a new session after the sync.
+	updated := dialLegacy(t, env.url, "token-instr-b", nil).InitializeResult().Instructions
+	if lines := catalogLines(updated); !equalNames(lines, []string{"- bbb__ (bbb): Echo tools for tests."}) {
+		t.Fatalf("updated catalog = %q, want the bbb__ line with the one-line description", lines)
 	}
 }
 

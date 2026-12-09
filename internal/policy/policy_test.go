@@ -1,12 +1,16 @@
 // Contract: BuildProfileView exposes exactly the tools, prompts, resources,
-// and templates the profile rules allow, with deterministic names and order
-// and a revision hash that tracks the exposed set; Authenticate maps tokens
-// to clients through the reloaded cache.
+// and templates the profile rules allow, with deterministic names and order,
+// instructions that list exactly the included servers with capped upstream
+// text, and a revision hash that tracks the exposed set and the
+// instructions; Authenticate maps tokens to clients through the reloaded
+// cache.
 // Defect: a wrong rule evaluation leaks tools to another profile or hides
 // allowed tools; an unstable revision causes endless downstream resyncs; two
 // servers that expose the same tool or prompt name route calls to whichever
 // registered last; a valid RFC 6570 template with a port placeholder is
-// rejected as a bad URI template and its resources vanish from the view.
+// rejected as a bad URI template and its resources vanish from the view;
+// instructions name an excluded or disabled server, cut multi-byte upstream
+// text by bytes, or keep a stale description because the revision ignores it.
 // No stronger test covers this: no earlier test exercises profile evaluation
 // or template validation with a port placeholder.
 package policy
@@ -15,6 +19,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -317,6 +322,63 @@ func stringsJoin(names []string) string {
 		out += n
 	}
 	return out
+}
+
+// TestBuildProfileViewInstructions checks the instructions catalog: only
+// servers with an exposed item, in slug order, with the separator prefix and
+// a one-line description; upstream text capped at 1000 runes; an empty text
+// for an empty view; and a new revision when only a description changes.
+func TestBuildProfileViewInstructions(t *testing.T) {
+	// zeta exposes one tool and sends upstream text longer than the cap in
+	// two-byte runes, so a byte cut would differ from a rune cut.
+	zeta := caps("s3", "zeta", toolDef("a"), toolDef("b"))
+	zeta.DisplayName = "Zeta"
+	zeta.Instructions = "  " + strings.Repeat("é", 1005) + "\n"
+	// alpha exposes only a resource and has a multi-line description and no display name.
+	alpha := ServerCaps{
+		ServerID: "s1", Slug: "alpha", Enabled: true, Description: "Line one\n  line two",
+		Cached: &store.CachedLists{Resources: []*mcp.Resource{resourceDef("r", "res://a")}},
+	}
+	// mid has tools but no rule.
+	mid := caps("s2", "mid", toolDef("m"))
+	mid.Instructions = "mid text"
+	// off has a rule but is disabled.
+	off := caps("s4", "off", toolDef("o"))
+	off.Enabled = false
+	off.Instructions = "off text"
+	// profile includes alpha, one zeta tool, and the disabled server.
+	profile := Profile{ID: "p", Rules: []ProfileRule{
+		{Kind: RuleServer, ServerID: "s1"}, {Kind: RuleTool, ServerID: "s3", ToolName: "a"}, {Kind: RuleServer, ServerID: "s4"},
+	}}
+	// view holds the built view for the four servers.
+	view := BuildProfileView(profile, []ServerCaps{zeta, off, mid, alpha}, "-")
+	// lines holds the catalog lines of the instructions.
+	var lines []string
+	// line holds one instructions line.
+	for _, line := range strings.Split(view.Instructions, "\n") {
+		if strings.HasPrefix(line, "- ") {
+			lines = append(lines, line)
+		}
+	}
+	if want := []string{"- alpha- (alpha): Line one line two", "- zeta- (Zeta)"}; stringsJoin(lines) != stringsJoin(want) {
+		t.Fatalf("catalog = %q, want %q", lines, want)
+	}
+	if !strings.Contains(view.Instructions, "\n"+strings.Repeat("é", 1000)+"…\n") {
+		t.Fatalf("instructions lack the zeta text capped at 1000 runes: %q", view.Instructions)
+	}
+	if strings.Contains(view.Instructions, "mid text") || strings.Contains(view.Instructions, "off text") {
+		t.Fatalf("instructions include an excluded server: %q", view.Instructions)
+	}
+	// empty holds the view of a profile without rules.
+	if empty := BuildProfileView(Profile{ID: "none"}, []ServerCaps{zeta, alpha}, "-"); empty.Instructions != "" {
+		t.Fatalf("empty view instructions = %q, want empty", empty.Instructions)
+	}
+	// redescribed holds alpha with only its description changed.
+	redescribed := alpha
+	redescribed.Description = "Other"
+	if got := BuildProfileView(profile, []ServerCaps{zeta, off, mid, redescribed}, "-"); got.Revision == view.Revision {
+		t.Fatalf("description change kept revision %q", got.Revision)
+	}
 }
 
 func TestBuildProfileViewRevision(t *testing.T) {

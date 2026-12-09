@@ -232,13 +232,14 @@ func (m *Manager) stdioResult(row serverRow, sc *docker.StdioContainer, sess *mc
 		}
 	}()
 	// version holds the negotiated protocol version.
-	version, info, modern, changed := sessionFacts(sess)
+	version, info, instructions, modern, changed := sessionFacts(sess)
 	return dialResult{
 		session:         sess,
 		modern:          modern,
 		era:             eraOf(version),
 		protocolVersion: version,
 		serverInfo:      info,
+		instructions:    instructions,
 		listChanged:     changed,
 		containerID:     sc.ID,
 		containerName:   sc.Name,
@@ -307,13 +308,14 @@ func (m *Manager) dialContainerHTTP(ctx context.Context, row serverRow, sup *sup
 		return dialResult{}, err
 	}
 	// version holds the negotiated protocol version.
-	version, info, modern, changed := sessionFacts(sess)
+	version, info, instructions, modern, changed := sessionFacts(sess)
 	return dialResult{
 		session:         sess,
 		modern:          modern,
 		era:             eraOf(version),
 		protocolVersion: version,
 		serverInfo:      info,
+		instructions:    instructions,
 		listChanged:     changed,
 		containerID:     hc.ID,
 		containerName:   hc.Name,
@@ -498,13 +500,14 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 		return dialResult{}, fmt.Errorf("upstream: connect %q: %w", row.spec.Remote.URL, err)
 	}
 	// version holds the negotiated protocol version.
-	version, info, modern, changed := sessionFacts(sess)
+	version, info, instructions, modern, changed := sessionFacts(sess)
 	return dialResult{
 		session:         sess,
 		modern:          modern,
 		era:             eraOf(version),
 		protocolVersion: version,
 		serverInfo:      info,
+		instructions:    instructions,
 		listChanged:     changed,
 		done:            waitChan(sess),
 		cleanup: func(ctx context.Context) {
@@ -513,21 +516,22 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	}, nil
 }
 
-// sessionFacts reads the negotiated protocol version and server info from
-// an established session. A modern discover-first session has no initialize
-// result, so it defaults to the modern era without list-changed knowledge.
-func sessionFacts(sess *mcp.ClientSession) (version, info string, modern, changed bool) {
-	// init holds the initialize result for legacy-first sessions.
+// sessionFacts reads the negotiated protocol version, server info, and server
+// instructions from an established session. The SDK fills the initialize
+// result from server/discover for modern sessions too. A session without it
+// defaults to the modern era without list-changed knowledge or instructions.
+func sessionFacts(sess *mcp.ClientSession) (version, info, instructions string, modern, changed bool) {
+	// init holds the initialize or discover result of the session.
 	init := sess.InitializeResult()
 	if init == nil {
-		return "2026-07-28", "{}", true, false
+		return "2026-07-28", "{}", "", true, false
 	}
 	// raw holds the server info JSON.
 	raw, err := json.Marshal(init.ServerInfo)
 	if err != nil {
 		raw = []byte("{}")
 	}
-	return init.ProtocolVersion, string(raw), eraOf(init.ProtocolVersion) == EraModern, capsListChanged(init.Capabilities)
+	return init.ProtocolVersion, string(raw), init.Instructions, eraOf(init.ProtocolVersion) == EraModern, capsListChanged(init.Capabilities)
 }
 
 // capsListChanged reports whether every list the server declares notifies on

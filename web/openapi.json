@@ -1151,6 +1151,9 @@
       "PreviewOutputBody": {
         "additionalProperties": false,
         "properties": {
+          "instructions": {
+            "type": "string"
+          },
           "tokenEstimate": {
             "format": "int64",
             "type": "integer"
@@ -1167,6 +1170,7 @@
         },
         "required": [
           "tools",
+          "instructions",
           "tokenEstimate"
         ],
         "type": "object"

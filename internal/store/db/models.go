@@ -117,6 +117,7 @@ type ServerCapability struct {
 	ProtocolVersion string
 	ServerInfo      string
 	FetchedAt       int64
+	Instructions    string
 }
 
 type Setting struct {

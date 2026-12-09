@@ -3,7 +3,8 @@
 // deleted token stops working and its open session ends, a profile edit or
 // profile move ends the sessions of the affected clients and re-syncs the
 // exposed tools, a separator change renames exposed tools, the preview
-// returns the literal exposed names without saving, and the built-in
+// returns the literal exposed names and the client instructions without
+// saving and counts both in its token estimate, and the built-in
 // client and profile cannot be deleted.
 // Defect: a missing Cache.Reload keeps a revoked token valid, a missing
 // DisconnectClient keeps a stale session open, a missing SyncAll leaves old
@@ -335,6 +336,7 @@ func TestProfilePreview_TokenEstimate(t *testing.T) {
 	}
 	if err := e.st.UpsertServerCapabilities(e.ctx, db.UpsertServerCapabilitiesParams{
 		ServerID: srv.ID, Tools: tools, Prompts: prompts, Resources: resources, Templates: templates, Hash: hash, ServerInfo: "{}",
+		Instructions: "Use t1 first.",
 	}); err != nil {
 		t.Fatalf("UpsertServerCapabilities() = %v", err)
 	}
@@ -344,12 +346,20 @@ func TestProfilePreview_TokenEstimate(t *testing.T) {
 	}
 	var out struct {
 		Tools         []string `json:"tools"`
+		Instructions  string   `json:"instructions"`
 		TokenEstimate int      `json:"tokenEstimate"`
 	}
 	r.decode(t, &out)
-	// 69 bytes / 4 = 17.25, rounded up to 18.
-	if !reflect.DeepEqual(out.Tools, []string{"est__t1"}) || out.TokenEstimate != 18 {
-		t.Fatalf("preview = %+v, want [est__t1] with estimate 18", out)
+	if !reflect.DeepEqual(out.Tools, []string{"est__t1"}) {
+		t.Fatalf("preview tools = %v, want [est__t1]", out.Tools)
+	}
+	// The instructions name the server with its prefix and carry the stored upstream text.
+	if !strings.Contains(out.Instructions, "\n- est__ (Est)\n") || !strings.Contains(out.Instructions, "\nUse t1 first.\n") {
+		t.Fatalf("preview instructions = %q, want the est__ line and the upstream text", out.Instructions)
+	}
+	// The estimate counts the 69 definition bytes and the instruction bytes, divided by 4 and rounded up.
+	if want := (69 + len(out.Instructions) + 3) / 4; out.TokenEstimate != want {
+		t.Fatalf("preview estimate = %d, want %d", out.TokenEstimate, want)
 	}
 }
 

@@ -484,6 +484,7 @@ export interface PreviewInputBody {
 }
 
 export interface PreviewOutputBody {
+  instructions: string;
   tokenEstimate: number;
   /** @nullable */
   tools: string[] | null;

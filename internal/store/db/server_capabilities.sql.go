@@ -10,7 +10,7 @@ import (
 )
 
 const getServerCapabilities = `-- name: GetServerCapabilities :one
-SELECT server_id, tools, prompts, resources, templates, hash, era, protocol_version, server_info, fetched_at
+SELECT server_id, tools, prompts, resources, templates, hash, era, protocol_version, server_info, fetched_at, instructions
 FROM server_capabilities WHERE server_id = ?
 `
 
@@ -28,12 +28,13 @@ func (q *Queries) GetServerCapabilities(ctx context.Context, serverID string) (S
 		&i.ProtocolVersion,
 		&i.ServerInfo,
 		&i.FetchedAt,
+		&i.Instructions,
 	)
 	return i, err
 }
 
 const listServerCapabilities = `-- name: ListServerCapabilities :many
-SELECT server_id, tools, prompts, resources, templates, hash, era, protocol_version, server_info, fetched_at
+SELECT server_id, tools, prompts, resources, templates, hash, era, protocol_version, server_info, fetched_at, instructions
 FROM server_capabilities
 `
 
@@ -57,6 +58,7 @@ func (q *Queries) ListServerCapabilities(ctx context.Context) ([]ServerCapabilit
 			&i.ProtocolVersion,
 			&i.ServerInfo,
 			&i.FetchedAt,
+			&i.Instructions,
 		); err != nil {
 			return nil, err
 		}
@@ -73,8 +75,8 @@ func (q *Queries) ListServerCapabilities(ctx context.Context) ([]ServerCapabilit
 
 const upsertServerCapabilities = `-- name: UpsertServerCapabilities :exec
 
-INSERT INTO server_capabilities (server_id, tools, prompts, resources, templates, hash, era, protocol_version, server_info, fetched_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO server_capabilities (server_id, tools, prompts, resources, templates, hash, era, protocol_version, server_info, instructions, fetched_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (server_id) DO UPDATE SET
     tools = excluded.tools,
     prompts = excluded.prompts,
@@ -84,6 +86,7 @@ ON CONFLICT (server_id) DO UPDATE SET
     era = excluded.era,
     protocol_version = excluded.protocol_version,
     server_info = excluded.server_info,
+    instructions = excluded.instructions,
     fetched_at = excluded.fetched_at
 `
 
@@ -97,6 +100,7 @@ type UpsertServerCapabilitiesParams struct {
 	Era             string
 	ProtocolVersion string
 	ServerInfo      string
+	Instructions    string
 	FetchedAt       int64
 }
 
@@ -112,6 +116,7 @@ func (q *Queries) UpsertServerCapabilities(ctx context.Context, arg UpsertServer
 		arg.Era,
 		arg.ProtocolVersion,
 		arg.ServerInfo,
+		arg.Instructions,
 		arg.FetchedAt,
 	)
 	return err

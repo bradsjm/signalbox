@@ -84,6 +84,12 @@ type ServerCaps struct {
 	ToolsEnabled map[string]bool
 	// Cached holds the cached capability lists; nil contributes nothing.
 	Cached *store.CachedLists
+	// DisplayName is the server name in the profile instructions; empty selects the slug.
+	DisplayName string
+	// Description is the admin-written server description for the profile instructions.
+	Description string
+	// Instructions is the cached upstream server instructions text.
+	Instructions string
 }
 
 // ExposedTool is one downstream tool name with its upstream origin.
@@ -166,9 +172,18 @@ type ProfileView struct {
 	Conflicts []URIConflict
 	// Skipped holds invalid definitions sorted by server, then name.
 	Skipped []SkippedItem
-	// Revision is a hash that changes iff the exposed set changes.
+	// Instructions is the MCP server instructions text for clients of the
+	// profile: a catalog of the included servers, then their upstream
+	// instructions. It is empty when the profile includes no server.
+	Instructions string
+	// Revision is a hash that changes iff the exposed set or the instructions change.
 	Revision string
 }
+
+// maxUpstreamInstructions caps the upstream instructions of one server in
+// the profile instructions, in runes. Clients can truncate the whole text,
+// so one long upstream text must not push out the servers after it.
+const maxUpstreamInstructions = 1000
 
 // HashToken returns the SHA-256 hex of one client bearer token.
 func HashToken(token string) string {
@@ -406,8 +421,80 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 		view.Conflicts = append(view.Conflicts, URIConflict{URI: uri, WinnerServerID: conflictWinner[uri], LoserServerIDs: losers})
 	}
 	sort.Slice(view.Conflicts, func(i, j int) bool { return view.Conflicts[i].URI < view.Conflicts[j].URI })
+	view.Instructions = buildInstructions(ordered, view, separator)
 	view.Revision = hashExposedSet(view)
 	return view
+}
+
+// buildInstructions returns the profile instructions: a header, one catalog
+// line for each server with at least one exposed item in slug order, then the
+// upstream instructions of those servers, each capped at
+// maxUpstreamInstructions runes. The catalog comes first because clients
+// that truncate the text keep its start. It returns "" for an empty view.
+func buildInstructions(ordered []ServerCaps, view ProfileView, separator string) string {
+	// included marks the servers that own an exposed item.
+	included := map[string]bool{}
+	// t holds one exposed tool for the server set.
+	for _, t := range view.Tools {
+		included[t.ServerID] = true
+	}
+	// p holds one exposed prompt for the server set.
+	for _, p := range view.Prompts {
+		included[p.ServerID] = true
+	}
+	// r holds one routed resource for the server set.
+	for _, r := range view.Resources {
+		included[r.ServerID] = true
+	}
+	// t holds one routed template for the server set.
+	for _, t := range view.Templates {
+		included[t.ServerID] = true
+	}
+	if len(included) == 0 {
+		return ""
+	}
+	// catalog accumulates the header and the server lines.
+	var catalog strings.Builder
+	catalog.WriteString("Signalbox gateway: tools, prompts, and resources from several MCP servers. ")
+	catalog.WriteString("Each tool and prompt name starts with the prefix of its server.\n\nServers:\n")
+	// details accumulates the upstream instructions sections.
+	var details strings.Builder
+	// srv holds one server in slug order.
+	for _, srv := range ordered {
+		if !included[srv.ServerID] {
+			continue
+		}
+		// name holds the display name, or the slug when it is empty.
+		name := oneLine(srv.DisplayName)
+		if name == "" {
+			name = srv.Slug
+		}
+		// prefix holds the name prefix of the server's tools and prompts.
+		prefix := srv.Slug + separator
+		fmt.Fprintf(&catalog, "- %s (%s)", prefix, name)
+		// description holds the admin description on one line.
+		if description := oneLine(srv.Description); description != "" {
+			catalog.WriteString(": " + description)
+		}
+		catalog.WriteString("\n")
+		// upstream holds the trimmed upstream instructions.
+		upstream := strings.TrimSpace(srv.Instructions)
+		if upstream == "" {
+			continue
+		}
+		// runes holds the upstream text as runes for the cap.
+		if runes := []rune(upstream); len(runes) > maxUpstreamInstructions {
+			upstream = strings.TrimSpace(string(runes[:maxUpstreamInstructions])) + "…"
+		}
+		fmt.Fprintf(&details, "\nInstructions from %s (names start with %s):\n%s\n", name, prefix, upstream)
+	}
+	return catalog.String() + details.String()
+}
+
+// oneLine collapses all whitespace runs, including line breaks, to single
+// spaces, so a value fits on one catalog line.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // rulesForServer evaluates the profile rules for one server. It returns the
@@ -525,9 +612,10 @@ func validURITemplate(template string) bool {
 	return validURI(replaced.String())
 }
 
-// hashExposedSet returns the revision hash over the sorted exposed set,
-// including the marshaled definitions so a description or schema change
-// changes the revision. Definition encoding matches the capability cache.
+// hashExposedSet returns the revision hash over the sorted exposed set and
+// the instructions, including the marshaled definitions so a description or
+// schema change changes the revision. Definition encoding matches the
+// capability cache.
 func hashExposedSet(view ProfileView) string {
 	// b accumulates the canonical exposed-set encoding.
 	var b strings.Builder
@@ -556,6 +644,7 @@ func hashExposedSet(view ProfileView) string {
 	for _, t := range view.Templates {
 		fmt.Fprintf(&b, "tpl:%s:%s:%s\n", t.URITemplate, t.ServerID, marshal(t.Template))
 	}
+	fmt.Fprintf(&b, "i:%s\n", view.Instructions)
 	// sum holds the SHA-256 digest of the canonical encoding.
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])

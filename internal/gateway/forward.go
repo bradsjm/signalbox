@@ -61,6 +61,18 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 			outcome, owner := g.classify(clientID, method, req)
 			// res holds the handler result; callErr holds the SDK lookup or handler error.
 			res, callErr := next(ctx, method, req)
+			// The SDK fills instructions from fixed server options; the
+			// profile view holds the current text, so set it on each answer.
+			switch r := res.(type) {
+			case *mcp.InitializeResult:
+				if view, ok := g.ProfileView(profileID); ok {
+					r.Instructions = view.Instructions
+				}
+			case *mcp.DiscoverResult:
+				if view, ok := g.ProfileView(profileID); ok {
+					r.Instructions = view.Instructions
+				}
+			}
 			if callErr != nil && (outcome == OutcomeDenied || outcome == OutcomeUnknown) {
 				// era, agentName and agentVersion describe the caller.
 				era, agentName, agentVersion := requestFacts(req)

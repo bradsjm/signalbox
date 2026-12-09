@@ -326,7 +326,8 @@ Profiles also filter prompts, resources, and resource templates by server. A cli
 | Tools | Exposed name = `<slug><separator><upstream name>`. Default separator `__`. Definitions (`title`, `description`, `inputSchema`, `outputSchema`, `annotations`, `icons`) pass through unchanged. M2 adds alias and description overrides. |
 | Prompts | Same prefix rule as tools. |
 | Resources and templates | URIs pass through unchanged. A routing table maps each URI to its server. Sources: `resources/list` results and resource template matches. If two servers list the same URI, the first slug in sort order wins, and the server page shows the conflict. |
-| Server info | `server/discover` and `initialize` return name `signalbox` and the gateway version. The gateway does not combine upstream `instructions`: no goal needs it, and go-sdk fixes `instructions` when it creates a server. |
+| Server info | `server/discover` and `initialize` return name `signalbox` and the gateway version. |
+| Instructions | `server/discover` and `initialize` return the instructions of the caller's profile. Clients with tool search load only tool names and server instructions at start, so the instructions tell the model which server handles which tasks. The text has a header, then one line for each server with at least one exposed item, in slug order: `- <slug><separator> (<display name>): <description>`. The description is the server description from the UI, on one line. Then each of these servers adds its upstream `instructions`, at most 1 000 characters each. The catalog comes first because clients can truncate long instructions. A profile that exposes nothing gets no instructions. go-sdk fixes `instructions` when it creates a server, so the receiving middleware sets the current text on each `initialize` and `server/discover` result. Open sessions keep the text that they received. The profile preview shows the text and counts it in the token estimate. |
 | Declared capabilities | `tools`, `prompts`, and `resources` with `listChanged: true`. Completions are M2. The gateway does not declare `logging` or the tasks extension (M3). |
 | Order | Sort by exposed name. The order is deterministic, as the spec recommends. |
 | Caching fields | `ttlMs` = 60 000. `cacheScope: "private"`. Set through `ServerOptions.SetCacheable`. |
@@ -460,7 +461,7 @@ stateDiagram-v2
 
 #### 5.3.5 Capability cache
 
-When a server becomes `Ready`, the gateway fetches all pages of `tools/list`, `prompts/list`, `resources/list`, and `resources/templates/list`. It stores the lists in `server_capabilities` with a content hash. It compares the new lists with the previous lists and writes an activity event, for example "3 tools added, 1 removed". The UI shows cached lists while a server is not `Ready` and marks them as cached.
+When a server becomes `Ready`, the gateway fetches all pages of `tools/list`, `prompts/list`, `resources/list`, and `resources/templates/list`. It stores the lists and the upstream `instructions` in `server_capabilities` with a content hash. The hash also covers the instructions, so changed instructions alone update the profile instructions. It compares the new lists with the previous lists and writes an activity event, for example "3 tools added, 1 removed". The UI shows cached lists while a server is not `Ready` and marks them as cached.
 
 When an upstream cannot send list-change notifications, the gateway refreshes its lists after `ttlMs` (minimum 60 s).
 
@@ -670,7 +671,7 @@ SSE protocol (`GET /api/v1/live`):
 | Table | Content |
 | --- | --- |
 | `servers` | `id`, `slug` (unique), `display_name`, `description`, `icon`, `kind`, `enabled`, `spec` (JSON, validated by the Go `ServerSpec` type), `revision`, timestamps |
-| `server_capabilities` | `server_id`, tools, prompts, resources, templates, `hash`, `era`, `protocol_version`, `server_info`, `fetched_at` |
+| `server_capabilities` | `server_id`, tools, prompts, resources, templates, `hash`, `era`, `protocol_version`, `server_info`, `fetched_at`, `instructions` (upstream server instructions) |
 | `tool_settings` | `server_id`, `tool_name`, `enabled`. M2 adds alias, description override, and presets. |
 | `profiles`, `profile_rules` | Profile metadata and rules (section 5.5.2) |
 | `clients` | `id`, `name`, `description`, `profile_id`, `token_hash`, `token_prefix`, `last_seen_at`, `revoked_at` |
@@ -830,7 +831,7 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | `/system` | `GET` returns the gateway version and start time |
 | `/servers` | list, create, get, update, delete. Actions: `start`, `stop`, `restart`, `pull`, `test`. Sub-resources: `capabilities`, `tools/{name}/settings`, `logs` (SSE) |
 | `/servers/test` | `POST` with `{slug, callTimeoutMs, spec}`. The response is an SSE stream with typed events: `step`, `pull_progress`, `result`, `error`. The wizard and the server Settings tab use it. The browser reads it with `fetch` (`EventSource` cannot send `POST`). |
-| `/profiles` | list, create, get, update, delete. `preview` returns the exposed tool set and a token estimate. |
+| `/profiles` | list, create, get, update, delete. `preview` returns the exposed tool set, the client instructions, and a token estimate. |
 | `/clients` | list, create (returns the token once), get, update, delete, `rotate` |
 | `/secrets` | list (metadata only), create, update value, rename, delete |
 | `/activity` | System events. Query with filters (`type`, `actor`, `subjectId`, time range) and cursor paging. Admin actions have actor `admin`. Server state changes (`server.ready`, `server.unhealthy`, `server.failed`, `server.needs_config`, `server.needs_auth`) have actor `system`, one event for each change of type. |

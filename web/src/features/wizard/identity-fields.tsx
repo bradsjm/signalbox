@@ -132,7 +132,13 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
         </form.Field>
         <TextField {...group} name="displayName" label="Display name" />
       </div>
-      <TextField {...group} name="description" label="Description" multiline />
+      <TextField
+        {...group}
+        name="description"
+        label="Description"
+        hint="Clients receive this text in the gateway instructions. Name the tasks that the server handles."
+        multiline
+      />
       {existing ? null : (
         <form.Field name="profileIds">
           {(field) => {

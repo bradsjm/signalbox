@@ -5,7 +5,9 @@ package upstream
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -144,6 +146,8 @@ type dialResult struct {
 	protocolVersion string
 	// serverInfo is the upstream server info JSON.
 	serverInfo string
+	// instructions is the upstream server instructions text, empty when the server sends none.
+	instructions string
 	// listChanged reports declared list-changed notifications.
 	listChanged bool
 	// containerID is the unique Docker container ID that docker events match.
@@ -216,6 +220,8 @@ type supervisor struct {
 	refreshRetry bool
 	// serverInfo is the upstream server info JSON for the capability row.
 	serverInfo string
+	// instructions is the upstream server instructions text for the capability row.
+	instructions string
 	// refreshGen debounces list-changed bursts into one refresh.
 	refreshGen int
 	// wake signals Apply, Retry, enable, and disable; buffered cap 1.
@@ -778,6 +784,7 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 	sup.logs = res.logs
 	sup.cleanup = res.cleanup
 	sup.serverInfo = res.serverInfo
+	sup.instructions = res.instructions
 	sup.listChanged = res.listChanged
 	sup.lastCapsHash = m.storedCapsHashLocked(sup.id)
 	sup.lastActivity = m.now()
@@ -1594,6 +1601,18 @@ func (m *Manager) fetchAndStore(ctx context.Context, id string, sess *mcp.Client
 	// current reports the fetch still belongs to the live session; a
 	// concurrent restart must not store stale lists.
 	current := ok && (sess == nil || sup.session == sess)
+	// instructions holds the upstream server instructions for the store row.
+	instructions := ""
+	if ok {
+		instructions = sup.instructions
+	}
+	// The hash covers the instructions too, so a changed text resyncs the
+	// gateway. A server without instructions keeps its list-only hash.
+	if instructions != "" {
+		// sum holds the digest over the list hash and the instructions.
+		sum := sha256.Sum256([]byte(hash + "\n" + instructions))
+		hash = hex.EncodeToString(sum[:])
+	}
 	// changed reports a new hash since the last store.
 	changed := current && hash != sup.lastCapsHash
 	// era holds the cached era for the store row.
@@ -1617,7 +1636,7 @@ func (m *Manager) fetchAndStore(ctx context.Context, id string, sess *mcp.Client
 		ServerID: id, Tools: toolsJSON, Prompts: promptsJSON,
 		Resources: resourcesJSON, Templates: templatesJSON, Hash: hash,
 		Era: era, ProtocolVersion: version, ServerInfo: info,
-		FetchedAt: m.now().UnixMilli(),
+		Instructions: instructions, FetchedAt: m.now().UnixMilli(),
 	}); err != nil {
 		return err
 	}

@@ -1152,7 +1152,29 @@ export class MockDb {
         }).length,
       0,
     );
-    return { tools: tools.map((t) => t.name), tokenEstimate: Math.ceil(size / 4) };
+    /** Servers that own an exposed tool, in slug order, without repeats. */
+    const servers = [...new Set(tools.map((t) => t.entry.server))];
+    /**
+     * Gateway instructions like `policy.buildInstructions`: the header and one line per server. The
+     * mock has no upstream instructions, so it omits their sections.
+     */
+    const instructions =
+      servers.length === 0
+        ? ""
+        : "Signalbox gateway: tools, prompts, and resources from several MCP servers. " +
+          "Each tool and prompt name starts with the prefix of its server.\n\nServers:\n" +
+          servers
+            .map((s) => {
+              /** Description on one line. */
+              const description = s.description?.split(/\s+/).filter(Boolean).join(" ") ?? "";
+              return `- ${s.slug}${this.settings.toolSeparator} (${s.displayName || s.slug})${description ? `: ${description}` : ""}\n`;
+            })
+            .join("");
+    return {
+      tools: tools.map((t) => t.name),
+      instructions,
+      tokenEstimate: Math.ceil((size + instructions.length) / 4),
+    };
   }
 
   // ---- Clients ----

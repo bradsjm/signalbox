@@ -28,7 +28,15 @@ import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { BudgetMeter, type MeterTone } from "@/components/ui/meter";
@@ -60,7 +68,37 @@ type SummaryCardProps = {
 /** Soft context-window token reference ceiling for the profile budget meter. */
 const TOKEN_BUDGET_REF = 20_000;
 
-/** Summary card: tool count, context-token budget meter (debounced), and assigned clients. */
+/** Props of `InstructionsDialog`. */
+type InstructionsDialogProps = {
+  /** Instructions text that clients of the profile receive. */
+  instructions: string;
+  /** Closes the dialog. */
+  onClose: () => void;
+};
+
+/** Read-only dialog with the MCP server instructions that clients of the profile receive. */
+function InstructionsDialog({ instructions, onClose }: InstructionsDialogProps) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Client instructions</DialogTitle>
+          <DialogDescription>
+            Clients of this profile receive this text as MCP server instructions.
+          </DialogDescription>
+        </DialogHeader>
+        <pre className="sb-scroll m-0 max-h-[65svh] overflow-auto rounded-lg border border-border p-3 font-mono text-xs whitespace-pre-wrap break-words">
+          {instructions}
+        </pre>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Summary card: tool count, context-token budget meter (debounced), the client instructions, and
+ * assigned clients.
+ */
 function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
   /** Rules as a string, so the debounce compares by value. */
   const key = useDebounced(JSON.stringify(rules), PREVIEW_DEBOUNCE_MS);
@@ -68,8 +106,12 @@ function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
   const settled = useMemo(() => JSON.parse(key) as typeof rules, [key]);
   /** Preview of the settled rules. */
   const preview = useProfilePreview(profileId, settled);
-  /** Estimated tokens of the exposed tool definitions. */
+  /** Estimated tokens of the exposed tool definitions and the instructions. */
   const tokens = preview.data?.tokenEstimate ?? 0;
+  /** Instructions that clients of the previewed rules receive; empty when no server is included. */
+  const instructions = preview.data?.instructions ?? "";
+  /** Whether the instructions dialog is open. */
+  const [viewing, setViewing] = useState(false);
   /** Number of tools that the rules expose. */
   const toolCount = preview.data?.tools?.length ?? 0;
   /** Budget status from the estimated token footprint; neutral while the rules expose no tool. */
@@ -115,6 +157,17 @@ function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
         ) : (
           <Skeleton className="h-12" />
         )}
+        {instructions ? (
+          <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+            <span className="text-xs font-medium text-foreground">Client instructions</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => setViewing(true)}>
+              View
+            </Button>
+          </div>
+        ) : null}
+        {viewing && instructions ? (
+          <InstructionsDialog instructions={instructions} onClose={() => setViewing(false)} />
+        ) : null}
         <div className="border-t border-border pt-3">
           <div className="text-xs font-medium text-foreground">
             {clients.length} {clients.length === 1 ? "client" : "clients"}
