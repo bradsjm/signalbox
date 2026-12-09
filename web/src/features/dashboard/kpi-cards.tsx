@@ -7,10 +7,19 @@ import {
   useGetCallStats,
   useGetCallSummary,
 } from "@/api/gen/signalbox";
+import { ErrorRate } from "@/components/error-rate";
 import { Sparkline } from "@/components/sparkline";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatErrorRate, formatLatency } from "@/lib/format";
+import { formatLatency } from "@/lib/format";
+import { needsAttention } from "@/lib/state-display";
 import { useLive } from "@/live/live-store";
+
+/** Classes of one cell of the strip: a link on the card colour; the grid gap draws the hairlines. */
+const CELL =
+  "grid content-start gap-1 bg-card px-4 py-3.5 outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3%,var(--card))] focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset";
+
+/** Classes of the large figure of a cell. */
+const FIGURE = "text-2xl font-semibold tracking-[-0.025em]";
 
 /** Props of `KpiCards`. */
 type KpiCardsProps = {
@@ -18,13 +27,13 @@ type KpiCardsProps = {
   servers: Server[];
   /** Clients that the UI shows. */
   clients: Client[];
-  /** Window of the error rate and p95 figures. */
+  /** Window of the error rate and p95 figures, and of the Activity range that the links open. */
   window: GetCallSummaryWindow;
 };
 
 /**
- * Unified gateway health strip divided by hairline borders into four operational signals:
- * server readiness, active clients and tools, live throughput with sparkline, and errors with p95.
+ * Gateway health strip with four signals divided by hairlines: server readiness, client presence,
+ * live throughput with the hour sparkline, and the error rate with p95 of the window.
  */
 export function KpiCards({ servers, clients, window }: KpiCardsProps) {
   /** Live presence of each client. */
@@ -37,18 +46,36 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
   const summary = useGetCallSummary({ window, groupBy: "none" });
   /** Servers that are enabled. */
   const enabled = servers.filter((server) => server.enabled);
-  /** Servers that are Ready and healthy. */
+  /** Count of enabled servers that are Ready and healthy. */
   const ready = enabled.filter(
     (server) => server.status.state === "Ready" && server.status.healthy,
-  );
-  /** Count of enabled servers that are not Ready and healthy. */
-  const degraded = enabled.length - ready.length;
-  /** Tools of the Ready servers. */
-  const tools = servers
+  ).length;
+  /** Count of servers that need the admin. */
+  const attention = servers.filter(needsAttention).length;
+  /** Enabled tools of the enabled Ready servers: the tools that clients can call now. */
+  const tools = enabled
     .filter((server) => server.status.state === "Ready")
-    .reduce((sum, server) => sum + server.capabilities.tools, 0);
-  /** Clients with active presence. */
-  const active = clients.filter((client) => liveClients[client.id]?.presence === "active").length;
+    .reduce((sum, server) => sum + server.capabilities.enabledTools, 0);
+  /** Client counts by live presence; a client without live facts counts as offline. */
+  const presence = { active: 0, idle: 0, offline: 0 };
+  for (const client of clients) {
+    /** Live presence of the client. */
+    const state = liveClients[client.id]?.presence;
+    if (state === "active") {
+      presence.active += 1;
+    } else if (state === "idle") {
+      presence.idle += 1;
+    } else {
+      presence.offline += 1;
+    }
+  }
+  /** Idle and offline counts for the client cell; zero counts are left out. */
+  const presenceText = [
+    presence.idle > 0 ? `${presence.idle} idle` : "",
+    presence.offline > 0 ? `${presence.offline} offline` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
   /** Calls of the last 60 seconds over all edges. */
   const callsPerMinute = useMemo(
     () => Object.values(edges).reduce((sum, edge) => sum + edge.calls60s, 0),
@@ -68,74 +95,50 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
 
   return (
     <section aria-label="Gateway health" className="sb-surface overflow-hidden">
-      <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-        <Link
-          to="/servers"
-          className="grid gap-1 px-4 py-3.5 transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3%,transparent)] focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset outline-none sm:border-r sm:border-b sm:border-border lg:border-r-0 lg:border-b-0"
-        >
+      <div className="grid grid-cols-1 gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
+        <Link to="/servers" className={CELL}>
           <span className="text-xs font-medium text-muted-foreground">Servers ready</span>
           <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className="text-2xl font-semibold tracking-[-0.025em] text-foreground">
-              {ready.length}
-            </span>
+            <span className={`${FIGURE} text-foreground`}>{ready}</span>
             <span className="text-xs text-muted-foreground">/ {enabled.length} enabled</span>
           </div>
-          <span className={degraded > 0 ? "text-xs text-warning" : "text-xs text-muted-foreground"}>
-            {degraded > 0
-              ? `${degraded} ${degraded === 1 ? "server needs" : "servers need"} attention`
+          <span
+            className={
+              attention > 0 ? "text-xs text-warning" : "text-xs text-muted-foreground tabular-nums"
+            }
+          >
+            {attention > 0
+              ? `${attention} ${attention === 1 ? "server needs" : "servers need"} attention`
               : `${tools} exposed ${tools === 1 ? "tool" : "tools"}`}
           </span>
         </Link>
 
-        <Link
-          to="/clients"
-          className="grid gap-1 px-4 py-3.5 transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3%,transparent)] focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset outline-none sm:border-b sm:border-border lg:border-b-0"
-        >
+        <Link to="/clients" className={CELL}>
           <span className="text-xs font-medium text-muted-foreground">Active clients</span>
           <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className="text-2xl font-semibold tracking-[-0.025em] text-foreground">
-              {active}
-            </span>
+            <span className={`${FIGURE} text-foreground`}>{presence.active}</span>
             <span className="text-xs text-muted-foreground">/ {clients.length} configured</span>
           </div>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {tools} exposed {tools === 1 ? "tool" : "tools"}
-          </span>
+          {presenceText ? (
+            <span className="text-xs text-muted-foreground tabular-nums">{presenceText}</span>
+          ) : null}
         </Link>
 
-        <Link
-          to="/activity"
-          search={{ tab: "calls", range: "24h", type: "all" }}
-          className="grid gap-1 px-4 py-3.5 transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3%,transparent)] focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset outline-none sm:border-r sm:border-border lg:border-r-0"
-        >
+        <Link to="/activity" search={{ tab: "calls", range: window, type: "all" }} className={CELL}>
           <span className="text-xs font-medium text-muted-foreground">Throughput</span>
           <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className="text-2xl font-semibold tracking-[-0.025em] text-foreground">
-              {callsPerMinute}
-            </span>
+            <span className={`${FIGURE} text-foreground`}>{callsPerMinute}</span>
             <span className="text-xs text-muted-foreground">calls/min</span>
           </div>
           <Sparkline values={buckets} className="h-5.5" />
         </Link>
 
-        <Link
-          to="/activity"
-          search={{ tab: "calls", range: "24h", type: "all" }}
-          className="grid gap-1 px-4 py-3.5 transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3%,transparent)] focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset outline-none"
-        >
+        <Link to="/activity" search={{ tab: "calls", range: window, type: "all" }} className={CELL}>
           <span className="text-xs font-medium text-muted-foreground">Errors and p95</span>
           {summary.data ? (
             <>
               <div className="flex items-baseline gap-2 tabular-nums">
-                <span
-                  className={
-                    errors > 0
-                      ? "text-2xl font-semibold tracking-[-0.025em] text-warning"
-                      : "text-2xl font-semibold tracking-[-0.025em] text-foreground"
-                  }
-                >
-                  {formatErrorRate(calls, errors)}
-                </span>
+                <ErrorRate calls={calls} errors={errors} className={FIGURE} />
                 <span className="font-mono text-xs text-muted-foreground">
                   {calls === 0 ? "-" : formatLatency(totals?.p95Ms ?? 0)}
                 </span>
@@ -145,7 +148,7 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
               </span>
             </>
           ) : summary.isError ? (
-            <span className="text-2xl font-semibold text-muted-foreground">-</span>
+            <span className={`${FIGURE} text-muted-foreground`}>-</span>
           ) : (
             <Skeleton className="h-7 w-24" />
           )}

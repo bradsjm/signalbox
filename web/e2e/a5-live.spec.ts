@@ -1,6 +1,7 @@
 // Contract (A5): on a local deployment, the Dashboard shows a completed call on its client-to-server
-// edge within 1 s (p95). The Activity page lists the newest call without a reload, and the System
-// events tab lists the lifecycle events of the servers.
+// edge within 1 s (p95). The Dashboard shows each edge with calls as a row of its Active routes
+// list, whose call count carries the edge-label test ID. The Activity page lists the newest call
+// without a reload, and the System events tab lists the lifecycle events of the servers.
 // Defect it catches: a live stream that arrives late or not at all, an edge counter that does not
 // count a finished call, an Activity feed that needs a reload, or a gateway that writes no
 // lifecycle event.
@@ -28,7 +29,7 @@ type ApiClient = { id: string; name: string; profileId: string };
 /** One server as the API lists it. */
 type ApiServer = { id: string; slug: string };
 
-/** Returns the text that an edge label shows for a call count. */
+/** Returns the text that an edge call count shows. */
 function labelText(calls: number): string {
   return calls === 1 ? "1 call" : `${calls} calls`;
 }
@@ -52,10 +53,12 @@ test("a finished call shows on its edge within one second and on the Activity pa
   expect(created.ok()).toBe(true);
   const { id: clientId, token } = (await created.json()) as { id: string; token: string };
 
+  // The new client has no call yet, so its route is not in the Active routes list. The list shows
+  // at most 8 routes, busiest first, and a tie goes to the newest call, so this route shows from
+  // its first call while the earlier specs leave fewer than 8 routes with calls in the window.
   await page.goto("/");
-  const label = page.getByTestId(`edge-label-${clientId}-${server?.id}`);
-  await expect(label).toHaveText(labelText(0));
   await expect(page.getByTestId("live-chip")).toHaveAttribute("data-status", "live");
+  await expect(page.getByTestId(`edge-label-${clientId}-${server?.id}`)).toHaveCount(0);
   let calls = 0;
 
   const session = new McpSession(new URL("/mcp", page.url()).toString(), token);

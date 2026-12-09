@@ -5,6 +5,7 @@ import { Outcome } from "@/components/outcome";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { formatClock } from "@/lib/format";
 import { useLive } from "@/live/live-store";
 
 /** Number of calls that the panel lists. */
@@ -45,7 +46,7 @@ function CallRows({ calls, names }: CallRowsProps) {
             dateTime={call.startedAt}
             className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums"
           >
-            {new Date(call.startedAt).toLocaleTimeString("en-GB")}
+            {formatClock(call.startedAt)}
           </time>
           <div className="min-w-0">
             <div className="truncate font-mono text-xs font-medium text-foreground">
@@ -89,11 +90,8 @@ export function RecentCallsCard({ clients }: RecentCallsCardProps) {
       aria-labelledby="recent-calls-heading"
       className="sb-surface flex flex-col overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <h2
-          id="recent-calls-heading"
-          className="text-sm font-semibold tracking-[-0.01em] text-foreground"
-        >
+      <div className="flex min-h-12 items-center justify-between gap-2 border-b border-border px-4 py-2">
+        <h2 id="recent-calls-heading" className="sb-heading text-foreground">
           Recent calls
         </h2>
         <div className="flex items-center gap-2">

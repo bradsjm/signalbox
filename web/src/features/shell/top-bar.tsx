@@ -23,6 +23,8 @@ import { formatUptime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { reconnectLive } from "@/live/live-provider";
 import { type LiveStatus, useLiveStatus } from "@/live/live-store";
+import { PALETTE_KEYS, PALETTE_PLACEHOLDER, PALETTE_SHORTCUT } from "./shortcut";
+import { MobileNav } from "./sidebar";
 import { ThemeMenu } from "./theme-menu";
 
 /** Protocol label of the gateway. */
@@ -71,7 +73,10 @@ function EndpointCopy() {
   );
 }
 
-/** Consolidated Gateway Status popover combining Docker runtime status, uptime, and MCP era info. */
+/**
+ * Gateway runtime chip and popover: Docker state on the chip (engine version from `xl`), and
+ * version, protocol, uptime, and Docker details in the popover.
+ */
 function RuntimeStatusPopover() {
   /** Container runtime status. */
   const docker = useGetDockerStatus();
@@ -104,7 +109,7 @@ function RuntimeStatusPopover() {
           <button
             type="button"
             className={cn(
-              "inline-flex min-h-7.5 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:ring-ring/45 outline-none",
+              "inline-flex min-h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-3 focus-visible:ring-ring/45 outline-none",
               failed
                 ? "border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_12%,transparent)] text-destructive"
                 : "border-border bg-muted/60 text-foreground hover:bg-muted",
@@ -117,12 +122,11 @@ function RuntimeStatusPopover() {
           aria-hidden="true"
         />
         <span className="sr-only">Gateway runtime: </span>
-        <span className="hidden sm:inline">
-          {failed
-            ? `Docker ${docker.data?.mode}: offline`
-            : enabled
-              ? `Docker ${docker.data?.engineVersion || docker.data?.mode}`
-              : "Remote only"}
+        <span className="max-sm:sr-only">
+          {failed ? "Docker offline" : enabled ? "Docker" : "Remote only"}
+          {!failed && enabled && docker.data?.engineVersion ? (
+            <span className="hidden xl:inline"> {docker.data.engineVersion}</span>
+          ) : null}
         </span>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 gap-3 p-3.5">
@@ -130,6 +134,12 @@ function RuntimeStatusPopover() {
           <PopoverTitle>Gateway runtime</PopoverTitle>
         </PopoverHeader>
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-xs">
+          {system.data ? (
+            <>
+              <dt className="text-muted-foreground">Version</dt>
+              <dd className="text-right font-mono tabular-nums">{system.data.version}</dd>
+            </>
+          ) : null}
           <dt className="text-muted-foreground">Protocol</dt>
           <dd className="text-right font-medium">{MCP_LABEL}</dd>
           <dt className="text-muted-foreground">Uptime</dt>
@@ -205,7 +215,7 @@ function LiveChip() {
         data-status={status}
         onClick={offline ? reconnectLive : undefined}
         className={cn(
-          "inline-flex min-h-7.5 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:ring-ring/45 outline-none",
+          "inline-flex min-h-7.5 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-3 focus-visible:ring-ring/45 outline-none",
           offline
             ? "cursor-pointer border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_12%,transparent)] text-destructive hover:bg-[color-mix(in_oklab,var(--destructive)_18%,transparent)]"
             : "cursor-default border-border bg-muted/60 text-foreground",
@@ -259,24 +269,34 @@ function UserMenu() {
 
 /** Props of `TopBar`. */
 type TopBarProps = {
-  /** Opens the global `⌘K` command palette. */
+  /** Opens the global command palette. */
   onOpenCommand: () => void;
 };
 
-/** Consolidated top utility bar: `⌘K` quick switcher, endpoint copy, runtime popover, live chip, theme, and user menu. */
+/**
+ * Top utility bar, 48 px high like the sidebar brand row: navigation menu below `md`, palette
+ * search, endpoint copy, runtime popover, live chip, theme, and user menu.
+ */
 export function TopBar({ onOpenCommand }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-20 flex min-h-12 shrink-0 items-center gap-2.5 border-b border-border bg-card/85 px-4 py-1.5 backdrop-blur-md">
+    <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/85 px-3 backdrop-blur-md sm:gap-2.5 sm:px-4">
+      <MobileNav />
       <button
         type="button"
         onClick={onOpenCommand}
-        className="flex min-h-8 w-full max-w-xs cursor-pointer items-center gap-2 rounded-sm border border-border bg-muted/65 px-2.5 text-left text-xs text-muted-foreground transition-colors hover:border-input hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45 outline-none"
+        aria-keyshortcuts={PALETTE_KEYS}
+        className="flex min-h-8 w-full max-w-xs min-w-0 cursor-pointer items-center gap-2 rounded-sm border border-border bg-muted/65 px-2.5 text-left text-xs text-muted-foreground transition-colors hover:border-input hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45 outline-none"
       >
         <Search className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="truncate">Search servers, logs, actions…</span>
-        <kbd className="sb-kbd ml-auto hidden sm:inline-flex">⌘K</kbd>
+        <span className="truncate">{PALETTE_PLACEHOLDER}</span>
+        <span
+          aria-hidden="true"
+          className="sb-kbd ml-auto hidden sm:inline-flex pointer-coarse:hidden"
+        >
+          {PALETTE_SHORTCUT}
+        </span>
       </button>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
         <EndpointCopy />
         <RuntimeStatusPopover />
         <LiveChip />

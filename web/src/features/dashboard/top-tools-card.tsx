@@ -28,11 +28,8 @@ export function TopToolsCard({ window }: TopToolsCardProps) {
       aria-labelledby="top-tools-heading"
       className="sb-surface flex flex-col overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-        <h2
-          id="top-tools-heading"
-          className="text-sm font-semibold tracking-[-0.01em] text-foreground"
-        >
+      <div className="flex min-h-12 items-center justify-between gap-2 border-b border-border px-4 py-2">
+        <h2 id="top-tools-heading" className="sb-heading text-foreground">
           Top tools
         </h2>
         <span className="font-mono text-xs text-muted-foreground">{window}</span>

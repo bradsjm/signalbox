@@ -7,16 +7,15 @@ import {
   useGetDockerStatus,
   useGetSettings,
   useListClients,
-  useListProfiles,
   useListServers,
 } from "@/api/gen/signalbox";
 import { LoadError } from "@/components/load-error";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ANONYMOUS_CLIENT_ID, visibleClients } from "@/features/clients/visible-clients";
+import { ActiveRoutesCard } from "@/features/dashboard/active-routes-card";
 import { AttentionStrip } from "@/features/dashboard/attention-strip";
 import { KpiCards } from "@/features/dashboard/kpi-cards";
-import { LiveTopologyCard } from "@/features/dashboard/live-topology-card";
 import { RecentCallsCard } from "@/features/dashboard/recent-calls-card";
 import { ServerHealth } from "@/features/dashboard/server-health";
 import { TopToolsCard } from "@/features/dashboard/top-tools-card";
@@ -47,9 +46,14 @@ type ChecklistItem = {
   done: boolean;
   /** Page that completes the step. */
   to: "/servers" | "/clients";
+  /** True when the link opens the create dialog of the page. */
+  add: boolean;
 };
 
-/** Triage-first Dashboard: attention banner, unified health strip, live routing and calls, server fleet, and top tools. */
+/**
+ * Triage-first Dashboard: attention list, health strip, server fleet and recent calls, then active
+ * routes and top tools.
+ */
 function Dashboard() {
   /** Window of the totals. */
   const window = Route.useSearch().window ?? "1h";
@@ -59,8 +63,6 @@ function Dashboard() {
   const servers = useListServers();
   /** Clients list. */
   const clients = useListClients();
-  /** Profiles list, for topology edges. */
-  const profiles = useListProfiles();
   /** Settings; controls anonymous client visibility and auth warning. */
   const settings = useGetSettings();
   /** Docker status for the runtime disconnect banner. */
@@ -78,30 +80,30 @@ function Dashboard() {
   const items: ChecklistItem[] | undefined =
     servers.data && clients.data
       ? [
-          { label: "Add a server", done: servers.data.length > 0, to: "/servers" },
+          { label: "Add a server", done: servers.data.length > 0, to: "/servers", add: true },
           {
             label: "Create a client",
             done: clients.data.some((client) => client.id !== ANONYMOUS_CLIENT_ID),
             to: "/clients",
+            add: true,
           },
           {
             label: "Connect your client",
             done: liveConnected || clients.data.some((client) => client.lastSeenAt),
             to: "/clients",
+            add: false,
           },
         ]
       : undefined;
   /** Required queries for the main dashboard surfaces. */
-  const required = [servers, clients, profiles, settings];
+  const required = [servers, clients, settings];
   /** True when any required query failed. */
   const failed = required.some((query) => query.isError);
 
   return (
-    <div className="grid gap-5">
+    <div className="grid grid-cols-1 gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em] text-foreground">
-          Dashboard
-        </h1>
+        <h1 className="sb-title text-foreground">Dashboard</h1>
         <SegmentedControl
           aria-label="Window"
           options={WINDOWS}
@@ -116,7 +118,7 @@ function Dashboard() {
         )
       ) : items.every((item) => item.done) ? null : (
         <section aria-labelledby="onboarding-heading" className="sb-surface max-w-md p-4">
-          <h2 id="onboarding-heading" className="mb-2.5 text-sm font-semibold text-foreground">
+          <h2 id="onboarding-heading" className="sb-heading mb-2.5 text-foreground">
             Get started
           </h2>
           <ol className="grid gap-2">
@@ -127,7 +129,11 @@ function Dashboard() {
                 ) : (
                   <Circle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 )}
-                <Link to={item.to} className="font-medium text-link hover:underline">
+                <Link
+                  to={item.to}
+                  search={item.add ? { add: true } : {}}
+                  className="font-medium text-link hover:underline"
+                >
                   {item.label}
                 </Link>
                 {item.done ? (
@@ -139,16 +145,16 @@ function Dashboard() {
         </section>
       )}
 
-      {servers.data && clients.data && profiles.data && settings.data ? (
+      {servers.data && clients.data && settings.data ? (
         <>
           <AttentionStrip servers={servers.data} settings={settings.data} docker={docker.data} />
           <KpiCards servers={servers.data} clients={shown} window={window} />
-          <div className="grid gap-4 xl:grid-cols-2">
-            <LiveTopologyCard clients={shown} servers={servers.data} profiles={profiles.data} />
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+            <ServerHealth servers={servers.data} window={window} />
             <RecentCallsCard clients={shown} />
           </div>
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-            <ServerHealth servers={servers.data} window={window} />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+            <ActiveRoutesCard clients={shown} servers={servers.data} />
             <TopToolsCard window={window} />
           </div>
         </>

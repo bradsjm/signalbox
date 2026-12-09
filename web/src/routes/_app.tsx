@@ -32,9 +32,12 @@ export const Route = createFileRoute("/_app")({
   component: AppLayout,
 });
 
-/** Shell with the live stream, sidebar, consolidated top bar, `⌘K` palette, and page canvas. */
+/**
+ * Shell with the live stream, sidebar, top bar, command palette, and page canvas. Below `md` the
+ * sidebar moves into a sheet that the top bar opens; the page column never scrolls sideways.
+ */
 function AppLayout() {
-  /** True while the global `⌘K` command palette is open. */
+  /** True while the global command palette is open. */
   const [commandOpen, setCommandOpen] = useState(false);
   return (
     <div className="flex min-h-svh bg-background">
@@ -42,7 +45,7 @@ function AppLayout() {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onOpenCommand={() => setCommandOpen(true)} />
-        <main className="mx-auto w-full max-w-[90rem] flex-1 p-5 sm:p-6">
+        <main className="mx-auto w-full max-w-[90rem] min-w-0 flex-1 p-4 sm:p-6">
           <Outlet />
         </main>
       </div>
