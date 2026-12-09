@@ -146,7 +146,8 @@ Web (`web/`):
 - OpenAPI document only: `go run ./cmd/signalbox openapi`
 - Compose modes: `deploy/compose.socket-proxy.yaml` (host socket behind a filtering proxy, `EXEC=0`) and `deploy/compose.dind.yaml` (private Docker daemon over TLS). Both read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL`.
 - Base images are pinned by digest. Keep them pinned when you change a version.
-- CI (`.github/workflows/ci.yml`) runs `scripts/check.sh` and builds the image on pushes to `main` and on pull requests. `scripts/check.sh` is the required gate.
+- CI (`.github/workflows/ci.yml`) runs `scripts/check.sh` and builds the image for `linux/amd64` and `linux/arm64` on pushes to `main` and on pull requests. `scripts/check.sh` is the required gate.
+- Both workflows build the image with the reusable `docker/github-builder` workflow, which builds each platform on a native GitHub runner and merges the results.
 - Release (`.github/workflows/release.yml`) runs on a `vX.Y.Z` tag. It builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/<repo>` with the tags `X.Y.Z`, `X.Y`, and `latest`.
 - Workflow actions are pinned to full release versions. Use the latest stable release when you change one.
 

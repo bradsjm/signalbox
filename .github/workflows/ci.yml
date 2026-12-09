@@ -29,18 +29,19 @@ jobs:
           bun-version: 1.4.5
       - run: scripts/check.sh
 
-  # Docker builds the runtime image for the runner platform to prove the Dockerfile works.
+  # Docker builds the image for each release platform on a native runner, without a push.
   docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: docker/setup-buildx-action@v4.4.1
-      - uses: docker/build-push-action@v7.4.0
-        with:
-          context: .
-          file: deploy/Dockerfile
-          push: false
-          tags: signalbox:ci
-          build-args: VERSION=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+    uses: docker/github-builder/.github/workflows/build.yml@v1.21.0
+    permissions:
+      contents: read
+      # OIDC signs the build cache entries; the build skips signing when the token is not available.
+      id-token: write
+    with:
+      output: image
+      push: false
+      file: deploy/Dockerfile
+      platforms: linux/amd64,linux/arm64
+      meta-images: ghcr.io/${{ github.repository }}
+      build-args: VERSION=${{ github.sha }}
+      cache: true
+      cache-mode: max
