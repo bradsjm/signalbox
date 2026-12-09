@@ -7,6 +7,7 @@ import {
   updateSettingsBodyDefaultCallTimeoutMsMin,
 } from "@/api/gen/signalbox.zod";
 import { errorText, FieldShell } from "@/components/field-shell";
+import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,9 @@ import { NumberStepper } from "@/components/ui/number-field";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { zodCheck } from "@/lib/zod-check";
+import { InsetBlock, InsetField } from "./inset-rows";
+import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
 
 /** Segmented options for the exposed tool-name separator. */
 const SEPARATOR_OPTIONS: SegmentedOption<"__" | "-">[] = [
@@ -21,9 +25,8 @@ const SEPARATOR_OPTIONS: SegmentedOption<"__" | "-">[] = [
   { value: "-", label: "server-tool" },
 ];
 
-import { FormActionBar } from "@/components/form-action-bar";
-import { zodCheck } from "@/lib/zod-check";
-import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
+/** Number format of the call timeout stepper: whole seconds. */
+const SECONDS_FORMAT: Intl.NumberFormatOptions = { maximumFractionDigits: 0 };
 
 /** Message that a public URL with the wrong format shows. */
 const URL_MESSAGE = "Enter a full URL that starts with http:// or https://.";
@@ -112,51 +115,47 @@ function GeneralForm({ settings }: SettingsFormProps) {
   });
 
   return (
-    <form
-      noValidate
-      className="sb-inset-group grid max-w-2xl"
-      onSubmit={(event) => submitForm(event, form)}
-    >
-      <div className="sb-inset-row p-4">
-        <form.Field
-          name="publicURL"
-          validators={{
-            onChange: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
-            onSubmit: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
-          }}
-        >
-          {(field) => (
-            <FieldShell
-              id="general-public-url"
-              label="Public URL"
-              error={
-                (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                serverErrors.publicURL
-              }
-            >
-              {(props) => (
-                <Input
-                  {...props}
-                  name="publicURL"
-                  type="url"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(event) => {
-                    setServerErrors({});
-                    field.handleChange(event.target.value);
-                  }}
-                />
-              )}
-            </FieldShell>
-          )}
-        </form.Field>
-      </div>
-      <div className="sb-inset-row p-4">
+    <form noValidate className="grid max-w-2xl gap-4" onSubmit={(event) => submitForm(event, form)}>
+      <div className="sb-inset-group">
+        <InsetBlock>
+          <form.Field
+            name="publicURL"
+            validators={{
+              onChange: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
+              onSubmit: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
+            }}
+          >
+            {(field) => (
+              <FieldShell
+                id="general-public-url"
+                label="Public URL"
+                error={
+                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
+                  serverErrors.publicURL
+                }
+              >
+                {(props) => (
+                  <Input
+                    {...props}
+                    name="publicURL"
+                    type="url"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => {
+                      setServerErrors({});
+                      field.handleChange(event.target.value);
+                    }}
+                  />
+                )}
+              </FieldShell>
+            )}
+          </form.Field>
+        </InsetBlock>
         <form.Field name="toolSeparator">
           {(field) => (
-            <FieldShell
+            <InsetField
               id="general-separator"
               label="Tool name separator"
               hint="Changes every exposed tool name. Connected clients get the new names after they reconnect."
@@ -176,49 +175,47 @@ function GeneralForm({ settings }: SettingsFormProps) {
                   }}
                 />
               )}
-            </FieldShell>
+            </InsetField>
           )}
         </form.Field>
-      </div>
-      <div className="sb-inset-row p-4">
-        <form.Field name="extraAllowedHosts">
-          {(field) => (
-            <FieldShell
-              id="general-hosts"
-              label="Extra allowed hosts"
-              hint="Host names or IP addresses that may serve the UI and the API, without scheme or port."
-              error={hostsError(serverErrors, field.state.value)}
-            >
-              {(props) => (
-                <Textarea
-                  {...props}
-                  name="extraAllowedHosts"
-                  rows={4}
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  className="font-mono"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(event) => {
-                    setServerErrors({});
-                    field.handleChange(event.target.value);
-                  }}
-                />
-              )}
-            </FieldShell>
-          )}
-        </form.Field>
-      </div>
-      <div className="sb-inset-row p-4">
+        <InsetBlock>
+          <form.Field name="extraAllowedHosts">
+            {(field) => (
+              <FieldShell
+                id="general-hosts"
+                label="Extra allowed hosts"
+                hint="Host names or IP addresses that may serve the UI and the API, without scheme or port."
+                error={hostsError(serverErrors, field.state.value)}
+              >
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    name="extraAllowedHosts"
+                    rows={4}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    className="font-mono"
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => {
+                      setServerErrors({});
+                      field.handleChange(event.target.value);
+                    }}
+                  />
+                )}
+              </FieldShell>
+            )}
+          </form.Field>
+        </InsetBlock>
         <form.Field
           name="timeoutSeconds"
           validators={{ onChange: checkSeconds, onSubmit: checkSeconds }}
         >
           {(field) => (
-            <FieldShell
+            <InsetField
               id="general-timeout"
               label="Default call timeout"
-              hint="Seconds. Applies to servers without their own call timeout."
+              hint="Applies to servers without their own call timeout."
               error={
                 (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
                 serverErrors.defaultCallTimeoutMs
@@ -231,7 +228,9 @@ function GeneralForm({ settings }: SettingsFormProps) {
                   aria-describedby={props["aria-describedby"]}
                   min={MIN_SECONDS}
                   max={MAX_SECONDS}
-                  step={5}
+                  step={1}
+                  largeStep={10}
+                  format={SECONDS_FORMAT}
                   unit="s"
                   value={
                     field.state.value.trim() === ""
@@ -246,24 +245,22 @@ function GeneralForm({ settings }: SettingsFormProps) {
                   }}
                 />
               )}
-            </FieldShell>
+            </InsetField>
           )}
         </form.Field>
       </div>
-      <div className="p-4">
-        <form.Subscribe selector={(state) => !state.isDefaultValue}>
-          {(dirty) => (
-            <FormActionBar
-              dirty={dirty}
-              saving={saving}
-              onCancel={() => {
-                setServerErrors({});
-                form.reset();
-              }}
-            />
-          )}
-        </form.Subscribe>
-      </div>
+      <form.Subscribe selector={(state) => !state.isDefaultValue}>
+        {(dirty) => (
+          <FormActionBar
+            dirty={dirty}
+            saving={saving}
+            onCancel={() => {
+              setServerErrors({});
+              form.reset();
+            }}
+          />
+        )}
+      </form.Subscribe>
     </form>
   );
 }
@@ -274,9 +271,9 @@ export function GeneralTab() {
   const settings = useGetSettings();
   if (!settings.data) {
     return settings.isError ? (
-      <LoadError queries={[settings]} className="max-w-xl" />
+      <LoadError queries={[settings]} className="max-w-2xl" />
     ) : (
-      <Skeleton className="h-64 max-w-xl" />
+      <Skeleton className="h-96 max-w-2xl" />
     );
   }
   return <GeneralForm key={JSON.stringify(settings.data)} settings={settings.data} />;

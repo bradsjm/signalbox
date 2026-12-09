@@ -1,7 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { X } from "lucide-react";
 import { z } from "zod";
 import { useGetSettings, useListClients, useListServers } from "@/api/gen/signalbox";
 import { LoadError } from "@/components/load-error";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -47,6 +49,7 @@ export const Route = createFileRoute("/_app/activity")({
     client: z.string().optional().catch(undefined),
     server: z.string().optional().catch(undefined),
     outcome: z.string().optional().catch(undefined),
+    tool: z.string().optional().catch(undefined),
     range: z.enum(["1h", "24h", "7d", "14d"]).catch("24h"),
     type: z.enum(["all", "configuration", "lifecycle"]).catch("all"),
   }),
@@ -98,8 +101,8 @@ function ActivityPage() {
     </Select>
   );
   return (
-    <div className="grid gap-4">
-      <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">Activity</h1>
+    <div className="grid grid-cols-1 gap-4">
+      <h1 className="sb-title">Activity</h1>
       <Tabs
         value={search.tab}
         onValueChange={(value) => update({ tab: value as "calls" | "events" })}
@@ -159,18 +162,32 @@ function ActivityPage() {
               </SelectContent>
             </Select>
             {rangeSelect}
+            {search.tool ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="max-w-full font-mono"
+                aria-label={`Clear tool filter ${search.tool}`}
+                onClick={() => update({ tool: undefined })}
+              >
+                <span className="truncate">{search.tool}</span>
+                <X aria-hidden="true" />
+              </Button>
+            ) : null}
           </div>
           <CallsFeed
             // A filter change mounts a new feed, which starts at the top and unfrozen.
-            key={`${search.client}|${search.server}|${search.outcome}|${search.range}`}
+            key={`${search.client}|${search.server}|${search.outcome}|${search.tool}|${search.range}`}
             filters={{
               clientId: search.client,
               serverId: search.server,
               outcome: search.outcome,
+              tool: search.tool,
               range: search.range,
             }}
             clients={clients.data}
             servers={servers.data}
+            onFilterTool={(call) => update({ server: call.serverId, tool: call.name })}
           />
         </TabsContent>
         <TabsContent value="events" className="grid gap-3">
@@ -193,6 +210,7 @@ function ActivityPage() {
             {rangeSelect}
           </div>
           <EventsFeed
+            // A filter change mounts a new feed, which starts at the top and unfrozen.
             key={`${search.type}|${search.range}`}
             type={search.type}
             range={search.range}

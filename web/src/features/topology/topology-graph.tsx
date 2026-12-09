@@ -8,6 +8,9 @@ import {
   type NodeProps,
   Position,
   ReactFlow,
+  useNodesInitialized,
+  useReactFlow,
+  useViewportStore,
 } from "@xyflow/react";
 import { type Cloud, Container, Globe, Package, Server as ServerKindIcon } from "lucide-react";
 import {
@@ -50,6 +53,13 @@ const DOT_MS = 800;
 
 /** Window in milliseconds in which the finished calls of an edge count toward the glow. */
 const GLOW_WINDOW_MS = 1000;
+
+/**
+ * Fit of the view: a pixel margin around the nodes (React Flow 13 reads a plain number as pixels),
+ * with a deeper bottom margin that clears the zoom controls and the attribution, and no zoom above
+ * 100% so the cards keep their size.
+ */
+const FIT_OPTIONS = { padding: { top: 24, x: 32, bottom: 56 }, maxZoom: 1 } as const;
 
 /** Select handler that the edge labels call; the graph provides it. */
 const SelectContext = createContext<((selection: TopologySelection) => void) | undefined>(
@@ -170,6 +180,12 @@ function RouteEdge({
   }
   /** Place of the label on the line. */
   const at = data.labelAt;
+  if (data.calls === 0 && onSelect) {
+    // On the Topology page an idle edge is only its line: a click on it still opens the route, and
+    // the Table view lists every route with its count. The read-only Dashboard graph keeps its
+    // "0 calls" labels, which the A5 live spec reads.
+    return <BaseEdge id={id} path={path} style={style} interactionWidth={interactionWidth} />;
+  }
   /** Label text and style, shared by the button and the plain variant. */
   const labelClass =
     "inline-flex min-h-6 items-center rounded-md border border-border bg-card px-1.5 py-0.5 text-xs text-card-foreground shadow-xs tabular-nums";
@@ -208,7 +224,10 @@ function RouteEdge({
                   <button
                     type="button"
                     data-testid={testId}
-                    className={cn(labelClass, "cursor-pointer hover:bg-muted")}
+                    className={cn(
+                      labelClass,
+                      "cursor-pointer outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                    )}
                     aria-label={`${callsLabel(data.calls)}, ${data.clientName} to ${data.serverName}`}
                     onClick={() => onSelect(selection)}
                   />
@@ -328,13 +347,34 @@ function ToolNode({ data }: NodeProps<TopologyNode>) {
   );
 }
 
-/** Gateway node: a tall block in the center column, drawn below the edges. */
+/** Gateway node: a chip above the gap that the client-to-server edges span. */
 function GatewayNode() {
   return (
-    <div className="flex h-full w-full items-center justify-center rounded-lg border border-gateway/40 bg-gateway/10 text-sm font-medium text-gateway [writing-mode:vertical-rl]">
+    <div className="flex h-full w-full items-center justify-center rounded-full border border-gateway/40 bg-gateway/10 text-xs font-medium text-gateway">
       Signalbox
     </div>
   );
+}
+
+/**
+ * Fits the view once React Flow has measured the nodes, and again when the canvas changes size,
+ * so no node touches the canvas edge or sits under the controls and the attribution.
+ */
+function FitOnMeasure() {
+  /** True once every node has its measured size. */
+  const initialized = useNodesInitialized();
+  /** Viewport functions of the flow. */
+  const { fitView } = useReactFlow();
+  /** Width of the canvas in pixels. */
+  const width = useViewportStore((state) => state.width);
+  /** Height of the canvas in pixels. */
+  const height = useViewportStore((state) => state.height);
+  useEffect(() => {
+    if (initialized && width > 0 && height > 0) {
+      void fitView(FIT_OPTIONS);
+    }
+  }, [initialized, width, height, fitView]);
+  return null;
 }
 
 /** Node components by node type; defined once so the graph does not remount its nodes. */
@@ -363,8 +403,8 @@ function Legend() {
 export type TopologyGraphProps = TopologyInput & {
   /** True for the small read-only graph of the Dashboard: no controls, legend, pan, or zoom. */
   compact: boolean;
-  /** Height of the graph in pixels. */
-  height: number;
+  /** Height of the graph in pixels; omit it to fill the height that the parent flex column leaves. */
+  height?: number;
   /** Called when the user selects a client, server, or edge; omit it for a read-only graph. */
   onSelect?: ((selection: TopologySelection) => void) | undefined;
 };
@@ -412,39 +452,55 @@ export function TopologyGraph({
     .join(",")}`;
   return (
     <SelectContext.Provider value={onSelect}>
-      <div className="grid gap-2">
-        <div style={{ height }} className="w-full overflow-hidden rounded-lg border border-border">
-          <ReactFlow
-            key={layoutKey}
-            nodes={topology.nodes}
-            edges={topology.edges}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
-            fitView
-            fitViewOptions={{ padding: 0.1 }}
-            minZoom={0.2}
-            maxZoom={compact ? 1 : 2}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            nodesFocusable={false}
-            edgesFocusable={false}
-            panOnDrag={!compact}
-            zoomOnScroll={!compact}
-            zoomOnPinch={!compact}
-            zoomOnDoubleClick={!compact}
-            preventScrolling={!compact}
-            onEdgeClick={(_, edge: TopologyEdge) => {
-              if (edge.data?.clientId) {
-                onSelect?.({
-                  kind: "edge",
-                  clientId: edge.data.clientId,
-                  serverId: edge.data.serverId,
-                });
-              }
-            }}
-          >
-            {compact ? null : <Controls showInteractive={false} orientation="horizontal" />}
-          </ReactFlow>
+      <div className={height === undefined ? "flex min-h-0 flex-1 flex-col gap-2" : "grid gap-2"}>
+        <div
+          style={height === undefined ? undefined : { height }}
+          className={cn(
+            "relative w-full overflow-hidden rounded-lg border border-border",
+            height === undefined && "min-h-80 flex-1",
+          )}
+        >
+          {/* The flow fills the box; absolute positioning gives it a definite height in fill mode. */}
+          <div className="absolute inset-0">
+            <ReactFlow
+              key={layoutKey}
+              nodes={topology.nodes}
+              edges={topology.edges}
+              nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
+              fitView
+              fitViewOptions={FIT_OPTIONS}
+              minZoom={0.2}
+              maxZoom={compact ? 1 : 2}
+              nodesDraggable={false}
+              nodesConnectable={false}
+              nodesFocusable={false}
+              edgesFocusable={false}
+              panOnDrag={!compact}
+              zoomOnScroll={!compact}
+              zoomOnPinch={!compact}
+              zoomOnDoubleClick={!compact}
+              preventScrolling={!compact}
+              onEdgeClick={(_, edge: TopologyEdge) => {
+                if (edge.data?.clientId) {
+                  onSelect?.({
+                    kind: "edge",
+                    clientId: edge.data.clientId,
+                    serverId: edge.data.serverId,
+                  });
+                }
+              }}
+            >
+              <FitOnMeasure />
+              {compact ? null : (
+                <Controls
+                  showInteractive={false}
+                  orientation="horizontal"
+                  fitViewOptions={FIT_OPTIONS}
+                />
+              )}
+            </ReactFlow>
+          </div>
         </div>
         {compact ? null : <Legend />}
       </div>

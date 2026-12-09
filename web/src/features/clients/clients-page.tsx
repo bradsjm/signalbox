@@ -1,5 +1,5 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { Plus, RefreshCw } from "lucide-react";
+import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
+import { Activity, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import {
   type Client,
@@ -13,16 +13,22 @@ import { EraBadge } from "@/components/era-badge";
 import { LoadError } from "@/components/load-error";
 import { PresenceDot } from "@/components/presence-dot";
 import { RelativeTime } from "@/components/relative-time";
+import { RowActionsMenu } from "@/components/row-actions-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentLabel } from "@/lib/agent";
 import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { useLive } from "@/live/live-store";
+import { type ClientAction, ClientActionDialogs } from "./client-action-dialogs";
 import { NewClientDialog } from "./new-client-dialog";
 import { TokenDialog } from "./token-dialog";
-import { visibleClients } from "./visible-clients";
+import { ANONYMOUS_CLIENT_ID, visibleClients } from "./visible-clients";
+
+/** Route API of the client list, for its search parameters. */
+const route = getRouteApi("/_app/clients/");
 
 /**
  * One grid row: the client plus its live facts and call count. The table caches values per row
@@ -57,17 +63,22 @@ export function ClientsPage() {
   const summary = useGetCallSummary({ window: "24h", groupBy: "client" });
   /** Settings; the anonymous client shows only in auth mode `none`. */
   const settings = useGetSettings();
-  /** Navigation function for row clicks. */
+  /** Navigation function for row clicks, menu items, and the `add` search parameter. */
   const navigate = useNavigate();
+  /** True while the URL asks for the New client dialog (`?add=true`). */
+  const creating = route.useSearch({ select: (search) => search.add === true });
   /** Search field that the `/` key focuses. */
   const searchRef = useRef<HTMLInputElement>(null);
   useSearchShortcut(searchRef);
   /** Text typed into the search field. */
   const [search, setSearch] = useState("");
-  /** True while the New client dialog is open. */
-  const [creating, setCreating] = useState(false);
   /** ID and token of the client just created, or undefined when the token dialog is closed. */
   const [created, setCreated] = useState<{ id: string; token: string }>();
+  /** Client of the last row confirmation and its action; the client stays after close for the exit fade. */
+  const [confirming, setConfirming] = useState<{ client: Client; action?: ClientAction }>();
+  /** Opens or closes the New client dialog through the URL, so a link can open it too. */
+  const setCreating = (open: boolean) =>
+    void navigate({ to: "/clients", search: open ? { add: true } : {}, replace: !open });
 
   /** Profile names by ID. */
   const profileNames = useMemo(
@@ -88,17 +99,20 @@ export function ClientsPage() {
         accessorFn: (row) => row.name,
         sortFn: "text",
         cell: ({ row }) => (
-          <div>
+          // One fixed block height, so rows with and without a description line up.
+          <div className="flex h-9 max-w-48 min-w-0 flex-col justify-center">
             <Link
               to="/clients/$clientId"
               params={{ clientId: row.original.id }}
               search={{ tab: "overview" }}
-              className="font-medium hover:underline"
+              className="w-fit truncate font-medium hover:underline"
             >
               {row.original.name}
             </Link>
             {row.original.description ? (
-              <div className="text-xs text-muted-foreground">{row.original.description}</div>
+              <div className="truncate text-xs text-muted-foreground">
+                {row.original.description}
+              </div>
             ) : null}
           </div>
         ),
@@ -108,12 +122,14 @@ export function ClientsPage() {
         header: "Profile",
         accessorFn: (row) => row.profileName,
         sortFn: "text",
+        meta: { hideBelow: "md" },
       },
       {
         id: "tokenPrefix",
-        header: "Token prefix",
+        header: "Token",
         accessorFn: (row) => row.tokenPrefix,
         sortFn: "text",
+        meta: { hideBelow: "xl" },
         cell: ({ row }) =>
           row.original.tokenPrefix ? (
             <span className="font-mono">{row.original.tokenPrefix}…</span>
@@ -133,12 +149,14 @@ export function ClientsPage() {
         header: "Agent",
         accessorFn: (row) => agentLabel(row.agentName, row.agentVersion),
         sortFn: "text",
+        meta: { hideBelow: "xl" },
       },
       {
         id: "era",
         header: "Era",
         accessorFn: (row) => row.era,
         sortFn: "text",
+        meta: { hideBelow: "xl" },
         cell: ({ row }) => <EraBadge era={row.original.era} />,
       },
       {
@@ -146,6 +164,7 @@ export function ClientsPage() {
         header: "Last seen",
         accessorFn: (row) => row.lastSeen ?? "",
         sortFn: "text",
+        meta: { hideBelow: "xl" },
         cell: ({ row }) => <RelativeTime iso={row.original.lastSeen} />,
       },
       {
@@ -153,16 +172,59 @@ export function ClientsPage() {
         header: "Calls 24h",
         accessorFn: (row) => row.calls24h,
         sortFn: "basic",
+        meta: { align: "end" },
+        cell: ({ row }) => <span className="tabular-nums">{row.original.calls24h}</span>,
       },
       {
         id: "created",
         header: "Created",
         accessorFn: (row) => row.createdAt,
         sortFn: "text",
+        meta: { hideBelow: "xl" },
         cell: ({ row }) => <RelativeTime iso={row.original.createdAt} />,
       },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        meta: { align: "end" },
+        cell: ({ row }) => (
+          <RowActionsMenu label={`Actions for ${row.original.name}`}>
+            <DropdownMenuItem
+              onSelect={() =>
+                void navigate({
+                  to: "/activity",
+                  search: { tab: "calls", client: row.original.id, range: "24h", type: "all" },
+                })
+              }
+            >
+              <Activity aria-hidden="true" />
+              View calls
+            </DropdownMenuItem>
+            {/* The anonymous client has no token and cannot be deleted. */}
+            {row.original.id === ANONYMOUS_CLIENT_ID ? null : (
+              <>
+                <DropdownMenuItem
+                  onSelect={() => setConfirming({ client: row.original, action: "rotate" })}
+                >
+                  <KeyRound aria-hidden="true" />
+                  Rotate token
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => setConfirming({ client: row.original, action: "delete" })}
+                >
+                  <Trash2 aria-hidden="true" />
+                  Delete client
+                </DropdownMenuItem>
+              </>
+            )}
+          </RowActionsMenu>
+        ),
+      },
     ],
-    [],
+    [navigate],
   );
 
   /** Rows after the anonymous rule and the search, with live facts and call counts added. */
@@ -201,9 +263,9 @@ export function ClientsPage() {
     return <Skeleton className="h-64" />;
   }
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">Clients</h1>
+        <h1 className="sb-title">Clients</h1>
         <Badge variant="secondary" aria-label={`${rows.length} clients`}>
           {rows.length}
         </Badge>
@@ -243,11 +305,7 @@ export function ClientsPage() {
             search: { tab: "overview" },
           })
         }
-        empty={
-          search.trim() === ""
-            ? "No clients yet. Select New client to create the first one."
-            : "No clients match the search."
-        }
+        empty={search.trim() === "" ? "No clients yet." : "No clients match the search."}
       />
       {creating ? (
         <NewClientDialog onCreated={setCreated} onClose={() => setCreating(false)} />
@@ -259,6 +317,13 @@ export function ClientsPage() {
           onClose={() => setCreated(undefined)}
         />
       ) : null}
+      <ClientActionDialogs
+        client={confirming?.client}
+        action={confirming?.action}
+        onClose={() =>
+          setConfirming((current) => current && { client: current.client, action: undefined })
+        }
+      />
     </div>
   );
 }

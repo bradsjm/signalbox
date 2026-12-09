@@ -91,7 +91,7 @@ export function ConnectPanel({ token }: ConnectPanelProps) {
     auth: settings.data.clientAuthMode === "none" ? "none" : "token",
   });
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       {settings.data.clientAuthMode === "none" ? (
         <p className="text-sm text-muted-foreground">
           Client authentication is None, so the snippets have no token.
@@ -113,7 +113,12 @@ export function ConnectPanel({ token }: ConnectPanelProps) {
         </div>
       )}
       <Tabs defaultValue="claude-code">
-        <TabsList variant="line" aria-label="Client">
+        {/* A narrow screen scrolls the tab bar sideways instead of widening the page. */}
+        <TabsList
+          variant="line"
+          aria-label="Client"
+          className="overflow-x-auto [scrollbar-width:none]"
+        >
           {TABS.map((tab) => (
             <TabsTrigger key={tab.id} value={tab.id}>
               {tab.label}
@@ -121,11 +126,11 @@ export function ConnectPanel({ token }: ConnectPanelProps) {
           ))}
         </TabsList>
         {TABS.map((tab) => (
-          <TabsContent key={tab.id} value={tab.id} className="grid gap-4 pt-2">
+          <TabsContent key={tab.id} value={tab.id} className="grid grid-cols-1 gap-4 pt-2">
             {tab.blocks.map((block) => (
               <section
                 key={block.id}
-                className="grid gap-1.5"
+                className="grid grid-cols-1 gap-1.5"
                 aria-labelledby={`snippet-${block.id}`}
               >
                 <CodeBlock

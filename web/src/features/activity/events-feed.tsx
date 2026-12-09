@@ -74,7 +74,7 @@ export function EventsFeed({ type, range }: EventsFeedProps) {
     return query.isError ? <LoadError queries={[query]} /> : <Skeleton className="h-64" />;
   }
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       <FeedBar
         id="events-stream"
         stream={feed.stream}
@@ -88,6 +88,7 @@ export function EventsFeed({ type, range }: EventsFeedProps) {
         freshIds={feed.freshIds}
         scrollerRef={feed.scroller}
         onScrollTop={feed.onScrollTop}
+        timeFormat={range === "1h" || range === "24h" ? "clock" : "dateTime"}
       />
       <LoadMore query={query} />
     </div>

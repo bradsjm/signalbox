@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 import {
   useGetSettings,
@@ -44,6 +44,22 @@ const VIEWS: SegmentedOption<"graph" | "table">[] = [
   { value: "table", label: "Table" },
 ];
 
+/** Media query of the `md` breakpoint, from which the graph is the default view. */
+const WIDE_QUERY = "(min-width: 48rem)";
+
+/** Subscribes to changes of the `md` media query. */
+function subscribeWide(onChange: () => void): () => void {
+  /** Media query list of the breakpoint. */
+  const query = window.matchMedia(WIDE_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+/** Returns true while the viewport is at least as wide as the `md` breakpoint. */
+function readWide(): boolean {
+  return window.matchMedia(WIDE_QUERY).matches;
+}
+
 /** Topology route; the search parameters keep the filters in the URL. */
 export const Route = createFileRoute("/_app/topology")({
   /** Search parameters: the window, the client and server filters, the two switches, and the view; a missing one means its default, so a plain link keeps a clean URL. */
@@ -63,13 +79,15 @@ export const Route = createFileRoute("/_app/topology")({
 function TopologyPage() {
   /** Search parameters as the URL holds them. */
   const urlSearch = Route.useSearch();
+  /** True on a screen wide enough for a readable graph; a phone shows the table by default. */
+  const wide = useSyncExternalStore(subscribeWide, readWide);
   /** Search parameters with their defaults filled in. */
   const search = {
     ...urlSearch,
     window: urlSearch.window ?? "5m",
     tools: urlSearch.tools ?? false,
     active: urlSearch.active ?? false,
-    view: urlSearch.view ?? "graph",
+    view: urlSearch.view ?? (wide ? "graph" : "table"),
   };
   /** Navigation function that changes the search parameters. */
   const navigate = useNavigate({ from: Route.fullPath });
@@ -129,9 +147,16 @@ function TopologyPage() {
     toolsOf,
   };
   return (
-    <div className="grid gap-4">
+    <div
+      className={
+        search.view === "graph"
+          ? // The graph fills the viewport below the top bar (3rem) and the main padding (2.5rem, 3rem from sm).
+            "flex min-h-[calc(100svh-5.5rem)] flex-col gap-4 sm:min-h-[calc(100svh-6rem)]"
+          : "grid grid-cols-1 gap-4"
+      }
+    >
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">Topology</h1>
+        <h1 className="sb-title">Topology</h1>
         <div className="ml-auto flex flex-wrap items-center gap-2.5">
           <SegmentedControl
             aria-label="Window"
@@ -215,12 +240,10 @@ function TopologyPage() {
         </div>
       ) : null}
       {search.tools && toolsOf === undefined ? (
-        <p className="text-sm text-muted-foreground">
-          Choose a server in the server filter or select a server to see its tools.
-        </p>
+        <p className="text-sm text-muted-foreground">Select a server to show its tools.</p>
       ) : null}
       {search.view === "graph" ? (
-        <TopologyGraph {...input} compact={false} height={560} onSelect={select} />
+        <TopologyGraph {...input} compact={false} onSelect={select} />
       ) : (
         <TopologyTable {...input} onSelect={select} />
       )}

@@ -1,6 +1,7 @@
 import { useForm } from "@tanstack/react-form";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
@@ -21,12 +22,14 @@ import {
 } from "@/api/gen/signalbox";
 import { CreateProfileBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
+import { DetailHeader, DetailHeaderSkeleton } from "@/components/detail-header";
 import { errorText, FieldShell } from "@/components/field-shell";
+import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { BudgetMeter, type MeterTone } from "@/components/ui/meter";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -36,6 +39,7 @@ import { useDebounced } from "@/lib/use-debounced";
 import { zodCheck } from "@/lib/zod-check";
 import { DEFAULT_PROFILE_ID } from "../clients/client-form";
 import { visibleClients } from "../clients/visible-clients";
+import { DeleteProfileDialog } from "./delete-profile-dialog";
 import { type ProfileTree, pruneTree, rulesToTree, treeToRules } from "./profile-rules";
 import { ProfileTreeEditor, type TreeNode } from "./profile-tree";
 import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
@@ -66,17 +70,25 @@ function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
   const preview = useProfilePreview(profileId, settled);
   /** Estimated tokens of the exposed tool definitions. */
   const tokens = preview.data?.tokenEstimate ?? 0;
-  /** Budget health status derived from the estimated token footprint. */
-  const health: { label: string; tone: MeterTone; badge: "success" | "warning" | "destructive" } =
-    tokens <= 8_000
-      ? { label: "Optimal", tone: "success", badge: "success" }
-      : tokens <= 16_000
-        ? { label: "Moderate", tone: "warning", badge: "warning" }
-        : { label: "Heavy", tone: "danger", badge: "destructive" };
+  /** Number of tools that the rules expose. */
+  const toolCount = preview.data?.tools?.length ?? 0;
+  /** Budget status from the estimated token footprint; neutral while the rules expose no tool. */
+  const health: {
+    label: string;
+    tone: MeterTone;
+    badge: "neutral" | "success" | "warning" | "destructive";
+  } =
+    toolCount === 0
+      ? { label: "No tools", tone: "default", badge: "neutral" }
+      : tokens <= 8_000
+        ? { label: "Optimal", tone: "success", badge: "success" }
+        : tokens <= 16_000
+          ? { label: "Moderate", tone: "warning", badge: "warning" }
+          : { label: "Heavy", tone: "danger", badge: "destructive" };
   return (
-    <Card className="h-fit sticky top-16">
+    <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border pb-3">
-        <h2 className="text-sm font-semibold tracking-[-0.01em]">Context budget</h2>
+        <h2 className="sb-heading">Context budget</h2>
         {preview.data ? <Badge variant={health.badge}>{health.label}</Badge> : null}
       </CardHeader>
       <CardContent className="grid gap-3.5 text-sm">
@@ -87,9 +99,8 @@ function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
                 ≈ {compactCount(tokens)}{" "}
                 <span className="text-xs font-normal text-muted-foreground">tokens</span>
               </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                {preview.data.tools?.length ?? 0}{" "}
-                {preview.data.tools?.length === 1 ? "tool" : "tools"}
+              <span className="text-xs text-muted-foreground">
+                {toolCount} {toolCount === 1 ? "tool" : "tools"}
               </span>
             </div>
             <BudgetMeter
@@ -129,7 +140,7 @@ type ProfileFormProps = {
   initialTree: ProfileTree;
 };
 
-/** Profile form: Name, Description, the tree editor, the summary card, and the footer with Save. */
+/** Profile form: Name, Description, the tree editor, the summary card, and the sticky save bar. */
 function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps) {
   /** Query client that refreshes profile data after a save. */
   const queryClient = useQueryClient();
@@ -189,60 +200,72 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
     .filter(([name]) => name.startsWith("rules"))
     .map(([, message]) => message);
   return (
-    <form noValidate className="grid gap-4" onSubmit={(event) => submitForm(event, form)}>
-      <div className="grid max-w-xl gap-4">
-        <form.Field
-          name="name"
-          validators={{
-            onChange: zodCheck(CreateProfileBody.shape.name),
-            onSubmit: zodCheck(CreateProfileBody.shape.name),
-          }}
-        >
-          {(field) => (
-            <FieldShell
-              id="profile-name"
-              label="Name"
-              error={
-                (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                serverErrors.name
-              }
-            >
-              {(props) => (
-                <Input
-                  {...props}
-                  name="name"
-                  autoComplete="off"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(event) => {
-                    setServerErrors({});
-                    field.handleChange(event.target.value);
-                  }}
-                />
-              )}
-            </FieldShell>
-          )}
-        </form.Field>
-        <form.Field name="description">
-          {(field) => (
-            <FieldShell id="profile-description" label="Description">
-              {(props) => (
-                <Textarea
-                  {...props}
-                  name="description"
-                  rows={2}
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(event) => field.handleChange(event.target.value)}
-                />
-              )}
-            </FieldShell>
-          )}
-        </form.Field>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-[1fr_16rem]">
-        <section className="grid gap-2" aria-labelledby="profile-tree-heading">
-          <h2 id="profile-tree-heading" className="font-medium">
+    <form noValidate className="grid gap-6" onSubmit={(event) => submitForm(event, form)}>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
+        <div className="grid max-w-xl gap-4">
+          <form.Field
+            name="name"
+            validators={{
+              onChange: zodCheck(CreateProfileBody.shape.name),
+              onSubmit: zodCheck(CreateProfileBody.shape.name),
+            }}
+          >
+            {(field) => (
+              <FieldShell
+                id="profile-name"
+                label="Name"
+                error={
+                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
+                  serverErrors.name
+                }
+              >
+                {(props) => (
+                  <Input
+                    {...props}
+                    name="name"
+                    autoComplete="off"
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => {
+                      setServerErrors({});
+                      field.handleChange(event.target.value);
+                    }}
+                  />
+                )}
+              </FieldShell>
+            )}
+          </form.Field>
+          <form.Field name="description">
+            {(field) => (
+              <FieldShell id="profile-description" label="Description">
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    name="description"
+                    rows={2}
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
+                )}
+              </FieldShell>
+            )}
+          </form.Field>
+        </div>
+        {/* The summary follows the fields on a narrow screen and sits beside the tree on a wide one. */}
+        <div className="lg:sticky lg:top-16 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          <form.Subscribe selector={(state) => state.values.tree}>
+            {(tree) => (
+              <SummaryCard
+                profileId={profile?.id ?? DEFAULT_PROFILE_ID}
+                rules={treeToRules(pruneTree(tree, nodes))}
+                clients={clients}
+              />
+            )}
+          </form.Subscribe>
+        </div>
+        <section className="grid min-w-0 gap-3" aria-labelledby="profile-tree-heading">
+          <h2 id="profile-tree-heading" className="sb-heading">
             Servers and tools
           </h2>
           {ruleErrors.map((message) => (
@@ -263,41 +286,24 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
             )}
           </form.Field>
         </section>
-        <form.Subscribe selector={(state) => state.values.tree}>
-          {(tree) => (
-            <SummaryCard
-              profileId={profile?.id ?? DEFAULT_PROFILE_ID}
-              rules={treeToRules(pruneTree(tree, nodes))}
-              clients={clients}
-            />
-          )}
-        </form.Subscribe>
       </div>
       <form.Subscribe selector={(state) => [!state.isDefaultValue, state.isSubmitting] as const}>
         {([dirty, saving]) => (
-          <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
-            {dirty ? (
-              <span className="mr-auto text-xs text-muted-foreground">Unsaved changes</span>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving || (profile !== undefined && !dirty)}
-              onClick={() => {
-                if (profile) {
-                  setServerErrors({});
-                  form.reset();
-                } else {
-                  void navigate({ to: "/profiles" });
-                }
-              }}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saving}>
-              Save profile
-            </Button>
-          </div>
+          <FormActionBar
+            dirty={dirty}
+            saving={saving}
+            submitLabel="Save profile"
+            // A new profile saves from its empty state too, so a missing name shows its error.
+            allowPristineSubmit={profile === undefined}
+            onCancel={() => {
+              if (profile) {
+                setServerErrors({});
+                form.reset();
+              } else {
+                void navigate({ to: "/profiles" });
+              }
+            }}
+          />
         )}
       </form.Subscribe>
     </form>
@@ -344,12 +350,16 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
       })),
     [servers.data, capabilities.tools],
   );
+  /** True while the delete confirmation is open. */
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  /** Navigation function that leaves the editor after a delete. */
+  const navigate = useNavigate();
   if (profile.error instanceof ApiError && profile.error.status === 404) {
     return (
       <div className="grid gap-3">
-        <h1 className="text-xl font-semibold">Profile not found</h1>
+        <h1 className="sb-title">Profile not found</h1>
         <p>The profile does not exist or was deleted.</p>
-        <Link to="/profiles" className="text-primary underline">
+        <Link to="/profiles" className="w-fit text-link hover:underline">
           Back to profiles
         </Link>
       </div>
@@ -368,15 +378,31 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
     if (required.some((query) => query.isError)) {
       return <LoadError queries={required} />;
     }
-    return <Skeleton className="h-64" />;
+    return <DetailHeaderSkeleton />;
   }
   /** Clients that use the profile. */
   const using = visibleClients(clients.data, settings.data.clientAuthMode).filter(
     (client) => client.profileId === profileId,
   );
+  /** Stored profile; undefined for a new one. */
+  const stored = profile.data;
   return (
-    <div className="grid gap-4">
-      <h1 className="text-xl font-semibold">{profile.data ? profile.data.name : "New profile"}</h1>
+    <div className="grid grid-cols-1 gap-6">
+      <DetailHeader
+        backTo="/profiles"
+        backLabel="Profiles"
+        title={stored ? stored.name : "New profile"}
+        status={stored?.builtIn ? <Badge variant="secondary">Built-in</Badge> : undefined}
+        menuLabel={stored ? `More actions for ${stored.name}` : undefined}
+        menu={
+          stored && !stored.builtIn ? (
+            <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+              <Trash2 aria-hidden="true" />
+              Delete profile
+            </DropdownMenuItem>
+          ) : undefined
+        }
+      />
       <ProfileForm
         key={profile.data?.updatedAt ?? "new"}
         profile={profile.data}
@@ -386,6 +412,13 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
           profile.data?.rules ?? [],
           nodes.map((node) => ({ id: node.id, tools: node.tools.map((tool) => tool.name) })),
         )}
+      />
+      <DeleteProfileDialog
+        profile={stored}
+        open={deleteOpen}
+        clients={clients.data}
+        onClose={() => setDeleteOpen(false)}
+        onDeleted={() => void navigate({ to: "/profiles" })}
       />
     </div>
   );

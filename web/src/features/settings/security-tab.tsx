@@ -10,12 +10,15 @@ import {
 import { ChangePasswordBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { errorText, FieldShell } from "@/components/field-shell";
+import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
 import { PasswordInput } from "@/components/password-input";
 import { submitForm } from "@/components/submit-form";
-import { Button } from "@/components/ui/button";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
+import { zodCheck } from "@/lib/zod-check";
+import { InsetBlock, InsetField } from "./inset-rows";
+import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
 
 /** Client authentication mode options for the segmented control. */
 const AUTH_MODES: SegmentedOption<"token" | "none">[] = [
@@ -23,11 +26,7 @@ const AUTH_MODES: SegmentedOption<"token" | "none">[] = [
   { value: "none", label: "None" },
 ];
 
-import { FormActionBar } from "@/components/form-action-bar";
-import { zodCheck } from "@/lib/zod-check";
-import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
-
-/** Client authentication form: one select with the standard settings footer. */
+/** Client authentication form: one segmented control in an inset row, then the save bar. */
 function AuthModeForm({ settings }: SettingsFormProps) {
   /** Save function and pending state of the settings update. */
   const { save, saving } = useSaveSettings();
@@ -42,15 +41,11 @@ function AuthModeForm({ settings }: SettingsFormProps) {
     },
   });
   return (
-    <form
-      noValidate
-      className="sb-inset-group grid max-w-2xl"
-      onSubmit={(event) => submitForm(event, form)}
-    >
-      <div className="sb-inset-row p-4">
+    <form noValidate className="grid max-w-2xl gap-4" onSubmit={(event) => submitForm(event, form)}>
+      <div className="sb-inset-group">
         <form.Field name="clientAuthMode">
           {(field) => (
-            <FieldShell
+            <InsetField
               id="security-auth-mode"
               label="Client authentication"
               hint={
@@ -70,15 +65,13 @@ function AuthModeForm({ settings }: SettingsFormProps) {
                   onValueChange={field.handleChange}
                 />
               )}
-            </FieldShell>
+            </InsetField>
           )}
         </form.Field>
       </div>
-      <div className="p-4">
-        <form.Subscribe selector={(state) => !state.isDefaultValue}>
-          {(dirty) => <FormActionBar dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
-        </form.Subscribe>
-      </div>
+      <form.Subscribe selector={(state) => !state.isDefaultValue}>
+        {(dirty) => <FormActionBar dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
+      </form.Subscribe>
     </form>
   );
 }
@@ -113,115 +106,132 @@ function PasswordForm() {
     <form
       noValidate
       aria-labelledby="change-password-heading"
-      className="sb-surface grid max-w-2xl gap-4 p-5"
+      className="grid max-w-2xl gap-2"
       onSubmit={(event) => submitForm(event, form)}
     >
-      <h2 id="change-password-heading" className="text-sm font-semibold tracking-[-0.01em]">
+      <h2 id="change-password-heading" className="sb-heading px-1">
         Change password
       </h2>
-      <form.Field
-        name="currentPassword"
-        validators={{
-          onChange: zodCheck(ChangePasswordBody.shape.currentPassword),
-          onSubmit: zodCheck(ChangePasswordBody.shape.currentPassword),
-        }}
-      >
-        {(field) => (
-          <FieldShell
-            id="password-current"
-            label="Current password"
-            error={
-              (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-              serverErrors.currentPassword
-            }
+      <div className="sb-inset-group">
+        <InsetBlock>
+          <form.Field
+            name="currentPassword"
+            validators={{
+              onChange: zodCheck(ChangePasswordBody.shape.currentPassword),
+              onSubmit: zodCheck(ChangePasswordBody.shape.currentPassword),
+            }}
           >
-            {(props) => (
-              <PasswordInput
-                {...props}
-                name="currentPassword"
-                autoComplete="current-password"
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => {
-                  setServerErrors({});
-                  field.handleChange(event.target.value);
-                }}
-              />
+            {(field) => (
+              <FieldShell
+                id="password-current"
+                label="Current password"
+                error={
+                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
+                  serverErrors.currentPassword
+                }
+              >
+                {(props) => (
+                  <PasswordInput
+                    {...props}
+                    name="currentPassword"
+                    autoComplete="current-password"
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => {
+                      setServerErrors({});
+                      field.handleChange(event.target.value);
+                    }}
+                  />
+                )}
+              </FieldShell>
             )}
-          </FieldShell>
-        )}
-      </form.Field>
-      <form.Field
-        name="newPassword"
-        validators={{
-          onChange: zodCheck(ChangePasswordBody.shape.newPassword),
-          onSubmit: zodCheck(ChangePasswordBody.shape.newPassword),
-        }}
-      >
-        {(field) => (
-          <FieldShell
-            id="password-new"
-            label="New password"
-            hint="Minimum 12 characters."
-            error={
-              (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-              serverErrors.newPassword
-            }
+          </form.Field>
+        </InsetBlock>
+        <InsetBlock>
+          <form.Field
+            name="newPassword"
+            validators={{
+              onChange: zodCheck(ChangePasswordBody.shape.newPassword),
+              onSubmit: zodCheck(ChangePasswordBody.shape.newPassword),
+            }}
           >
-            {(props) => (
-              <PasswordInput
-                {...props}
-                name="newPassword"
-                autoComplete="new-password"
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => {
-                  setServerErrors({});
-                  field.handleChange(event.target.value);
-                }}
-              />
+            {(field) => (
+              <FieldShell
+                id="password-new"
+                label="New password"
+                hint="Minimum 12 characters."
+                error={
+                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
+                  serverErrors.newPassword
+                }
+              >
+                {(props) => (
+                  <PasswordInput
+                    {...props}
+                    name="newPassword"
+                    autoComplete="new-password"
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => {
+                      setServerErrors({});
+                      field.handleChange(event.target.value);
+                    }}
+                  />
+                )}
+              </FieldShell>
             )}
-          </FieldShell>
-        )}
-      </form.Field>
-      <form.Field
-        name="confirm"
-        validators={{
-          onChangeListenTo: ["newPassword"],
-          onChange: ({ value, fieldApi }) =>
-            value === fieldApi.form.getFieldValue("newPassword")
-              ? undefined
-              : "Passwords do not match.",
-          onSubmit: ({ value, fieldApi }) =>
-            value === fieldApi.form.getFieldValue("newPassword")
-              ? undefined
-              : "Passwords do not match.",
-        }}
-      >
-        {(field) => (
-          <FieldShell
-            id="password-confirm"
-            label="Confirm new password"
-            error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
+          </form.Field>
+        </InsetBlock>
+        <InsetBlock>
+          <form.Field
+            name="confirm"
+            validators={{
+              onChangeListenTo: ["newPassword"],
+              onChange: ({ value, fieldApi }) =>
+                value === fieldApi.form.getFieldValue("newPassword")
+                  ? undefined
+                  : "Passwords do not match.",
+              onSubmit: ({ value, fieldApi }) =>
+                value === fieldApi.form.getFieldValue("newPassword")
+                  ? undefined
+                  : "Passwords do not match.",
+            }}
           >
-            {(props) => (
-              <PasswordInput
-                {...props}
-                name="confirm"
-                autoComplete="new-password"
-                value={field.state.value}
-                onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(event.target.value)}
-              />
+            {(field) => (
+              <FieldShell
+                id="password-confirm"
+                label="Confirm new password"
+                error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
+              >
+                {(props) => (
+                  <PasswordInput
+                    {...props}
+                    name="confirm"
+                    autoComplete="new-password"
+                    value={field.state.value}
+                    onBlur={field.handleBlur}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
+                )}
+              </FieldShell>
             )}
-          </FieldShell>
-        )}
-      </form.Field>
-      <div>
-        <Button type="submit" disabled={change.isPending}>
-          Change password
-        </Button>
+          </form.Field>
+        </InsetBlock>
       </div>
+      <form.Subscribe selector={(state) => !state.isDefaultValue}>
+        {(dirty) => (
+          <FormActionBar
+            className="mt-2"
+            dirty={dirty}
+            saving={change.isPending}
+            submitLabel="Change password"
+            onCancel={() => {
+              setServerErrors({});
+              form.reset();
+            }}
+          />
+        )}
+      </form.Subscribe>
     </form>
   );
 }
@@ -231,13 +241,13 @@ export function SecurityTab() {
   /** Current settings. */
   const settings = useGetSettings();
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-8">
       {settings.data ? (
         <AuthModeForm key={JSON.stringify(settings.data)} settings={settings.data} />
       ) : settings.isError ? (
         <LoadError queries={[settings]} className="max-w-2xl" />
       ) : (
-        <Skeleton className="h-24 max-w-2xl" />
+        <Skeleton className="h-32 max-w-2xl" />
       )}
       <PasswordForm />
     </div>

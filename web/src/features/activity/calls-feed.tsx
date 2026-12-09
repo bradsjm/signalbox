@@ -7,7 +7,7 @@ import { LoadMore } from "@/components/load-more";
 import { Outcome } from "@/components/outcome";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentLabel } from "@/lib/agent";
-import { formatLatency } from "@/lib/format";
+import { formatClock, formatDateTime, formatLatency } from "@/lib/format";
 import { useLive } from "@/live/live-store";
 import { CallDetailsSheet } from "./call-details-sheet";
 import { FeedBar } from "./feed-bar";
@@ -22,6 +22,11 @@ export type CallFilters = {
   serverId: string | undefined;
   /** Outcome to keep, or undefined for all outcomes. */
   outcome: string | undefined;
+  /**
+   * Exposed tool name to keep, or undefined for all tools. The API has no name filter, so the
+   * feed applies it to the loaded pages.
+   */
+  tool: string | undefined;
   /** Time range of the feed. */
   range: ActivityRange;
 };
@@ -34,6 +39,8 @@ type CallsFeedProps = {
   clients: Client[];
   /** All servers, to show the name of each call's server. */
   servers: Server[];
+  /** Filters the feed to the server and tool of a call. */
+  onFilterTool: (call: CallRecord) => void;
 };
 
 /** Returns the ID of a call. */
@@ -48,7 +55,7 @@ const callTime = (call: CallRecord): string => call.startedAt;
  * counts the new calls. The query key does not start with `/calls`, so a stream refresh does
  * not reload the pages and move the rows.
  */
-export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
+export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeedProps) {
   /** Start of the time range; it changes only when the range changes. */
   const from = useRangeStart(filters.range);
   /** Query parameters without the cursor. */
@@ -58,9 +65,10 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
       serverId: filters.serverId,
       outcome: filters.outcome,
       from,
-      limit: 50,
+      // The tool filter runs on the loaded pages, so it loads the largest pages the API allows.
+      limit: filters.tool === undefined ? 50 : 200,
     }),
-    [filters.clientId, filters.serverId, filters.outcome, from],
+    [filters.clientId, filters.serverId, filters.outcome, filters.tool, from],
   );
   /** Pages of calls from the API. */
   const query = useInfiniteQuery({
@@ -72,10 +80,13 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
   });
   /** Calls that the stream delivered, newest first. */
   const liveCalls = useLive((state) => state.recentCalls);
-  /** Calls of all loaded pages. */
+  /** Calls of all loaded pages that pass the tool filter. */
   const loaded = useMemo(
-    () => query.data?.pages.flatMap((page) => page.items ?? []) ?? [],
-    [query.data],
+    () =>
+      (query.data?.pages.flatMap((page) => page.items ?? []) ?? []).filter(
+        (call) => filters.tool === undefined || call.name === filters.tool,
+      ),
+    [query.data, filters.tool],
   );
   /** True for a live call that passes the filters and the time range. */
   const matches = useCallback(
@@ -83,8 +94,9 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
       (filters.clientId === undefined || call.clientId === filters.clientId) &&
       (filters.serverId === undefined || call.serverId === filters.serverId) &&
       (filters.outcome === undefined || call.outcome === filters.outcome) &&
+      (filters.tool === undefined || call.name === filters.tool) &&
       Date.parse(call.startedAt) >= Date.parse(from),
-    [filters.clientId, filters.serverId, filters.outcome, from],
+    [filters.clientId, filters.serverId, filters.outcome, filters.tool, from],
   );
   /** Merged list and the stream state. */
   const feed = useLiveFeed({
@@ -96,6 +108,11 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
   });
   /** Call whose details the sheet shows. */
   const [selected, setSelected] = useState<CallRecord>();
+  /** Position of the selected call in the feed, or -1 when it is not in the feed. */
+  const selectedIndex = selected ? feed.rows.findIndex((call) => call.id === selected.id) : -1;
+  /** Formats the start of a call: the clock time up to a day back, else the date and time. */
+  const startText = (iso: string) =>
+    filters.range === "1h" || filters.range === "24h" ? formatClock(iso) : formatDateTime(iso);
   /** Name of each client by ID. */
   const clientNames = useMemo(
     () => new Map(clients.map((client) => [client.id, client.name])),
@@ -110,7 +127,7 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
     return query.isError ? <LoadError queries={[query]} /> : <Skeleton className="h-64" />;
   }
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       <FeedBar
         id="calls-stream"
         stream={feed.stream}
@@ -127,6 +144,7 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
         scrollerRef={feed.scroller}
         onScrollTop={feed.onScrollTop}
         onRowClick={setSelected}
+        selectedId={selected?.id}
         empty="No calls match these filters."
         columns={[
           {
@@ -138,9 +156,7 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
                 className="font-mono text-xs hover:underline"
                 onClick={() => setSelected(call)}
               >
-                <time dateTime={call.startedAt}>
-                  {new Date(call.startedAt).toLocaleTimeString("en-GB")}
-                </time>
+                <time dateTime={call.startedAt}>{startText(call.startedAt)}</time>
               </button>
             ),
           },
@@ -152,6 +168,7 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
           {
             id: "agent",
             header: "Agent",
+            hideBelow: "xl",
             cell: (call) => agentLabel(call.agentName, call.agentVersion),
           },
           {
@@ -167,7 +184,8 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
           {
             id: "duration",
             header: "Duration",
-            cell: (call) => formatLatency(call.durationMs),
+            align: "end",
+            cell: (call) => <span className="tabular-nums">{formatLatency(call.durationMs)}</span>,
           },
           { id: "outcome", header: "Outcome", cell: (call) => <Outcome outcome={call.outcome} /> },
         ]}
@@ -177,6 +195,16 @@ export function CallsFeed({ filters, clients, servers }: CallsFeedProps) {
         call={selected}
         clientName={selected ? (clientNames.get(selected.clientId) ?? selected.clientId) : ""}
         serverName={selected ? (serverNames.get(selected.serverId) ?? selected.serverId) : ""}
+        onPrevious={selectedIndex > 0 ? () => setSelected(feed.rows[selectedIndex - 1]) : undefined}
+        onNext={
+          selectedIndex >= 0 && selectedIndex < feed.rows.length - 1
+            ? () => setSelected(feed.rows[selectedIndex + 1])
+            : undefined
+        }
+        onFilterTool={(call) => {
+          setSelected(undefined);
+          onFilterTool(call);
+        }}
         onClose={() => setSelected(undefined)}
       />
     </div>

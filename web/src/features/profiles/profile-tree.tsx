@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { annotationChips } from "@/features/server-detail/annotation-chips";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
 import {
   type CheckState,
@@ -18,6 +18,28 @@ import {
   setServerChecked,
   setToolChecked,
 } from "./profile-rules";
+import { DestructiveCount, destructiveCount, ToolChips } from "./tool-chips";
+
+/** Annotation filter of the tree: every tool, only read-only tools, or only destructive tools. */
+type AnnotationFilter = "all" | "readOnly" | "destructive";
+
+/** Options of the annotation filter. */
+const ANNOTATION_FILTERS: SegmentedOption<AnnotationFilter>[] = [
+  { value: "all", label: "All" },
+  { value: "readOnly", label: "Read-only" },
+  { value: "destructive", label: "Destructive" },
+];
+
+/** Returns true when a tool passes the annotation filter. */
+function passesAnnotation(tool: ToolInfo, filter: AnnotationFilter): boolean {
+  if (filter === "readOnly") {
+    return tool.readOnly;
+  }
+  if (filter === "destructive") {
+    return tool.destructive;
+  }
+  return true;
+}
 
 /** Server with the data that the tree shows. */
 export type TreeNode = {
@@ -109,8 +131,8 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
   const baseId = useId();
   /** Text typed into the filter field. */
   const [filter, setFilter] = useState("");
-  /** True while only read-only tools show. */
-  const [readOnlyOnly, setReadOnlyOnly] = useState(false);
+  /** Annotation filter of the tool rows. */
+  const [annotation, setAnnotation] = useState<AnnotationFilter>("all");
   /** Keys of the collapsed server rows; every server starts expanded. */
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   /** Key of the row that holds the tab stop. */
@@ -122,8 +144,10 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
   const rows = useMemo(() => {
     /** Lower-case filter text. */
     const needle = filter.trim().toLowerCase();
+    /** True while the annotation filter hides tools. */
+    const annotating = annotation !== "all";
     /** True while a filter narrows the tree. */
-    const filtering = needle !== "" || readOnlyOnly;
+    const filtering = needle !== "" || annotating;
     /** Rows under construction. */
     const out: Row[] = [];
     /** Servers that pass the filters with their visible tool rows. */
@@ -136,12 +160,12 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
           needle === "" || nameMatches || name.toLowerCase().includes(needle);
         return {
           node,
-          /** Tool rows: the listed tools first, then the orphan tool rules (unknown annotations hide them under the read-only filter). */
+          /** Tool rows: the listed tools first, then the orphan tool rules (unknown annotations hide them under an annotation filter). */
           tools: [
             ...node.tools
-              .filter((tool) => (!readOnlyOnly || tool.readOnly) && textMatches(tool.name))
+              .filter((tool) => passesAnnotation(tool, annotation) && textMatches(tool.name))
               .map((tool) => ({ name: tool.name, tool })),
-            ...(readOnlyOnly ? [] : orphanTools(tree, treeServer(node)))
+            ...(annotating ? [] : orphanTools(tree, treeServer(node)))
               .filter(textMatches)
               .map((name) => ({ name, tool: undefined })),
           ],
@@ -149,7 +173,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
         };
       })
       .filter(
-        (entry) => !filtering || entry.tools.length > 0 || (entry.nameMatches && !readOnlyOnly),
+        (entry) => !filtering || entry.tools.length > 0 || (entry.nameMatches && !annotating),
       );
     shown.forEach((entry, index) => {
       /** Key of the server row. */
@@ -178,7 +202,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
       }
     });
     return out;
-  }, [nodes, tree, filter, readOnlyOnly, collapsed]);
+  }, [nodes, tree, filter, annotation, collapsed]);
 
   /** Key of the row with the tab stop: the active row while it is visible, else the first row. */
   const stopKey = rows.some((row) => row.key === activeKey) ? activeKey : rows[0]?.key;
@@ -288,42 +312,43 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id={`${baseId}-readonly`}
-            checked={readOnlyOnly}
-            onCheckedChange={(checked) => setReadOnlyOnly(checked === true)}
-          />
-          <Label htmlFor={`${baseId}-readonly`}>Read-only only</Label>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
+        <SegmentedControl
+          aria-label="Tool annotation filter"
           size="sm"
-          disabled={tree.all}
-          onClick={() =>
-            onChange(
-              nodes.reduce(
-                (current, node) =>
-                  checkTools(
-                    current,
-                    treeServer(node),
-                    node.tools.filter((tool) => tool.readOnly).map((tool) => tool.name),
-                  ),
-                tree,
-              ),
-            )
-          }
-        >
-          Select all read-only
-        </Button>
+          options={ANNOTATION_FILTERS}
+          value={annotation}
+          onValueChange={setAnnotation}
+        />
+        {annotation === "readOnly" ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={tree.all}
+            onClick={() =>
+              onChange(
+                nodes.reduce(
+                  (current, node) =>
+                    checkTools(
+                      current,
+                      treeServer(node),
+                      node.tools.filter((tool) => tool.readOnly).map((tool) => tool.name),
+                    ),
+                  tree,
+                ),
+              )
+            }
+          >
+            Select all read-only
+          </Button>
+        ) : null}
       </div>
       {rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {nodes.length === 0 ? "No servers yet." : "No servers or tools match the filter."}
         </p>
       ) : (
-        <div role="tree" aria-label="Servers and tools" className="rounded-lg border p-1">
+        <div role="tree" aria-label="Servers and tools" className="sb-surface p-1">
           {rows.map((row) => {
             /** Check state of the row. */
             const state: CheckState =
@@ -362,7 +387,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
                 aria-disabled={tree.all || undefined}
                 tabIndex={row.key === stopKey ? 0 : -1}
                 className={cn(
-                  "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "flex min-h-8 cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
                   row.kind === "tool" && "ml-6",
                   tree.all && "cursor-default opacity-70",
                 )}
@@ -404,16 +429,15 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
                     {full && parent ? (
                       <span className="text-xs text-muted-foreground">(new tools included)</span>
                     ) : null}
+                    <span className="ml-auto">
+                      <DestructiveCount count={destructiveCount(row.node.tools)} />
+                    </span>
                   </>
                 ) : (
                   <>
                     <span className="font-mono">{row.name}</span>
                     {row.tool ? (
-                      annotationChips(row.tool).map((chip) => (
-                        <Badge key={chip} variant="outline">
-                          {chip}
-                        </Badge>
-                      ))
+                      <ToolChips tool={row.tool} />
                     ) : (
                       <Badge variant="outline">Not listed by the server</Badge>
                     )}

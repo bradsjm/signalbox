@@ -2,34 +2,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
-import { ApiError } from "@/api/errors";
-import {
-  getListProfilesQueryKey,
-  type Profile,
-  useDeleteProfile,
-  useGetSettings,
-  useListClients,
-  useListProfiles,
-} from "@/api/gen/signalbox";
+import { type Profile, useGetSettings, useListClients, useListProfiles } from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { RowActionsMenu } from "@/components/row-actions-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { visibleClients } from "../clients/visible-clients";
+import { DeleteProfileDialog } from "./delete-profile-dialog";
 import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
 
 /** Profile with the number of clients that use it; the grid reads both from the row so sorting follows changes. */
@@ -51,12 +35,12 @@ function ToolCount({ profile }: ToolCountProps) {
   if (!preview.data) {
     return <span className="text-muted-foreground">-</span>;
   }
-  return <span className="font-mono">{preview.data.tools?.length ?? 0}</span>;
+  return <span className="tabular-nums">{preview.data.tools?.length ?? 0}</span>;
 }
 
 /** Profiles page: the profile grid with search, row actions, and the delete confirmation. */
 export function ProfilesPage() {
-  /** Query client that refreshes the list after a delete. */
+  /** Query client that refreshes the Tools column. */
   const queryClient = useQueryClient();
   /** Profile list. */
   const profiles = useListProfiles();
@@ -64,9 +48,7 @@ export function ProfilesPage() {
   const clients = useListClients();
   /** Settings; the Clients column counts the anonymous client only in auth mode `none`. */
   const settings = useGetSettings();
-  /** Mutation that deletes a profile. */
-  const remove = useDeleteProfile();
-  /** Navigation function for row clicks. */
+  /** Navigation function for row clicks and the Edit menu item. */
   const navigate = useNavigate();
   /** Search field that the `/` key focuses. */
   const searchRef = useRef<HTMLInputElement>(null);
@@ -75,6 +57,8 @@ export function ProfilesPage() {
   const [search, setSearch] = useState("");
   /** Profile that the delete confirmation is open for. */
   const [deleting, setDeleting] = useState<Profile>();
+  /** True while the delete confirmation is open. */
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   /** Number of clients per profile ID. */
   const clientCounts = useMemo(() => {
@@ -113,11 +97,13 @@ export function ProfilesPage() {
         header: "Description",
         accessorFn: (row) => row.description,
         sortFn: "text",
+        meta: { hideBelow: "md" },
       },
       {
         id: "tools",
         header: "Tools",
         enableSorting: false,
+        meta: { align: "end" },
         cell: ({ row }) => <ToolCount profile={row.original} />,
       },
       {
@@ -125,42 +111,47 @@ export function ProfilesPage() {
         header: "Clients",
         accessorFn: (row) => row.clientCount,
         sortFn: "basic",
-        cell: ({ row }) => <span className="font-mono">{row.original.clientCount}</span>,
+        meta: { align: "end" },
+        cell: ({ row }) => <span className="tabular-nums">{row.original.clientCount}</span>,
       },
       {
         id: "actions",
         header: () => <span className="sr-only">Actions</span>,
         enableSorting: false,
+        meta: { align: "end" },
         cell: ({ row }) => (
-          <div className="flex justify-end gap-0.5">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              render={
-                <Link
-                  to="/profiles/$profileId"
-                  params={{ profileId: row.original.id }}
-                  aria-label={`Edit ${row.original.name}`}
-                />
+          <RowActionsMenu label={`Actions for ${row.original.name}`}>
+            <DropdownMenuItem
+              onSelect={() =>
+                void navigate({
+                  to: "/profiles/$profileId",
+                  params: { profileId: row.original.id },
+                })
               }
             >
-              <Pencil />
-            </Button>
+              <Pencil aria-hidden="true" />
+              Edit profile
+            </DropdownMenuItem>
             {row.original.builtIn ? null : (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Delete ${row.original.name}`}
-                onClick={() => setDeleting(row.original)}
-              >
-                <Trash2 />
-              </Button>
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => {
+                    setDeleting(row.original);
+                    setDeleteOpen(true);
+                  }}
+                >
+                  <Trash2 aria-hidden="true" />
+                  Delete profile
+                </DropdownMenuItem>
+              </>
             )}
-          </div>
+          </RowActionsMenu>
         ),
       },
     ],
-    [],
+    [navigate],
   );
 
   /** Rows after the search, with client counts added. */
@@ -181,9 +172,9 @@ export function ProfilesPage() {
     return profiles.isError ? <LoadError queries={[profiles]} /> : <Skeleton className="h-64" />;
   }
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">Profiles</h1>
+        <h1 className="sb-title">Profiles</h1>
         <Badge variant="secondary" aria-label={`${profiles.data.length} profiles`}>
           {profiles.data.length}
         </Badge>
@@ -226,49 +217,12 @@ export function ProfilesPage() {
         }
         empty="No profiles match the search."
       />
-      <AlertDialog
-        open={deleting !== undefined}
-        onOpenChange={(open) => !open && setDeleting(undefined)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete profile {deleting?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Clients must move to another profile first.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={async () => {
-                if (!deleting) {
-                  return;
-                }
-                try {
-                  await remove.mutateAsync({ id: deleting.id });
-                  await queryClient.invalidateQueries({ queryKey: getListProfilesQueryKey() });
-                } catch (error) {
-                  /** Number of clients that use the profile, including the anonymous client that the API counts too. */
-                  const used = (clients.data ?? []).filter(
-                    (client) => client.profileId === deleting.id,
-                  ).length;
-                  if (error instanceof ApiError && error.status === 409 && used > 0) {
-                    toast.error(
-                      `Profile is in use by ${used} ${used === 1 ? "client" : "clients"}.`,
-                    );
-                  } else {
-                    toast.error(
-                      `Deleting ${deleting.name} failed. ${error instanceof Error ? error.message : String(error)}`,
-                    );
-                  }
-                }
-              }}
-            >
-              Delete profile
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteProfileDialog
+        profile={deleting}
+        open={deleteOpen}
+        clients={clients.data ?? []}
+        onClose={() => setDeleteOpen(false)}
+      />
     </div>
   );
 }

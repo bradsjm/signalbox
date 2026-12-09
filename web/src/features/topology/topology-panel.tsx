@@ -14,6 +14,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { agentLabel } from "@/lib/agent";
+import { formatClock } from "@/lib/format";
 import type { LiveState } from "@/live/live-state";
 import { counters, type TopologySelection, type TopologyWindow } from "./topology-model";
 
@@ -35,11 +36,6 @@ export type TopologyPanelProps = {
   /** Window of the call counters. */
   window: TopologyWindow;
 };
-
-/** Returns the clock time `HH:MM:SS` of an RFC 3339 time in the local zone. */
-function clockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString("en-GB");
-}
 
 /** Side panel with the facts of the selected client, server, or client-to-server edge. */
 export function TopologyPanel({
@@ -111,7 +107,7 @@ export function TopologyPanel({
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-4 pb-4">
           {client ? (
             <section aria-labelledby="topology-client" className="grid gap-1">
-              <h3 id="topology-client" className="font-medium">
+              <h3 id="topology-client" className="sb-heading">
                 <Link
                   to="/clients/$clientId"
                   params={{ clientId: client.id }}
@@ -141,7 +137,7 @@ export function TopologyPanel({
           ) : null}
           {server ? (
             <section aria-labelledby="topology-server" className="grid gap-1">
-              <h3 id="topology-server" className="font-medium">
+              <h3 id="topology-server" className="sb-heading">
                 <Link
                   to="/servers/$serverId"
                   params={{ serverId: server.id }}
@@ -165,7 +161,7 @@ export function TopologyPanel({
             </section>
           ) : null}
           <section aria-labelledby="topology-panel-tools" className="grid gap-1">
-            <h3 id="topology-panel-tools" className="font-medium">
+            <h3 id="topology-panel-tools" className="sb-heading">
               Calls per tool
             </h3>
             {tools.length === 0 ? (
@@ -182,7 +178,7 @@ export function TopologyPanel({
             )}
           </section>
           <section aria-labelledby="topology-calls" className="grid gap-1">
-            <h3 id="topology-calls" className="font-medium">
+            <h3 id="topology-calls" className="sb-heading">
               Recent calls
             </h3>
             {calls.length === 0 ? (
@@ -192,7 +188,7 @@ export function TopologyPanel({
                 {calls.map((call) => (
                   <li key={call.id} className="flex items-center gap-2 text-xs">
                     <time dateTime={call.startedAt} className="font-mono">
-                      {clockTime(call.startedAt)}
+                      {formatClock(call.startedAt)}
                     </time>
                     <span className="truncate font-mono">{call.name}</span>
                     <span className="ml-auto">

@@ -6,8 +6,8 @@ import { edgeKey, type LiveState } from "@/live/live-state";
 /** Time window of the call counters on the graph. */
 export type TopologyWindow = "1m" | "5m" | "1h";
 
-/** Horizontal position of each column of the graph. */
-export const COLUMN_X = { client: 0, gateway: 320, server: 640, tool: 960 } as const;
+/** Horizontal position of each node column of the graph. */
+export const COLUMN_X = { client: 0, server: 640, tool: 960 } as const;
 
 /** Vertical distance between two rows. */
 export const ROW_HEIGHT = 72;
@@ -20,6 +20,18 @@ export const NODE_WIDTH = 240;
 
 /** Width of the gateway node. */
 export const GATEWAY_WIDTH = 120;
+
+/** Height of the gateway node. */
+export const GATEWAY_HEIGHT = 28;
+
+/**
+ * Top-left corner of the gateway node: centered over the gap between the client and server
+ * columns, above the first row, so the client-to-server edges pass below it and never cross it.
+ */
+export const GATEWAY_POSITION = {
+  x: (COLUMN_X.client + NODE_WIDTH + COLUMN_X.server - GATEWAY_WIDTH) / 2,
+  y: -(GATEWAY_HEIGHT + 20),
+} as const;
 
 /** Length of each window in minutes, to turn a call count into a rate. */
 const WINDOW_MINUTES: Record<TopologyWindow, number> = { "1m": 1, "5m": 5, "1h": 60 };
@@ -337,19 +349,16 @@ export function buildTopology(input: TopologyInput): Topology {
 
   /** Tool nodes and their edges for the server in `toolsOf`. */
   const tools = buildTools(input, servers, clientIds);
-  /** Rows of the tallest column. */
-  const rows = Math.max(clients.length, servers.length, tools.nodes.length, 1);
-  /** Gateway node; it is as tall as the tallest column and drawn below the edges. */
+  /** Gateway node: a label above the gap that the client-to-server edges span. */
   const gateway: TopologyNode = {
     id: "gateway",
     type: "gateway",
-    position: { x: COLUMN_X.gateway, y: 0 },
+    position: { ...GATEWAY_POSITION },
     width: GATEWAY_WIDTH,
-    height: rowY(rows) - (ROW_HEIGHT - NODE_HEIGHT),
+    height: GATEWAY_HEIGHT,
     draggable: false,
     selectable: false,
     focusable: false,
-    zIndex: -1,
     data: {},
   };
   return {

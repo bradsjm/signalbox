@@ -30,13 +30,26 @@ type UsageRow = {
 function usageColumns(nameHeader: string): DataColumn<UsageRow>[] {
   return [
     { id: "name", header: nameHeader, accessorFn: (row) => row.name, sortFn: "text" },
-    { id: "calls", header: "Calls", accessorFn: (row) => row.calls, sortFn: "basic" },
-    { id: "errors", header: "Errors", accessorFn: (row) => row.errors, sortFn: "basic" },
+    {
+      id: "calls",
+      header: "Calls",
+      accessorFn: (row) => row.calls,
+      sortFn: "basic",
+      meta: { align: "end" },
+    },
+    {
+      id: "errors",
+      header: "Errors",
+      accessorFn: (row) => row.errors,
+      sortFn: "basic",
+      meta: { align: "end" },
+    },
     {
       id: "p95",
       header: "p95",
       accessorFn: (row) => row.p95Ms,
       sortFn: "basic",
+      meta: { align: "end" },
       cell: ({ row }) => (row.original.calls > 0 ? formatLatency(row.original.p95Ms) : "-"),
     },
   ];
@@ -83,9 +96,9 @@ export function ClientUsageTab({ client }: ClientTabProps) {
   /** Rows of the By tool table. */
   const toolRows = useMemo(() => toRows(byTool.data?.items, (item) => item.name), [byTool.data]);
   return (
-    <section className="grid gap-6" aria-labelledby="client-usage-heading">
+    <section className="grid grid-cols-1 gap-6" aria-labelledby="client-usage-heading">
       <div className="flex items-center gap-3">
-        <h2 id="client-usage-heading" className="text-lg font-medium">
+        <h2 id="client-usage-heading" className="sr-only">
           Usage
         </h2>
         <div className="ml-auto">
@@ -93,8 +106,8 @@ export function ClientUsageTab({ client }: ClientTabProps) {
         </div>
       </div>
       <CallsChart query={stats} />
-      <div className="grid gap-3">
-        <h3 className="text-base font-medium">By server</h3>
+      <div className="grid grid-cols-1 gap-3">
+        <h3 className="sb-heading">By server</h3>
         {byServer.data && servers.data ? (
           <DataTable
             caption="Calls by server"
@@ -109,8 +122,8 @@ export function ClientUsageTab({ client }: ClientTabProps) {
           <Skeleton className="h-24" />
         )}
       </div>
-      <div className="grid gap-3">
-        <h3 className="text-base font-medium">By tool</h3>
+      <div className="grid grid-cols-1 gap-3">
+        <h3 className="sb-heading">By tool</h3>
         {byTool.data ? (
           <DataTable
             caption="Calls by tool"

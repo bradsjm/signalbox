@@ -1249,14 +1249,14 @@ export class MockDb {
       .map((e) => e.server.id);
   }
 
-  /** Returns the API view of a secret, without its value. */
+  /** Returns the API view of a secret, without its value; `usedBy` holds server slugs, as the real API returns. */
   private secretView(secret: MockSecret): Secret {
     return {
       id: secret.id,
       name: secret.name,
       createdAt: secret.createdAt,
       updatedAt: secret.updatedAt,
-      usedBy: this.secretUsers(secret.id),
+      usedBy: this.secretUsers(secret.id).map((id) => this.servers.get(id)?.server.slug ?? id),
     };
   }
 

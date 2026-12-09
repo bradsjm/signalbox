@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, XCircle } from "lucide-react";
+import type { ReactNode } from "react";
 import { toast } from "sonner";
 import {
   getGetDockerStatusQueryKey,
@@ -20,12 +21,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { InsetFacts } from "./inset-rows";
 
 /** Notice that replaces the status when Docker access is off. */
 const NO_DOCKER_NOTICE =
   "No Docker access. Container servers are not available. Start Signalbox with a Compose file from the deploy folder to enable them.";
 
-/** Docker tab: read-only runtime status and the orphan cleanup action. */
+/** Docker tab: the runtime status as inset fact rows, then the orphan cleanup row. */
 export function DockerTab() {
   /** Query client that refreshes the status after a cleanup. */
   const queryClient = useQueryClient();
@@ -35,45 +37,66 @@ export function DockerTab() {
   const prune = usePruneDockerOrphans();
   if (!docker.data) {
     return docker.isError ? (
-      <LoadError queries={[docker]} className="max-w-xl" />
+      <LoadError queries={[docker]} className="max-w-2xl" />
     ) : (
-      <Skeleton className="h-40 max-w-xl" />
+      <Skeleton className="h-64 max-w-2xl" />
     );
   }
-  /** Runtime status as a list of label and value pairs. */
-  const rows: [string, string][] = [
-    ["Mode", docker.data.mode],
-    ["Engine version", docker.data.engineVersion || "Unknown"],
-    ["API version", docker.data.apiVersion || "Unknown"],
-    ["Last error", docker.data.lastError || "None"],
-  ];
   if (docker.data.mode === "none") {
-    return <p className="max-w-xl">{NO_DOCKER_NOTICE}</p>;
+    return (
+      <p className="sb-inset-group max-w-2xl px-4 py-3 text-sm text-muted-foreground">
+        {NO_DOCKER_NOTICE}
+      </p>
+    );
   }
-  return (
-    <div className="grid max-w-xl gap-4">
-      <p className="flex items-center gap-2">
+  /** Runtime status as label and value rows. */
+  const rows: [string, ReactNode][] = [
+    [
+      "Status",
+      <span key="status" className="inline-flex items-center gap-1.5">
         {docker.data.connected ? (
           <CheckCircle2 className="size-4 text-success" aria-hidden="true" />
         ) : (
           <XCircle className="size-4 text-destructive" aria-hidden="true" />
         )}
         {docker.data.connected ? "Connected" : "Not connected"}
-      </p>
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
-        {rows.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="font-mono">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div>
+      </span>,
+    ],
+    ["Mode", <code key="mode">{docker.data.mode}</code>],
+    ["Engine version", <code key="engine">{docker.data.engineVersion || "Unknown"}</code>],
+    ["API version", <code key="api">{docker.data.apiVersion || "Unknown"}</code>],
+    [
+      "Last error",
+      docker.data.lastError ? (
+        <code key="error" className="text-destructive">
+          {docker.data.lastError}
+        </code>
+      ) : (
+        "None"
+      ),
+    ],
+  ];
+  return (
+    <div className="grid max-w-2xl gap-6">
+      <InsetFacts rows={rows} />
+      <div className="sb-inset-group flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
+        <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
+          <p className="text-sm font-medium">Orphaned containers</p>
+          <p className="text-xs text-muted-foreground">
+            Stopped Signalbox containers, empty networks, and cache volumes of deleted servers.
+          </p>
+        </div>
         <AlertDialog>
           <AlertDialogTrigger
-            render={<Button variant="outline" disabled={!docker.data.connected} />}
+            render={
+              <Button
+                variant="outline"
+                aria-label="Remove orphaned containers"
+                disabled={!docker.data.connected}
+              />
+            }
           >
-            Remove orphaned containers
+            Remove
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>

@@ -141,7 +141,7 @@ describe("buildTopology", () => {
     ]);
   });
 
-  it("lays out columns by name with a gateway as tall as the longest column", () => {
+  it("lays out columns by name with the gateway above the gap between clients and servers", () => {
     const { nodes } = buildTopology(input());
     const at = (id: string) => nodes.find((n) => n.id === id)?.position;
     expect(at("client:c-srv")).toEqual({ x: 0, y: 0 });
@@ -150,9 +150,11 @@ describe("buildTopology", () => {
     expect(at("client:c-all")).toEqual({ x: 0, y: 216 });
     expect(at("server:s2")).toEqual({ x: 640, y: 0 });
     expect(at("server:s1")).toEqual({ x: 640, y: 72 });
+    // The gateway sits above the first row, centered over the 240..640 gap, so no edge crosses it.
     const gateway = nodes.find((n) => n.id === "gateway");
-    expect(gateway?.position).toEqual({ x: 320, y: 0 });
-    expect(gateway?.height).toBe(272);
+    expect(gateway?.position).toEqual({ x: 380, y: -48 });
+    expect(gateway?.width).toBe(120);
+    expect(gateway?.height).toBe(28);
   });
 
   it("reports the counters of the selected window and the live facts of the edge", () => {

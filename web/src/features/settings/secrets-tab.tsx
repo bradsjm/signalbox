@@ -1,18 +1,24 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   getListSecretsQueryKey,
   type Secret,
+  type Server,
   useCreateSecret,
   useDeleteSecret,
   useListSecrets,
+  useListServers,
   useRenameSecret,
   useUpdateSecretValue,
 } from "@/api/gen/signalbox";
 import { CreateSecretBody, RenameSecretBody, UpdateSecretValueBody } from "@/api/gen/signalbox.zod";
+import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
+import { RelativeTime } from "@/components/relative-time";
+import { RowActionsMenu } from "@/components/row-actions-menu";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,16 +30,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SecretDialog } from "./secret-dialog";
 
 /** The dialog that is open: create, update value, rename, or delete confirmation. */
@@ -43,12 +41,20 @@ type Dialog =
   | { kind: "rename"; secret: Secret }
   | { kind: "delete"; secret: Secret };
 
+/** Grid row: the secret with the servers that use it, resolved from their slugs. */
+type SecretRow = Secret & {
+  /** Servers that use the secret; a slug that no listed server has keeps the slug as its name. */
+  users: { slug: string; server: Server | undefined }[];
+};
+
 /** Secrets tab: the secret grid and the dialogs for create, update value, rename, and delete. */
 export function SecretsTab() {
   /** Query client that refreshes the list after a change. */
   const queryClient = useQueryClient();
   /** Stored secrets without their values. */
   const secrets = useListSecrets();
+  /** Servers, to show the display names of the servers that use a secret. */
+  const servers = useListServers();
   /** Mutation that creates a secret. */
   const create = useCreateSecret();
   /** Mutation that replaces a secret value. */
@@ -64,87 +70,118 @@ export function SecretsTab() {
   /** Reloads the secret list. */
   const refresh = () => queryClient.invalidateQueries({ queryKey: getListSecretsQueryKey() });
 
+  /** Rows with the servers that use each secret; the API lists their slugs. */
+  const rows = useMemo<SecretRow[]>(() => {
+    /** Servers by slug. */
+    const bySlug = new Map((servers.data ?? []).map((server) => [server.slug, server]));
+    return (secrets.data ?? []).map((secret) => ({
+      ...secret,
+      users: (secret.usedBy ?? []).map((slug) => ({ slug, server: bySlug.get(slug) })),
+    }));
+  }, [secrets.data, servers.data]);
+
+  /** Grid columns. */
+  const columns = useMemo<DataColumn<SecretRow>[]>(
+    () => [
+      {
+        id: "name",
+        header: "Name",
+        accessorFn: (row) => row.name,
+        sortFn: "text",
+        cell: ({ row }) => <span className="font-mono">{row.original.name}</span>,
+      },
+      {
+        id: "usedBy",
+        header: "Used by",
+        accessorFn: (row) => row.users.length,
+        sortFn: "basic",
+        cell: ({ row }) =>
+          row.original.users.length === 0 ? (
+            <span className="text-muted-foreground">-</span>
+          ) : (
+            <span className="flex flex-wrap gap-x-1">
+              {row.original.users.map(({ slug, server }, index) => (
+                <span key={slug}>
+                  {server ? (
+                    <Link
+                      to="/servers/$serverId"
+                      params={{ serverId: server.id }}
+                      search={{ tab: "settings" }}
+                      className="hover:underline"
+                    >
+                      {server.displayName}
+                    </Link>
+                  ) : (
+                    <span className="font-mono">{slug}</span>
+                  )}
+                  {index < row.original.users.length - 1 ? "," : null}
+                </span>
+              ))}
+            </span>
+          ),
+      },
+      {
+        id: "updated",
+        header: "Updated",
+        accessorFn: (row) => row.updatedAt,
+        sortFn: "text",
+        meta: { hideBelow: "sm" },
+        cell: ({ row }) => <RelativeTime iso={row.original.updatedAt} />,
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        enableSorting: false,
+        meta: { align: "end" },
+        cell: ({ row }) => (
+          <RowActionsMenu label={`Actions for ${row.original.name}`}>
+            <DropdownMenuItem onSelect={() => setDialog({ kind: "value", secret: row.original })}>
+              <KeyRound aria-hidden="true" />
+              Update value
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setDialog({ kind: "rename", secret: row.original })}>
+              <Pencil aria-hidden="true" />
+              Rename
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {/* The API refuses to delete a secret that a server uses; the Used by column names them. */}
+            <DropdownMenuItem
+              variant="destructive"
+              disabled={row.original.users.length > 0}
+              onSelect={() => setDialog({ kind: "delete", secret: row.original })}
+            >
+              <Trash2 aria-hidden="true" />
+              Delete secret
+            </DropdownMenuItem>
+          </RowActionsMenu>
+        ),
+      },
+    ],
+    [],
+  );
+
   if (!secrets.data) {
-    return secrets.isError ? <LoadError queries={[secrets]} /> : <Skeleton className="h-40" />;
+    return secrets.isError ? (
+      <LoadError queries={[secrets]} className="max-w-2xl" />
+    ) : (
+      <Skeleton className="h-48 max-w-2xl" />
+    );
   }
   return (
-    <div className="grid gap-4">
-      <div>
-        <Button onClick={() => setDialog({ kind: "new" })}>New secret</Button>
+    <div className="grid max-w-2xl grid-cols-1 gap-4">
+      <div className="flex justify-end">
+        <Button onClick={() => setDialog({ kind: "new" })}>
+          <Plus aria-hidden="true" />
+          New secret
+        </Button>
       </div>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Used by</TableHead>
-            <TableHead>Updated</TableHead>
-            <TableHead>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {secrets.data.map((secret) => {
-            /** Slugs of the servers that use the secret. */
-            const usedBy = secret.usedBy ?? [];
-            return (
-              <TableRow key={secret.id}>
-                <TableCell className="font-mono">{secret.name}</TableCell>
-                <TableCell className="font-mono">{usedBy.join(", ")}</TableCell>
-                <TableCell>
-                  <time dateTime={secret.updatedAt}>
-                    {new Date(secret.updatedAt).toLocaleString()}
-                  </time>
-                </TableCell>
-                <TableCell>
-                  <div className="flex justify-end gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Update value of ${secret.name}`}
-                      onClick={() => setDialog({ kind: "value", secret })}
-                    >
-                      Update value
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Rename ${secret.name}`}
-                      onClick={() => setDialog({ kind: "rename", secret })}
-                    >
-                      Rename
-                    </Button>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Delete ${secret.name}`}
-                            aria-disabled={usedBy.length > 0}
-                            className={usedBy.length > 0 ? "opacity-50" : undefined}
-                            onClick={() => {
-                              if (usedBy.length === 0) {
-                                setDialog({ kind: "delete", secret });
-                              }
-                            }}
-                          />
-                        }
-                      >
-                        <Trash2 />
-                        Delete
-                      </TooltipTrigger>
-                      {usedBy.length > 0 ? (
-                        <TooltipContent>Used by {usedBy.join(", ")}</TooltipContent>
-                      ) : null}
-                    </Tooltip>
-                  </div>
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+      <DataTable
+        caption="Secrets"
+        columns={columns}
+        data={rows}
+        getRowId={(row) => row.id}
+        empty="No secrets yet."
+      />
       {dialog?.kind === "new" ? (
         <SecretDialog
           title="New secret"
@@ -189,9 +226,7 @@ export function SecretsTab() {
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Delete secret {dialog.secret.name}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Servers that use it stop at their next start.
-              </AlertDialogDescription>
+              <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>

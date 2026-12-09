@@ -1,14 +1,21 @@
+import { Link } from "@tanstack/react-router";
+import { ChevronDown, ChevronUp, ListFilter } from "lucide-react";
+import type { KeyboardEvent, ReactNode } from "react";
 import type { CallRecord } from "@/api/gen/signalbox";
+import { EraBadge } from "@/components/era-badge";
 import { Outcome } from "@/components/outcome";
+import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
   SheetDescription,
+  SheetFooter,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agentLabel } from "@/lib/agent";
-import { formatLatency } from "@/lib/format";
+import { formatDateTime, formatLatency } from "@/lib/format";
 
 /** Props of `CallDetailsSheet`. */
 type CallDetailsSheetProps = {
@@ -18,19 +25,100 @@ type CallDetailsSheetProps = {
   clientName: string;
   /** Display name of the server of the call. */
   serverName: string;
+  /** Shows the newer call above this one in the feed, or undefined at the top. */
+  onPrevious: (() => void) | undefined;
+  /** Shows the older call below this one in the feed, or undefined at the bottom. */
+  onNext: (() => void) | undefined;
+  /** Filters the feed to the tool of the call. */
+  onFilterTool: (call: CallRecord) => void;
   /** Closes the sheet. */
   onClose: () => void;
 };
 
-/** Side sheet with inset grouped facts of one call: client, agent, server, tool, timing, outcome, and error. */
-export function CallDetailsSheet({ call, clientName, serverName, onClose }: CallDetailsSheetProps) {
+/** Props of `StepButton`. */
+type StepButtonProps = {
+  /** Accessible name and tooltip text. */
+  label: string;
+  /** Key that does the same, shown in the tooltip. */
+  shortcut: string;
+  /** Moves to the call, or undefined when there is none. */
+  onClick: (() => void) | undefined;
+  /** Arrow icon. */
+  children: ReactNode;
+};
+
+/** Icon button that moves the sheet to the previous or next call, with its key in a tooltip. */
+function StepButton({ label, shortcut, onClick, children }: StepButtonProps) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label}
+            aria-keyshortcuts={shortcut === "↑" ? "ArrowUp" : "ArrowDown"}
+            disabled={!onClick}
+            onClick={onClick}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>
+        {label} <kbd className="sb-kbd">{shortcut}</kbd>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** Outcomes that the upstream server causes, so its logs can explain them. */
+const SERVER_FAULTS = new Set(["tool_error", "protocol_error", "not_ready", "timeout"]);
+
+/**
+ * Side sheet with inset grouped facts of one call: outcome, client, agent, era, server, tool,
+ * timing, and error. Client and server link to their pages; Arrow Up and Arrow Down move to the
+ * newer and older call of the feed while the sheet is open.
+ */
+export function CallDetailsSheet({
+  call,
+  clientName,
+  serverName,
+  onPrevious,
+  onNext,
+  onFilterTool,
+  onClose,
+}: CallDetailsSheetProps) {
   /** Ordered fact rows shown inside the inset group. */
-  const rows: [string, React.ReactNode][] = call
+  const rows: [string, ReactNode][] = call
     ? [
         ["Outcome", <Outcome key="outcome" outcome={call.outcome} />],
-        ["Client", clientName],
+        [
+          "Client",
+          <Link
+            key="client"
+            to="/clients/$clientId"
+            params={{ clientId: call.clientId }}
+            search={{ tab: "overview" }}
+            className="text-link hover:underline"
+          >
+            {clientName}
+          </Link>,
+        ],
         ["Agent", agentLabel(call.agentName, call.agentVersion)],
-        ["Server", serverName],
+        ["Era", <EraBadge key="era" era={call.era} />],
+        [
+          "Server",
+          <Link
+            key="server"
+            to="/servers/$serverId"
+            params={{ serverId: call.serverId }}
+            search={{ tab: "overview" }}
+            className="text-link hover:underline"
+          >
+            {serverName}
+          </Link>,
+        ],
         [
           "Tool",
           <span key="tool" className="font-mono text-xs break-all">
@@ -40,7 +128,7 @@ export function CallDetailsSheet({ call, clientName, serverName, onClose }: Call
         [
           "Started",
           <span key="started" className="font-mono text-xs tabular-nums">
-            {new Date(call.startedAt).toLocaleString("en-GB")}
+            {formatDateTime(call.startedAt)}
           </span>,
         ],
         [
@@ -52,12 +140,54 @@ export function CallDetailsSheet({ call, clientName, serverName, onClose }: Call
       ]
     : [];
 
+  /** Link to the Logs tab of the server, for an outcome that the server caused. */
+  const logsLink =
+    call && SERVER_FAULTS.has(call.outcome) ? (
+      <Link
+        to="/servers/$serverId"
+        params={{ serverId: call.serverId }}
+        search={{ tab: "logs" }}
+        className="w-fit text-xs text-link hover:underline"
+      >
+        Server logs
+      </Link>
+    ) : null;
+
+  /** Moves to the newer or older call on Arrow Up or Arrow Down, outside text fields. */
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      (event.target as HTMLElement).closest("input,textarea,[role=menu],[role=listbox]")
+    ) {
+      return;
+    }
+    /** Handler of the pressed arrow, if any. */
+    const step =
+      event.key === "ArrowUp" ? onPrevious : event.key === "ArrowDown" ? onNext : undefined;
+    if (step) {
+      event.preventDefault();
+      step();
+    }
+  };
+
   return (
     <Sheet open={call !== undefined} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent>
-        <SheetHeader>
-          <SheetTitle>Call details</SheetTitle>
-          <SheetDescription className="sr-only">Facts of the selected call.</SheetDescription>
+      <SheetContent onKeyDown={onKeyDown}>
+        <SheetHeader className="flex-row items-center gap-2 pr-14">
+          <div className="grid min-w-0 gap-1">
+            <SheetTitle>Call details</SheetTitle>
+            <SheetDescription className="sr-only">Facts of the selected call.</SheetDescription>
+          </div>
+          <div className="ml-auto flex items-center gap-0.5">
+            <StepButton label="Newer call" shortcut="↑" onClick={onPrevious}>
+              <ChevronUp aria-hidden="true" />
+            </StepButton>
+            <StepButton label="Older call" shortcut="↓" onClick={onNext}>
+              <ChevronDown aria-hidden="true" />
+            </StepButton>
+          </div>
         </SheetHeader>
         {call ? (
           <div className="grid gap-4 px-5 pb-5">
@@ -68,19 +198,32 @@ export function CallDetailsSheet({ call, clientName, serverName, onClose }: Call
                   className="sb-inset-row flex items-baseline justify-between gap-4 px-3.5 py-2.5 text-sm"
                 >
                   <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
-                  <dd className="text-right font-medium text-foreground">{value}</dd>
+                  <dd className="min-w-0 text-right font-medium text-foreground">{value}</dd>
                 </div>
               ))}
             </dl>
             {call.error ? (
               <div className="grid gap-1.5">
-                <div className="text-xs font-medium text-destructive">Error</div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-xs font-medium text-destructive">Error</div>
+                  {logsLink}
+                </div>
                 <pre className="m-0 overflow-x-auto rounded-lg border border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_9%,var(--card))] p-3 font-mono text-xs whitespace-pre-wrap break-words text-destructive">
                   {call.error}
                 </pre>
               </div>
-            ) : null}
+            ) : (
+              logsLink
+            )}
           </div>
+        ) : null}
+        {call ? (
+          <SheetFooter className="flex-row">
+            <Button variant="outline" size="sm" onClick={() => onFilterTool(call)}>
+              <ListFilter aria-hidden="true" />
+              Filter to this tool
+            </Button>
+          </SheetFooter>
         ) : null}
       </SheetContent>
     </Sheet>

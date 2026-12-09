@@ -35,15 +35,16 @@ function SettingsPage() {
   /** Navigation function that changes the search parameter. */
   const navigate = useNavigate({ from: Route.fullPath });
   return (
-    <div className="grid gap-4">
-      <h1 className="text-[1.375rem] font-semibold tracking-[-0.022em]">Settings</h1>
+    <div className="grid grid-cols-1 gap-4">
+      <h1 className="sb-title">Settings</h1>
       <Tabs
         value={section}
         onValueChange={(value) =>
           navigate({ search: { section: value as (typeof SECTIONS)[number]["id"] } })
         }
       >
-        <TabsList variant="line">
+        {/* A narrow screen scrolls the tab bar sideways instead of widening the page. */}
+        <TabsList variant="line" className="overflow-x-auto [scrollbar-width:none]">
           {SECTIONS.map((item) => (
             <TabsTrigger key={item.id} value={item.id}>
               {item.label}

@@ -4,6 +4,7 @@ import { useListProfiles } from "@/api/gen/signalbox";
 import { CreateClientBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { errorText, FieldShell } from "@/components/field-shell";
+import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
@@ -39,7 +40,10 @@ type ClientFormProps = {
   submitLabel: string;
   /** Sends the values; it rejects with the API error when the request fails. */
   onSubmit: (values: ClientFormValues) => Promise<void>;
-  /** Called by the Cancel button; omit it to hide the button. */
+  /**
+   * Closes the dialog that holds the form. Omit it on a page: the form then ends with the sticky
+   * save bar, whose Cancel resets the fields.
+   */
   onCancel?: () => void;
 };
 
@@ -62,7 +66,7 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
     },
   });
   return (
-    <form noValidate className="grid max-w-xl gap-4" onSubmit={(event) => submitForm(event, form)}>
+    <form noValidate className="grid gap-4" onSubmit={(event) => submitForm(event, form)}>
       <form.Field
         name="name"
         validators={{
@@ -142,20 +146,34 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
         )}
       </form.Field>
       {profiles.isError ? <LoadError queries={[profiles]} /> : null}
-      <div className="flex justify-end gap-2">
-        {onCancel ? (
+      {onCancel ? (
+        <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
           </Button>
-        ) : null}
-        <form.Subscribe selector={(state) => state.isSubmitting}>
-          {(isSubmitting) => (
-            <Button type="submit" disabled={isSubmitting}>
-              {submitLabel}
-            </Button>
+          <form.Subscribe selector={(state) => state.isSubmitting}>
+            {(isSubmitting) => (
+              <Button type="submit" disabled={isSubmitting}>
+                {submitLabel}
+              </Button>
+            )}
+          </form.Subscribe>
+        </div>
+      ) : (
+        <form.Subscribe selector={(state) => [!state.isDefaultValue, state.isSubmitting] as const}>
+          {([dirty, saving]) => (
+            <FormActionBar
+              dirty={dirty}
+              saving={saving}
+              submitLabel={submitLabel}
+              onCancel={() => {
+                setServerErrors({});
+                form.reset();
+              }}
+            />
           )}
         </form.Subscribe>
-      </div>
+      )}
     </form>
   );
 }

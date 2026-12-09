@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type ReactNode, type Ref, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useRef } from "react";
 import {
   Table,
   TableBody,
@@ -26,7 +26,26 @@ export type FeedColumn<T> = {
   cell: (row: T) => ReactNode;
   /** Extra classes of the cells of the column, for example a width limit. */
   className?: string;
+  /** `end` right-aligns the header and the cells, for numbers. */
+  align?: "end";
+  /** Hides the column below this breakpoint, so a narrow screen keeps the key columns. */
+  hideBelow?: "md" | "lg" | "xl";
 };
+
+/** Classes that hide a column below each breakpoint; literal strings so Tailwind generates them. */
+const HIDE_BELOW = {
+  md: "hidden md:table-cell",
+  lg: "hidden lg:table-cell",
+  xl: "hidden xl:table-cell",
+} as const;
+
+/** Returns the alignment and visibility classes of a column. */
+function columnClass<T>(column: FeedColumn<T>): string | undefined {
+  return (
+    cn(column.align === "end" && "text-right", column.hideBelow && HIDE_BELOW[column.hideBelow]) ||
+    undefined
+  );
+}
 
 /** Props of `FeedTable`. */
 type FeedTableProps<T> = {
@@ -42,6 +61,8 @@ type FeedTableProps<T> = {
   freshIds?: ReadonlySet<string>;
   /** Called when the pointer activates a row outside its links and buttons. */
   onRowClick?: (row: T) => void;
+  /** ID of the row that a details sheet shows; it gets `aria-current`, the selected tint, and scrolls into view. */
+  selectedId?: string | undefined;
   /** Content shown in place of the rows when there are none. */
   empty: ReactNode;
   /** Receives the scroll region element, so the owner can scroll it to the top. */
@@ -62,6 +83,7 @@ export function FeedTable<T>({
   getId,
   freshIds,
   onRowClick,
+  selectedId,
   empty,
   scrollerRef,
   onScrollTop,
@@ -85,13 +107,30 @@ export function FeedTable<T>({
   const before = items[0]?.start ?? 0;
   /** Height in pixels of the spacer below the rendered rows. */
   const after = virtual ? virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0) : 0;
+  /** Position of the selected row, or -1; only its change scrolls the region. */
+  const selectedIndex =
+    selectedId === undefined ? -1 : rows.findIndex((row) => getId(row) === selectedId);
+  // Keeps the selected row in view while the details sheet steps through the rows.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a new selection scrolls, not new rows
+  useEffect(() => {
+    if (selectedIndex < 0) {
+      return;
+    }
+    if (virtual) {
+      virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
+      return;
+    }
+    scroller.current
+      ?.querySelector(`[data-row-index="${selectedIndex}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
   return (
     <section
       aria-label={caption}
       // The region scrolls, so it takes the keyboard focus.
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
       tabIndex={0}
-      className="max-h-[60svh] overflow-auto rounded-lg border"
+      className="sb-surface max-h-[60svh] overflow-auto"
       ref={(element) => {
         scroller.current = element;
         if (typeof scrollerRef === "function") {
@@ -102,12 +141,13 @@ export function FeedTable<T>({
       }}
       onScroll={(event) => onScrollTop?.(event.currentTarget.scrollTop < 1)}
     >
-      <Table>
+      {/* The section scrolls both ways, so the table wrapper does not scroll on its own. */}
+      <Table containerProps={{ className: "overflow-visible" }}>
         <caption className="sr-only">{caption}</caption>
         <TableHeader>
           <TableRow>
             {columns.map((column) => (
-              <TableHead key={column.id} scope="col">
+              <TableHead key={column.id} scope="col" className={columnClass(column)}>
                 {column.header}
               </TableHead>
             ))}
@@ -127,13 +167,15 @@ export function FeedTable<T>({
           {before > 0 ? (
             <TableRow aria-hidden="true" className="border-0" style={{ height: before }} />
           ) : null}
-          {shown.map((row) => {
+          {shown.map((row, position) => {
             /** ID of the row. */
             const id = getId(row);
             return (
               <TableRow
                 key={id}
                 data-testid={`feed-row-${id}`}
+                data-row-index={virtual ? items[position]?.index : position}
+                aria-current={selectedId === id ? "true" : undefined}
                 className={cn(
                   "h-[37px]",
                   onRowClick && "cursor-pointer",
@@ -149,7 +191,7 @@ export function FeedTable<T>({
                 }}
               >
                 {columns.map((column) => (
-                  <TableCell key={column.id} className={column.className}>
+                  <TableCell key={column.id} className={cn(columnClass(column), column.className)}>
                     {column.cell(row)}
                   </TableCell>
                 ))}
