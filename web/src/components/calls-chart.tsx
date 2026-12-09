@@ -10,18 +10,7 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { formatDateTime, formatLatency } from "@/lib/format";
-
-/** Statistics windows that the control offers, with their labels. */
-const WINDOWS: SegmentedOption<"1h" | "24h" | "7d">[] = [
-  { value: "1h", label: "1h" },
-  { value: "24h", label: "24h" },
-  { value: "7d", label: "7d" },
-];
-
-/** Statistics window of the call charts. */
-export type StatsWindow = "1h" | "24h" | "7d";
 
 /** Series of the call chart: successful calls and errors share the stacked bars, so the bar height is the total. */
 const CALLS_CONFIG = {
@@ -31,27 +20,6 @@ const CALLS_CONFIG = {
 
 /** Series of the duration chart. */
 const P95_CONFIG = { p95Ms: { label: "p95 (ms)", color: "var(--success)" } } satisfies ChartConfig;
-
-/** Props of `WindowSelect`. */
-type WindowSelectProps = {
-  /** Selected window. */
-  value: StatsWindow;
-  /** Called with the window that the user picks. */
-  onChange: (value: StatsWindow) => void;
-};
-
-/** Segmented window switcher for the call charts. */
-export function WindowSelect({ value, onChange }: WindowSelectProps) {
-  return (
-    <SegmentedControl
-      aria-label="Window"
-      size="sm"
-      options={WINDOWS}
-      value={value}
-      onValueChange={onChange}
-    />
-  );
-}
 
 /** Props of `CallsChart`. */
 type CallsChartProps = {

@@ -1,7 +1,13 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { X } from "lucide-react";
-import { z } from "zod";
-import { useGetSettings, useListClients, useListServers } from "@/api/gen/signalbox";
+import {
+  getGetSettingsQueryOptions,
+  getListClientsQueryOptions,
+  getListServersQueryOptions,
+  useGetSettings,
+  useListClients,
+  useListServers,
+} from "@/api/gen/signalbox";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,6 +23,7 @@ import { CallsFeed } from "@/features/activity/calls-feed";
 import { EventsFeed, type EventType } from "@/features/activity/events-feed";
 import { type ActivityRange, RANGES } from "@/features/activity/range";
 import { visibleClients } from "@/features/clients/visible-clients";
+import { oneOf, optional, text } from "@/routes/-search";
 
 /** Value of the filter selects that stands for no filter. */
 const ALL = "all";
@@ -44,15 +51,24 @@ const EVENT_TYPES: { value: EventType; label: string }[] = [
 /** Activity route; the search parameters keep the tab and the filters in the URL. */
 export const Route = createFileRoute("/_app/activity")({
   /** Search parameters; an invalid or missing value falls back to its default. */
-  validateSearch: z.object({
-    tab: z.enum(["calls", "events"]).catch("calls"),
-    client: z.string().optional().catch(undefined),
-    server: z.string().optional().catch(undefined),
-    outcome: z.string().optional().catch(undefined),
-    tool: z.string().optional().catch(undefined),
-    range: z.enum(["1h", "24h", "7d", "14d"]).catch("24h"),
-    type: z.enum(["all", "configuration", "lifecycle"]).catch("all"),
+  validateSearch: (search: Record<string, unknown>) => ({
+    tab: oneOf(search.tab, ["calls", "events"]) ?? "calls",
+    range: oneOf(search.range, ["1h", "24h", "7d", "14d"]) ?? "24h",
+    type: oneOf(search.type, ["all", "configuration", "lifecycle"]) ?? "all",
+    ...optional({
+      client: text(search.client),
+      server: text(search.server),
+      outcome: text(search.outcome),
+      tool: text(search.tool),
+    }),
   }),
+  /** Starts the lists that the filters need; the feeds load their own pages. */
+  loader: ({ context }) =>
+    Promise.all([
+      context.queryClient.prefetchQuery(getListClientsQueryOptions()),
+      context.queryClient.prefetchQuery(getListServersQueryOptions()),
+      context.queryClient.prefetchQuery(getGetSettingsQueryOptions()),
+    ]),
   /** Renders the Activity page. */
   component: ActivityPage,
 });

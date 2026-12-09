@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { z } from "zod";
+import { getGetSettingsQueryOptions } from "@/api/gen/signalbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AboutTab } from "@/features/settings/about-tab";
 import { DataTab } from "@/features/settings/data-tab";
@@ -7,6 +7,7 @@ import { DockerTab } from "@/features/settings/docker-tab";
 import { GeneralTab } from "@/features/settings/general-tab";
 import { SecretsTab } from "@/features/settings/secrets-tab";
 import { SecurityTab } from "@/features/settings/security-tab";
+import { oneOf } from "@/routes/-search";
 
 /** Settings sections in tab order with their labels. */
 const SECTIONS = [
@@ -21,9 +22,14 @@ const SECTIONS = [
 /** Settings route; the search parameter `section` selects the tab. */
 export const Route = createFileRoute("/_app/settings")({
   /** Search parameter `section` names the open tab and defaults to General. */
-  validateSearch: z.object({
-    section: z.enum(["general", "security", "docker", "secrets", "data", "about"]).catch("general"),
+  validateSearch: (search: Record<string, unknown>) => ({
+    section:
+      oneOf(search.section, ["general", "security", "docker", "secrets", "data", "about"]) ??
+      "general",
   }),
+  /** Starts the settings that most sections read. */
+  loader: ({ context }) =>
+    Promise.all([context.queryClient.prefetchQuery(getGetSettingsQueryOptions())]),
   /** Renders the tabs. */
   component: SettingsPage,
 });
