@@ -27,7 +27,7 @@ test/fixtures/        echo-mcp test MCP server (both eras, stdio and HTTP)
 test/acceptance/      Compose stack suite (build tag `acceptance`)
 test/load/            Load smoke tool
 scripts/              check.sh, e2e.sh, acceptance.sh
-deploy/               Dockerfile, compose.socket-proxy.yaml, compose.dind.yaml
+deploy/               Dockerfile, compose.socket.yaml, compose.dind.yaml
 ```
 
 **Package imports must stay acyclic** (TDS section 8):
@@ -107,11 +107,11 @@ Focused commands:
 
 - One Go package: `go test ./internal/policy/ -count=1`
 - One Go test: `go test ./internal/gateway/ -run 'TestName$' -count=1 -v`
-- Go integration tests with a real Docker engine (build tag `integration`): `scripts/integration.sh`. Run a subset: `scripts/integration.sh ./internal/docker/ -run TestIntegrationDockerModes -v`. The script starts a socket proxy and runs `go test` in a `golang` container (version from `go.mod`). Do not run `go test -tags integration` on the host: the tests skip without `SIGNALBOX_IT=1`, and when the host cannot route to Docker bridge networks (OrbStack Linux machine, Docker Desktop) the container-http tests time out.
+- Go integration tests with a real Docker engine (build tag `integration`): `scripts/integration.sh`. Run a subset: `scripts/integration.sh ./internal/docker/ -run TestIntegrationDockerModes -v`. The script runs `go test` in a `golang` container (version from `go.mod`) with the Docker socket mounted. Do not run `go test -tags integration` on the host: the tests skip without `SIGNALBOX_IT=1`, and when the host cannot route to Docker bridge networks (OrbStack Linux machine, Docker Desktop) the container-http tests time out.
 - Web unit tests (Vitest, files `web/src/**/*.test.ts`): `cd web && bun run test`, one file: `bunx vitest run src/lib/format.test.ts`
 - Web type check: `cd web && bun run typecheck`
 - Playwright e2e against a real gateway binary: `scripts/e2e.sh`. Run one spec: `E2E_ARGS="a6-profiles.spec.ts" scripts/e2e.sh`. The specs depend on each other's data and run in the fixed order in `web/playwright.config.ts`. Run `cd web && bunx playwright install chromium` once, or set `E2E_CHROMIUM` to a system Chromium.
-- Full acceptance (A1 to A9, Inspector, load, shutdown) against a Compose stack: `scripts/acceptance.sh socket-proxy` or `scripts/acceptance.sh dind`. Set `SB_ACC_HOST` if `host.internal` does not reach published ports.
+- Full acceptance (A1 to A9, Inspector, load, shutdown) against a Compose stack: `scripts/acceptance.sh socket` or `scripts/acceptance.sh dind`. Set `SB_ACC_HOST` if `host.internal` does not reach published ports.
 
 Test conventions:
 
@@ -144,7 +144,8 @@ Web (`web/`):
 - Binary: `cd web && bun run build && cd .. && go build -o signalbox ./cmd/signalbox`
 - Image: `docker build -f deploy/Dockerfile -t signalbox:dev .` (multi-stage: Bun web build, static Go build with `CGO_ENABLED=0`, distroless `nonroot` runtime). The binary checks its own health with `signalbox healthcheck`.
 - OpenAPI document only: `go run ./cmd/signalbox openapi`
-- Compose modes: `deploy/compose.socket-proxy.yaml` (host socket behind a filtering proxy, `EXEC=0`) and `deploy/compose.dind.yaml` (private Docker daemon over TLS). Both read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL`.
+- Docker modes (TDS 4.2): `socket` (mounted unix socket), `tcp` (`DOCKER_HOST=tcp://...` without TLS), `dind` (TCP with TLS to a sidecar daemon), and `none` (no socket and no `DOCKER_HOST`; remote servers only).
+- Compose files: `deploy/compose.socket.yaml` (host socket mounted into the gateway; needs `DOCKER_GID`, the group ID of the socket) and `deploy/compose.dind.yaml` (private Docker daemon over TLS). Both read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL`.
 - Base images are pinned by digest. Keep them pinned when you change a version.
 - CI (`.github/workflows/ci.yml`) runs `scripts/check.sh` and builds the image for `linux/amd64` and `linux/arm64` on pushes to `main` and on pull requests. `scripts/check.sh` is the required gate.
 - Both workflows build the image with the reusable `docker/github-builder` workflow, which builds each platform on a native GitHub runner and merges the results.

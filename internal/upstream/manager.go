@@ -58,7 +58,7 @@ const (
 
 // Supervisor timing from TDS sections 5.3.3, 5.3.4, and 5.2.6.
 const (
-	// healthInterval spaces idle health checks; it stays below the 10 min proxy limit.
+	// healthInterval spaces idle health checks; it stays below common 10 min proxy idle limits.
 	healthInterval = 30 * time.Second
 	// healthTimeout bounds one health check.
 	healthTimeout = 10 * time.Second

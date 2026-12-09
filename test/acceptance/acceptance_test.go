@@ -10,7 +10,7 @@
 // containers, an unprefixed or unstable tool list, a secret that leaks to the API or to disk, a
 // profile that leaks tools, a lost elicitation answer, or a restart that leaves servers stopped.
 // Why no stronger test covers it: internal/gateway tests run in process with fixtures; only this
-// suite crosses the real image, the Docker socket proxy or dind daemon, and container networking.
+// suite crosses the real image, the mounted Docker socket or dind daemon, and container networking.
 //
 // The tests share one stack and run in file order through scripts/acceptance.sh, which sets the
 // SB_ACC_* variables. TestAcceptanceSetup creates the data; later tests read it from SB_ACC_STATE.

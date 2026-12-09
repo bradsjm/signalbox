@@ -1,0 +1,28 @@
+# Signalbox with the host Docker socket mounted into the gateway ("socket" mode).
+#
+# DOCKER_GID must be the group ID of the Docker socket as the daemon sees it. Read it with:
+#   docker run --rm -v /var/run/docker.sock:/s busybox stat -c %g /s
+# Socket access is equal to root on the host (TDS 4.2).
+#
+# Other Docker modes:
+#   - TCP: remove the socket volume and group_add, and set DOCKER_HOST to tcp://<host>:<port>.
+#   - None (remote servers only): remove the socket volume and group_add.
+services:
+  signalbox:
+    image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
+    init: true
+    restart: unless-stopped
+    # On SIGTERM the gateway drains HTTP (up to 15 s), stops its containers (up to 15 s), and
+    # flushes telemetry (up to 15 s). Docker's default of 10 s would kill it first.
+    stop_grace_period: 50s
+    ports: ["127.0.0.1:${SIGNALBOX_HOST_PORT:-8080}:8080"]
+    environment:
+      SIGNALBOX_PUBLIC_URL: ${SIGNALBOX_PUBLIC_URL:-http://localhost:8080}
+    # The gateway runs as UID 65532; the socket group lets it use the socket.
+    group_add: ["${DOCKER_GID:?set DOCKER_GID to the group ID of the Docker socket}"]
+    volumes:
+      - signalbox-data:/data
+      # The :ro flag does not make the Docker API read-only.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+volumes:
+  signalbox-data: {}

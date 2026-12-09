@@ -2,9 +2,9 @@
 # Runs the Playwright end-to-end suite against a real gateway.
 #
 # It builds the web app, the gateway, and the echo fixture image, starts a
-# Docker socket proxy, a remote echo MCP server, and the gateway on a fresh
-# data directory, runs `bunx playwright test` in web/, and removes everything
-# it started. It touches only its own processes, its own proxy, and Docker
+# TCP relay to the Docker socket, a remote echo MCP server, and the gateway on a
+# fresh data directory, runs `bunx playwright test` in web/, and removes
+# everything it started. It touches only its own processes, its own relay, and Docker
 # objects labeled with the install ID of its own gateway. Other Signalbox
 # installs on the same host and unrelated containers stay untouched.
 #
@@ -21,7 +21,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 repo_root="$(pwd)"
 
 # Fixed names and ports from the e2e plan; the suite reads the two URLs below.
-proxy_name="sb-e2e-proxy"
+relay_name="sb-e2e-relay"
 gateway_port=18180
 echo_port=18199
 label="dev.signalbox.install"
@@ -31,8 +31,8 @@ work="$(mktemp -d)"
 # PIDs of the background processes; empty until started.
 gateway_pid=""
 echo_pid=""
-# True after this run started the proxy container; cleanup removes only a proxy it started.
-proxy_started=false
+# True after this run started the relay container; cleanup removes only a relay it started.
+relay_started=false
 
 # Stops a background process by PID and waits for it; does nothing for an empty PID.
 stop_process() {
@@ -69,8 +69,8 @@ cleanup() {
   # The gateway stops its containers on SIGTERM; wait so that it can finish.
   stop_process "$gateway_pid"
   stop_process "$echo_pid"
-  if [ "$proxy_started" = true ]; then
-    docker rm -f "$proxy_name" >/dev/null 2>&1
+  if [ "$relay_started" = true ]; then
+    docker rm -f "$relay_name" >/dev/null 2>&1
   fi
   if [ "$status" -ne 0 ] && [ -f "$work/gateway.log" ]; then
     echo "--- gateway log (last 40 lines) ---" >&2
@@ -126,20 +126,21 @@ go build -o "$work/echo-mcp" ./test/fixtures/echo-mcp
 # Fixture image that the container kinds run.
 docker build -q -f test/fixtures/echo-mcp/Dockerfile -t signalbox-echo-mcp:e2e . >/dev/null
 
-# Socket proxy: the gateway reaches the Docker engine through it, as in socket-proxy mode.
-if docker container inspect "$proxy_name" >/dev/null 2>&1; then
-  echo "e2e: container $proxy_name already exists; another e2e run may be active. Remove it and run again." >&2
+# TCP relay to the Docker socket: the gateway runs on the host in tcp mode. A host process cannot
+# always connect to the daemon socket (on an OrbStack Linux machine it is a macOS socket), but it
+# can reach the default bridge network.
+if docker container inspect "$relay_name" >/dev/null 2>&1; then
+  echo "e2e: container $relay_name already exists; another e2e run may be active. Remove it and run again." >&2
   exit 1
 fi
-proxy_started=true
-docker run -d --name "$proxy_name" \
-  -e INFO=1 -e CONTAINERS=1 -e IMAGES=1 -e NETWORKS=1 -e VOLUMES=1 -e EVENTS=1 -e POST=1 -e EXEC=0 \
+relay_started=true
+docker run -d --name "$relay_name" \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  tecnativa/docker-socket-proxy:3.4 >/dev/null
-proxy_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$proxy_name")"
-# Only the gateway uses the proxy; this script keeps the default engine for its own checks and cleanup.
-proxy_host="tcp://$proxy_ip:2375"
-wait_for 60 "the socket proxy" env DOCKER_HOST="$proxy_host" docker version
+  alpine/socat:1.8.1.3 TCP-LISTEN:2375,fork,reuseaddr UNIX-CONNECT:/var/run/docker.sock >/dev/null
+relay_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$relay_name")"
+# Only the gateway uses the relay; this script keeps the default engine for its own checks and cleanup.
+relay_host="tcp://$relay_ip:2375"
+wait_for 60 "the Docker relay" env DOCKER_HOST="$relay_host" docker version
 
 # Remote echo server on the host.
 "$work/echo-mcp" -transport http -addr "127.0.0.1:$echo_port" >"$work/echo.log" 2>&1 &
@@ -151,7 +152,7 @@ mkdir "$work/data"
 SIGNALBOX_DATA_DIR="$work/data" \
   SIGNALBOX_PORT="$gateway_port" \
   SIGNALBOX_PUBLIC_URL="http://localhost:$gateway_port" \
-  DOCKER_HOST="$proxy_host" \
+  DOCKER_HOST="$relay_host" \
   "$work/signalbox" >"$work/gateway.log" 2>&1 &
 gateway_pid=$!
 wait_for 30 "the gateway" curl -sf --max-time 2 "http://localhost:$gateway_port/healthz"

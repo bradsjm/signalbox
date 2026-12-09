@@ -13,7 +13,7 @@ import (
 
 // DockerStatus is the state of the container runtime.
 type DockerStatus struct {
-	// Mode is none, socket, socket-proxy, or dind.
+	// Mode is none, socket, tcp, or dind.
 	Mode string `json:"mode"`
 	// Connected is true while the last daemon ping succeeded.
 	Connected bool `json:"connected"`

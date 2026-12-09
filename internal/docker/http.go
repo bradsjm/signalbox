@@ -347,7 +347,7 @@ func dockerHost() (string, error) {
 var logReconnectDelay = time.Second
 
 // followLogs streams container logs into the ring until ctx ends or the
-// container stops running. The socket proxy cuts idle streams after 10 min,
+// container stops running. A TCP proxy in front of the daemon can cut idle streams,
 // so a stream that ends while the container runs is reopened from the
 // disconnect time. The context is runtime-owned per container and cancelled
 // by Stop.

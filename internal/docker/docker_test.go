@@ -31,7 +31,7 @@ func TestDetectMode(t *testing.T) {
 		want Mode
 	}{
 		{name: "unix socket", host: "unix:///var/run/docker.sock", want: ModeSocket},
-		{name: "tcp without TLS is a proxy", host: "tcp://proxy:2375", want: ModeSocketProxy},
+		{name: "tcp without TLS", host: "tcp://docker:2375", want: ModeTCP},
 		{name: "tcp with TLS is dind", host: "tcp://dind:2376", tls: "1", want: ModeDind},
 	}
 	for _, tc := range cases {

@@ -43,8 +43,8 @@ const (
 	ModeNone Mode = "none"
 	// ModeSocket means a local unix socket with full daemon access.
 	ModeSocket Mode = "socket"
-	// ModeSocketProxy means a filtered TCP proxy without TLS.
-	ModeSocketProxy Mode = "socket-proxy"
+	// ModeTCP means a TCP connection without TLS to the daemon that hosts the gateway.
+	ModeTCP Mode = "tcp"
 	// ModeDind means a Docker-in-Docker sidecar daemon over TLS TCP.
 	ModeDind Mode = "dind"
 )
@@ -66,7 +66,7 @@ func DetectMode() Mode {
 	if strings.TrimSpace(os.Getenv("DOCKER_TLS_VERIFY")) != "" {
 		return ModeDind
 	}
-	return ModeSocketProxy
+	return ModeTCP
 }
 
 // Status is a point-in-time snapshot of the runtime connection state.

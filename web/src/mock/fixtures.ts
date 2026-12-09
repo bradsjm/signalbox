@@ -1082,7 +1082,7 @@ export function typicalInstall(now: number): MockSeed {
       defaultCallTimeoutMs: 60_000,
     },
     docker: {
-      mode: "socket-proxy",
+      mode: "socket",
       connected: true,
       engineVersion: "29.1.2",
       apiVersion: "1.52",

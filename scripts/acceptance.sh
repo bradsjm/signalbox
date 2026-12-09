@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Runs the acceptance checks A1 to A9 against one Compose stack of the gateway.
 #
-# Usage: scripts/acceptance.sh <socket-proxy|dind>
+# Usage: scripts/acceptance.sh <socket|dind>
 #
 # It builds the gateway image and the echo fixture image, starts deploy/compose.<mode>.yaml with
 # the test override test/acceptance/compose.test.yaml as project sb-acc-<mode>, and runs these
 # phases, one PASS or FAIL line each: Playwright suite (A3, A4, A5, A6, axe), Go acceptance suite
-# (A1, A2, A4, A6, A9), gateway restart (A7), MCP Inspector, load smoke (socket-proxy only), and
+# (A1, A2, A4, A6, A9), gateway restart (A7), MCP Inspector, load smoke (socket only), and
 # shutdown. The script stops at the first failed phase.
 #
 # It touches only its own Compose project, Docker objects with the install label of its own
@@ -25,9 +25,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # Mode of this run; the Compose file and the inner-daemon commands depend on it.
 mode="${1:-}"
 case "$mode" in
-  socket-proxy | dind) ;;
+  socket | dind) ;;
   *)
-    echo "usage: scripts/acceptance.sh <socket-proxy|dind>" >&2
+    echo "usage: scripts/acceptance.sh <socket|dind>" >&2
     exit 2
     ;;
 esac
@@ -57,8 +57,13 @@ gateway_url="http://$host:$gateway_port"
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}"
 mkdir -p "$cache_dir"
 work="$(mktemp -d "$cache_dir/sb-acc.XXXXXX")"
-printf 'SIGNALBOX_IMAGE=%s\nSIGNALBOX_HOST_PORT=%s\nSIGNALBOX_PUBLIC_URL=%s\n' \
-  "$gateway_image" "$gateway_port" "$gateway_url" >"$work/compose.env"
+# Group ID of the Docker socket as the daemon sees it; socket mode adds the gateway user to it.
+socket_gid=""
+if [ "$mode" = socket ]; then
+  socket_gid="$(docker run --rm -v /var/run/docker.sock:/s "golang:$(awk '/^go /{print $2}' go.mod)" stat -c %g /s)"
+fi
+printf 'SIGNALBOX_IMAGE=%s\nSIGNALBOX_HOST_PORT=%s\nSIGNALBOX_PUBLIC_URL=%s\nDOCKER_GID=%s\n' \
+  "$gateway_image" "$gateway_port" "$gateway_url" "$socket_gid" >"$work/compose.env"
 # Install ID of the gateway; empty until a phase reads it from the gateway log.
 install=""
 # True after this run started the project; cleanup then stops and removes it.
@@ -71,7 +76,7 @@ compose() {
 }
 
 # Runs a docker command on the daemon that holds the MCP server containers: the outer daemon in
-# socket-proxy mode, the private daemon of the dind service in dind mode.
+# socket mode, the private daemon of the dind service in dind mode.
 engine() {
   if [ "$mode" = dind ]; then
     compose exec -T dind docker "$@"
@@ -132,8 +137,8 @@ cleanup() {
         labeled container | xargs -r docker rm -f >/dev/null 2>&1
         labeled network | xargs -r docker network rm >/dev/null 2>&1
       fi
-      # Cache volumes live on the outer daemon in socket-proxy mode; dind removes its own with `down -v`.
-      if [ "$mode" = socket-proxy ]; then
+      # Cache volumes live on the outer daemon in socket mode; dind removes its own with `down -v`.
+      if [ "$mode" = socket ]; then
         labeled volume | xargs -r docker volume rm >/dev/null 2>&1
       fi
     fi
@@ -307,7 +312,7 @@ phase "playwright (A3 A4 A5 A6 axe)" phase_playwright
 phase "acceptance suite (A1 A2 A4 A6 A9)" phase_acceptance
 phase "gateway restart (A7)" phase_restart
 phase "mcp inspector" phase_inspector
-if [ "$mode" = socket-proxy ]; then
+if [ "$mode" = socket ]; then
   phase "load smoke" phase_load
 fi
 phase "shutdown" phase_shutdown

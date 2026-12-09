@@ -22,7 +22,7 @@ Conventions:
 
 ## 1. Summary
 
-Signalbox is a self-hosted MCP gateway. It runs as one Docker container and exposes one MCP endpoint, `/mcp`. It connects to many upstream MCP servers and aggregates their tools, prompts, and resources. It starts local MCP servers as Docker containers. It does this through a restricted Docker socket proxy (Docker-outside-of-Docker) or through a Docker-in-Docker sidecar.
+Signalbox is a self-hosted MCP gateway. It runs as one Docker container and exposes one MCP endpoint, `/mcp`. It connects to many upstream MCP servers and aggregates their tools, prompts, and resources. It starts local MCP servers as Docker containers. It does this through a mounted Docker socket or a TCP connection to a Docker daemon (Docker-outside-of-Docker), or through a Docker-in-Docker sidecar. Without a Docker connection, it serves remote servers only.
 
 A web UI configures the whole system with forms, wizards, and editors. The UI never asks the user to edit JSON. A live dashboard and a topology graph show which clients use which servers and tools.
 
@@ -33,7 +33,7 @@ Main differences from mcpx:
 | MCP revision | TypeScript SDK 1.x, legacy era only | Go SDK `v1.9.0`, modern and legacy era on both sides |
 | Engine | Node.js (Express) | Go, one static binary |
 | Local servers | `npx`, `uvx`, `node`, `docker` processes in the gateway image | All local servers run as hardened containers |
-| Docker | `dockerd` inside the privileged gateway container | External daemon: socket proxy or `docker:dind` sidecar |
+| Docker | `dockerd` inside the privileged gateway container | External daemon: mounted socket, TCP, or `docker:dind` sidecar |
 | Configuration | `app.yaml`, `mcp.json`, JSON in Monaco editors | SQLite, typed forms, wizards. Export and import in M2. |
 | Access control | consumer tags, allow/block lists, tool groups | Client tokens and profiles |
 | Live data | socket.io system state | Server-Sent Events (SSE) with snapshots and deltas |
@@ -48,7 +48,7 @@ Main differences from mcpx:
 - **G1** Aggregate tools, prompts, and resources from many upstream servers behind one endpoint.
 - **G2** Serve modern and legacy downstream clients. Connect to modern and legacy upstream servers.
 - **G3** Run local MCP servers as containers: stdio images, HTTP images, npm packages, and PyPI packages.
-- **G4** Support Docker-outside-of-Docker (socket proxy) and Docker-in-Docker (sidecar daemon).
+- **G4** Support Docker-outside-of-Docker (mounted socket or TCP) and Docker-in-Docker (sidecar daemon).
 - **G5** Configure all objects through forms, wizards, and editors.
 - **G6** Show live usage: client to server to tool.
 - **G7** Control tool visibility for each client.
@@ -75,7 +75,7 @@ Main differences from mcpx:
 | A5 | On a local deployment, the dashboard shows a completed call on its client-to-server edge within 1 s (p95). |
 | A6 | Each client sees only the tools in its profile. A call to another tool fails and the activity log records it as `denied`. |
 | A7 | After a gateway restart, the gateway removes orphaned containers and returns enabled servers to `Ready` without manual action. |
-| A8 | The supplied Compose files work in `socket-proxy` mode and in `dind` mode. |
+| A8 | The supplied Compose files work in `socket` mode and in `dind` mode. |
 | A9 | An elicitation request from a modern upstream (MRTR) reaches a modern client and a legacy client with a session, and the call completes after the user answers. |
 
 ---
@@ -187,7 +187,7 @@ flowchart LR
     DB[(SQLite /data)]
   end
 
-  subgraph Docker["Docker daemon: host via socket proxy, or dind sidecar"]
+  subgraph Docker["Docker daemon: host via socket or TCP, or dind sidecar"]
     N1[MCP container: stdio]
     N2[MCP container: HTTP]
     N3[MCP container: npx or uvx runner]
@@ -209,12 +209,16 @@ flowchart LR
 
 | Mode | `DOCKER_HOST` | Where MCP containers run | Privileged component | Notes |
 | --- | --- | --- | --- | --- |
-| `socket-proxy` (default) | `tcp://docker-proxy:2375` | Host daemon, as siblings | None. The proxy mounts the host socket. | The proxy limits API endpoints. It does not limit container options. The gateway enforces the container policy (section 5.4.3). |
-| `socket` | `unix:///var/run/docker.sock` | Host daemon, as siblings | None | Simplest mode. Socket access is equal to root on the host. |
+| `socket` (default) | not set, or `unix://<path>` | Host daemon, as siblings | None | The Compose file mounts `/var/run/docker.sock` and adds the socket group to the gateway user. Socket access is equal to root on the host. The gateway enforces the container policy (section 5.4.3). |
+| `tcp` | `tcp://<host>:<port>` without `DOCKER_TLS_VERIFY` | The daemon that also runs the gateway, as siblings | None | For a daemon that the gateway reaches over TCP, for example through a user-supplied relay or filter. The gateway must run on the same daemon, because it joins server networks (section 5.4.2). TCP access is equal to root on the host. |
 | `dind` | `tcp://dind:2376` with TLS | Separate daemon in a sidecar | The `docker:dind` sidecar runs privileged. Sysbox (`runtime: sysbox-runc`) removes this need. | Separate image cache and networks. Host paths are not visible. HTTP servers use published ports (section 5.4.5). |
 | `none` | not set | n/a | n/a | Remote servers only. The wizard hides local server kinds. |
 
-The gateway detects the mode at startup from the environment and from a `GET /_ping` call. The top status bar shows the mode.
+"Socket modes" in this document means `socket` and `tcp`: in both, MCP containers run as siblings of the gateway on the host daemon.
+
+The gateway detects the mode at startup from the environment and from a `GET /_ping` call. Without `DOCKER_HOST`, it uses `/var/run/docker.sock` when that file exists, and else the mode is `none`. To turn off local servers, do not mount the socket and do not set `DOCKER_HOST`. The top status bar shows the mode.
+
+Rejected option: a filtering socket proxy (Tecnativa `docker-socket-proxy`) in front of the host socket. It limits API sections, but not container options, so a gateway that can create containers can still take the host. It added a service, an internal network, and a 10 min idle limit on attach streams for little protection. Users who want a filter can put one in front of the daemon and use `tcp` mode.
 
 Rejected option: the mcpx all-in-one image, which runs `dockerd` inside the gateway container. That design puts a privileged daemon in the same container as the internet-facing process.
 
@@ -224,7 +228,8 @@ Facts from the Docker research:
 - `docker:dind` generates TLS certificates and listens on port 2376 when `DOCKER_TLS_CERTDIR` is set. Current stable tag: `29.10.1-dind` (2026-11-24).
 - Rootless dind (`docker:dind-rootless`) still requires `--privileged`, per the Docker rootless documentation.
 - Sysbox runs Docker in a container without `--privileged`. The host must have Sysbox installed.
-- Tecnativa `docker-socket-proxy` (Docker Hub tag `3.4`; the GitHub release `v0.6.0` is not a Docker Hub tag) allows API sections with environment flags. It controls `/exec` separately from container endpoints. `/info` needs `INFO=1`, which is off by default.
+- Tecnativa `docker-socket-proxy` allows API sections with environment flags. It does not inspect container create options. `/info` needs `INFO=1`, which is off by default.
+- The gateway image runs as UID 65532. The host socket is usually owned by `root:docker` with mode 660 (on Docker Desktop and OrbStack, `root:root`), so the gateway user needs the socket group ID.
 
 ---
 
@@ -455,7 +460,7 @@ stateDiagram-v2
 #### 5.3.4 Health checks
 
 - Modern upstream: `server/discover` every 30 s when the server had no traffic in the last 30 s. Timeout 10 s.
-- The interval must stay below 10 min. The socket proxy cuts an attach stream after 10 min without traffic (HAProxy `timeout client` and `timeout server`, M0 spike 1).
+- The interval must stay below 10 min. A TCP proxy in front of the daemon can cut an attach stream without traffic; the Tecnativa proxy cut it after 10 min (HAProxy `timeout client` and `timeout server`, M0 spike 1).
 - Legacy upstream: `ping` on the same schedule.
 - Container upstream: Docker `die` and `oom` events cause an immediate state change.
 
@@ -470,7 +475,7 @@ When an upstream cannot send list-change notifications, the gateway refreshes it
 #### 5.4.1 Docker client
 
 - Library: the official Docker Go client `github.com/moby/moby/client` `v0.6.3` with `github.com/moby/moby/api` `v1.57.0`. `client.New(client.FromEnv)` reads `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, and `DOCKER_CERT_PATH`. API version negotiation is on.
-- At startup: `_ping`, `version`, and `info` (the socket proxy needs `INFO=1`). The top status bar shows the engine version, API version, and Docker mode.
+- At startup: `_ping`, `version`, and `info`. The top status bar shows the engine version, API version, and Docker mode.
 - The gateway subscribes to `GET /events` with a label filter and reconnects with backoff.
 
 #### 5.4.2 Docker objects owned by the gateway
@@ -856,7 +861,7 @@ Admin authentication:
 | Client to `/mcp` | Authenticated, input not trusted | Token per client, profile filter, Host and Origin validation, 4 MiB SDK body limit, bound MRTR state |
 | Gateway to upstream code | Partly trusted third-party code | Container policy (section 5.4.3), no host environment, network choice per server, read-only mounts by default |
 | Upstream metadata | Not trusted | The UI shows tool annotations as hints. The MCP spec says that clients must treat annotations as untrusted unless the server is trusted. |
-| Gateway to Docker daemon | Root-equivalent | Socket proxy limits API sections. `dind` mode moves containers to a separate daemon. |
+| Gateway to Docker daemon | Root-equivalent | `dind` mode moves containers to a separate daemon. |
 | Data at rest | Sensitive | Secrets encrypted. Token hashes only. Payload capture off by default. |
 
 The gateway never logs environment values, header values, or tokens. Code review checks this rule.
@@ -912,7 +917,7 @@ The pill always shows the state label, so color is never the only signal.
 
 ```text
 ┌───────────┬──────────────────────────────────────────────────────────────────────────────┐
-│ ◆ Signal- │ https://mcp.home.lan/mcp ⧉ │ MCP 2026-07-28 + legacy │ 🐳 socket-proxy · Engine  │
+│ ◆ Signal- │ https://mcp.home.lan/mcp ⧉ │ MCP 2026-07-28 + legacy │ 🐳 socket · Engine        │
 │   box     │ 29.10.1 · 9 containers │ ⏱ 3d 4h │ ● Live │            [⌕ Search] [◐] [admin ▾] │
 ├───────────┼──────────────────────────────────────────────────────────────────────────────┤
 │ ▦ Dash-   │                                                                              │
@@ -1227,7 +1232,6 @@ Accepted costs:
 | `gcr.io/distroless/static-debian13` | `nonroot`, pinned by digest | Gateway runtime base |
 | `node` | `26-slim` (Node.js 26.14.0 LTS), pinned by digest | npm runner for `package` servers |
 | `docker` | `29.10.1-dind`, pinned by digest | `dind` sidecar |
-| `tecnativa/docker-socket-proxy` | `3.4`, pinned by digest | Socket proxy |
 | `ghcr.io/astral-sh/uv` | Python variant, pinned by digest | PyPI runner |
 
 ---
@@ -1267,7 +1271,7 @@ Accepted costs:
 │   └── acceptance.sh            A1 to A9, Inspector, load, and shutdown against a Compose stack
 ├── deploy/
 │   ├── Dockerfile
-│   ├── compose.socket-proxy.yaml
+│   ├── compose.socket.yaml
 │   └── compose.dind.yaml
 └── docs/
     ├── TDS.md
@@ -1301,12 +1305,19 @@ Package dependencies (acyclic; an arrow means "imports"):
 
 In `socket` mode, the gateway user needs the group of the Docker socket. The Compose file sets `group_add` with the socket GID.
 
-### 9.2 Compose: `socket-proxy` mode
+### 9.2 Compose: `socket` mode
 
 ```yaml
-# Signalbox with the host Docker socket behind a filtering proxy ("socket-proxy" mode).
+# Signalbox with the host Docker socket mounted into the gateway ("socket" mode).
+#
+# DOCKER_GID must be the group ID of the Docker socket as the daemon sees it. Read it with:
+#   docker run --rm -v /var/run/docker.sock:/s busybox stat -c %g /s
+# Socket access is equal to root on the host (TDS 4.2).
+#
+# Other Docker modes:
+#   - TCP: remove the socket volume and group_add, and set DOCKER_HOST to tcp://<host>:<port>.
+#   - None (remote servers only): remove the socket volume and group_add.
 services:
-  # The gateway. It reaches the Docker API only through docker-proxy.
   signalbox:
     image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
     init: true
@@ -1317,35 +1328,17 @@ services:
     ports: ["127.0.0.1:${SIGNALBOX_HOST_PORT:-8080}:8080"]
     environment:
       SIGNALBOX_PUBLIC_URL: ${SIGNALBOX_PUBLIC_URL:-http://localhost:8080}
-      DOCKER_HOST: tcp://docker-proxy:2375
-    volumes: ["signalbox-data:/data"]
-    networks: [default, docker-api]
-    depends_on: [docker-proxy]
-  # The Docker socket proxy. The flags below decide which API groups the gateway can use.
-  docker-proxy:
-    image: tecnativa/docker-socket-proxy:3.4@sha256:176254e4ac5b6d95baa498748b832b7473708154724c5208fbb788efa38a5c28
-    restart: unless-stopped
-    environment:
-      # M0 spike 1 checked this list. EXEC=0 blocks /exec/{id}/start (403).
-      INFO: 1
-      CONTAINERS: 1
-      IMAGES: 1
-      NETWORKS: 1
-      VOLUMES: 1
-      EVENTS: 1
-      POST: 1
-      EXEC: 0
-    # The :ro flag does not make the API read-only. The proxy flags control the API.
-    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
-    networks: [docker-api]
-networks:
-  default: {}
-  docker-api: { internal: true }
+    # The gateway runs as UID 65532; the socket group lets it use the socket.
+    group_add: ["${DOCKER_GID:?set DOCKER_GID to the group ID of the Docker socket}"]
+    volumes:
+      - signalbox-data:/data
+      # The :ro flag does not make the Docker API read-only.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
 volumes:
   signalbox-data: {}
 ```
 
-The `:ro` flag on the socket mount does not make the API read-only. The proxy flags control the API.
+The `:ro` flag on the socket mount does not make the API read-only. Compose stops with an error when `DOCKER_GID` is not set, because a wrong group makes every Docker call fail with a permission error.
 
 Both Compose files read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL` from the Compose environment (shell or `--env-file`). `ghcr.io/OWNER/signalbox:0.1.0` is a placeholder until an image is published. `stop_grace_period: 50s` covers the worst-case shutdown: HTTP drain, container stop, and telemetry flush, up to 15 s each. `restart: unless-stopped` can start the gateway before Docker after a host restart; the gateway then retries the connection and removes orphans when it connects.
 
@@ -1442,12 +1435,12 @@ All other settings live in the database and in the UI.
 | Attach transport | Demux, large messages, stream end, half-close | `go test` with recorded attach streams, plus an integration test with a real daemon |
 | Dual-era downstream | Modern client and legacy client against the gateway: list, call, prompts, resources, notifications, MRTR | go-sdk `Client` with a modern version and with `ClientSessionOptions.ProtocolVersion` set to `2025-11-25`, against a gateway with the `echo-mcp` fixture upstreams |
 | API contract | `web/openapi.json` and `web/src/api/gen` match the Go types | `scripts/check.sh` regenerates both and fails on a diff |
-| Upstream eras | Gateway against modern and legacy `echo-mcp` servers, stdio and HTTP | Integration tests with Docker (`scripts/integration.sh`: `go test -tags integration` in a container, through a socket proxy) |
-| Docker modes | `socket-proxy` and `dind` Compose stacks | `scripts/acceptance.sh <mode>`: builds the image, starts the stack with an `echo-remote` server, then runs the Playwright suite, the Go stack suite (`test/acceptance`: A1, A2, A4 including the database files, A6, A9), a gateway kill and restart (A7: old container IDs gone, servers `Ready`), the Inspector check, the load smoke (socket-proxy only), and a shutdown leftover check |
+| Upstream eras | Gateway against modern and legacy `echo-mcp` servers, stdio and HTTP | Integration tests with Docker (`scripts/integration.sh`: `go test -tags integration` in a container with the Docker socket mounted) |
+| Docker modes | `socket` and `dind` Compose stacks | `scripts/acceptance.sh <mode>`: builds the image, starts the stack with an `echo-remote` server, then runs the Playwright suite, the Go stack suite (`test/acceptance`: A1, A2, A4 including the database files, A6, A9), a gateway kill and restart (A7: old container IDs gone, servers `Ready`), the Inspector check, the load smoke (socket only), and a shutdown leftover check |
 | Interoperability | External client | MCP Inspector `2.18.0` CLI mode against `/mcp` |
 | UI | Wizard for each kind, profile editor, live dashboard updates | Playwright with the gateway and fixture servers |
 | Accessibility | Main screens | Playwright with an axe-core check |
-| Load smoke | 100 concurrent tool calls across 3 servers | `test/load`, run by `scripts/acceptance.sh socket-proxy` in a container on the stack network (host port forwarding on OrbStack adds 200 ms to 1 s stalls). 300 mixed calls, then 300 direct and 300 gateway calls to the remote echo server. Fails on a lost call, a missing call record, or a p95 overhead of 20 ms or more. |
+| Load smoke | 100 concurrent tool calls across 3 servers | `test/load`, run by `scripts/acceptance.sh socket` in a container on the stack network (host port forwarding on OrbStack adds 200 ms to 1 s stalls). 300 mixed calls, then 300 direct and 300 gateway calls to the remote echo server. Fails on a lost call, a missing call record, or a p95 overhead of 20 ms or more. |
 
 The `echo-mcp` fixture is a small MCP server in this repository. It is written in Go with go-sdk, supports both eras, both transports, elicitation through MRTR, list changes on command, and slow or failing tools.
 
@@ -1481,7 +1474,7 @@ Exit: each spike has a pass result or a recorded design change.
 
 - Downstream: dual-era endpoint, token auth, profiles, tools, prompts, resources, change notifications, MRTR for modern upstreams.
 - Upstream: all four kinds, era detection, state machine, health checks, capability cache.
-- Docker: `socket-proxy`, `socket`, `dind`, and `none` modes, container policy, reconciliation, logs, image pull progress.
+- Docker: `socket`, `tcp`, `dind`, and `none` modes, container policy, reconciliation, logs, image pull progress.
 - UI: shell, Dashboard, Topology, Servers, Server detail (without "Try tool"), Add server wizard (without snippet prefill), Clients, Profiles, Activity, Settings, first run.
 - Data: SQLite, secrets, call records, retention.
 
@@ -1534,7 +1527,7 @@ M1 build order. Each slice ends in a working, tested state.
 | --- | --- | --- |
 | Popular clients still use the legacy era (confirmed: Cursor and VS Code, M0 spike 4) | Legacy path carries much of the traffic | Sessionful legacy serving in M1 |
 | Older stdio servers ignore `server/discover` (observed in M0 spike 1) | Connect hangs | Stdio kinds connect legacy first (section 5.3.2) |
-| Docker API access is equal to host root | A gateway compromise takes the host | `socket-proxy` limits API sections. `dind` with Sysbox isolates containers. Container policy blocks privileged options. |
+| Docker API access is equal to host root | A gateway compromise takes the host | `dind` with Sysbox isolates containers. Container policy blocks privileged options. The `socket` and `tcp` modes do not protect the host from a compromised gateway. |
 | go-sdk changes between minor versions (it uses `mcpgodebug` flags to phase out old behavior) | Rework | Pin exact versions. Read the release notes and upgrade with the integration suite. |
 | go-sdk gets new MCP features later than the TypeScript SDK | Some spec features wait | The design uses only features that go-sdk `v1.9.0` has. |
 | A future client requires OAuth | That client cannot connect before M3 | M3 adds the authorization server. M0 spike 4 found that all five main clients accept static headers. |
@@ -1547,7 +1540,7 @@ M1 build order. Each slice ends in a working, tested state.
 | --- | --- | --- |
 | Product name | Decided: Signalbox | n/a |
 | Engine language | Decided: Go (section 7.0) | n/a |
-| Default Docker mode | Decided: `socket-proxy` | n/a |
+| Default Docker mode | Decided: `socket` (the filtering proxy was removed, section 4.2) | n/a |
 | Downstream OAuth timing | Decided: M3. M0 spike 4 found no primary client that needs OAuth. | n/a |
 | UI framework | Decided: React | n/a |
 
