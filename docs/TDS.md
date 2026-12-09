@@ -263,7 +263,7 @@ flowchart TB
 
 | Component | Responsibility |
 | --- | --- |
-| HTTP server | One port. Routes `/mcp`, `/api/v1/*`, `/api/v1/live`, `/healthz`, `/readyz`, and the static UI. M2 adds `/metrics`. |
+| HTTP server | One port. Routes `/mcp`, `/api/v1/*`, `/api/v1/live`, `/healthz`, `/readyz`, and the static UI. Hashed UI assets are cached for one year; text files (JavaScript, CSS, HTML, SVG) are sent gzip-compressed when the client accepts gzip. M2 adds `/metrics`. |
 | Era router | Sends each `/mcp` request to the modern handler or the legacy handler (section 5.2.1). |
 | Modern handler | go-sdk `StreamableHTTPHandler` with `Stateless: true`. Serves `2026-07-28`. Each request gets a temporary session. |
 | Legacy handler | go-sdk `StreamableHTTPHandler` with `Stateless: false`. Serves `2025-11-25` and earlier with `initialize` sessions. |
@@ -654,7 +654,7 @@ SSE protocol (`GET /api/v1/live`):
 
 #### 5.6.4 Charts and retention
 
-- Charts for 1 h, 24 h, and 7 d query `call_records` with indexes on `(started_at)`, `(client_id, started_at)`, and `(server_id, started_at)`. The p95 comes from a sorted query.
+- Charts for 1 h, 24 h, and 7 d query `call_records` with indexes on `(started_at)`, `(client_id, started_at)`, and `(server_id, started_at)`. The API reads the matching rows of the window and computes the counts and the nearest-rank p95 in Go from the sorted durations.
 - Retention: call records 14 d, activity 90 d. A cleanup job runs every hour.
 
 #### 5.6.5 Metrics and tracing
@@ -665,7 +665,7 @@ SSE protocol (`GET /api/v1/live`):
 
 ### 5.7 Persistence
 
-- File: `/data/signalbox.db`. WAL mode, `synchronous=NORMAL`, `busy_timeout=5000`, `foreign_keys=ON`. One writer connection (`SetMaxOpenConns(1)` on the write pool) serializes writes from the call recorder and the admin API. A second pool serves reads.
+- File: `/data/signalbox.db`. WAL mode, `synchronous=NORMAL`, `busy_timeout=5000`, `foreign_keys=ON`. One writer connection (`SetMaxOpenConns(1)` on the write pool) serializes writes from the call recorder and the admin API. A second pool of 8 connections serves reads and keeps all of them open between queries. Settings are read from an in-memory copy that the store loads at startup and updates after each committed write.
 - Driver `modernc.org/sqlite` (pure Go, no cgo). goose migrations, embedded in the binary, run at startup. sqlc generates type-safe query code from SQL files.
 
 | Table | Content |
