@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +14,8 @@ type FormActionBarProps = {
   submitLabel?: string;
   /** True when the submit button stays enabled without changes, for a form that creates an item. */
   allowPristineSubmit?: boolean;
+  /** Extra buttons between Cancel and the submit button, for example "Save and restart". */
+  extraActions?: ReactNode;
   /** Extra classes, for example a negative margin that lines the bar up with a padded parent. */
   className?: string;
 };
@@ -29,6 +32,7 @@ export function FormActionBar({
   onCancel,
   submitLabel = "Save",
   allowPristineSubmit = false,
+  extraActions,
   className,
 }: FormActionBarProps) {
   return (
@@ -44,6 +48,7 @@ export function FormActionBar({
       <Button type="button" variant="outline" disabled={!dirty || saving} onClick={onCancel}>
         Cancel
       </Button>
+      {extraActions}
       <Button type="submit" disabled={saving || (!dirty && !allowPristineSubmit)}>
         {submitLabel}
       </Button>
