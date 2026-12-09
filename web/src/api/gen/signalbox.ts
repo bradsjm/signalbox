@@ -191,6 +191,32 @@ export interface ClientWithToken {
   tokenPrefix: string;
 }
 
+export interface ConsoleError {
+  code?: number;
+  data?: unknown;
+  message: string;
+}
+
+export type ConsoleResultOutcome = typeof ConsoleResultOutcome[keyof typeof ConsoleResultOutcome];
+
+
+export const ConsoleResultOutcome = {
+  ok: 'ok',
+  tool_error: 'tool_error',
+  protocol_error: 'protocol_error',
+  timeout: 'timeout',
+  input_required: 'input_required',
+} as const;
+
+export type ConsoleResultResult = {[key: string]: unknown};
+
+export interface ConsoleResult {
+  durationMs: number;
+  error?: ConsoleError;
+  outcome: ConsoleResultOutcome;
+  result?: ConsoleResultResult;
+}
+
 export type ContainerRuntimeNetwork = typeof ContainerRuntimeNetwork[keyof typeof ContainerRuntimeNetwork];
 
 
@@ -531,6 +557,14 @@ export interface PromptInfo {
   title?: string;
 }
 
+export type PromptPreviewBodyArguments = {[key: string]: string};
+
+export interface PromptPreviewBody {
+  arguments?: PromptPreviewBodyArguments;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface PruneResult {
   containers: number;
   networks: number;
@@ -541,6 +575,11 @@ export interface ResourceInfo {
   description?: string;
   mimeType?: string;
   name: string;
+  uri: string;
+}
+
+export interface ResourceReadBody {
+  /** @minLength 1 */
   uri: string;
 }
 
@@ -835,6 +874,18 @@ export type TestStreamEvent = {
   /** The retry time in milliseconds. */
   retry?: number;
 };
+
+export type ToolCallBodyArguments = {[key: string]: unknown};
+
+export type ToolCallBodyInputResponses = {[key: string]: unknown};
+
+export interface ToolCallBody {
+  arguments?: ToolCallBodyArguments;
+  inputResponses?: ToolCallBodyInputResponses;
+  /** @minLength 1 */
+  name: string;
+  requestState?: string;
+}
 
 export interface ToolSettingsInputBody {
   enabled: boolean;
@@ -4063,6 +4114,152 @@ export function useGetServerCapabilities<TData = Awaited<ReturnType<typeof getSe
 
 
 
+export const getPreviewServerPromptUrl = (id: string,) => {
+
+
+
+
+  return `/servers/${id}/prompts/get`
+}
+
+/**
+ * @summary Get one upstream prompt directly
+ */
+export const previewServerPrompt = async (id: string,
+    promptPreviewBody: PromptPreviewBody, options?: Parameters<typeof apiFetch>[1]): Promise<ConsoleResult> => {
+
+  return apiFetch<ConsoleResult>(getPreviewServerPromptUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(promptPreviewBody)
+  }
+);}
+
+
+
+
+
+export const getPreviewServerPromptMutationKey = () => ['previewServerPrompt'] as const;
+
+export const getPreviewServerPromptMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewServerPrompt>>, TError,PreviewServerPromptMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewServerPrompt>>, TError,PreviewServerPromptMutationVariables, TContext> => {
+
+const mutationKey = getPreviewServerPromptMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewServerPrompt>>, PreviewServerPromptMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  previewServerPrompt(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewServerPromptMutationResult = NonNullable<Awaited<ReturnType<typeof previewServerPrompt>>>
+    export type PreviewServerPromptMutationBody = PromptPreviewBody
+    export type PreviewServerPromptMutationError = ErrorType<ErrorModel>
+    export type PreviewServerPromptMutationVariables = {id: string;data: PromptPreviewBody}
+
+    /** @summary Get one upstream prompt directly */
+export const usePreviewServerPrompt = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewServerPrompt>>, TError,PreviewServerPromptMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewServerPrompt>>,
+        TError,
+        PreviewServerPromptMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPreviewServerPromptMutationOptions(options), queryClient);
+    }
+
+export const getReadServerResourceUrl = (id: string,) => {
+
+
+
+
+  return `/servers/${id}/resources/read`
+}
+
+/**
+ * @summary Read one upstream resource directly
+ */
+export const readServerResource = async (id: string,
+    resourceReadBody: ResourceReadBody, options?: Parameters<typeof apiFetch>[1]): Promise<ConsoleResult> => {
+
+  return apiFetch<ConsoleResult>(getReadServerResourceUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(resourceReadBody)
+  }
+);}
+
+
+
+
+
+export const getReadServerResourceMutationKey = () => ['readServerResource'] as const;
+
+export const getReadServerResourceMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof readServerResource>>, TError,ReadServerResourceMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof readServerResource>>, TError,ReadServerResourceMutationVariables, TContext> => {
+
+const mutationKey = getReadServerResourceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof readServerResource>>, ReadServerResourceMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  readServerResource(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReadServerResourceMutationResult = NonNullable<Awaited<ReturnType<typeof readServerResource>>>
+    export type ReadServerResourceMutationBody = ResourceReadBody
+    export type ReadServerResourceMutationError = ErrorType<ErrorModel>
+    export type ReadServerResourceMutationVariables = {id: string;data: ResourceReadBody}
+
+    /** @summary Read one upstream resource directly */
+export const useReadServerResource = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof readServerResource>>, TError,ReadServerResourceMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof readServerResource>>,
+        TError,
+        ReadServerResourceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReadServerResourceMutationOptions(options), queryClient);
+    }
+
 export const getRestartServerUrl = (id: string,) => {
 
 
@@ -4277,6 +4474,79 @@ export const useStopServer = <TError = ErrorType<ErrorModel>,
         TContext
       > => {
       return useMutation(getStopServerMutationOptions(options), queryClient);
+    }
+
+export const getCallServerToolUrl = (id: string,) => {
+
+
+
+
+  return `/servers/${id}/tools/call`
+}
+
+/**
+ * @summary Call one upstream tool directly, without profiles or telemetry
+ */
+export const callServerTool = async (id: string,
+    toolCallBody: ToolCallBody, options?: Parameters<typeof apiFetch>[1]): Promise<ConsoleResult> => {
+
+  return apiFetch<ConsoleResult>(getCallServerToolUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(toolCallBody)
+  }
+);}
+
+
+
+
+
+export const getCallServerToolMutationKey = () => ['callServerTool'] as const;
+
+export const getCallServerToolMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof callServerTool>>, TError,CallServerToolMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof callServerTool>>, TError,CallServerToolMutationVariables, TContext> => {
+
+const mutationKey = getCallServerToolMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof callServerTool>>, CallServerToolMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  callServerTool(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CallServerToolMutationResult = NonNullable<Awaited<ReturnType<typeof callServerTool>>>
+    export type CallServerToolMutationBody = ToolCallBody
+    export type CallServerToolMutationError = ErrorType<ErrorModel>
+    export type CallServerToolMutationVariables = {id: string;data: ToolCallBody}
+
+    /** @summary Call one upstream tool directly, without profiles or telemetry */
+export const useCallServerTool = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof callServerTool>>, TError,CallServerToolMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof callServerTool>>,
+        TError,
+        CallServerToolMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCallServerToolMutationOptions(options), queryClient);
     }
 
 export const getUpdateToolSettingsUrl = (id: string,

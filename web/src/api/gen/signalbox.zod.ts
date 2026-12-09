@@ -1174,6 +1174,61 @@ export const GetServerCapabilitiesResponse = zod.object({
 
 
 /**
+ * @summary Get one upstream prompt directly
+ */
+export const PreviewServerPromptParams = zod.object({
+  "id": zod.string()
+})
+
+export const previewServerPromptBodyNameMin = 1;
+
+
+
+export const PreviewServerPromptBody = zod.object({
+  "arguments": zod.record(zod.string(), zod.string()).optional(),
+  "name": zod.string().min(previewServerPromptBodyNameMin)
+})
+
+export const PreviewServerPromptResponse = zod.object({
+  "durationMs": zod.int(),
+  "error": zod.object({
+  "code": zod.int().optional(),
+  "data": zod.unknown().optional(),
+  "message": zod.string()
+}).optional(),
+  "outcome": zod.enum(['ok', 'tool_error', 'protocol_error', 'timeout', 'input_required']),
+  "result": zod.record(zod.string(), zod.unknown()).optional()
+})
+
+
+/**
+ * @summary Read one upstream resource directly
+ */
+export const ReadServerResourceParams = zod.object({
+  "id": zod.string()
+})
+
+export const readServerResourceBodyUriMin = 1;
+
+
+
+export const ReadServerResourceBody = zod.object({
+  "uri": zod.string().min(readServerResourceBodyUriMin)
+})
+
+export const ReadServerResourceResponse = zod.object({
+  "durationMs": zod.int(),
+  "error": zod.object({
+  "code": zod.int().optional(),
+  "data": zod.unknown().optional(),
+  "message": zod.string()
+}).optional(),
+  "outcome": zod.enum(['ok', 'tool_error', 'protocol_error', 'timeout', 'input_required']),
+  "result": zod.record(zod.string(), zod.unknown()).optional()
+})
+
+
+/**
  * @summary Restart an enabled server
  */
 export const RestartServerParams = zod.object({
@@ -1455,6 +1510,36 @@ export const StopServerResponse = zod.object({
   "state": zod.string()
 }),
   "updatedAt": zod.iso.datetime({"offset":true})
+})
+
+
+/**
+ * @summary Call one upstream tool directly, without profiles or telemetry
+ */
+export const CallServerToolParams = zod.object({
+  "id": zod.string()
+})
+
+export const callServerToolBodyNameMin = 1;
+
+
+
+export const CallServerToolBody = zod.object({
+  "arguments": zod.record(zod.string(), zod.unknown()).optional(),
+  "inputResponses": zod.record(zod.string(), zod.unknown()).optional(),
+  "name": zod.string().min(callServerToolBodyNameMin),
+  "requestState": zod.string().optional()
+})
+
+export const CallServerToolResponse = zod.object({
+  "durationMs": zod.int(),
+  "error": zod.object({
+  "code": zod.int().optional(),
+  "data": zod.unknown().optional(),
+  "message": zod.string()
+}).optional(),
+  "outcome": zod.enum(['ok', 'tool_error', 'protocol_error', 'timeout', 'input_required']),
+  "result": zod.record(zod.string(), zod.unknown()).optional()
 })
 
 
