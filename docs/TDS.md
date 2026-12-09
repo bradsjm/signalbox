@@ -1132,7 +1132,7 @@ Decision: the engine is **Go**. The UI is React. This section keeps the comparis
 
 The engine (MCP processing, Docker control, store, admin API) could use Node.js, Go, or Rust. The MCP SDK page lists the TypeScript, Go, and Rust SDKs as Tier 1. The workload is I/O-bound with few clients, so raw speed did not decide the choice.
 
-| Factor | Node.js (TypeScript SDK `2.4.0`) | Go (go-sdk `v1.9.0`, Go 1.27.4) | Rust (`rmcp` 3.12.1) |
+| Factor | Node.js (TypeScript SDK `2.4.0`) | Go (go-sdk `v1.9.0`, Go 1.27.5) | Rust (`rmcp` 3.12.1) |
 | --- | --- | --- | --- |
 | Modern and legacy serving | `createMcpHandler` for modern, sessionful transport for legacy, `isLegacyRequest` router | Streamable HTTP serves `2026-07-28` only with `Stateless: true`. Stateful mode serves legacy only. Thus two handlers and a router, as in Node.js. | One Streamable HTTP server: modern requests are stateless, and `legacy_session_mode` (default on) keeps `initialize` sessions |
 | Upstream era detection | `versionNegotiation: { mode: 'auto' }` | `Client.Connect` tries `server/discover`, then falls back to `initialize` | `ClientLifecycleMode::Auto` |
@@ -1167,7 +1167,7 @@ Accepted costs:
 
 | Item | Version | Reason |
 | --- | --- | --- |
-| Go | 1.27.4 | Current stable. go-sdk `v1.9.0` needs Go 1.25 or later. |
+| Go | 1.27.5 | Current stable. go-sdk `v1.9.0` needs Go 1.25 or later. |
 | golangci-lint | 2.15.0 | Go lint |
 | sqlc | 1.31.1 | Generates Go query code from SQL. Run with `go tool`. |
 | Bun | 1.4.5 | Package manager and script runner for the web app only |
@@ -1222,7 +1222,7 @@ Accepted costs:
 
 | Image | Tag | Use |
 | --- | --- | --- |
-| `golang` | `1.27.4`, pinned by digest | Build stage for the gateway |
+| `golang` | `1.27.5`, pinned by digest | Build stage for the gateway |
 | `oven/bun` | `1.4.5`, pinned by digest | Build stage for the web app |
 | `gcr.io/distroless/static-debian13` | `nonroot`, pinned by digest | Gateway runtime base |
 | `node` | `26-slim` (Node.js 26.14.0 LTS), pinned by digest | npm runner for `package` servers |
