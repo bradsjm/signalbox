@@ -21,8 +21,8 @@ const SEPARATOR_OPTIONS: SegmentedOption<"__" | "-">[] = [
   { value: "-", label: "server-tool" },
 ];
 
+import { FormActionBar } from "@/components/form-action-bar";
 import { zodCheck } from "@/lib/zod-check";
-import { SettingsFooter } from "./settings-footer";
 import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
 
 /** Message that a public URL with the wrong format shows. */
@@ -253,7 +253,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
       <div className="p-4">
         <form.Subscribe selector={(state) => !state.isDefaultValue}>
           {(dirty) => (
-            <SettingsFooter
+            <FormActionBar
               dirty={dirty}
               saving={saving}
               onCancel={() => {

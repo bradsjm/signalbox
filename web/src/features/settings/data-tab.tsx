@@ -1,11 +1,11 @@
 import { useForm } from "@tanstack/react-form";
 import { useGetSettings } from "@/api/gen/signalbox";
 import { FieldShell } from "@/components/field-shell";
+import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { SettingsFooter } from "./settings-footer";
 import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
 
 /** Payload capture form: one switch with the standard settings footer and the backup note. */
@@ -43,7 +43,7 @@ function DataForm({ settings }: SettingsFormProps) {
         To back up Signalbox, copy the /data volume. Keep SIGNALBOX_MASTER_KEY in a separate place.
       </p>
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <SettingsFooter dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
+        {(dirty) => <FormActionBar dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
       </form.Subscribe>
     </form>
   );

@@ -8,6 +8,7 @@ import {
   type LucideIcon,
   TriangleAlert,
 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { type StateIcon, type StateTone, stateDisplay } from "@/lib/state-display";
 import { cn } from "@/lib/utils";
 
@@ -22,17 +23,14 @@ const ICONS: Record<StateIcon, LucideIcon> = {
   "triangle-alert": TriangleAlert,
 };
 
-/** Semantic pill tones mixed in oklab for WCAG 2.2 AA contrast in light and dark modes. */
-const TONES: Record<StateTone, string> = {
-  success:
-    "bg-[color-mix(in_oklab,var(--success)_13%,transparent)] text-success border-[color-mix(in_oklab,var(--success)_24%,transparent)]",
-  info: "bg-[color-mix(in_oklab,var(--primary)_13%,transparent)] text-link border-[color-mix(in_oklab,var(--primary)_24%,transparent)]",
-  warning:
-    "bg-[color-mix(in_oklab,var(--warning)_14%,transparent)] text-warning border-[color-mix(in_oklab,var(--warning)_26%,transparent)]",
-  danger:
-    "bg-[color-mix(in_oklab,var(--destructive)_13%,transparent)] text-destructive border-[color-mix(in_oklab,var(--destructive)_24%,transparent)]",
-  neutral: "bg-muted text-muted-foreground border-border",
-};
+/** Badge variant for each state tone, so state pills share the badge status colours. */
+const VARIANTS = {
+  success: "success",
+  info: "info",
+  warning: "warning",
+  danger: "destructive",
+  neutral: "neutral",
+} as const satisfies Record<StateTone, string>;
 
 /** Props of `StatePill`. */
 type StatePillProps = {
@@ -52,28 +50,15 @@ export function StatePill({ state, healthy }: StatePillProps) {
   const BadgeIcon = display.badge ? ICONS[display.badge.icon] : undefined;
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5">
-      <span
-        className={cn(
-          "inline-flex min-h-5.5 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap",
-          TONES[display.tone],
-        )}
-      >
-        <Icon
-          className={cn("size-3 shrink-0", display.spin && "motion-safe:animate-spin")}
-          aria-hidden="true"
-        />
+      <Badge variant={VARIANTS[display.tone]}>
+        <Icon className={cn(display.spin && "motion-safe:animate-spin")} aria-hidden="true" />
         {display.label}
-      </span>
+      </Badge>
       {display.badge && BadgeIcon ? (
-        <span
-          className={cn(
-            "inline-flex min-h-5.5 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap",
-            TONES[display.badge.tone],
-          )}
-        >
-          <BadgeIcon className="size-3 shrink-0" aria-hidden="true" />
+        <Badge variant={VARIANTS[display.badge.tone]}>
+          <BadgeIcon aria-hidden="true" />
           {display.badge.label}
-        </span>
+        </Badge>
       ) : null}
     </span>
   );

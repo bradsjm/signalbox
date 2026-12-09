@@ -9,8 +9,17 @@
 // Contract: `compactCount` shortens counts of 1000 and more to a `k` value with at most one
 // decimal and leaves smaller counts whole. Defect: a wrong boundary or rounding misstates the
 // token estimate of a profile in the summary card (for example 999 as 1k, or 10049 as 10.0k).
+// Contract: `errorRateTone` is undefined below 1% or without calls, `warning` from 1%, and
+// `danger` from 5%. Defect: a wrong boundary colours a healthy server red, or leaves a failing
+// server uncoloured in the Servers grid and on the dashboard.
 import { describe, expect, it } from "vitest";
-import { compactCount, formatErrorRate, formatLatency, formatUptime } from "./format";
+import {
+  compactCount,
+  errorRateTone,
+  formatErrorRate,
+  formatLatency,
+  formatUptime,
+} from "./format";
 
 describe("formatUptime", () => {
   it("switches units at 60 minutes and 24 hours", () => {
@@ -56,5 +65,16 @@ describe("formatLatency", () => {
     expect(formatLatency(1000)).toBe("1.0 s");
     expect(formatLatency(1250)).toBe("1.3 s");
     expect(formatLatency(15400)).toBe("15.4 s");
+  });
+});
+
+describe("errorRateTone", () => {
+  it("colours the share from 1% and turns to danger at 5%", () => {
+    expect(errorRateTone(0, 0)).toBeUndefined();
+    expect(errorRateTone(1000, 9)).toBeUndefined();
+    expect(errorRateTone(100, 1)).toBe("warning");
+    expect(errorRateTone(1000, 49)).toBe("warning");
+    expect(errorRateTone(20, 1)).toBe("danger");
+    expect(errorRateTone(3, 3)).toBe("danger");
   });
 });

@@ -11,6 +11,7 @@ import {
   ChartTooltipContent,
 } from "@/components/ui/chart";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import { formatDateTime, formatLatency } from "@/lib/format";
 
 /** Statistics windows that the control offers, with their labels. */
 const WINDOWS: SegmentedOption<"1h" | "24h" | "7d">[] = [
@@ -63,8 +64,8 @@ function tickLabel(iso: string, window: string): string {
   /** Bucket start. */
   const date = new Date(iso);
   return window === "7d"
-    ? date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })
-    : date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    ? date.toLocaleDateString(undefined, { day: "numeric", month: "short" })
+    : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
 /**
@@ -95,14 +96,14 @@ export function CallsChart({ query }: CallsChartProps) {
   const tick = (iso: string) => tickLabel(iso, span);
   /** Formats the tooltip heading of the call chart: the bucket start and the total calls of the bucket. */
   const callsHeading = (iso: unknown, items: readonly { payload?: { calls?: number } }[]) =>
-    `${new Date(String(iso)).toLocaleString("en-GB")}, ${items[0]?.payload?.calls ?? 0} calls`;
+    `${formatDateTime(String(iso))}, ${items[0]?.payload?.calls ?? 0} calls`;
   /** Formats the tooltip heading of the p95 chart: the bucket start. */
-  const heading = (iso: unknown) => new Date(String(iso)).toLocaleString("en-GB");
+  const heading = (iso: unknown) => formatDateTime(String(iso));
   if (!stats) {
     return query.isError ? (
       <LoadError queries={[query]} className="min-h-48" />
     ) : (
-      <div className="h-48 animate-pulse rounded-md bg-muted" />
+      <div className="h-48 rounded-md bg-muted motion-safe:animate-pulse" />
     );
   }
   if (!stats.buckets?.some((bucket) => bucket.calls > 0)) {
@@ -111,14 +112,12 @@ export function CallsChart({ query }: CallsChartProps) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <figure className="sb-surface grid gap-2 p-4">
-        <figcaption className="text-sm font-semibold tracking-[-0.01em]">
-          Calls and errors
-        </figcaption>
+        <figcaption className="sb-heading">Calls and errors</figcaption>
         <ChartContainer config={CALLS_CONFIG} className="aspect-auto h-48 w-full">
           <BarChart data={rows} accessibilityLayer>
             <CartesianGrid vertical={false} />
             <XAxis dataKey="start" tickFormatter={tick} tickLine={false} minTickGap={24} />
-            <YAxis allowDecimals={false} width={32} />
+            <YAxis allowDecimals={false} width="auto" />
             <ChartTooltip content={<ChartTooltipContent labelFormatter={callsHeading} />} />
             <ChartLegend content={<ChartLegendContent />} />
             <Bar dataKey="ok" stackId="calls" fill="var(--color-ok)" isAnimationActive={false} />
@@ -132,14 +131,16 @@ export function CallsChart({ query }: CallsChartProps) {
         </ChartContainer>
       </figure>
       <figure className="sb-surface grid gap-2 p-4">
-        <figcaption className="text-sm font-semibold tracking-[-0.01em]">
-          p95 latency (ms)
-        </figcaption>
+        <figcaption className="sb-heading">p95 latency</figcaption>
         <ChartContainer config={P95_CONFIG} className="aspect-auto h-48 w-full">
           <LineChart data={rows} accessibilityLayer>
             <CartesianGrid vertical={false} />
             <XAxis dataKey="start" tickFormatter={tick} tickLine={false} minTickGap={24} />
-            <YAxis allowDecimals={false} width={40} />
+            <YAxis
+              allowDecimals={false}
+              width="auto"
+              tickFormatter={(ms: number) => formatLatency(ms)}
+            />
             <ChartTooltip content={<ChartTooltipContent labelFormatter={heading} />} />
             <Line
               dataKey="p95Ms"

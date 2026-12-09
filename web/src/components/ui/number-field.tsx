@@ -37,7 +37,7 @@ export function NumberStepper({
 }: NumberStepperProps) {
   return (
     <NumberFieldPrimitive.Root id={id} {...props} className={cn("inline-flex", className)}>
-      <NumberFieldPrimitive.Group className="inline-flex min-h-8.5 items-center overflow-hidden rounded-sm border border-input bg-card shadow-[inset_0_1px_0_var(--specular),0_1px_2px_rgb(0_0_0/0.04)] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/40 aria-invalid:border-destructive">
+      <NumberFieldPrimitive.Group className="inline-flex min-h-8.5 items-center overflow-hidden rounded-sm border border-input bg-card shadow-[inset_0_1px_0_var(--specular),0_1px_2px_rgb(0_0_0/0.04)] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/40 has-aria-invalid:border-destructive has-aria-invalid:ring-3 has-aria-invalid:ring-destructive/20">
         <NumberFieldPrimitive.Decrement
           aria-label="Decrease value"
           className="inline-flex size-8.5 shrink-0 cursor-pointer items-center justify-center border-r border-border text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"

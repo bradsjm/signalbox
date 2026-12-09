@@ -46,6 +46,59 @@ export function formatRelative(iso: string, now: number = Date.now()): string {
   return formatter.format(seconds, "second");
 }
 
+/** Date and time in the user's locale, for example "Dec 8, 2026, 21:45:07". */
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "medium",
+  hourCycle: "h23",
+});
+
+/** 24-hour wall-clock time with seconds, for example "21:45:07". */
+const clockFormat = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+/** 24-hour wall-clock time with milliseconds, for example "21:45:07.123", for log lines. */
+const preciseClockFormat = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  fractionalSecondDigits: 3,
+  hourCycle: "h23",
+});
+
+/**
+ * Formats an absolute date and time in the user's locale and time zone. Every absolute date in
+ * the UI uses this format, so tooltips, tables, and detail sheets agree.
+ */
+export function formatDateTime(iso: string): string {
+  return dateTimeFormat.format(new Date(iso));
+}
+
+/** Formats the local wall-clock time of a timestamp, with milliseconds when `precise` is true. */
+export function formatClock(iso: string, precise = false): string {
+  return (precise ? preciseClockFormat : clockFormat).format(new Date(iso));
+}
+
+/**
+ * Returns the status tone of an error share: `danger` from 5%, `warning` from 1%, and undefined
+ * below 1% or without calls. Tables and the dashboard colour error rates with it.
+ */
+export function errorRateTone(calls: number, errors: number): "danger" | "warning" | undefined {
+  if (calls === 0) {
+    return undefined;
+  }
+  /** Error share from 0 to 1. */
+  const share = errors / calls;
+  if (share >= 0.05) {
+    return "danger";
+  }
+  return share >= 0.01 ? "warning" : undefined;
+}
+
 /** Formats an error share as a percent with one decimal, or a hyphen when there were no calls. */
 export function formatErrorRate(calls: number, errors: number): string {
   return calls === 0 ? "-" : `${((errors / calls) * 100).toFixed(1)}%`;

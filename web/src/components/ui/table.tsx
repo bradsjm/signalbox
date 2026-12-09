@@ -1,10 +1,24 @@
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 
-/** Responsive table wrapper with calm hairline borders and tabular numbers. */
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+/**
+ * Responsive table wrapper with calm hairline borders and tabular numbers. The wrapper is the
+ * sideways scroll region; `containerProps` lets a caller make it a named, focusable region.
+ */
+function Table({
+  className,
+  containerProps,
+  ...props
+}: React.ComponentProps<"table"> & {
+  /** Attributes of the scrolling wrapper, for example `tabIndex` and `aria-label`. */
+  containerProps?: React.ComponentProps<"div">;
+}) {
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <div
+      data-slot="table-container"
+      {...containerProps}
+      className={cn("sb-scroll relative w-full overflow-x-auto", containerProps?.className)}
+    >
       <table
         data-slot="table"
         className={cn("w-full caption-bottom text-[0.8125rem] tabular-nums", className)}
@@ -50,13 +64,13 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   );
 }
 
-/** Single table row with calm hover highlight and selection state. */
+/** Single table row with calm hover highlight; `aria-current="true"` marks the row shown in a side inspector. */
 function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   return (
     <tr
       data-slot="table-row"
       className={cn(
-        "border-b border-border transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3.5%,transparent)] has-aria-expanded:bg-muted/40 data-[state=selected]:bg-[color-mix(in_oklab,var(--primary)_10%,transparent)]",
+        "border-b border-border transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3.5%,transparent)] has-aria-expanded:bg-muted/40 aria-[current=true]:bg-[color-mix(in_oklab,var(--primary)_10%,transparent)] aria-[current=true]:hover:bg-[color-mix(in_oklab,var(--primary)_12%,transparent)]",
         className,
       )}
       {...props}

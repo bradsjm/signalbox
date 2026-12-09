@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 
 /** Floating popover root built on Base UI Popover. */
 function Popover({ ...props }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />;
+  return <PopoverPrimitive.Root {...props} />;
 }
 
 /** Trigger that toggles the popover. */
@@ -27,7 +27,7 @@ function PopoverContent({
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
-            "z-50 flex w-80 origin-(--transform-origin) flex-col gap-3 rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-[inset_0_1px_0_var(--specular),0_12px_32px_rgb(0_0_0/0.2)] transition-[opacity,transform] duration-150 outline-none data-[ending-style]:scale-97 data-[ending-style]:opacity-0 data-[starting-style]:scale-97 data-[starting-style]:opacity-0",
+            "sb-pop-motion z-50 flex w-80 flex-col gap-3 rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-popover outline-none",
             className,
           )}
           {...props}

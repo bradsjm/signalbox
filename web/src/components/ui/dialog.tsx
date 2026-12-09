@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 /** Modal dialog root built on Base UI Dialog. */
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />;
+  return <DialogPrimitive.Root {...props} />;
 }
 
 /** Trigger that opens the dialog. */
@@ -33,7 +33,7 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/30 transition-opacity duration-150 supports-backdrop-filter:backdrop-blur-xs data-[ending-style]:opacity-0 data-[starting-style]:opacity-0",
+        "fixed inset-0 isolate z-50 bg-black/30 transition-opacity duration-150 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0",
         className,
       )}
       {...props}
@@ -56,7 +56,7 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-xl border border-border bg-popover p-6 text-sm text-popover-foreground shadow-[inset_0_1px_0_var(--specular),0_20px_48px_rgb(0_0_0/0.24)] transition-[opacity,transform] duration-150 outline-none sm:max-w-md data-[ending-style]:scale-97 data-[ending-style]:opacity-0 data-[starting-style]:scale-97 data-[starting-style]:opacity-0",
+          "sb-pop-motion fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 sb-scroll max-h-[calc(100svh-2rem)] gap-5 overflow-y-auto rounded-xl border border-border bg-popover p-6 text-sm text-popover-foreground shadow-modal outline-none sm:max-w-md",
           className,
         )}
         {...props}

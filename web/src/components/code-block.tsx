@@ -1,10 +1,5 @@
 import { useEffect, useState } from "react";
-import { createHighlighterCore, type HighlighterCore } from "shiki/core";
-import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
-import bashLang from "shiki/langs/bash.mjs";
-import jsonLang from "shiki/langs/json.mjs";
-import githubDarkDefault from "shiki/themes/github-dark-default.mjs";
-import githubLight from "shiki/themes/github-light.mjs";
+import type { HighlighterCore } from "shiki/core";
 import { CopyButton } from "@/components/copy-button";
 import { cn } from "@/lib/utils";
 
@@ -14,14 +9,26 @@ export type CodeLanguage = "json" | "bash" | "text";
 /** Shared singleton promise for the JS-engine Shiki highlighter with JSON and Bash grammars only. */
 let highlighterPromise: Promise<HighlighterCore> | undefined;
 
-/** Returns the lazily initialized fine-grained Shiki highlighter (no WASM required). */
+/**
+ * Returns the fine-grained Shiki highlighter (no WASM). Shiki loads in its own chunk on the first
+ * highlight, so pages with code blocks do not download it before the plain text shows.
+ */
 function getHighlighter(): Promise<HighlighterCore> {
   if (!highlighterPromise) {
-    highlighterPromise = createHighlighterCore({
-      themes: [githubLight, githubDarkDefault],
-      langs: [jsonLang, bashLang],
-      engine: createJavaScriptRegexEngine(),
-    });
+    highlighterPromise = Promise.all([
+      import("shiki/core"),
+      import("shiki/engine/javascript"),
+      import("shiki/langs/bash.mjs"),
+      import("shiki/langs/json.mjs"),
+      import("shiki/themes/github-dark-default.mjs"),
+      import("shiki/themes/github-light.mjs"),
+    ]).then(([core, engine, bash, json, dark, light]) =>
+      core.createHighlighterCore({
+        themes: [light.default, dark.default],
+        langs: [json.default, bash.default],
+        engine: engine.createJavaScriptRegexEngine(),
+      }),
+    );
   }
   return highlighterPromise;
 }
@@ -34,7 +41,7 @@ type CodeBlockProps = {
   language: CodeLanguage;
   /** Optional header label (e.g., `.mcp.json` or `Command`). */
   title?: string;
-  /** Optional heading ID referenced by an enclosing `aria-labelledby`. */
+  /** Heading ID referenced by an enclosing `aria-labelledby`; when set, the title renders as an `h3`. */
   titleId?: string;
   /** Accessible label for the integrated copy button; omit to hide the copy button. */
   copyLabel?: string;
@@ -98,10 +105,12 @@ export function CodeBlock({
     >
       {title || copyLabel ? (
         <div className="flex min-h-9 items-center justify-between gap-2 border-b border-border bg-muted/45 px-3 py-1.5">
-          {title ? (
-            <span id={titleId} className="font-mono text-xs font-medium text-muted-foreground">
+          {title && titleId ? (
+            <h3 id={titleId} className="font-mono text-xs font-medium text-muted-foreground">
               {title}
-            </span>
+            </h3>
+          ) : title ? (
+            <span className="font-mono text-xs font-medium text-muted-foreground">{title}</span>
           ) : (
             <span />
           )}

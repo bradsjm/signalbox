@@ -37,6 +37,32 @@ const DISPLAY: Record<string, Omit<StateDisplay, "badge">> = {
   Stopping: { label: "Stopping", icon: "circle-pause", tone: "neutral", spin: false },
 };
 
+/** Fields of a server that decide whether it needs the admin; the API `Server` type has them. */
+type AttentionSubject = {
+  /** False when the admin stopped the server. */
+  enabled: boolean;
+  /** Supervisor state and health. */
+  status: { state: string; healthy: boolean };
+};
+
+/**
+ * Returns true when an enabled server needs the admin: it failed, it needs authentication or
+ * configuration, or it is `Ready` with a failing health check. Every attention count and filter
+ * (sidebar badge, dashboard strip, command palette, Servers filter, inspector) uses this rule, so
+ * their counts agree.
+ */
+export function needsAttention(server: AttentionSubject): boolean {
+  /** Supervisor state name. */
+  const state = server.status.state;
+  return (
+    server.enabled &&
+    (state === "Failed" ||
+      state === "NeedsAuth" ||
+      state === "NeedsConfig" ||
+      (state === "Ready" && !server.status.healthy))
+  );
+}
+
 /**
  * Returns the label, icon, and tone for a supervisor state. `Ready` with `healthy` false adds the
  * amber "Unhealthy" badge. An unknown state shows its raw name with the neutral tone.

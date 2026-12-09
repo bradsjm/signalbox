@@ -1,6 +1,7 @@
 import {
   type ColumnDef,
   createSortedRowModel,
+  metaHelper,
   type RowData,
   rowSortingFeature,
   sortFn_alphanumeric,
@@ -20,10 +21,36 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
+
+/** Layout hints of one column, set in `meta` of a column definition. */
+export type DataColumnMeta = {
+  /** `end` right-aligns the header and cells, for numbers. */
+  align?: "end";
+  /** Hides the column below this breakpoint, so narrow screens keep the key columns. */
+  hideBelow?: "sm" | "md" | "lg" | "xl";
+};
+
+/** Classes that hide a column below each breakpoint; literal strings so Tailwind generates them. */
+const HIDE_BELOW: Record<NonNullable<DataColumnMeta["hideBelow"]>, string> = {
+  sm: "hidden sm:table-cell",
+  md: "hidden md:table-cell",
+  lg: "hidden lg:table-cell",
+  xl: "hidden xl:table-cell",
+};
+
+/** Returns the alignment and visibility classes of a column from its meta. */
+function columnClass(meta: DataColumnMeta | undefined): string | undefined {
+  if (!meta) {
+    return undefined;
+  }
+  return cn(meta.align === "end" && "text-right", meta.hideBelow && HIDE_BELOW[meta.hideBelow]);
+}
 
 /** Table features of every data table: client-side sorting with the text, alphanumeric, and basic comparators. */
 const features = tableFeatures({
   rowSortingFeature,
+  columnMeta: metaHelper<DataColumnMeta>(),
   sortedRowModel: createSortedRowModel(),
   sortFns: { alphanumeric: sortFn_alphanumeric, text: sortFn_text, basic: sortFn_basic },
 });
@@ -43,6 +70,8 @@ type DataTableProps<TData extends RowData> = {
   getRowId: (row: TData) => string;
   /** Called when the pointer activates a row outside its links and buttons; keyboard users use the row links. */
   onRowClick?: (row: TData) => void;
+  /** ID of the row that a side inspector shows; that row gets `aria-current` and the selected tint. */
+  selectedId?: string;
   /** Content shown in place of the rows when `data` is empty. */
   empty: ReactNode;
   /** Renders the detail of an expanded row; when set, each row gets an expand button. */
@@ -79,6 +108,7 @@ export function DataTable<TData extends RowData>({
   data,
   getRowId,
   onRowClick,
+  selectedId,
   empty,
   renderExpanded,
   expandLabel,
@@ -94,10 +124,11 @@ export function DataTable<TData extends RowData>({
   /** Number of rendered columns, for the spanning cells. */
   const columnCount = columns.length + (renderExpanded ? 1 : 0);
   return (
-    // The region scrolls sideways on narrow screens, so it takes the keyboard focus.
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
-    <section aria-label={caption} tabIndex={0} className="sb-surface overflow-x-auto">
-      <Table>
+    <div className="sb-surface overflow-clip">
+      <Table
+        // The wrapper scrolls sideways on narrow screens, so it is a named, focusable region.
+        containerProps={{ role: "region", "aria-label": caption, tabIndex: 0 }}
+      >
         <caption className="sr-only">{caption}</caption>
         <TableHeader>
           {table.getHeaderGroups().map((group) => (
@@ -112,10 +143,13 @@ export function DataTable<TData extends RowData>({
                 const direction = header.column.getIsSorted();
                 /** True when the column can sort. */
                 const sortable = header.column.getCanSort();
+                /** Layout hints of the header column. */
+                const meta = header.column.columnDef.meta;
                 return (
                   <TableHead
                     key={header.id}
                     scope="col"
+                    className={columnClass(meta)}
                     aria-sort={
                       direction === "asc"
                         ? "ascending"
@@ -130,7 +164,7 @@ export function DataTable<TData extends RowData>({
                         variant="ghost"
                         size="sm"
                         aria-description="Sortable"
-                        className="-ml-2 h-7 gap-1 px-2"
+                        className={cn("h-7 gap-1 px-2", meta?.align === "end" ? "-mr-2" : "-ml-2")}
                         onClick={header.column.getToggleSortingHandler()}
                       >
                         <table.FlexRender header={header} />
@@ -161,6 +195,7 @@ export function DataTable<TData extends RowData>({
             return (
               <Fragment key={row.id}>
                 <TableRow
+                  aria-current={selectedId === row.id ? "true" : undefined}
                   className={onRowClick ? "cursor-pointer" : undefined}
                   onClick={(event) => {
                     if (
@@ -199,7 +234,7 @@ export function DataTable<TData extends RowData>({
                     </TableCell>
                   ) : null}
                   {row.getAllCells().map((cell) => (
-                    <TableCell key={cell.id}>
+                    <TableCell key={cell.id} className={columnClass(cell.column.columnDef.meta)}>
                       <table.FlexRender cell={cell} />
                     </TableCell>
                   ))}
@@ -216,6 +251,6 @@ export function DataTable<TData extends RowData>({
           })}
         </TableBody>
       </Table>
-    </section>
+    </div>
   );
 }

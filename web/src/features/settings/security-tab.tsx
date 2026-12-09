@@ -23,8 +23,8 @@ const AUTH_MODES: SegmentedOption<"token" | "none">[] = [
   { value: "none", label: "None" },
 ];
 
+import { FormActionBar } from "@/components/form-action-bar";
 import { zodCheck } from "@/lib/zod-check";
-import { SettingsFooter } from "./settings-footer";
 import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
 
 /** Client authentication form: one select with the standard settings footer. */
@@ -76,9 +76,7 @@ function AuthModeForm({ settings }: SettingsFormProps) {
       </div>
       <div className="p-4">
         <form.Subscribe selector={(state) => !state.isDefaultValue}>
-          {(dirty) => (
-            <SettingsFooter dirty={dirty} saving={saving} onCancel={() => form.reset()} />
-          )}
+          {(dirty) => <FormActionBar dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
         </form.Subscribe>
       </div>
     </form>

@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 /** Dropdown menu root built on Base UI Menu. */
 function DropdownMenu({ ...props }: React.ComponentProps<typeof MenuPrimitive.Root>) {
-  return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
+  return <MenuPrimitive.Root {...props} />;
 }
 
 /** Portal rendering menu popups into the document body. */
@@ -33,7 +33,7 @@ function DropdownMenuContent({
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           className={cn(
-            "z-50 min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-[inset_0_1px_0_var(--specular),0_12px_32px_rgb(0_0_0/0.2)] transition-[opacity,transform] duration-130 outline-none data-[ending-style]:scale-97 data-[ending-style]:opacity-0 data-[starting-style]:scale-97 data-[starting-style]:opacity-0",
+            "sb-pop-motion z-50 min-w-40 overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none",
             className,
           )}
           {...props}
@@ -238,7 +238,7 @@ function DropdownMenuSubContent({
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-sub-content"
           className={cn(
-            "z-50 min-w-36 origin-(--transform-origin) overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-[inset_0_1px_0_var(--specular),0_12px_32px_rgb(0_0_0/0.2)] outline-none",
+            "sb-pop-motion z-50 min-w-36 overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none",
             className,
           )}
           {...props}

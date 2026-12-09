@@ -114,7 +114,6 @@ function SelectContent({
   align = "start",
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Popup> & {
-  position?: "item-aligned" | "popper";
   sideOffset?: number;
   align?: "start" | "center" | "end";
 }) {
@@ -123,13 +122,12 @@ function SelectContent({
       <SelectPrimitive.Positioner
         sideOffset={sideOffset}
         align={align}
-        alignItemWithTrigger={false}
         className="z-50"
       >
         <SelectPrimitive.Popup
           data-slot="select-content"
           className={cn(
-            "relative z-50 max-h-80 min-w-[max(9rem,var(--anchor-width))] origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-[inset_0_1px_0_var(--specular),0_12px_32px_rgb(0_0_0/0.2)] transition-[opacity,transform] duration-130 outline-none data-[ending-style]:scale-97 data-[ending-style]:opacity-0 data-[starting-style]:scale-97 data-[starting-style]:opacity-0",
+            "sb-pop-motion relative z-50 max-h-80 min-w-[max(9rem,var(--anchor-width))] overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none",
             className,
           )}
           {...props}

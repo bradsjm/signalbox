@@ -50,7 +50,7 @@ export function BudgetMeter({
       <MeterPrimitive.Track className="h-2 w-full overflow-hidden rounded-full border border-border bg-muted">
         <MeterPrimitive.Indicator
           className={cn(
-            "h-full rounded-full transition-[width,background-color] duration-200 ease-out",
+            "h-full rounded-full transition-[background-color] duration-200 ease-out motion-safe:transition-[width,background-color]",
             TONE_FILL[tone],
           )}
         />
