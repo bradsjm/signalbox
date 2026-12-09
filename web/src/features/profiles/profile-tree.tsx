@@ -115,6 +115,8 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
   const [annotation, setAnnotation] = useState<AnnotationFilter>("all");
   /** IDs of the servers whose tool list the user opened; every server starts collapsed. */
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  /** IDs of the servers that the user closed while a filter opens every match; a filter change resets it. */
+  const [closedWhileFiltering, setClosedWhileFiltering] = useState<ReadonlySet<string>>(new Set());
 
   /** True while a filter narrows the list; matching servers then show their tools. */
   const filtering = filter.trim() !== "" || annotation !== "all";
@@ -149,16 +151,21 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
       );
   }, [nodes, tree, filter, annotation, filtering]);
 
-  /** Opens or closes the tool list of a server. */
+  /** Returns a copy of a set with one ID added or removed. */
+  const flip = (current: ReadonlySet<string>, id: string) => {
+    /** Copy of the set with the ID toggled. */
+    const next = new Set(current);
+    if (!next.delete(id)) {
+      next.add(id);
+    }
+    return next;
+  };
+
+  /** Opens or closes the tool list of a server; while filtering it only changes the filtered view. */
   const toggleExpanded = (id: string) =>
-    setExpanded((current) => {
-      /** Copy of the open set with the server toggled. */
-      const next = new Set(current);
-      if (!next.delete(id)) {
-        next.add(id);
-      }
-      return next;
-    });
+    filtering
+      ? setClosedWhileFiltering((current) => flip(current, id))
+      : setExpanded((current) => flip(current, id));
 
   /** Sets the scope of a server; Selected also opens its tool list, so the user can pick tools. */
   const changeScope = (node: TreeNode, scope: ServerScope) => {
@@ -185,14 +192,20 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
           placeholder="Filter tools"
           className="w-full sm:w-56"
           value={filter}
-          onChange={(event) => setFilter(event.target.value)}
+          onChange={(event) => {
+            setFilter(event.target.value);
+            setClosedWhileFiltering(new Set());
+          }}
         />
         <SegmentedControl
           aria-label="Tool annotation filter"
           size="sm"
           options={ANNOTATION_FILTERS}
           value={annotation}
-          onValueChange={setAnnotation}
+          onValueChange={(value) => {
+            setAnnotation(value);
+            setClosedWhileFiltering(new Set());
+          }}
         />
         {annotation === "readOnly" ? (
           <Button
@@ -231,7 +244,10 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
               node={node}
               items={items}
               tree={tree}
-              open={items.length > 0 && (filtering || expanded.has(node.id))}
+              open={
+                items.length > 0 &&
+                (filtering ? !closedWhileFiltering.has(node.id) : expanded.has(node.id))
+              }
               onToggleOpen={() => toggleExpanded(node.id)}
               onScope={(scope) => changeScope(node, scope)}
               onTool={(name, checked) =>
@@ -290,10 +306,14 @@ function ServerRow({
   ).length;
   /** Number of tools that the server lists. */
   const total = node.tools.length;
+  /** Number of tool rules whose tool the server no longer lists. */
+  const orphans = orphanTools(tree, treeServer(node)).length;
   /** Access summary under the server name. */
   const summary =
     total === 0
-      ? `No tools, ${node.resources} ${node.resources === 1 ? "resource" : "resources"}`
+      ? orphans > 0
+        ? `${toolCount(orphans)} no longer listed`
+        : `No tools, ${node.resources} ${node.resources === 1 ? "resource" : "resources"}`
       : scope === "all"
         ? `${toolCount(total)}, new tools included`
         : scope === "selected"
@@ -341,7 +361,8 @@ function ServerRow({
           size="sm"
           // On a narrow row the control wraps under the server name (68px) instead of cutting the summary.
           className="ml-17 sm:ml-auto"
-          options={total === 0 ? SCOPES_WITHOUT_TOOLS : SCOPES}
+          // A server without tools offers Selected only while its orphan tool rules keep it selected.
+          options={total === 0 && scope !== "selected" ? SCOPES_WITHOUT_TOOLS : SCOPES}
           value={scope}
           disabled={tree.all}
           onValueChange={onScope}
