@@ -197,7 +197,8 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
               search={{ state: "attention" }}
               className="flex min-h-10 items-center justify-between gap-2 px-4 py-2 text-sm font-medium text-link outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3%,transparent)] focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset"
             >
-              {hidden} more {hidden === 1 ? "server needs" : "servers need"} attention
+              {/* The link opens every server that needs attention, so it counts all of them. */}
+              Show all {attention.length} servers that need attention
               <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
             </Link>
           </li>

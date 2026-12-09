@@ -107,7 +107,6 @@ function SidebarNav({ rail, onNavigate }: SidebarNavProps) {
               onClick={onNavigate}
               activeOptions={{ exact: item.to === "/" }}
               activeProps={{
-                "aria-current": "page",
                 className:
                   "border-border bg-card text-foreground shadow-[inset_0_1px_0_var(--specular),0_1px_2px_rgb(0_0_0/0.06)]",
               }}
