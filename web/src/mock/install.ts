@@ -159,6 +159,21 @@ function routes(db: MockDb): Route[] {
     ["DELETE", path("/servers/{id}"), ({ params: [id = ""] }) => db.deleteServer(id)],
     ["GET", path("/servers/{id}/capabilities"), ({ params: [id = ""] }) => db.capabilities(id)],
     [
+      "POST",
+      path("/servers/{id}/tools/call"),
+      ({ params: [id = ""], body }) => db.callTool(id, body as never),
+    ],
+    [
+      "POST",
+      path("/servers/{id}/resources/read"),
+      ({ params: [id = ""], body }) => db.readResource(id, body as never),
+    ],
+    [
+      "POST",
+      path("/servers/{id}/prompts/get"),
+      ({ params: [id = ""], body }) => db.previewPrompt(id, body as never),
+    ],
+    [
       "GET",
       path("/servers/{id}/logs"),
       ({ params: [id = ""], signal }) => logStream(db, id, signal),

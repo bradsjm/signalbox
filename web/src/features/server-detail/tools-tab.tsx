@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   getGetServerCapabilitiesQueryKey,
@@ -33,6 +33,8 @@ import {
 } from "@/components/ui/table";
 import { profilesIncluding } from "@/features/profiles/profile-rules";
 import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
+import { ReadResourceSheet } from "@/features/try/read-resource-sheet";
+import { type ToolDraft, TryToolSheet } from "@/features/try/try-tool-sheet";
 import { annotationChips } from "./annotation-chips";
 import { schemaParams } from "./schema-params";
 import type { ServerTabProps } from "./server-tab-props";
@@ -140,10 +142,12 @@ type ToolDetailProps = {
   tool: ToolInfo;
   /** Opens the JSON dialog for the tool. */
   onViewJson: () => void;
+  /** Opens the Try sheet for the tool. */
+  onTry: () => void;
 };
 
-/** Expanded row: the input schema as a parameter table and the View JSON button. */
-function ToolDetail({ tool, onViewJson }: ToolDetailProps) {
+/** Expanded row: the input schema as a parameter table, then the Try and View JSON buttons. */
+function ToolDetail({ tool, onViewJson, onTry }: ToolDetailProps) {
   /** Parameters of the input schema. */
   const params = schemaParams(tool.inputSchema);
   return (
@@ -174,7 +178,10 @@ function ToolDetail({ tool, onViewJson }: ToolDetailProps) {
           </TableBody>
         </Table>
       )}
-      <div>
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" onClick={onTry}>
+          Try
+        </Button>
         <Button variant="outline" size="sm" onClick={onViewJson}>
           View JSON
         </Button>
@@ -193,6 +200,21 @@ export function ToolsTab({ server }: ServerTabProps) {
   const counts = useCallCounts(server, "tool");
   /** Tool whose JSON dialog is open. */
   const [viewing, setViewing] = useState<ToolInfo>();
+  /** Tool whose Try sheet is open. */
+  const [trying, setTrying] = useState<ToolInfo>();
+  /** URI of a resource link that the Read sheet shows over the Try sheet. */
+  const [reading, setReading] = useState<string>();
+  /** Form values and last run per tool name, kept while the tab stays open. */
+  const drafts = useRef(new Map<string, ToolDraft>());
+  /** Saves the draft of the open tool. */
+  const saveDraft = useCallback(
+    (draft: ToolDraft) => {
+      if (trying) {
+        drafts.current.set(trying.name, draft);
+      }
+    },
+    [trying],
+  );
   /** Grid rows: the tools with their call counts; a new row object makes the table read the new count. */
   const rows = useMemo<ToolRow[]>(
     () =>
@@ -263,6 +285,23 @@ export function ToolsTab({ server }: ServerTabProps) {
           <span className="font-mono tabular-nums">{row.original.calls ?? "-"}</span>
         ),
       },
+      {
+        id: "try",
+        header: "Actions",
+        enableSorting: false,
+        meta: { align: "end" },
+        cell: ({ row }) => (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Try ${row.original.name}`}
+            data-testid={`try-tool-${row.original.name}`}
+            onClick={() => setTrying(row.original)}
+          >
+            Try
+          </Button>
+        ),
+      },
     ],
     [server.id, profiles.data],
   );
@@ -284,12 +323,33 @@ export function ToolsTab({ server }: ServerTabProps) {
         data={rows}
         getRowId={(row) => row.name}
         expandLabel={(row) => `Show parameters of ${row.name}`}
-        renderExpanded={(row) => <ToolDetail tool={row} onViewJson={() => setViewing(row)} />}
+        renderExpanded={(row) => (
+          <ToolDetail tool={row} onViewJson={() => setViewing(row)} onTry={() => setTrying(row)} />
+        )}
         empty={
           server.enabled ? "No cached tools." : "No cached tools. Start the server to load them."
         }
       />
       {viewing ? <JsonDialog tool={viewing} onClose={() => setViewing(undefined)} /> : null}
+      {trying ? (
+        <TryToolSheet
+          key={trying.name}
+          server={server}
+          tool={trying}
+          draft={drafts.current.get(trying.name)}
+          onDraft={saveDraft}
+          onReadResource={setReading}
+          onClose={() => setTrying(undefined)}
+        />
+      ) : null}
+      {reading ? (
+        <ReadResourceSheet
+          key={reading}
+          server={server}
+          target={{ uri: reading }}
+          onClose={() => setReading(undefined)}
+        />
+      ) : null}
     </section>
   );
 }

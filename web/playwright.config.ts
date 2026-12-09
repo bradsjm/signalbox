@@ -11,6 +11,7 @@ const SPEC_ORDER = [
   "a3-wizard.spec.ts",
   "a6-profiles.spec.ts",
   "a5-live.spec.ts",
+  "try.spec.ts",
   "a11y.spec.ts",
 ];
 

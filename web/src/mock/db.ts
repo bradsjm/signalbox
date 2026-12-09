@@ -8,6 +8,7 @@ import type {
   ClientBody,
   ClientLive,
   ClientWithToken,
+  ConsoleResult,
   CreateServerRequest,
   EdgeLive,
   LiveDelta,
@@ -15,7 +16,9 @@ import type {
   PreviewOutputBody,
   Profile,
   ProfileBody,
+  PromptPreviewBody,
   PruneResult,
+  ResourceReadBody,
   Rule,
   Secret,
   Server,
@@ -23,6 +26,7 @@ import type {
   ServerLive,
   ServerSpec,
   SettingsPatch,
+  ToolCallBody,
   ToolEdgeLive,
   ToolInfo,
   UpdateServerRequest,
@@ -978,6 +982,67 @@ export class MockDb {
     this.audit("server.restarted", "server", id, `Server ${entry.server.slug} restarted`);
     this.start(entry);
     return entry.server;
+  }
+
+  /** Returns the server for a console request, or throws 404 or 409 like the gateway. */
+  private consoleServer(id: string): MockServer {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    if (entry.server.status.state !== "Ready") {
+      throw new HttpError(409, "server is not ready");
+    }
+    return entry;
+  }
+
+  /** Calls one tool: the result echoes the tool name and arguments as text and structured content. */
+  callTool(id: string, body: ToolCallBody): ConsoleResult {
+    /** Stored server. */
+    const entry = this.consoleServer(id);
+    if (!entry.caps.tools?.some((t) => t.name === body.name)) {
+      throw new HttpError(404, "tool not found");
+    }
+    /** Echoed call. */
+    const echo = { tool: body.name, arguments: body.arguments ?? {} };
+    return {
+      outcome: "ok",
+      durationMs: 120,
+      result: {
+        content: [{ type: "text", text: JSON.stringify(echo, null, 2) }],
+        structuredContent: echo,
+      },
+    };
+  }
+
+  /** Reads one resource: the contents name the URI. */
+  readResource(id: string, body: ResourceReadBody): ConsoleResult {
+    this.consoleServer(id);
+    return {
+      outcome: "ok",
+      durationMs: 120,
+      result: {
+        contents: [{ uri: body.uri, mimeType: "text/plain", text: `Mock contents of ${body.uri}` }],
+      },
+    };
+  }
+
+  /** Gets one prompt: one user message names the prompt and its arguments. */
+  previewPrompt(id: string, body: PromptPreviewBody): ConsoleResult {
+    this.consoleServer(id);
+    return {
+      outcome: "ok",
+      durationMs: 120,
+      result: {
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Prompt ${body.name} with ${JSON.stringify(body.arguments ?? {})}`,
+            },
+          },
+        ],
+      },
+    };
   }
 
   /** Switches one tool of a server on or off. */
