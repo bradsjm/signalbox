@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/oklog/ulid/v2"
@@ -60,6 +61,14 @@ type Store struct {
 	masterKey [32]byte
 	// keyMismatch is true when the master key fails to decrypt stored secrets.
 	keyMismatch atomic.Bool
+	// settingsWriteMu serializes every settings write with its cache update,
+	// so the cache ends in the same order as the committed writes.
+	settingsWriteMu sync.Mutex
+	// settingsMu guards settings.
+	settingsMu sync.RWMutex
+	// settings mirrors the settings table; writes through the store update it
+	// after they commit, so GetSetting never queries SQLite.
+	settings map[string]string
 }
 
 // Open opens or creates the database in dataDir and runs migrations.
@@ -97,6 +106,10 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 		_ = s.Close()
 		return nil, err
 	}
+	if err := s.loadSettings(ctx); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
 	// installID holds the stable identifier created or loaded at open.
 	installID, err := s.ensureInstallID(ctx)
 	if err != nil {
@@ -121,6 +134,8 @@ func openPool(path string, maxOpen int) (*sql.DB, error) {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 	pool.SetMaxOpenConns(maxOpen)
+	// Keep every connection idle so the pool never closes and reopens one.
+	pool.SetMaxIdleConns(maxOpen)
 	if err := pool.Ping(); err != nil {
 		_ = pool.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
@@ -159,14 +174,56 @@ func (s *Store) ensureInstallID(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-// setSetting writes one key-value pair through the write pool.
-func (s *Store) setSetting(ctx context.Context, key, value string) error {
-	return s.writes.UpsertSetting(ctx, db.UpsertSettingParams{Key: key, Value: value})
+// loadSettings fills the settings cache from every row of the settings table.
+func (s *Store) loadSettings(ctx context.Context) error {
+	// rows holds every stored setting.
+	rows, err := s.writes.ListSettings(ctx)
+	if err != nil {
+		return fmt.Errorf("load settings: %w", err)
+	}
+	// loaded holds the rows keyed by setting key.
+	loaded := make(map[string]string, len(rows))
+	// row holds one stored setting.
+	for _, row := range rows {
+		loaded[row.Key] = row.Value
+	}
+	s.settingsMu.Lock()
+	s.settings = loaded
+	s.settingsMu.Unlock()
+	return nil
 }
 
-// GetSetting returns the value stored under key, or sql.ErrNoRows when absent.
-func (s *Store) GetSetting(ctx context.Context, key string) (string, error) {
-	return s.reads.GetSetting(ctx, key)
+// cacheSettings copies committed settings into the cache. Callers hold
+// settingsWriteMu and call it only after the write is durable.
+func (s *Store) cacheSettings(committed map[string]string) {
+	s.settingsMu.Lock()
+	maps.Copy(s.settings, committed)
+	s.settingsMu.Unlock()
+}
+
+// setSetting writes one key-value pair through the write pool and then
+// updates the settings cache.
+func (s *Store) setSetting(ctx context.Context, key, value string) error {
+	s.settingsWriteMu.Lock()
+	defer s.settingsWriteMu.Unlock()
+	if err := s.writes.UpsertSetting(ctx, db.UpsertSettingParams{Key: key, Value: value}); err != nil {
+		return err
+	}
+	s.cacheSettings(map[string]string{key: value})
+	return nil
+}
+
+// GetSetting returns the value stored under key from memory, or sql.ErrNoRows
+// when absent.
+func (s *Store) GetSetting(_ context.Context, key string) (string, error) {
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	// value holds the cached setting when present.
+	value, ok := s.settings[key]
+	if !ok {
+		return "", sql.ErrNoRows
+	}
+	return value, nil
 }
 
 // SetSetting writes one key-value pair. Tests use it to change the gateway
@@ -180,6 +237,8 @@ func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 // key held before the write, read inside the same transaction; keys that were
 // absent are missing from the result.
 func (s *Store) UpdateSettings(ctx context.Context, updates map[string]string) (map[string]string, error) {
+	s.settingsWriteMu.Lock()
+	defer s.settingsWriteMu.Unlock()
 	// tx holds the write transaction for the reads and the writes.
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -213,6 +272,7 @@ func (s *Store) UpdateSettings(ctx context.Context, updates map[string]string) (
 		return nil, fmt.Errorf("commit update settings: %w", err)
 	}
 	done = true
+	s.cacheSettings(updates)
 	return previous, nil
 }
 

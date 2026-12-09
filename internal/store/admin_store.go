@@ -36,6 +36,8 @@ var ErrBuiltInClient = errors.New("store: built-in client cannot be deleted")
 // leaves no admin without its URL. It reports ErrAdminExists when an admin
 // is already present.
 func (s *Store) CreateFirstAdmin(ctx context.Context, passwordHash []byte, publicURL string) error {
+	s.settingsWriteMu.Lock()
+	defer s.settingsWriteMu.Unlock()
 	// tx holds the write transaction for the count and the insert.
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -74,6 +76,9 @@ func (s *Store) CreateFirstAdmin(ctx context.Context, passwordHash []byte, publi
 		return fmt.Errorf("commit create admin: %w", err)
 	}
 	done = true
+	if publicURL != "" {
+		s.cacheSettings(map[string]string{SettingPublicURL: publicURL})
+	}
 	return nil
 }
 
