@@ -17,7 +17,7 @@ function Table({
     <div
       data-slot="table-container"
       {...containerProps}
-      className={cn("sb-scroll relative w-full overflow-x-auto", containerProps?.className)}
+      className={cn("relative w-full overflow-x-auto overscroll-x-contain", containerProps?.className)}
     >
       <table
         data-slot="table"
