@@ -582,7 +582,7 @@ A profile is a list of rules:
 - Server rule: include all tools, prompts, and resources of a server, including tools that the server adds later.
 - Tool rule: include one tool. A profile with only tool rules for a server does not get new tools of that server.
 
-The editor stores a fully checked server as one server rule, and a partly checked server as tool rules.
+The editor gives each server one access scope: Off (no rule), Selected (one tool rule for each selected tool), or All (one server rule). Only All writes a server rule. Selecting every tool by hand stays tool rules, so a tool that the server adds later is exposed only when the user chose All.
 
 The built-in profile "Default" (ID `default`) has the all-servers rule. The built-in client "Anonymous" (ID `anonymous`) uses it. Migration 1 creates both. The Clients grid shows "Anonymous" only in auth mode `none` or when it has calls. New clients and the "Anonymous" client use it. The user can edit it but cannot delete it.
 
@@ -1051,19 +1051,17 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 
 ```text
 ┌ Profile: Coding agents ────────────────────────────────── [Cancel] [Save profile] ┐
-│ ┌ Servers and tools ─────────────── [⌕ Filter tools] [Read-only only ☐] ┐ ┌ Summary ──────┐ │
-│ │ ☑ github            41/41  (new tools included)                      │ │ 58 tools      │ │
-│ │   ☑ search_code     read-only                                        │ │ ≈ 9.4k tokens │ │
-│ │   ☑ create_issue    destructive                                      │ │ 2 clients     │ │
-│ │ ◩ postgres          5/12                                             │ │ Cursor, n8n   │ │
-│ │   ☑ query           read-only                                        │ └───────────────┘ │
-│ │   ☐ execute         destructive                                      │                   │
-│ │ ☐ notion            0/22                                             │                   │
+│ ┌ Servers and tools ─ [⌕ Filter tools] [All|Read-only|Destructive] ┐ ┌ Summary ──────┐ │
+│ │ › ▣ github     41 tools, new tools included · 3 destructive  [Off|Selected|●All] │ │ 58 tools      │ │
+│ │ ⌄ ▣ postgres   5 of 12 tools · 1 destructive                [Off|●Selected|All] │ │ ≈ 9.4k tokens │ │
+│ │       query        Read-only                          (on)   │ │ 2 clients     │ │
+│ │     • execute      Destructive                        (off)  │ │ Cursor, n8n   │ │
+│ │ › ▣ notion     22 tools                                     [●Off|Selected|All] │ └───────────────┘ │
 │ └──────────────────────────────────────────────────────────────────────┘                   │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Tree with three-state checkboxes for servers and tools. A fully checked server includes its new tools. Search and annotation filters. "Select all read-only" checks every tool with the read-only annotation. Servers with no tools show "0 tools · N resources".
+- One row per server, collapsed by default: a disclosure with the server icon, name, and access summary, and an Off / Selected / All scope control (rules in section 5.5.2). Only the All summary says "new tools included". The summary counts the included destructive tools in the warning tone. Choosing Selected opens the tool list; from All it keeps every current tool as a tool rule. Each tool row has a switch, a warning dot for a destructive tool, its description, and its annotations as text. The tool name lines up with the server name. Search and annotation filters open every server with a match. "Select all read-only" adds every tool with the read-only annotation as tool rules. A server with no tools offers only Off and All and shows "No tools, N resources".
 - Saving a profile with connected clients shows "Connected clients reconnect to get the new tools." only when legacy sessions or listen streams exist.
 - Summary: tool count, estimated context tokens of the tool definitions (characters divided by 4), and the clients that use the profile. mcpx has a similar estimator (`services/tool-token-estimator.ts`).
 

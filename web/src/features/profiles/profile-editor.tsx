@@ -398,6 +398,7 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
       (servers.data ?? []).map((server: Server, index) => ({
         id: server.id,
         displayName: server.displayName,
+        icon: server.icon,
         resources: server.capabilities.resources,
         tools: capabilities.tools[index] as ToolInfo[],
       })),

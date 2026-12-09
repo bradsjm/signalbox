@@ -33,6 +33,8 @@ type SegmentedControlProps<T extends string> = {
   className?: string;
   /** Compact size for dense toolbars. */
   size?: "sm" | "default";
+  /** True when the user cannot change the choice; the control keeps showing it. */
+  disabled?: boolean;
 };
 
 /**
@@ -51,6 +53,7 @@ export function SegmentedControl<T extends string>({
   "aria-invalid": ariaInvalid,
   className,
   size = "default",
+  disabled = false,
 }: SegmentedControlProps<T>) {
   /** React id that makes the anchor name of this control unique on the page. */
   const reactId = useId();
@@ -66,6 +69,7 @@ export function SegmentedControl<T extends string>({
       aria-describedby={ariaDescribedBy}
       aria-invalid={ariaInvalid}
       value={value}
+      disabled={disabled}
       onValueChange={(next) => {
         if (next !== value) {
           onValueChange(next as T);
@@ -75,6 +79,7 @@ export function SegmentedControl<T extends string>({
       className={cn(
         "sb-segmented inline-flex w-fit max-w-full flex-wrap items-center gap-0.5 justify-self-start rounded-sm border border-border bg-muted/80 p-0.5",
         ariaInvalid && "border-destructive",
+        disabled && "opacity-60",
         className,
       )}
     >
@@ -83,7 +88,7 @@ export function SegmentedControl<T extends string>({
           key={option.value}
           value={option.value}
           className={cn(
-            "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none select-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45 data-checked:text-foreground",
+            "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none select-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45 data-checked:text-foreground data-disabled:cursor-default",
             size === "sm" ? "min-h-6.5 px-2.5 py-0.5 text-xs" : "min-h-7.5 px-3 py-1 text-xs",
           )}
         >

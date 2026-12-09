@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, Square, SquareCheck, SquareMinus } from "lucide-react";
-import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { useId, useMemo, useState } from "react";
 import type { ToolInfo } from "@/api/gen/signalbox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,20 +7,22 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import { Switch } from "@/components/ui/switch";
+import { annotationChips } from "@/features/server-detail/annotation-chips";
+import { ServerIcon } from "@/features/servers/server-icon";
 import { cn } from "@/lib/utils";
 import {
-  type CheckState,
   checkedTools,
   checkTools,
   orphanTools,
   type ProfileTree,
-  serverState,
-  setServerChecked,
+  type ServerScope,
+  serverScope,
+  setServerScope,
   setToolChecked,
 } from "./profile-rules";
-import { DestructiveCount, destructiveCount, ToolChips } from "./tool-chips";
 
-/** Annotation filter of the tree: every tool, only read-only tools, or only destructive tools. */
+/** Annotation filter of the tool rows: every tool, only read-only tools, or only destructive tools. */
 type AnnotationFilter = "all" | "readOnly" | "destructive";
 
 /** Options of the annotation filter. */
@@ -28,6 +30,19 @@ const ANNOTATION_FILTERS: SegmentedOption<AnnotationFilter>[] = [
   { value: "all", label: "All" },
   { value: "readOnly", label: "Read-only" },
   { value: "destructive", label: "Destructive" },
+];
+
+/** Scope options of a server with tools. */
+const SCOPES: SegmentedOption<ServerScope>[] = [
+  { value: "off", label: "Off" },
+  { value: "selected", label: "Selected" },
+  { value: "all", label: "All" },
+];
+
+/** Scope options of a server without tools; with no tool to select, only off and all apply. */
+const SCOPES_WITHOUT_TOOLS: SegmentedOption<ServerScope>[] = [
+  { value: "off", label: "Off" },
+  { value: "all", label: "All" },
 ];
 
 /** Returns true when a tool passes the annotation filter. */
@@ -41,12 +56,19 @@ function passesAnnotation(tool: ToolInfo, filter: AnnotationFilter): boolean {
   return true;
 }
 
-/** Server with the data that the tree shows. */
+/** Returns "1 tool" or "<n> tools". */
+function toolCount(count: number): string {
+  return count === 1 ? "1 tool" : `${count} tools`;
+}
+
+/** Server with the data that the editor shows. */
 export type TreeNode = {
   /** Server ID. */
   id: string;
   /** Display name. */
   displayName: string;
+  /** Stored icon name of the server. */
+  icon: string;
   /** Number of resources, for a server without tools. */
   resources: number;
   /** Tools of the server with their annotations. */
@@ -63,234 +85,87 @@ type ProfileTreeEditorProps = {
   nodes: TreeNode[];
 };
 
-/** Fields that every visible row of the flat tree has. */
-type RowBase = {
-  /** Unique key of the row, also its element ID suffix. */
-  key: string;
-  /** Server that the row belongs to. */
-  node: TreeNode;
-  /** 1-based position among the rows of the same level and parent, for `aria-posinset`. */
-  position: number;
-  /** Number of rows of the same level and parent, for `aria-setsize`. */
-  size: number;
-};
-
-/** One visible row of the flat tree: a server row or a tool row. */
-type Row =
-  | (RowBase & {
-      /** Marks a server row. */
-      kind: "server";
-      /** True when the server has tool rows, listed or orphan, so the row can expand. */
-      expandable: boolean;
-    })
-  | (RowBase & {
-      /** Marks a tool row. */
-      kind: "tool";
-      /** Name of the tool. */
-      name: string;
-      /** Tool that the server lists, or undefined for an orphan tool rule. */
-      tool: ToolInfo | undefined;
-      /** Key of the server row above this row. */
-      parentKey: string;
-    });
-
-/** Returns the key of a server row. */
-const serverKey = (node: TreeNode) => `s:${node.id}`;
-
 /** Returns the tree operations view of a node: its ID and tool names. */
 const treeServer = (node: TreeNode) => ({
   id: node.id,
   tools: node.tools.map((tool) => tool.name),
 });
 
-/** Props of `CheckIcon`. */
-type CheckIconProps = {
-  /** Check state to draw. */
-  state: CheckState;
+/** One tool row: a listed tool, or an orphan tool rule (a name that the server no longer lists). */
+type ToolItem = {
+  /** Tool name. */
+  name: string;
+  /** Tool that the server lists, or undefined for an orphan tool rule. */
+  tool: ToolInfo | undefined;
 };
 
-/** Returns the checkbox icon of a check state; the state itself is on `aria-checked`. */
-function CheckIcon({ state }: CheckIconProps) {
-  if (state === "checked") {
-    return <SquareCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />;
-  }
-  if (state === "mixed") {
-    return <SquareMinus className="size-4 shrink-0 text-primary" aria-hidden="true" />;
-  }
-  return <Square className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
-}
-
 /**
- * Editor for the rules of a profile as a WAI-ARIA tree with three-state checkboxes: one row per
- * server with its tool rows below it. Arrow Up and Down move between rows, Right expands or
- * enters a server, Left collapses or leaves one, and Space or Enter toggles the checkbox. The
- * all-servers box disables the tree and shows every row as included.
+ * Editor for the rules of a profile: one row per server with an Off / Selected / All scope
+ * control, and a disclosure with one switch per tool. Servers start collapsed; choosing Selected
+ * opens the tool list, and a filter opens every server with a match. All is the only scope that
+ * includes the tools that a server adds later; its summary says so. The all-servers box puts
+ * every server in All and locks the controls.
  */
 export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorProps) {
-  /** Base ID for the tree row elements. */
+  /** Base ID for the element IDs of the editor. */
   const baseId = useId();
   /** Text typed into the filter field. */
   const [filter, setFilter] = useState("");
   /** Annotation filter of the tool rows. */
   const [annotation, setAnnotation] = useState<AnnotationFilter>("all");
-  /** Keys of the collapsed server rows; every server starts expanded. */
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  /** Key of the row that holds the tab stop. */
-  const [activeKey, setActiveKey] = useState("");
-  /** Row elements by key, for moving focus. */
-  const elements = useRef(new Map<string, HTMLElement>());
+  /** IDs of the servers whose tool list the user opened; every server starts collapsed. */
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
-  /** Visible rows after the filters and the collapsed state. */
-  const rows = useMemo(() => {
+  /** True while a filter narrows the list; matching servers then show their tools. */
+  const filtering = filter.trim() !== "" || annotation !== "all";
+
+  /** Servers that pass the filters, with their visible tool rows. */
+  const shown = useMemo(() => {
     /** Lower-case filter text. */
     const needle = filter.trim().toLowerCase();
     /** True while the annotation filter hides tools. */
     const annotating = annotation !== "all";
-    /** True while a filter narrows the tree. */
-    const filtering = needle !== "" || annotating;
-    /** Rows under construction. */
-    const out: Row[] = [];
-    /** Servers that pass the filters with their visible tool rows. */
-    const shown = nodes
+    return nodes
       .map((node) => {
         /** True when the server name matches the filter text. */
         const nameMatches = needle !== "" && node.displayName.toLowerCase().includes(needle);
         /** True when a tool name passes the filter text. */
         const textMatches = (name: string) =>
           needle === "" || nameMatches || name.toLowerCase().includes(needle);
-        return {
-          node,
-          /** Tool rows: the listed tools first, then the orphan tool rules (unknown annotations hide them under an annotation filter). */
-          tools: [
-            ...node.tools
-              .filter((tool) => passesAnnotation(tool, annotation) && textMatches(tool.name))
-              .map((tool) => ({ name: tool.name, tool })),
-            ...(annotating ? [] : orphanTools(tree, treeServer(node)))
-              .filter(textMatches)
-              .map((name) => ({ name, tool: undefined })),
-          ],
-          nameMatches,
-        };
+        /** Tool rows: the listed tools, then the orphan tool rules (hidden under an annotation filter, which they have no data for). */
+        const items: ToolItem[] = [
+          ...node.tools
+            .filter((tool) => passesAnnotation(tool, annotation) && textMatches(tool.name))
+            .map((tool) => ({ name: tool.name, tool })),
+          ...(annotating ? [] : orphanTools(tree, treeServer(node)))
+            .filter(textMatches)
+            .map((name) => ({ name, tool: undefined })),
+        ];
+        return { node, items, nameMatches };
       })
       .filter(
-        (entry) => !filtering || entry.tools.length > 0 || (entry.nameMatches && !annotating),
+        (entry) =>
+          !filtering || entry.items.length > 0 || (entry.nameMatches && annotation === "all"),
       );
-    shown.forEach((entry, index) => {
-      /** Key of the server row. */
-      const key = serverKey(entry.node);
-      out.push({
-        kind: "server",
-        key,
-        node: entry.node,
-        expandable: entry.tools.length > 0,
-        position: index + 1,
-        size: shown.length,
-      });
-      if (!collapsed.has(key)) {
-        entry.tools.forEach((item, toolIndex) => {
-          out.push({
-            kind: "tool",
-            key: `t:${entry.node.id}:${item.name}`,
-            node: entry.node,
-            name: item.name,
-            tool: item.tool,
-            parentKey: key,
-            position: toolIndex + 1,
-            size: entry.tools.length,
-          });
-        });
-      }
-    });
-    return out;
-  }, [nodes, tree, filter, annotation, collapsed]);
+  }, [nodes, tree, filter, annotation, filtering]);
 
-  /** Key of the row with the tab stop: the active row while it is visible, else the first row. */
-  const stopKey = rows.some((row) => row.key === activeKey) ? activeKey : rows[0]?.key;
-
-  /** Moves keyboard focus to the row with the key. */
-  const focusRow = (key: string | undefined) => {
-    if (key) {
-      elements.current.get(key)?.focus();
-    }
-  };
-
-  /** Toggles the checkbox of a row. */
-  const toggle = (row: Row) => {
-    if (tree.all) {
-      return;
-    }
-    if (row.kind === "server") {
-      /** Check state of the server before the toggle. */
-      const state = serverState(tree, treeServer(row.node));
-      onChange(setServerChecked(tree, row.node.id, state !== "checked"));
-      return;
-    }
-    onChange(
-      setToolChecked(
-        tree,
-        treeServer(row.node),
-        row.name,
-        // An orphan tool rule is always checked, so its toggle removes the rule.
-        row.tool !== undefined && !checkedTools(tree, treeServer(row.node)).includes(row.name),
-      ),
-    );
-  };
-
-  /** Flips the collapsed state of a server row. */
-  const toggleCollapsed = (key: string) =>
-    setCollapsed((current) => {
-      /** Copy of the collapsed set with the key toggled. */
+  /** Opens or closes the tool list of a server. */
+  const toggleExpanded = (id: string) =>
+    setExpanded((current) => {
+      /** Copy of the open set with the server toggled. */
       const next = new Set(current);
-      if (!next.delete(key)) {
-        next.add(key);
+      if (!next.delete(id)) {
+        next.add(id);
       }
       return next;
     });
 
-  /** Handles the tree keys of one row. */
-  const onKeyDown = (event: KeyboardEvent, row: Row) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) {
-      return;
+  /** Sets the scope of a server; Selected also opens its tool list, so the user can pick tools. */
+  const changeScope = (node: TreeNode, scope: ServerScope) => {
+    if (scope === "selected") {
+      setExpanded((current) => new Set(current).add(node.id));
     }
-    /** Position of the row among the visible rows. */
-    const index = rows.findIndex((candidate) => candidate.key === row.key);
-    /** True for a server row that has tool rows. */
-    const parent = row.kind === "server" && row.expandable;
-    switch (event.key) {
-      case "ArrowDown":
-        focusRow(rows[index + 1]?.key);
-        break;
-      case "ArrowUp":
-        focusRow(rows[index - 1]?.key);
-        break;
-      case "Home":
-        focusRow(rows[0]?.key);
-        break;
-      case "End":
-        focusRow(rows[rows.length - 1]?.key);
-        break;
-      case "ArrowRight":
-        if (parent && collapsed.has(row.key)) {
-          toggleCollapsed(row.key);
-        } else if (parent) {
-          focusRow(rows[index + 1]?.kind === "tool" ? rows[index + 1]?.key : undefined);
-        }
-        break;
-      case "ArrowLeft":
-        if (row.kind === "tool") {
-          focusRow(row.parentKey);
-        } else if (parent && !collapsed.has(row.key)) {
-          toggleCollapsed(row.key);
-        }
-        break;
-      case " ":
-      case "Enter":
-        toggle(row);
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
+    onChange(setServerScope(tree, treeServer(node), scope));
   };
 
   return (
@@ -308,7 +183,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
           type="search"
           aria-label="Filter tools"
           placeholder="Filter tools"
-          className="w-56"
+          className="w-full sm:w-56"
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
@@ -343,116 +218,224 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
           </Button>
         ) : null}
       </div>
-      {rows.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {nodes.length === 0 ? "No servers yet." : "No servers or tools match the filter."}
         </p>
       ) : (
-        <div role="tree" aria-label="Servers and tools" className="sb-surface p-1">
-          {rows.map((row) => {
-            /** Check state of the row. */
-            const state: CheckState =
-              row.kind === "server"
-                ? serverState(tree, treeServer(row.node))
-                : tree.all ||
-                    row.tool === undefined ||
-                    checkedTools(tree, treeServer(row.node)).includes(row.name)
-                  ? "checked"
-                  : "unchecked";
-            /** Number of included tools of a server row. */
-            const count =
-              row.kind === "server" ? checkedTools(tree, treeServer(row.node)).length : 0;
-            /** True for a server row that has tool rows. */
-            const parent = row.kind === "server" && row.expandable;
-            /** True for a server rule, which includes tools added later. */
-            const full = row.kind === "server" && (tree.all || tree.servers[row.node.id]?.full);
-            return (
-              // The row is a tree item: it takes the focus and handles Space, Enter, and the arrows.
-              <div
-                key={row.key}
-                id={`${baseId}-${row.key}`}
-                ref={(element) => {
-                  if (element) {
-                    elements.current.set(row.key, element);
-                  } else {
-                    elements.current.delete(row.key);
-                  }
-                }}
-                role="treeitem"
-                aria-level={row.kind === "server" ? 1 : 2}
-                aria-posinset={row.position}
-                aria-setsize={row.size}
-                aria-expanded={parent ? !collapsed.has(row.key) : undefined}
-                aria-checked={state === "mixed" ? "mixed" : state === "checked"}
-                aria-disabled={tree.all || undefined}
-                tabIndex={row.key === stopKey ? 0 : -1}
-                className={cn(
-                  "flex min-h-8 cursor-pointer items-start gap-x-2 rounded-md px-2 py-1.5 text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
-                  row.kind === "tool" && "ml-6",
-                  tree.all && "cursor-default opacity-70",
-                )}
-                onFocus={() => setActiveKey(row.key)}
-                onKeyDown={(event) => onKeyDown(event, row)}
-                onClick={(event) => {
-                  if (parent && (event.target as HTMLElement).closest("[data-chevron]")) {
-                    toggleCollapsed(row.key);
-                    return;
-                  }
-                  toggle(row);
-                }}
-              >
-                {row.kind === "server" ? (
-                  <span data-chevron className="grid size-5 place-items-center" aria-hidden="true">
-                    {parent ? (
-                      collapsed.has(row.key) ? (
-                        <ChevronRight className="size-4" />
-                      ) : (
-                        <ChevronDown className="size-4" />
-                      )
-                    ) : null}
-                  </span>
-                ) : null}
-                <span className="grid h-5 place-items-center">
-                  <CheckIcon state={state} />
-                </span>
-                {/* Only the name and its chips wrap, so the checkbox keeps its own column. */}
-                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-                  {row.kind === "server" ? (
-                    <>
-                      <span className="font-medium">{row.node.displayName}</span>
-                      {row.node.tools.length > 0 ? (
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {count}/{row.node.tools.length}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">
-                          0 tools · {row.node.resources}{" "}
-                          {row.node.resources === 1 ? "resource" : "resources"}
-                        </span>
-                      )}
-                      {full && parent ? (
-                        <span className="text-xs text-muted-foreground">(new tools included)</span>
-                      ) : null}
-                      <span className="ml-auto">
-                        <DestructiveCount count={destructiveCount(row.node.tools)} />
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="font-mono">{row.name}</span>
-                      {row.tool ? (
-                        <ToolChips tool={row.tool} />
-                      ) : (
-                        <Badge variant="outline">Not listed by the server</Badge>
-                      )}
-                    </>
-                  )}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+        <ul aria-label="Servers and tools" className="sb-inset-group m-0 list-none p-0">
+          {shown.map(({ node, items }) => (
+            <ServerRow
+              key={node.id}
+              baseId={baseId}
+              node={node}
+              items={items}
+              tree={tree}
+              open={items.length > 0 && (filtering || expanded.has(node.id))}
+              onToggleOpen={() => toggleExpanded(node.id)}
+              onScope={(scope) => changeScope(node, scope)}
+              onTool={(name, checked) =>
+                onChange(setToolChecked(tree, treeServer(node), name, checked))
+              }
+            />
+          ))}
+        </ul>
       )}
     </div>
+  );
+}
+
+/** Props of `ServerRow`. */
+type ServerRowProps = {
+  /** Base ID of the editor, for unique element IDs. */
+  baseId: string;
+  /** Server of the row. */
+  node: TreeNode;
+  /** Visible tool rows after the filters. */
+  items: ToolItem[];
+  /** Current tree. */
+  tree: ProfileTree;
+  /** True while the tool list shows. */
+  open: boolean;
+  /** Opens or closes the tool list. */
+  onToggleOpen: () => void;
+  /** Sets the scope of the server. */
+  onScope: (scope: ServerScope) => void;
+  /** Checks or unchecks one tool. */
+  onTool: (name: string, checked: boolean) => void;
+};
+
+/**
+ * One server: a disclosure button with the icon, name, and access summary, the scope control, and
+ * the tool list. The disclosure is a plain button with `aria-expanded`, so Tab reaches the
+ * button, the scope radios (arrow keys), and each tool switch in reading order.
+ */
+function ServerRow({
+  baseId,
+  node,
+  items,
+  tree,
+  open,
+  onToggleOpen,
+  onScope,
+  onTool,
+}: ServerRowProps) {
+  /** Scope of the server. */
+  const scope = serverScope(tree, node.id);
+  /** Names of the listed tools that the profile includes. */
+  const included = checkedTools(tree, treeServer(node));
+  /** Number of included destructive tools; the summary flags them in the warning tone. */
+  const destructive = node.tools.filter(
+    (tool) => tool.destructive && included.includes(tool.name),
+  ).length;
+  /** Number of tools that the server lists. */
+  const total = node.tools.length;
+  /** Access summary under the server name. */
+  const summary =
+    total === 0
+      ? `No tools, ${node.resources} ${node.resources === 1 ? "resource" : "resources"}`
+      : scope === "all"
+        ? `${toolCount(total)}, new tools included`
+        : scope === "selected"
+          ? `${included.length} of ${toolCount(total)}`
+          : toolCount(total);
+  /** ID of the tool list, for `aria-controls`. */
+  const listId = `${baseId}-${node.id}-tools`;
+  /** True when the server has tool rows to show. */
+  const expandable = items.length > 0;
+
+  return (
+    <li className="sb-inset-row">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+        <button
+          type="button"
+          aria-expanded={expandable ? open : undefined}
+          aria-controls={expandable && open ? listId : undefined}
+          disabled={!expandable}
+          onClick={onToggleOpen}
+          className="-m-1 flex min-w-[13rem] flex-1 items-center gap-3 rounded-sm p-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/45 enabled:cursor-pointer disabled:cursor-default"
+        >
+          <span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
+            {expandable ? (
+              <ChevronRight
+                aria-hidden="true"
+                className={cn("size-4 motion-safe:transition-[rotate]", open && "rotate-90")}
+              />
+            ) : null}
+          </span>
+          <span className="grid size-7 shrink-0 place-items-center rounded-sm bg-muted text-foreground">
+            <ServerIcon name={node.icon} />
+          </span>
+          <span className="grid min-w-0">
+            <span className="truncate font-medium">{node.displayName}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {summary}
+              {destructive > 0 ? (
+                <span className="text-warning"> · {destructive} destructive</span>
+              ) : null}
+            </span>
+          </span>
+        </button>
+        <SegmentedControl
+          aria-label={`Access to ${node.displayName}`}
+          size="sm"
+          // On a narrow row the control wraps under the server name (68px) instead of cutting the summary.
+          className="ml-17 sm:ml-auto"
+          options={total === 0 ? SCOPES_WITHOUT_TOOLS : SCOPES}
+          value={scope}
+          disabled={tree.all}
+          onValueChange={onScope}
+        />
+      </div>
+      {open ? (
+        <ul
+          id={listId}
+          aria-label={`Tools of ${node.displayName}`}
+          className="m-0 list-none border-t bg-[color-mix(in_oklab,var(--foreground)_2%,transparent)] p-0"
+        >
+          {items.map((item) => (
+            <ToolRow
+              key={item.name}
+              id={`${baseId}-${node.id}-${item.name}`}
+              item={item}
+              checked={item.tool === undefined || included.includes(item.name)}
+              disabled={tree.all}
+              onChange={(checked) =>
+                // An orphan tool rule is always on, so its switch only removes the rule.
+                onTool(item.name, item.tool !== undefined && checked)
+              }
+            />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+/** Props of `ToolRow`. */
+type ToolRowProps = {
+  /** Element ID prefix of the row. */
+  id: string;
+  /** Tool of the row. */
+  item: ToolItem;
+  /** True when the profile includes the tool. */
+  checked: boolean;
+  /** True while the all-servers box locks the switches. */
+  disabled: boolean;
+  /** Called with the new state of the switch. */
+  onChange: (checked: boolean) => void;
+};
+
+/**
+ * One tool: a warning dot for a destructive tool, the name in monospace, the annotations as quiet
+ * text, and a switch. The name labels the switch and the annotations describe it, so a screen
+ * reader hears "write_file, switch, on, Destructive, Idempotent". The name column lines up with
+ * the server name above it: 60px padding, the 12px dot column, and the 8px gap reach the 80px at
+ * which the server row puts its name.
+ */
+function ToolRow({ id, item, checked, disabled, onChange }: ToolRowProps) {
+  /** Annotation words of the tool; an orphan rule has none and says so instead. */
+  const notes = item.tool ? annotationChips(item.tool) : [];
+  /** True for a tool that the server marks destructive. */
+  const destructive = item.tool?.destructive ?? false;
+  return (
+    <li className="flex min-h-10 items-center gap-2 border-t py-1.5 pr-3 pl-15 first:border-t-0">
+      <span className="grid w-3 shrink-0 place-items-center" aria-hidden="true">
+        {destructive ? <span className="size-1.5 rounded-full bg-warning" /> : null}
+      </span>
+      <span className="grid min-w-0 flex-1">
+        <span id={`${id}-name`} className="truncate font-mono text-[0.8125rem]">
+          {item.name}
+        </span>
+        {item.tool?.description ? (
+          <span className="truncate text-xs text-muted-foreground">{item.tool.description}</span>
+        ) : null}
+      </span>
+      {item.tool ? (
+        <span
+          id={`${id}-notes`}
+          className="hidden shrink-0 text-xs text-muted-foreground sm:inline"
+        >
+          {notes.map((note, index) => (
+            <span key={note} className={cn(note === "Destructive" && "text-warning")}>
+              {index > 0 ? " · " : ""}
+              {note}
+            </span>
+          ))}
+        </span>
+      ) : (
+        <Badge id={`${id}-notes`} variant="outline">
+          Not listed by the server
+        </Badge>
+      )}
+      <Switch
+        size="sm"
+        aria-labelledby={`${id}-name`}
+        aria-describedby={`${id}-notes`}
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onChange}
+      />
+    </li>
   );
 }

@@ -1,12 +1,14 @@
 /**
  * Contract: the profile rule helpers convert between the rule list that the API stores and the
- * tree that the editor shows (TDS 5.5.2): a fully checked server is one server rule, a partly
- * checked server is tool rules, the all-servers box is one all rule, and rules of unknown servers
- * pass through. Defect caught: a wrong conversion saves a profile that exposes more or fewer
- * tools than the tree shows (a security-relevant mismatch), or drops rules on save.
+ * tree that the editor shows (TDS 5.5.2): a server in the `all` scope is one server rule, a server
+ * in the `selected` scope is tool rules, the all-servers box is one all rule, and rules of unknown
+ * servers pass through. Only the `all` scope may write a server rule: selecting every tool by hand
+ * stays tool rules, so a tool that the server adds later is never exposed without the user choosing
+ * `all`. Defect caught: a wrong conversion saves a profile that exposes more or fewer tools than
+ * the editor shows (a security-relevant mismatch), or drops rules on save.
  * It also protects two cases where the tree must not hide or drop access: "Select all read-only"
  * never removes a server rule of a server without tools, and an orphan tool rule (a name that the
- * server no longer lists) keeps the server mixed until the user unchecks it. Defect: a save then
+ * server no longer lists) keeps the server in the `selected` scope until the user unchecks it. Defect: a save then
  * silently removes access, or keeps an access that the tree shows as off.
  * No stronger test exists: the Go tests cover rule evaluation, not the editor conversion.
  */
@@ -20,8 +22,8 @@ import {
   profilesIncluding,
   pruneTree,
   rulesToTree,
-  serverState,
-  setServerChecked,
+  serverScope,
+  setServerScope,
   setToolChecked,
   treeToRules,
 } from "./profile-rules";
@@ -118,54 +120,76 @@ describe("tree operations", () => {
     servers: { gh: { full: true, tools: [] }, pg: { full: false, tools: ["query"] } },
     unknown: [],
   };
+  /** Server `gh` with three tools. */
+  const gh = servers[0] as (typeof servers)[number];
+  /** Server `pg` with two tools. */
+  const pg = servers[1] as (typeof servers)[number];
 
-  it("reports the check state of each server", () => {
-    expect(serverState(base, servers[0] as (typeof servers)[number])).toBe("checked");
-    expect(serverState(base, servers[1] as (typeof servers)[number])).toBe("mixed");
-    expect(serverState(base, servers[2] as (typeof servers)[number])).toBe("unchecked");
-    expect(checkedTools(base, servers[1] as (typeof servers)[number])).toEqual(["query"]);
+  it("reports the scope of each server, and all for every server under the all-servers box", () => {
+    expect(serverScope(base, "gh")).toBe("all");
+    expect(serverScope(base, "pg")).toBe("selected");
+    expect(serverScope(base, "empty")).toBe("off");
+    expect(serverScope({ ...base, all: true }, "empty")).toBe("all");
+    expect(checkedTools(base, pg)).toEqual(["query"]);
   });
 
-  it("turns a full server into tool rules when one tool is unchecked", () => {
-    expect(
-      treeToRules(setToolChecked(base, servers[0] as (typeof servers)[number], "create", false)),
-    ).toEqual([
+  it("turns a server rule into tool rules when one tool is unchecked", () => {
+    expect(treeToRules(setToolChecked(base, gh, "create", false))).toEqual([
       { kind: "tool", serverId: "gh", toolName: "search" },
       { kind: "tool", serverId: "gh", toolName: "delete" },
       { kind: "tool", serverId: "pg", toolName: "query" },
     ]);
   });
 
-  it("turns the last checked tool into a server rule and the last unchecked into no rule", () => {
-    expect(
-      treeToRules(setToolChecked(base, servers[1] as (typeof servers)[number], "execute", true)),
-    ).toEqual([
+  it("keeps every hand-checked tool as a tool rule and never writes a server rule", () => {
+    expect(treeToRules(setToolChecked(base, pg, "execute", true))).toEqual([
       { kind: "server", serverId: "gh" },
-      { kind: "server", serverId: "pg" },
+      { kind: "tool", serverId: "pg", toolName: "query" },
+      { kind: "tool", serverId: "pg", toolName: "execute" },
     ]);
-    expect(
-      treeToRules(setToolChecked(base, servers[1] as (typeof servers)[number], "query", false)),
-    ).toEqual([{ kind: "server", serverId: "gh" }]);
+    expect(treeToRules(checkTools(base, pg, ["query", "execute"]))).toEqual([
+      { kind: "server", serverId: "gh" },
+      { kind: "tool", serverId: "pg", toolName: "query" },
+      { kind: "tool", serverId: "pg", toolName: "execute" },
+    ]);
   });
 
-  it("checks and unchecks a whole server, including one without tools", () => {
-    expect(treeToRules(setServerChecked(base, "empty", true))).toEqual([
+  it("keeps the selected scope with no rule when the last tool is unchecked", () => {
+    /** Tree after unchecking the only selected tool of `pg`. */
+    const after = setToolChecked(base, pg, "query", false);
+    expect(serverScope(after, "pg")).toBe("selected");
+    expect(treeToRules(after)).toEqual([{ kind: "server", serverId: "gh" }]);
+  });
+
+  it("ignores a check of a tool that a server rule already includes", () => {
+    expect(setToolChecked(base, gh, "search", true)).toBe(base);
+  });
+
+  it("sets each scope, and selected keeps the access of a server rule as tool rules", () => {
+    expect(
+      treeToRules(setServerScope(base, servers[2] as (typeof servers)[number], "all")),
+    ).toEqual([
       { kind: "server", serverId: "gh" },
       { kind: "tool", serverId: "pg", toolName: "query" },
       { kind: "server", serverId: "empty" },
     ]);
-    expect(treeToRules(setServerChecked(base, "gh", false))).toEqual([
+    expect(treeToRules(setServerScope(base, gh, "off"))).toEqual([
       { kind: "tool", serverId: "pg", toolName: "query" },
     ]);
+    expect(treeToRules(setServerScope(base, gh, "selected"))).toEqual([
+      { kind: "tool", serverId: "gh", toolName: "search" },
+      { kind: "tool", serverId: "gh", toolName: "create" },
+      { kind: "tool", serverId: "gh", toolName: "delete" },
+      { kind: "tool", serverId: "pg", toolName: "query" },
+    ]);
+    expect(setServerScope(base, pg, "selected")).toBe(base);
+    /** Tree after choosing selected for a server that had no rule. */
+    const fromOff = setServerScope(base, servers[2] as (typeof servers)[number], "selected");
+    expect(serverScope(fromOff, "empty")).toBe("selected");
+    expect(treeToRules(fromOff)).toEqual(treeToRules(base));
   });
 
-  it("adds tools without dropping checked ones", () => {
-    expect(
-      treeToRules(checkTools(base, servers[1] as (typeof servers)[number], ["query", "execute"])),
-    ).toEqual([
-      { kind: "server", serverId: "gh" },
-      { kind: "server", serverId: "pg" },
-    ]);
+  it("adds no rule for an empty list of tools", () => {
     expect(treeToRules(checkTools(base, servers[2] as (typeof servers)[number], []))).toEqual([
       { kind: "server", serverId: "gh" },
       { kind: "tool", serverId: "pg", toolName: "query" },
@@ -202,8 +226,8 @@ describe("orphan tool rules", () => {
     unknown: [],
   };
 
-  it("shows the server as mixed and lists the orphan name", () => {
-    expect(serverState(tree, servers[0] as (typeof servers)[number])).toBe("mixed");
+  it("keeps the server in the selected scope and lists the orphan name", () => {
+    expect(serverScope(tree, "gh")).toBe("selected");
     expect(checkedTools(tree, servers[0] as (typeof servers)[number])).toEqual([]);
     expect(orphanTools(tree, servers[0] as (typeof servers)[number])).toEqual(["gone"]);
   });

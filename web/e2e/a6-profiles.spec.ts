@@ -36,7 +36,8 @@ test("a client sees only its profile tools and a denied call is recorded", async
   await page.goto("/profiles/new");
   await page.getByLabel("Name", { exact: true }).fill(LIMITED.profile);
   await page.getByRole("searchbox", { name: "Filter tools" }).fill(SERVERS.remote.displayName);
-  const echo = page.getByRole("treeitem", { name: /^echo\b/, level: 2 });
+  // The filter opens the matching server, so its tool switches show without a click on it.
+  const echo = page.getByRole("switch", { name: SERVERS.remote.tool, exact: true });
   await echo.click();
   await expect(echo).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Save profile" }).click();

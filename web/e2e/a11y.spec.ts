@@ -196,7 +196,7 @@ for (const scheme of SCHEMES) {
       }[];
       const profile = profiles.find((candidate) => candidate.name === LIMITED.profile);
       await open(page, `/profiles/${profile?.id}`, LIMITED.profile);
-      await expect(page.getByRole("tree", { name: "Servers and tools" })).toBeVisible();
+      await expect(page.getByRole("list", { name: "Servers and tools" })).toBeVisible();
       await audit(page, "profile editor");
     });
 

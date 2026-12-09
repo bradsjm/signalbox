@@ -26,8 +26,11 @@ export type TreeServer = {
   tools: string[];
 };
 
-/** Check state of a server row. */
-export type CheckState = "checked" | "mixed" | "unchecked";
+/**
+ * Access scope of one server in a profile: no rule (`off`), explicit tool rules (`selected`), or a
+ * server rule that also includes the tools the server adds later (`all`).
+ */
+export type ServerScope = "off" | "selected" | "all";
 
 /** Returns the rules as a tree. A server rule replaces the tool rules of the same server. */
 export function rulesToTree(rules: Rule[] | null, servers: TreeServer[]): ProfileTree {
@@ -75,9 +78,9 @@ export function pruneTree(tree: ProfileTree, servers: { id: string }[]): Profile
 }
 
 /**
- * Returns the rules of a tree. The all-servers box gives one `all` rule. Otherwise a fully checked
- * server gives one `server` rule, a partly checked server gives `tool` rules, and the rules of
- * unknown servers follow unchanged.
+ * Returns the rules of a tree. The all-servers box gives one `all` rule. Otherwise a server in the
+ * `all` scope gives one `server` rule, a server in the `selected` scope gives one `tool` rule per
+ * selected tool (none for an empty selection), and the rules of unknown servers follow unchanged.
  */
 export function treeToRules(tree: ProfileTree): Rule[] {
   if (tree.all) {
@@ -122,23 +125,12 @@ export function orphanTools(tree: ProfileTree, server: TreeServer): string[] {
   return selection.tools.filter((name) => !server.tools.includes(name));
 }
 
-/**
- * Returns the check state of a server row: checked, mixed (some tools or an orphan tool rule), or
- * unchecked. An orphan tool rule keeps the server mixed, because the saved rules still include it.
- */
-export function serverState(tree: ProfileTree, server: TreeServer): CheckState {
-  if (tree.all || tree.servers[server.id]?.full) {
-    return "checked";
+/** Returns the access scope of a server; the all-servers box puts every server in `all`. */
+export function serverScope(tree: ProfileTree, serverId: string): ServerScope {
+  if (tree.all || tree.servers[serverId]?.full) {
+    return "all";
   }
-  /** Number of included tools that the server lists. */
-  const count = checkedTools(tree, server).length;
-  if (orphanTools(tree, server).length > 0) {
-    return "mixed";
-  }
-  if (count === 0) {
-    return "unchecked";
-  }
-  return count === server.tools.length ? "checked" : "mixed";
+  return tree.servers[serverId] ? "selected" : "off";
 }
 
 /** Returns a tree with the selection of one server replaced; an empty selection removes the server. */
@@ -156,36 +148,48 @@ function withSelection(
 }
 
 /**
- * Returns a tree whose selection of `server` holds exactly the tools in `names`. No names remove
- * the server. Every tool of a server with tools becomes one server rule, because a fully checked
- * server includes the tools that it adds later.
+ * Returns a tree with the access scope of `server` set. `all` writes a server rule. `selected` keeps
+ * an existing tool selection, turns a server rule into one tool rule per current tool, so access
+ * stays the same until the user changes a tool, and starts empty from `off`. `off` removes the
+ * server.
  */
-function withTools(tree: ProfileTree, server: TreeServer, names: string[]): ProfileTree {
-  if (names.length === 0) {
+export function setServerScope(
+  tree: ProfileTree,
+  server: TreeServer,
+  scope: ServerScope,
+): ProfileTree {
+  if (scope === "off") {
     return withSelection(tree, server.id);
   }
-  if (server.tools.length > 0 && server.tools.every((name) => names.includes(name))) {
+  if (scope === "all") {
     return withSelection(tree, server.id, { full: true, tools: [] });
   }
-  return withSelection(tree, server.id, { full: false, tools: names });
+  /** Selection before the change. */
+  const current = tree.servers[server.id];
+  if (current && !current.full) {
+    return tree;
+  }
+  return withSelection(tree, server.id, {
+    full: false,
+    tools: current?.full ? [...server.tools] : [],
+  });
 }
 
-/** Returns a tree with a whole server checked as a server rule, or removed. */
-export function setServerChecked(
-  tree: ProfileTree,
-  serverId: string,
-  checked: boolean,
-): ProfileTree {
-  return withSelection(tree, serverId, checked ? { full: true, tools: [] } : undefined);
-}
-
-/** Returns a tree with one tool checked or unchecked. */
+/**
+ * Returns a tree with one tool checked or unchecked. The result is always explicit tool rules: a
+ * server rule turns into tool rules when one of its tools is unchecked, and checking every tool
+ * never turns back into a server rule, because only the `all` scope may include tools that the
+ * server adds later. Checking a tool of a server in the `all` scope changes nothing.
+ */
 export function setToolChecked(
   tree: ProfileTree,
   server: TreeServer,
   toolName: string,
   checked: boolean,
 ): ProfileTree {
+  if (checked && tree.servers[server.id]?.full) {
+    return tree;
+  }
   /** Tools included before the change; unknown names that a tool rule keeps stay in the list. */
   const current = tree.servers[server.id]?.full
     ? server.tools
@@ -196,13 +200,13 @@ export function setToolChecked(
       ? current
       : [...current, toolName]
     : current.filter((name) => name !== toolName);
-  return withTools(tree, server, next);
+  // An empty selection stays in the `selected` scope, so the tool list does not close under the user.
+  return withSelection(tree, server.id, { full: false, tools: next });
 }
 
 /**
- * Returns a tree with the tools in `names` added to the selection of `server`. It only adds
- * access: when no name is new, the tree comes back unchanged, so a server rule of a server
- * without tools survives.
+ * Returns a tree with the tools in `names` added to the selection of `server`, as tool rules. It
+ * only adds access: when no name is new, the tree comes back unchanged, so a server rule survives.
  */
 export function checkTools(tree: ProfileTree, server: TreeServer, names: string[]): ProfileTree {
   /** Tools included before the change. */
@@ -214,7 +218,7 @@ export function checkTools(tree: ProfileTree, server: TreeServer, names: string[
   if (added.length === 0) {
     return tree;
   }
-  return withTools(tree, server, [...current, ...added]);
+  return withSelection(tree, server.id, { full: false, tools: [...current, ...added] });
 }
 
 /** Returns true when a rule list includes one tool of one server. */
