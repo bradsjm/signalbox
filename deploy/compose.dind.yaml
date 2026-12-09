@@ -2,7 +2,7 @@
 services:
   # The gateway. It talks to the dind daemon over TLS.
   signalbox:
-    image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
+    image: ${SIGNALBOX_IMAGE:-ghcr.io/bradsjm/signalbox:latest}
     init: true
     restart: unless-stopped
     # On SIGTERM the gateway drains HTTP (up to 15 s), stops its containers (up to 15 s), and

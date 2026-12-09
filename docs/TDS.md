@@ -1319,7 +1319,7 @@ In `socket` mode, the gateway user needs the group of the Docker socket. The Com
 #   - None (remote servers only): remove the socket volume and group_add.
 services:
   signalbox:
-    image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
+    image: ${SIGNALBOX_IMAGE:-ghcr.io/bradsjm/signalbox:latest}
     init: true
     restart: unless-stopped
     # On SIGTERM the gateway drains HTTP (up to 15 s), stops its containers (up to 15 s), and
@@ -1340,7 +1340,7 @@ volumes:
 
 The `:ro` flag on the socket mount does not make the API read-only. Compose stops with an error when `DOCKER_GID` is not set, because a wrong group makes every Docker call fail with a permission error.
 
-Both Compose files read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL` from the Compose environment (shell or `--env-file`). `ghcr.io/OWNER/signalbox:0.1.0` is a placeholder until an image is published. `stop_grace_period: 50s` covers the worst-case shutdown: HTTP drain, container stop, and telemetry flush, up to 15 s each. `restart: unless-stopped` can start the gateway before Docker after a host restart; the gateway then retries the connection and removes orphans when it connects.
+Both Compose files read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL` from the Compose environment (shell or `--env-file`). The default image is `ghcr.io/bradsjm/signalbox:latest`, which the release workflow (`.github/workflows/release.yml`) updates for each `vX.Y.Z` tag. Set `SIGNALBOX_IMAGE` to a version tag to pin a release. `stop_grace_period: 50s` covers the worst-case shutdown: HTTP drain, container stop, and telemetry flush, up to 15 s each. `restart: unless-stopped` can start the gateway before Docker after a host restart; the gateway then retries the connection and removes orphans when it connects.
 
 ### 9.3 Compose: `dind` mode
 
@@ -1349,7 +1349,7 @@ Both Compose files read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX
 services:
   # The gateway. It talks to the dind daemon over TLS.
   signalbox:
-    image: ${SIGNALBOX_IMAGE:-ghcr.io/OWNER/signalbox:0.1.0}
+    image: ${SIGNALBOX_IMAGE:-ghcr.io/bradsjm/signalbox:latest}
     init: true
     restart: unless-stopped
     # On SIGTERM the gateway drains HTTP (up to 15 s), stops its containers (up to 15 s), and
