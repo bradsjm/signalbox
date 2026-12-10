@@ -62,6 +62,8 @@ type metrics struct {
 	durations map[string]*histState
 	// states holds the current state of each server ID.
 	states map[string]string
+	// gone holds the IDs of deleted servers, whose late state reports are ignored.
+	gone map[string]struct{}
 	// inFlight is the number of running calls.
 	inFlight int
 	// names maps IDs to label values at collect time; nil uses the IDs.
@@ -74,6 +76,7 @@ func newMetrics() *metrics {
 		calls:     map[callKey]uint64{},
 		durations: map[string]*histState{},
 		states:    map[string]string{},
+		gone:      map[string]struct{}{},
 	}
 }
 
@@ -104,11 +107,24 @@ func (m *metrics) observeCall(c Call) {
 	}
 }
 
-// setState records the current state of one server.
+// setState records the current state of one server; a deleted server keeps
+// no state series.
 func (m *metrics) setState(serverID, state string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, ok := m.gone[serverID]; ok {
+		return
+	}
 	m.states[serverID] = state
+}
+
+// forgetServer drops the state series of a deleted server and ignores its
+// later state reports. Its call counters stay, as counters must not go back.
+func (m *metrics) forgetServer(serverID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.states, serverID)
+	m.gone[serverID] = struct{}{}
 }
 
 // addInFlight changes the running call count, never below zero.
@@ -254,6 +270,13 @@ func sortedKeys(m map[[3]string]uint64) [][3]string {
 func (s *Service) ServerState(serverID, state string, healthy bool) {
 	s.metrics.setState(serverID, state)
 	s.live.ServerState(serverID, state, healthy)
+}
+
+// ForgetServer drops a deleted server from the live state and its state
+// series from the metrics, so scrapes no longer report it.
+func (s *Service) ForgetServer(serverID string) {
+	s.metrics.forgetServer(serverID)
+	s.live.ForgetServer(serverID)
 }
 
 // InFlight changes the running call count of one edge in the live state and

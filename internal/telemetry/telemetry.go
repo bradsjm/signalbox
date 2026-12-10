@@ -108,7 +108,7 @@ func WithTickers(t Tickers) Option {
 // Service is the recorder, live state, and retention job.
 type Service struct {
 	// live is the in-memory live state; its method Snapshot and Subscribe
-	// are promoted to Service. ServerState and InFlight wrap it, so the
+	// are promoted to Service. ServerState, InFlight, and ForgetServer wrap it, so the
 	// metrics see them too.
 	*live
 	// metrics keeps the Prometheus counters of section 5.6.5.

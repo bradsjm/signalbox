@@ -9,7 +9,8 @@
 // slug or name, a state gauge that stays 1 for an old state, an in-flight
 // gauge that does not follow the deltas, a histogram that counts a call in
 // the wrong bucket, two IDs with one name that produce a duplicate series
-// (the scrape then fails), and an endpoint that serves while the setting is off.
+// (the scrape then fails), an endpoint that serves while the setting is off,
+// and state series of a deleted server that stay until a restart.
 //
 // No stronger test covers this: the live tests do not touch the collector and
 // no other test calls the handler.
@@ -112,5 +113,26 @@ func TestMetricsSeries(t *testing.T) {
 	// A denied call has no server, so it has no duration series.
 	if strings.Contains(body, `signalbox_call_duration_seconds_count{server=""}`) {
 		t.Errorf("scrape has a duration series for a call without a server\n%s", body)
+	}
+}
+
+// TestMetricsForgetServerDropsStateSeries checks that a deleted server loses
+// its state series, also when a state report arrives after the delete.
+func TestMetricsForgetServerDropsStateSeries(t *testing.T) {
+	s, _ := newTestService(t, nil)
+	if err := s.store.SetSetting(context.Background(), store.SettingMetricsEnabled, "true"); err != nil {
+		t.Fatal(err)
+	}
+	s.ServerState("srv-1", "Failed", false)
+	s.ServerState("srv-2", "Ready", true)
+	s.ForgetServer("srv-1")
+	// The supervisor reports Stopping after the delete.
+	s.ServerState("srv-1", "Stopping", false)
+	_, body := scrape(t, s)
+	if strings.Contains(body, `server="srv-1"`) {
+		t.Errorf("scrape keeps series of the deleted server\n%s", body)
+	}
+	if !strings.Contains(body, `signalbox_upstream_state{server="srv-2",state="Ready"} 1`+"\n") {
+		t.Errorf("scrape lacks the state of the remaining server\n%s", body)
 	}
 }
