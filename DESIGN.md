@@ -668,7 +668,7 @@ The app is a sidebar and a header around a scrolling page of cards. The Topology
 - **Rhythm:** a 4px base. Card padding is 16px (`s-4`). Rows inside a card are 12px apart (`s-3`). Related controls are 8px apart (`s-2`). Cards are 16px apart, and page sections are 24px apart (`s-6`).
 - **Controls:** 32px high, or 28px for the small size. Settings rows are at least 44px high.
 - **Dashboard grid:** the KPI strip is one card with four cells divided by hairlines: 4 columns from 1024px, 2 columns from 640px, and 1 column below. From 1280px, Server fleet and Recent calls share a row at 1.45 to 1. From 1024px, Active routes and Top tools share a row in 2 equal columns.
-- **Toolbars:** a filter bar sits under the page header: search field, selects, and segmented filters at 8px gaps. Below 640px it becomes a two-column grid. A ghost "Clear filters" button shows when a filter differs from its default. The search field takes `/`.
+- **Toolbars:** a filter bar sits under the page header: search field, selects, and segmented filters at 8px gaps. Below 640px it becomes a two-column grid. A ghost "Clear filters" button shows when a filter differs from its default; a bar with only a search field relies on the field's own clear button. The search field takes `/`.
 
 ### Tables
 
@@ -774,7 +774,7 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 - **Disabled:** a disabled primary, secondary, danger, or Destroy button uses Panel, the Hairline Strong border, Ink 4 text, and no shadow. A disabled ghost button stays transparent with Ink 4 text. A disabled primary button is never pale blue, so blue marks only an action that the admin can take. A destructive menu item that is disabled uses Ink 4.
 - **Ghost:** transparent with Ink 2 text, and Inset Fill with Ink 1 text on hover. Use it for icon actions in rows, the back link, and header controls.
 - **Danger:** Stop Red Text on a secondary or a ghost button, with a Stop Red Soft hover. A ghost danger button in a row stays Ink 2 until hover.
-- **Destroy:** the Stop Red Deep fill with white text, and Stop Red Press on hover. Use it only for the confirm button of a delete, a rotate, or a leave-without-saving dialog.
+- **Destroy:** the Stop Red Deep fill with white text, and Stop Red Press on hover. Use it only for the confirm button of a delete, a rotate, a leave-without-saving, or a discard dialog.
 - **Busy:** a button that runs its action keeps its label, shows the spinner in place of its icon, and sets `aria-disabled` and a progress cursor. It keeps the focus.
 - **Focus:** the 3px Selection Blue Ring on `:focus-visible`.
 - **Link:** Selection Blue Text, underlined on hover. Card header links ("All servers", "Open topology") use it.
