@@ -1,17 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { type Profile, useGetSettings, useListClients, useListProfiles } from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { RowActionsMenu } from "@/components/row-actions-menu";
+import { SearchField } from "@/components/search-field";
 import { Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { visibleClients } from "../clients/visible-clients";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
 import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
@@ -50,9 +49,6 @@ export function ProfilesPage() {
   const settings = useGetSettings();
   /** Navigation function for row clicks and the Edit menu item. */
   const navigate = useNavigate();
-  /** Search field that the `/` key focuses. */
-  const searchRef = useRef<HTMLInputElement>(null);
-  useSearchShortcut(searchRef);
   /** Text typed into the search field. */
   const [search, setSearch] = useState("");
   /** Profile that the delete confirmation is open for. */
@@ -197,17 +193,12 @@ export function ProfilesPage() {
         </div>
       </div>
       {/* Search sits on its own row, as on the Servers page, so a phone keeps the title row whole. */}
-      <search className="flex sm:justify-end">
-        <Input
-          ref={searchRef}
-          type="search"
-          aria-label="Search profiles"
-          placeholder="Search profiles"
-          className="w-full sm:w-56"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      </search>
+      <SearchField
+        label="Search profiles"
+        value={search}
+        onChange={setSearch}
+        className="w-full justify-self-end sm:w-56"
+      />
       <DataTable
         caption="Profiles"
         columns={columns}

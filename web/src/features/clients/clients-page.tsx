@@ -1,6 +1,6 @@
-import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
+import { getRouteApi, Link } from "@tanstack/react-router";
 import { Activity, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   type Client,
   useGetCallSummary,
@@ -14,14 +14,13 @@ import { LoadError } from "@/components/load-error";
 import { PresenceDot } from "@/components/presence-dot";
 import { RelativeTime } from "@/components/relative-time";
 import { RowActionsMenu } from "@/components/row-actions-menu";
+import { SearchField } from "@/components/search-field";
 import { Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agentLabel } from "@/lib/agent";
-import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { useLive } from "@/live/live-store";
 import {
   type ClientAction,
@@ -69,15 +68,12 @@ export function ClientsPage() {
   const summary = useGetCallSummary({ window: "24h", groupBy: "client" });
   /** Settings; the anonymous client shows only in auth mode `none`. */
   const settings = useGetSettings();
-  /** Navigation function for row clicks, menu items, and the `add` search parameter. */
-  const navigate = useNavigate();
-  /** True while the URL asks for the New client dialog (`?add=true`). */
-  const creating = route.useSearch({ select: (search) => search.add === true });
-  /** Search field that the `/` key focuses. */
-  const searchRef = useRef<HTMLInputElement>(null);
-  useSearchShortcut(searchRef);
-  /** Text typed into the search field. */
-  const [search, setSearch] = useState("");
+  /** Navigation function for row clicks, menu items, and the `add` and `q` search parameters. */
+  const navigate = route.useNavigate();
+  /** URL state: `add` opens the New client dialog, and `q` is the search text. */
+  const { add: creating, q } = route.useSearch();
+  /** Search text; it starts from the URL and writes back to it, as on the Servers page. */
+  const [search, setSearch] = useState(q ?? "");
   /** ID and token of the client just created, or undefined when the token dialog is closed. */
   const [created, setCreated] = useState<{ id: string; token: string }>();
   /** Client of the last row confirmation and its action; the client stays after close for the exit fade. */
@@ -86,7 +82,7 @@ export function ClientsPage() {
   const { issue, pendingId, dialog: issuedTokenDialog } = useIssueToken();
   /** Opens or closes the New client dialog through the URL, so a link can open it too. */
   const setCreating = (open: boolean) =>
-    void navigate({ to: "/clients", search: open ? { add: true } : {}, replace: !open });
+    void navigate({ search: (prev) => ({ ...prev, add: open || undefined }), replace: !open });
 
   /** Profile names by ID. */
   const profileNames = useMemo(
@@ -304,11 +300,15 @@ export function ClientsPage() {
     }
     return <Skeleton className="h-64" />;
   }
+  /** Client count of the title pill: "3 of 7" while a search is active. */
+  const count = search.trim()
+    ? `${rows.length} of ${visibleClients(clients.data, settings.data.clientAuthMode).length}`
+    : `${rows.length}`;
   return (
     <div className="grid grid-cols-1 gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="sb-title">Clients</h1>
-        <Pill aria-label={`${rows.length} clients`}>{rows.length}</Pill>
+        <Pill aria-label={`${count} clients`}>{count}</Pill>
         <div className="ml-auto flex items-center gap-2">
           <Button
             variant="outline"
@@ -325,17 +325,15 @@ export function ClientsPage() {
         </div>
       </div>
       {/* Search sits on its own row, as on the Servers page, so a phone keeps the title row whole. */}
-      <search className="flex sm:justify-end">
-        <Input
-          ref={searchRef}
-          type="search"
-          aria-label="Search clients"
-          placeholder="Search clients"
-          className="w-full sm:w-56"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      </search>
+      <SearchField
+        label="Search clients"
+        value={search}
+        onChange={(text) => {
+          setSearch(text);
+          void navigate({ search: (prev) => ({ ...prev, q: text || undefined }), replace: true });
+        }}
+        className="w-full justify-self-end sm:w-56"
+      />
       <DataTable
         caption="Clients"
         columns={columns}

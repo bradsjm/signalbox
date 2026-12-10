@@ -1,35 +1,17 @@
 import { useMemo } from "react";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { RelativeTime } from "@/components/relative-time";
+import { emptyText } from "@/components/search-field";
 import { formatLatency } from "@/lib/format";
-import { buildTopology, type TopologyInput, type TopologySelection } from "./topology-model";
-
-/** One grid row: the facts of a client-to-server edge. */
-type EdgeRow = {
-  /** Client ID. */
-  clientId: string;
-  /** Client name. */
-  clientName: string;
-  /** Server ID. */
-  serverId: string;
-  /** Server display name. */
-  serverName: string;
-  /** Finished calls in the window. */
-  calls: number;
-  /** Finished calls with an error in the window. */
-  errors: number;
-  /** 95th percentile duration in milliseconds. */
-  p95Ms: number;
-  /** Tool of the latest call, empty when none. */
-  lastTool: string;
-  /** RFC 3339 time of the latest call, empty when none. */
-  lastCallAt: string;
-  /** Calls in flight. */
-  inFlight: number;
-};
+import {
+  buildTopology,
+  type RouteEdgeData,
+  type TopologyInput,
+  type TopologySelection,
+} from "./topology-model";
 
 /** Returns the grid columns; each sorts by its value, and the client cell is the keyboard way to open the details. */
-function columnsOf(onSelect: (selection: TopologySelection) => void): DataColumn<EdgeRow>[] {
+function columnsOf(onSelect: (selection: TopologySelection) => void): DataColumn<RouteEdgeData>[] {
   return [
     {
       id: "client",
@@ -107,11 +89,14 @@ function columnsOf(onSelect: (selection: TopologySelection) => void): DataColumn
 export type TopologyTableProps = TopologyInput & {
   /** Called when the user activates a row. */
   onSelect: (selection: TopologySelection) => void;
+  /** Removes the filters; undefined while no filter is set. */
+  onClearFilters: (() => void) | undefined;
 };
 
 /** Table view of the topology edges: the same edges as the graph, one row each. */
 export function TopologyTable({
   onSelect,
+  onClearFilters,
   clients,
   servers,
   profiles,
@@ -121,8 +106,8 @@ export function TopologyTable({
   serverId,
   activeOnly,
 }: TopologyTableProps) {
-  /** Rows of the client-to-server edges. The table caches cell values per row object, so every live change builds new row objects. */
-  const rows = useMemo<EdgeRow[]>(
+  /** Rows of the client-to-server edges. The table caches cell values per row object, so every live change copies the edge data into new row objects. */
+  const rows = useMemo<RouteEdgeData[]>(
     () =>
       buildTopology({
         clients,
@@ -133,24 +118,7 @@ export function TopologyTable({
         clientId,
         serverId,
         activeOnly,
-      }).edges.flatMap((edge) =>
-        edge.data?.clientId
-          ? [
-              {
-                clientId: edge.data.clientId,
-                clientName: edge.data.clientName,
-                serverId: edge.data.serverId,
-                serverName: edge.data.serverName,
-                calls: edge.data.calls,
-                errors: edge.data.errors,
-                p95Ms: edge.data.p95Ms,
-                lastTool: edge.data.lastTool,
-                lastCallAt: edge.data.lastCallAt,
-                inFlight: edge.data.inFlight,
-              },
-            ]
-          : [],
-      ),
+      }).edges.flatMap((edge) => (edge.data?.clientId ? [{ ...edge.data }] : [])),
     [clients, servers, profiles, live, window, clientId, serverId, activeOnly],
   );
   /** Grid columns. */
@@ -164,7 +132,7 @@ export function TopologyTable({
       onRowClick={(row) =>
         onSelect({ kind: "edge", clientId: row.clientId, serverId: row.serverId })
       }
-      empty="No routes match the filters."
+      empty={emptyText(onClearFilters, "No routes match the filters.", "No routes.")}
     />
   );
 }

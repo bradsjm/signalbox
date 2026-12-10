@@ -2,9 +2,8 @@ import { useMemo, useState } from "react";
 import { type CallSummary, type Client, useListCalls } from "@/api/gen/signalbox";
 import { LoadError } from "@/components/load-error";
 import { Outcome } from "@/components/outcome";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
+import { FeedBar } from "@/features/activity/feed-bar";
 import { formatClock } from "@/lib/format";
 import { useLive } from "@/live/live-store";
 
@@ -77,6 +76,12 @@ export function RecentCallsCard({ clients }: RecentCallsCardProps) {
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
       .slice(0, ROWS);
   }, [liveCalls, loaded.data]);
+  /** Start of the newest paused call; 0 while the paused list is empty. */
+  const pausedAt = frozen?.[0] ? Date.parse(frozen[0].startedAt) : 0;
+  /** Calls that arrived after the pause; 0 while the stream is on. */
+  const pending = frozen
+    ? liveCalls.filter((call) => Date.parse(call.startedAt) > pausedAt).length
+    : 0;
   /** Name of each client by ID. */
   const names = useMemo(
     () => new Map(clients.map((client) => [client.id, client.name])),
@@ -91,17 +96,14 @@ export function RecentCallsCard({ clients }: RecentCallsCardProps) {
         <h2 id="recent-calls-heading" className="sb-heading text-foreground">
           Recent calls
         </h2>
-        <div className="flex items-center gap-2">
-          <Switch
-            id="dashboard-stream"
-            size="sm"
-            checked={frozen === undefined}
-            onCheckedChange={(checked) => setFrozen(checked ? undefined : merged)}
-          />
-          <Label htmlFor="dashboard-stream" className="text-xs text-muted-foreground">
-            Stream
-          </Label>
-        </div>
+        <FeedBar
+          id="dashboard-stream"
+          stream={frozen === undefined}
+          onStream={(on) => setFrozen(on ? undefined : merged)}
+          pending={pending}
+          noun="calls"
+          onFlush={() => setFrozen(undefined)}
+        />
       </div>
       <div className="flex-1">
         {loaded.data ? (

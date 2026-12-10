@@ -10,7 +10,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import {
   type CallSummaryItem,
@@ -18,25 +18,16 @@ import {
   useGetCallSummary,
   useListServers,
 } from "@/api/gen/signalbox";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { ErrorRate } from "@/components/error-rate";
 import { LoadError } from "@/components/load-error";
 import { RowActionsMenu } from "@/components/row-actions-menu";
+import { ClearFilters, emptyText, SearchField } from "@/components/search-field";
 import { StatePill } from "@/components/state-pill";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import {
   Select,
@@ -53,7 +44,6 @@ import { AddServerWizard } from "@/features/wizard/add-server-wizard";
 import { KIND_FILTERS, kindLabel } from "@/features/wizard/server-form";
 import { formatLatency } from "@/lib/format";
 import { needsAttention, stateDisplay } from "@/lib/state-display";
-import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { ServerIcon } from "./server-icon";
 import { ServerInspector } from "./server-inspector";
 import { type ServerActions, useServerActions } from "./use-server-actions";
@@ -233,13 +223,13 @@ export function ServersPage() {
   const actions = useServerActions();
   /** True when the inspector sits beside the grid; false when it opens as a sheet. */
   const split = useSplitView();
-  /** Search field that the `/` key focuses. */
-  const searchRef = useRef<HTMLInputElement>(null);
-  useSearchShortcut(searchRef);
-  /** Text typed into the search field; it stays local, so typing does not write history. */
-  const [query, setQuery] = useState("");
-  /** Selected kind filter; `all` shows every kind. */
-  const [kindFilter, setKindFilter] = useState("all");
+  /**
+   * Search text. It starts from the URL and each change writes it back, so Back restores it; the
+   * field reads this state, because the URL updates a moment later and would drop typed characters.
+   */
+  const [query, setQuery] = useState(search.q ?? "");
+  /** Kind filter from the URL; `all` shows every kind. */
+  const kindFilter = search.kind ?? "all";
   /** Server that the delete confirmation is open for. */
   const [deleting, setDeleting] = useState<Server>();
   /** Selected state triage bucket from the URL. */
@@ -247,21 +237,25 @@ export function ServersPage() {
   /** ID of the server open in the inspector, or undefined when it is closed. */
   const inspectedId = search.inspect;
 
+  /** True while a filter differs from its default. */
+  const filtered = stateFilter !== "all" || kindFilter !== "all" || query.trim() !== "";
+
   /** Writes the URL search state in place, so filter and selection changes add no history entries. */
   const setSearch = useCallback(
-    (patch: { state?: StateBucket; inspect?: string; add?: boolean }) =>
+    (patch: Partial<typeof search>) =>
       void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
     [navigate],
   );
+  /** Resets the state, kind, and search filters. */
+  const clearFilters = () => {
+    setQuery("");
+    setSearch({ state: undefined, q: undefined, kind: undefined });
+  };
 
   /** Removes the sign-in outcome of an unknown or expired sign-in from the URL in place. */
   const clearSignIn = useCallback(
-    () =>
-      void navigate({
-        search: (prev) => ({ ...prev, signin: undefined, message: undefined }),
-        replace: true,
-      }),
-    [navigate],
+    () => setSearch({ signin: undefined, message: undefined }),
+    [setSearch],
   );
   useSignInResult(search, clearSignIn);
 
@@ -465,9 +459,16 @@ export function ServersPage() {
         (server) =>
           inBucket(server, stateFilter) &&
           (kindFilter === "all" || kindLabel(server.spec) === kindFilter) &&
+          // The fields of the `list_servers` query: no URL path or query, which can hold a credential.
           (needle === "" ||
-            server.displayName.toLowerCase().includes(needle) ||
-            server.slug.includes(needle)),
+            [
+              server.displayName,
+              server.slug,
+              server.description,
+              server.spec.container?.image,
+              server.spec.package?.name,
+              URL.parse(server.spec.remote?.url ?? "")?.host,
+            ].some((field) => field?.toLowerCase().includes(needle))),
       )
       .map((server) => ({
         ...server,
@@ -502,6 +503,18 @@ export function ServersPage() {
     );
   }
 
+  /** Inspector of the inspected server, in the side pane or in the sheet. */
+  const inspector = (className: string) =>
+    inspected ? (
+      <ServerInspector
+        key={inspected.id}
+        server={inspected}
+        actions={actions}
+        onClose={() => setSearch({ inspect: undefined })}
+        className={className}
+      />
+    ) : null;
+
   /** Main servers data table shared by full-width and split-pane views. */
   const tableView = (
     <DataTable
@@ -511,10 +524,16 @@ export function ServersPage() {
       getRowId={(row) => row.id}
       selectedId={inspected?.id}
       onRowClick={toggleInspect}
-      empty={servers.data.length === 0 ? "No servers." : "No servers match the filters."}
+      empty={emptyText(
+        servers.data.length > 0 ? clearFilters : undefined,
+        "No servers match the filters.",
+        "No servers.",
+      )}
     />
   );
 
+  /** Server count of the title pill: "3 of 7" while a filter is active. */
+  const count = filtered ? `${rows.length} of ${servers.data.length}` : `${servers.data.length}`;
   return (
     <>
       {/* One `minmax(0, 1fr)` column, so a wide grid scrolls instead of widening the page. */}
@@ -522,7 +541,7 @@ export function ServersPage() {
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <h1 className="sb-title">Servers</h1>
-            <Pill aria-label={`${servers.data.length} servers`}>{servers.data.length}</Pill>
+            <Pill aria-label={`${count} servers`}>{count}</Pill>
           </div>
           <div className="ml-auto flex items-center gap-2">
             <Button
@@ -551,17 +570,20 @@ export function ServersPage() {
               className="max-w-none flex-nowrap"
             />
           </div>
-          <search className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
-            <Input
-              ref={searchRef}
-              type="search"
-              aria-label="Search servers"
-              placeholder="Search servers"
-              className="min-w-0 flex-1 sm:w-52 sm:flex-none"
+          <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+            <SearchField
+              label="Search servers"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(text) => {
+                setQuery(text);
+                setSearch({ q: text || undefined });
+              }}
+              className="min-w-40 flex-1 sm:w-52 sm:flex-none"
             />
-            <Select value={kindFilter} onValueChange={setKindFilter}>
+            <Select
+              value={kindFilter}
+              onValueChange={(kind) => setSearch({ kind: kind === "all" ? undefined : kind })}
+            >
               <SelectTrigger aria-label="Kind filter" className="w-40">
                 <SelectValue />
               </SelectTrigger>
@@ -574,7 +596,8 @@ export function ServersPage() {
                 ))}
               </SelectContent>
             </Select>
-          </search>
+            {filtered ? <ClearFilters onClick={clearFilters} /> : null}
+          </div>
         </div>
 
         <Group
@@ -594,15 +617,7 @@ export function ServersPage() {
                 className="relative mx-0.5 w-2 self-stretch outline-none before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-border before:transition-colors hover:before:w-0.5 hover:before:bg-selection focus-visible:before:w-0.5 focus-visible:before:bg-selection data-[separator=active]:before:w-0.5 data-[separator=active]:before:bg-selection"
               />
               <Panel id="servers-inspector" defaultSize="40%" minSize="28%">
-                <div className="pl-2">
-                  <ServerInspector
-                    key={inspected.id}
-                    server={inspected}
-                    actions={actions}
-                    onClose={() => setSearch({ inspect: undefined })}
-                    className="sb-surface max-h-[calc(100svh-5rem)]"
-                  />
-                </div>
+                <div className="pl-2">{inspector("sb-surface max-h-[calc(100svh-5rem)]")}</div>
               </Panel>
             </>
           ) : null}
@@ -618,48 +633,24 @@ export function ServersPage() {
               aria-label={inspected ? `Inspector: ${inspected.displayName}` : "Inspector"}
               className="gap-0 overflow-hidden p-0"
             >
-              {inspected ? (
-                <ServerInspector
-                  key={inspected.id}
-                  server={inspected}
-                  actions={actions}
-                  onClose={() => setSearch({ inspect: undefined })}
-                  className="h-full"
-                />
-              ) : null}
+              {inspector("h-full")}
             </SheetContent>
           </Sheet>
         ) : null}
       </div>
       {wizard}
-      <AlertDialog
+      <ConfirmDialog
         open={deleting !== undefined}
         onOpenChange={(open) => !open && setDeleting(undefined)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete server {deleting?.displayName}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Its container stops and clients lose its tools.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (deleting) {
-                  if (inspectedId === deleting.id) {
-                    setSearch({ inspect: undefined });
-                  }
-                  void actions.remove(deleting);
-                }
-              }}
-            >
-              Delete server
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={<>Delete server {deleting?.displayName}?</>}
+        description="Its container stops and clients lose its tools."
+        confirmLabel="Delete server"
+        onConfirm={async () => {
+          if (deleting && (await actions.remove(deleting)) && inspectedId === deleting.id) {
+            setSearch({ inspect: undefined });
+          }
+        }}
+      />
     </>
   );
 }

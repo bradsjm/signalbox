@@ -1,15 +1,16 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { X } from "lucide-react";
 import {
   getGetSettingsQueryOptions,
   getListClientsQueryOptions,
   getListServersQueryOptions,
+  useGetCallSummary,
   useGetSettings,
   useListClients,
   useListServers,
 } from "@/api/gen/signalbox";
 import { LoadError } from "@/components/load-error";
-import { Button } from "@/components/ui/button";
+import { OUTCOME_LABELS } from "@/components/outcome";
+import { ClearFilters } from "@/components/search-field";
 import { Combobox } from "@/components/ui/combobox";
 import {
   Select,
@@ -22,25 +23,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CallsFeed } from "@/features/activity/calls-feed";
 import { EventsFeed, type EventType } from "@/features/activity/events-feed";
-import { type ActivityRange, RANGES } from "@/features/activity/range";
+import { type ActivityRange, RANGES, useRangeStart } from "@/features/activity/range";
 import { visibleClients } from "@/features/clients/visible-clients";
 import { SIGNALBOX_SERVER_ID, SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { oneOf, optional, text } from "@/routes/-search";
 
-/** Value of the filter selects that stands for no filter. */
-const ALL = "all";
-
-/** Outcomes that the Outcome select offers. */
-const OUTCOMES = [
-  "ok",
-  "tool_error",
-  "protocol_error",
-  "denied",
-  "unknown",
-  "not_ready",
-  "timeout",
-  "cancelled",
-  "input_required",
+/** Options of the outcome filter: no filter, every error outcome (`error`), then each outcome. */
+const OUTCOME_OPTIONS = [
+  { value: "", label: "All outcomes" },
+  { value: "error", label: "Any error" },
+  ...Object.entries(OUTCOME_LABELS).map(([value, label]) => ({ value, label })),
 ];
 
 /** Event types that the Type select offers, with their labels. */
@@ -91,6 +83,12 @@ function ActivityPage() {
   const servers = useListServers();
   /** Settings; the anonymous client shows in the filter only in auth mode `none`. */
   const settings = useGetSettings();
+  /** Tools, prompts, and resources called in the range, most calls first, for the tool filter. */
+  const called = useGetCallSummary({
+    groupBy: "name",
+    from: useRangeStart(search.range),
+    serverId: search.server,
+  });
 
   /** Changes search parameters in place, without a history entry, and keeps the others. */
   const update = (next: Partial<typeof search>) =>
@@ -104,6 +102,11 @@ function ActivityPage() {
     }
     return <Skeleton className="h-64" />;
   }
+  /** True while a call filter differs from its default. */
+  const callsFiltered = [search.client, search.server, search.outcome, search.tool].some(Boolean);
+  /** Removes the client, server, outcome, and tool filters. */
+  const clearCallFilters = () =>
+    update({ client: undefined, server: undefined, outcome: undefined, tool: undefined });
   /** Range select, shared by both tabs. */
   const rangeSelect = (
     <Select
@@ -166,35 +169,35 @@ function ActivityPage() {
               searchLabel="Search servers"
               emptyText="No matching servers."
             />
-            <Select
-              value={search.outcome ?? ALL}
-              onValueChange={(value) => update({ outcome: value === ALL ? undefined : value })}
-            >
-              <SelectTrigger aria-label="Outcome filter" className="w-full sm:w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>All outcomes</SelectItem>
-                {OUTCOMES.map((outcome) => (
-                  <SelectItem key={outcome} value={outcome}>
-                    {outcome.replaceAll("_", " ")}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Combobox
+              aria-label="Outcome filter"
+              className="w-full sm:w-44"
+              items={OUTCOME_OPTIONS}
+              value={search.outcome ?? ""}
+              onValueChange={(value) => update({ outcome: value || undefined })}
+              placeholder="Unknown outcome"
+              searchLabel="Search outcomes"
+              emptyText="No matching outcomes."
+            />
+            <Combobox
+              aria-label="Tool filter"
+              className="w-full sm:w-44"
+              items={[
+                { value: "", label: "All tools" },
+                ...[...new Set(called.data?.items?.map((item) => item.name))].map((name) => ({
+                  value: name,
+                  label: name,
+                })),
+              ]}
+              value={search.tool ?? ""}
+              onValueChange={(value) => update({ tool: value || undefined })}
+              // A tool without calls in the range shows its name.
+              placeholder={search.tool ?? ""}
+              searchLabel="Search tools"
+              emptyText="No matching tools."
+            />
             {rangeSelect}
-            {search.tool ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="col-span-2 w-fit max-w-full font-mono sm:col-auto"
-                aria-label={`Clear tool filter ${search.tool}`}
-                onClick={() => update({ tool: undefined })}
-              >
-                <span className="truncate">{search.tool}</span>
-                <X aria-hidden="true" />
-              </Button>
-            ) : null}
+            {callsFiltered ? <ClearFilters onClick={clearCallFilters} /> : null}
           </div>
           <CallsFeed
             // A filter change mounts a new feed, which starts at the top and unfrozen.
@@ -208,6 +211,7 @@ function ActivityPage() {
             }}
             clients={clients.data}
             servers={servers.data}
+            onClearFilters={callsFiltered ? clearCallFilters : undefined}
             onFilterTool={(call) => update({ server: call.serverId || undefined, tool: call.name })}
           />
         </TabsContent>
@@ -229,6 +233,9 @@ function ActivityPage() {
               </SelectContent>
             </Select>
             {rangeSelect}
+            {search.type === "all" ? null : (
+              <ClearFilters onClick={() => update({ type: "all" })} />
+            )}
           </div>
           <EventsFeed
             // A filter change mounts a new feed, which starts at the top and unfrozen.

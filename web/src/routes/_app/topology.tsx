@@ -12,6 +12,7 @@ import {
 } from "@/api/gen/signalbox";
 import { bannerClass } from "@/components/banner";
 import { LoadError } from "@/components/load-error";
+import { ClearFilters } from "@/components/search-field";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
 import { Label } from "@/components/ui/label";
@@ -143,6 +144,11 @@ function TopologyPage() {
     }
     return <Skeleton className="h-64" />;
   }
+  /** Removes the client, server, and Active only filters; undefined while none is set. */
+  const clearFilters =
+    search.client || search.server || search.active
+      ? () => update({ client: undefined, server: undefined, active: undefined })
+      : undefined;
   /** Server of the tool column: the server filter, or the server that the user selected last. */
   const toolsOf = search.tools ? (search.server ?? toolServer) : undefined;
   /** Input that the graph and the table share. */
@@ -229,6 +235,7 @@ function TopologyPage() {
               Active only
             </Label>
           </div>
+          {clearFilters ? <ClearFilters onClick={clearFilters} /> : null}
           {wide ? (
             <SegmentedControl
               aria-label="Topology view"
@@ -256,7 +263,7 @@ function TopologyPage() {
       {search.view === "graph" ? (
         <TopologyGraph {...input} onSelect={select} selected={selection} />
       ) : (
-        <TopologyTable {...input} onSelect={select} />
+        <TopologyTable {...input} onSelect={select} onClearFilters={clearFilters} />
       )}
       <TopologyPanel
         selection={selection}

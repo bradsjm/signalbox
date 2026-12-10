@@ -4,7 +4,8 @@ import { type CallRecord, type Client, listCalls, type Server } from "@/api/gen/
 import { FeedTable } from "@/components/feed-table";
 import { LoadError } from "@/components/load-error";
 import { LoadMore } from "@/components/load-more";
-import { Outcome } from "@/components/outcome";
+import { isErrorOutcome, Outcome } from "@/components/outcome";
+import { emptyText } from "@/components/search-field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentLabel } from "@/lib/agent";
 import { formatClock, formatDateTime, formatLatency } from "@/lib/format";
@@ -21,7 +22,7 @@ export type CallFilters = {
   clientId: string | undefined;
   /** Server ID to keep, or undefined for all servers. */
   serverId: string | undefined;
-  /** Outcome to keep, or undefined for all outcomes. */
+  /** Outcome to keep, `error` for every error outcome, or undefined for all outcomes. */
   outcome: string | undefined;
   /** Exposed tool name to keep, or undefined for all tools. */
   tool: string | undefined;
@@ -39,6 +40,8 @@ type CallsFeedProps = {
   servers: Server[];
   /** Filters the feed to the server and tool of a call. */
   onFilterTool: (call: CallRecord) => void;
+  /** Removes the filters; undefined while no filter is set. */
+  onClearFilters: (() => void) | undefined;
 };
 
 /** Returns the ID of a call. */
@@ -53,7 +56,13 @@ const callTime = (call: CallRecord): string => call.startedAt;
  * counts the new calls. The query key does not start with `/calls`, so a stream refresh does
  * not reload the pages and move the rows.
  */
-export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeedProps) {
+export function CallsFeed({
+  filters,
+  clients,
+  servers,
+  onFilterTool,
+  onClearFilters,
+}: CallsFeedProps) {
   /** Start of the time range; it changes only when the range changes. */
   const from = useRangeStart(filters.range);
   /** Query parameters without the cursor. */
@@ -88,7 +97,10 @@ export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeed
     (call: CallRecord) =>
       (filters.clientId === undefined || call.clientId === filters.clientId) &&
       (filters.serverId === undefined || call.serverId === filters.serverId) &&
-      (filters.outcome === undefined || call.outcome === filters.outcome) &&
+      (filters.outcome === undefined ||
+        (filters.outcome === "error"
+          ? isErrorOutcome(call.outcome)
+          : call.outcome === filters.outcome)) &&
       (filters.tool === undefined || call.name === filters.tool) &&
       Date.parse(call.startedAt) >= Date.parse(from),
     [filters.clientId, filters.serverId, filters.outcome, filters.tool, from],
@@ -137,7 +149,7 @@ export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeed
         onScrollTop={feed.onScrollTop}
         onRowClick={setSelected}
         selectedId={selected?.id}
-        empty="No calls match these filters."
+        empty={emptyText(onClearFilters, "No calls match the filters.", "No calls in this range.")}
         columns={[
           {
             id: "time",
@@ -155,6 +167,7 @@ export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeed
           {
             id: "client",
             header: "Client",
+            hideBelow: "md",
             cell: (call) => clientNames.get(call.clientId) ?? call.clientId,
           },
           {
@@ -166,17 +179,21 @@ export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeed
           {
             id: "server",
             header: "Server",
+            hideBelow: "md",
             cell: (call) => serverNames.get(call.serverId) ?? call.serverId,
           },
           {
             id: "name",
             header: "Name",
+            // A phone shows Time, Name, and Outcome; a long name is cut to keep Outcome in view.
+            className: "max-w-32 truncate md:max-w-none",
             cell: (call) => <span className="font-mono text-xs">{call.name}</span>,
           },
           {
             id: "duration",
             header: "Duration",
             align: "end",
+            hideBelow: "md",
             cell: (call) => <span className="tabular-nums">{formatLatency(call.durationMs)}</span>,
           },
           { id: "outcome", header: "Outcome", cell: (call) => <Outcome outcome={call.outcome} /> },

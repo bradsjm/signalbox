@@ -2,10 +2,10 @@ import { useRouter } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnsiUp } from "ansi_up";
 import { Download, Pause, Play } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiError, errorMessage } from "@/api/errors";
+import { ClearFilters, emptyText, SearchField } from "@/components/search-field";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
@@ -133,6 +133,8 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
   const [message, setMessage] = useState<string>();
   /** Search text. */
   const [search, setSearch] = useState("");
+  /** Lower-case search text that the view filters by; it lags behind typing while many lines filter. */
+  const needle = useDeferredValue(search.trim().toLowerCase());
   /** Selected level filter. */
   const [level, setLevel] = useState<LevelFilter>("all");
   /** True while the view follows new lines. */
@@ -205,8 +207,6 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
   const visible = useMemo(() => {
     /** Lines before the filters. */
     const base = frozen ?? lines;
-    /** Lower-case search text. */
-    const needle = search.trim().toLowerCase();
     /** Pattern of the selected level, or undefined for every line. */
     const pattern = level === "all" ? undefined : LEVEL_PATTERNS[level];
     if (needle === "" && !pattern) {
@@ -227,7 +227,7 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
       const haystack = time ? `${plain} ${formatClock(time, true)}` : plain;
       return haystack.toLowerCase().includes(needle);
     });
-  }, [lines, frozen, search, level]);
+  }, [lines, frozen, needle, level]);
 
   /** Virtual list over the visible lines. */
   const virtualizer = useVirtualizer({
@@ -235,6 +235,30 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
     getScrollElement: () => scroller.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 20,
+  });
+
+  // Marks the search text in the rendered rows with the `log-match` highlight after each render.
+  useEffect(() => {
+    if (!needle || !scroller.current) {
+      return;
+    }
+    /** Ranges of the matches in the text of the rendered rows. */
+    const ranges: Range[] = [];
+    /** Walker over the text nodes of the rows. */
+    const walker = document.createTreeWalker(scroller.current, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      /** Lower-case text of the node. */
+      const text = node.textContent?.toLowerCase() ?? "";
+      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
+        /** Range of one match. */
+        const range = new Range();
+        range.setStart(node, at);
+        range.setEnd(node, at + needle.length);
+        ranges.push(range);
+      }
+    }
+    CSS.highlights.set("log-match", new Highlight(...ranges));
+    return () => void CSS.highlights.delete("log-match");
   });
 
   // Keeps the newest line in view while follow is on.
@@ -248,6 +272,16 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
   const headingId = `${baseId}-heading`;
   /** ID of the follow switch. */
   const followId = `${baseId}-follow`;
+  /** Lines before the filters, the live ones or the paused copy. */
+  const total = (frozen ?? lines).length;
+  /** Resets the search and the level filter; undefined while neither is set. */
+  const clearFilters =
+    search !== "" || level !== "all"
+      ? () => {
+          setSearch("");
+          setLevel("all");
+        }
+      : undefined;
   /** Text of the pause button: it freezes the view, or returns it to the live lines. */
   const pauseLabel = frozen === undefined ? "Pause" : "Resume";
   /** Freezes the view on a copy of the lines, or returns it to the live lines. */
@@ -281,13 +315,11 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
         Logs
       </h2>
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          type="search"
-          aria-label="Search logs"
-          placeholder="Search logs"
-          className={cn("min-h-7.5 py-1 text-xs", compact ? "w-full" : "w-56")}
+        <SearchField
+          label="Search logs"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={setSearch}
+          className={cn("*:min-h-7.5 *:py-1 *:text-xs", compact ? "w-full" : "w-56")}
         />
         <SegmentedControl
           size="sm"
@@ -296,6 +328,11 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
           value={level}
           onValueChange={setLevel}
         />
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {clearFilters ? `${visible.length.toLocaleString()} of ` : ""}
+          {total.toLocaleString()} {total === 1 ? "line" : "lines"}
+        </span>
+        {clearFilters ? <ClearFilters onClick={clearFilters} /> : null}
         <div className="flex min-h-7.5 items-center gap-2 px-1">
           <Switch id={followId} size="sm" checked={follow} onCheckedChange={setFollow} />
           <Label htmlFor={followId} className="text-xs">
@@ -374,7 +411,11 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
         >
           {visible.length === 0 ? (
             <p className="px-3 py-1 font-sans text-muted-foreground">
-              {lines.length === 0 ? "No log lines yet." : "No log lines match the filters."}
+              {emptyText(
+                total > 0 ? clearFilters : undefined,
+                "No log lines match the filters.",
+                "No log lines yet.",
+              )}
             </p>
           ) : null}
           <div className="relative w-max min-w-full" style={{ height: virtualizer.getTotalSize() }}>

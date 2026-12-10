@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { Pencil, Play } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import {
   getGetServerCapabilitiesQueryKey,
@@ -15,6 +16,8 @@ import { reportFailure } from "@/api/submit-error";
 import { CodeBlock } from "@/components/code-block";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
+import { RowActionsMenu } from "@/components/row-actions-menu";
+import { ClearFilters, emptyText, SearchField } from "@/components/search-field";
 import { Chip, Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,6 +27,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -53,6 +65,34 @@ type ToolRow = ToolInfo & {
   /** Presets of the tool ordered by name, or undefined while the presets load. */
   presets: ToolPreset[] | undefined;
 };
+
+/** Options of the enabled-state filter, without their counts. */
+const ENABLED_OPTIONS = [
+  { value: "all", label: "All" },
+  { value: "enabled", label: "Enabled" },
+  { value: "disabled", label: "Disabled" },
+] as const;
+
+/** Enabled-state filter of the tool grid. */
+type EnabledFilter = (typeof ENABLED_OPTIONS)[number]["value"];
+
+/** Returns true when a tool passes the enabled-state filter. */
+function inState(tool: ToolInfo, filter: EnabledFilter): boolean {
+  return filter === "all" || tool.enabled === (filter === "enabled");
+}
+
+/** Toolbar filters of the tool grid. */
+type ToolFilters = {
+  /** Search text. */
+  q: string;
+  /** Enabled-state filter. */
+  state: EnabledFilter;
+  /** Annotation filter: none, or the `ToolInfo` flag that a tool must have. */
+  annotation: "all" | "readOnly" | "destructive";
+};
+
+/** Toolbar filters that show every tool. */
+const NO_FILTERS: ToolFilters = { q: "", state: "all", annotation: "all" };
 
 /** Preset sheet target: the base tool, and the preset to edit or undefined to add one. */
 type PresetTarget = {
@@ -244,6 +284,8 @@ export function ToolsTab({ server }: ServerTabProps) {
   const [trying, setTrying] = useState<ToolInfo>();
   /** URI of a resource link that the Read sheet shows over the Try sheet. */
   const [reading, setReading] = useState<string>();
+  /** Toolbar filters. */
+  const [filters, setFilters] = useState(NO_FILTERS);
   /** Form values and last run per tool name, kept while the tab stays open. */
   const drafts = useRef(new Map<string, ToolDraft>());
   /** Saves the draft of the open tool. */
@@ -259,17 +301,26 @@ export function ToolsTab({ server }: ServerTabProps) {
    * Grid rows: the tools with their call counts and presets; a new row object makes the table read
    * the new values. The call log stores the exposed name, so an aliased tool counts under its alias.
    */
-  const rows = useMemo<ToolRow[]>(
-    () =>
-      (capabilities.data?.tools ?? []).map((tool) => ({
+  const rows = useMemo<ToolRow[]>(() => {
+    /** Lower-case search text. */
+    const needle = filters.q.trim().toLowerCase();
+    return (capabilities.data?.tools ?? [])
+      .filter(
+        (tool) =>
+          inState(tool, filters.state) &&
+          (filters.annotation === "all" || tool[filters.annotation]) &&
+          [tool.name, tool.alias, tool.title, tool.description].some((text) =>
+            text?.toLowerCase().includes(needle),
+          ),
+      )
+      .map((tool) => ({
         ...tool,
         calls: counts ? (counts.get(tool.alias || tool.name) ?? 0) : undefined,
         presets: presets.data
           ? presets.data.filter((preset) => preset.toolName === tool.name)
           : undefined,
-      })),
-    [capabilities.data, counts, presets.data],
-  );
+      }));
+  }, [capabilities.data, counts, presets.data, filters]);
   /** Grid columns; the Profiles column reads the loaded profile list. */
   const columns = useMemo<DataColumn<ToolRow>[]>(
     () => [
@@ -354,9 +405,23 @@ export function ToolsTab({ server }: ServerTabProps) {
         meta: { align: "end" },
         cell: ({ row }) => (
           <div className="flex justify-end gap-1">
+            {/* Below `sm` the two buttons move into the row menu, so the column stays narrow. */}
+            <span className="sm:hidden">
+              <RowActionsMenu label={`Actions for ${row.original.name}`}>
+                <DropdownMenuItem onClick={() => setTrying(row.original)}>
+                  <Play aria-hidden="true" />
+                  Try
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setEditing(row.original)}>
+                  <Pencil aria-hidden="true" />
+                  Edit
+                </DropdownMenuItem>
+              </RowActionsMenu>
+            </span>
             <Button
               variant="ghost"
               size="sm"
+              className="max-sm:hidden"
               aria-label={`Try ${row.original.name}`}
               data-testid={`try-tool-${row.original.name}`}
               onClick={() => setTrying(row.original)}
@@ -366,6 +431,7 @@ export function ToolsTab({ server }: ServerTabProps) {
             <Button
               variant="ghost"
               size="sm"
+              className="max-sm:hidden"
               aria-label={`Edit ${row.original.name}`}
               data-testid={`edit-tool-${row.original.name}`}
               onClick={() => setEditing(row.original)}
@@ -385,11 +451,51 @@ export function ToolsTab({ server }: ServerTabProps) {
       <Skeleton className="h-40" />
     );
   }
+  /** All cached tools, before the filters. */
+  const tools = capabilities.data.tools ?? [];
+  /** Resets the toolbar filters; undefined while none is set. */
+  const clearFilters =
+    filters.q || filters.state !== "all" || filters.annotation !== "all"
+      ? () => setFilters(NO_FILTERS)
+      : undefined;
   return (
     <section className="grid gap-3" aria-labelledby="tools-heading">
       <h2 id="tools-heading" className="sr-only">
         Tools
       </h2>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <SearchField
+          label="Search tools"
+          value={filters.q}
+          onChange={(q) => setFilters({ ...filters, q })}
+          className="w-full sm:w-56"
+        />
+        <SegmentedControl
+          aria-label="Filter tools by state"
+          options={ENABLED_OPTIONS.map((option) => ({
+            ...option,
+            count: tools.filter((tool) => inState(tool, option.value)).length,
+          }))}
+          value={filters.state}
+          onValueChange={(state) => setFilters({ ...filters, state })}
+        />
+        <Select
+          value={filters.annotation}
+          onValueChange={(value) =>
+            setFilters({ ...filters, annotation: value as ToolFilters["annotation"] })
+          }
+        >
+          <SelectTrigger aria-label="Annotation filter" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All annotations</SelectItem>
+            <SelectItem value="readOnly">Read-only</SelectItem>
+            <SelectItem value="destructive">Destructive</SelectItem>
+          </SelectContent>
+        </Select>
+        {clearFilters ? <ClearFilters onClick={clearFilters} /> : null}
+      </div>
       <DataTable
         caption="Tools"
         columns={columns}
@@ -418,9 +524,11 @@ export function ToolsTab({ server }: ServerTabProps) {
             }
           />
         )}
-        empty={
-          server.enabled ? "No cached tools." : "No cached tools. Start the server to load them."
-        }
+        empty={emptyText(
+          tools.length > 0 ? clearFilters : undefined,
+          "No tools match the filters.",
+          server.enabled ? "No cached tools." : "No cached tools. Start the server to load them.",
+        )}
       />
       {viewing ? <JsonDialog tool={viewing} onClose={() => setViewing(undefined)} /> : null}
       {trying ? (
