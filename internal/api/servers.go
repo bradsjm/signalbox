@@ -113,6 +113,8 @@ type ServerStatus struct {
 	ChangedAt time.Time `json:"changedAt"`
 	// ContainerName is the running container, empty for remote servers and while no container runs.
 	ContainerName string `json:"containerName"`
+	// OAuth tells whether the gateway holds a token; present only for remote servers with auth type oauth.
+	OAuth *OAuthStatus `json:"oauth,omitempty"`
 }
 
 // ServerInfoSummary is the name and version that a server reported at connect time.
@@ -397,7 +399,9 @@ func encodeSpec(spec upstream.ServerSpec) (string, error) {
 
 // serverOf converts a server row to the response type. caps may be nil.
 // disabled holds the names of the server's disabled tools; nil means none.
-func (s *service) serverOf(row db.Server, caps *db.ServerCapability, disabled map[string]bool) (Server, error) {
+// oauthAt is the save time of the stored OAuth state in Unix milliseconds,
+// zero without one.
+func (s *service) serverOf(row db.Server, caps *db.ServerCapability, disabled map[string]bool, oauthAt int64) (Server, error) {
 	// spec holds the decoded stored spec.
 	var spec upstream.ServerSpec
 	if err := json.Unmarshal([]byte(row.Spec), &spec); err != nil {
@@ -416,6 +420,14 @@ func (s *service) serverOf(row db.Server, caps *db.ServerCapability, disabled ma
 		out.Status = ServerStatus{
 			State: string(st.State), Healthy: st.Healthy, Reason: st.Reason, Era: st.Era, ProtocolVersion: st.ProtocolVersion,
 			ChangedAt: st.ChangedAt, ContainerName: st.ContainerName,
+		}
+	}
+	if spec.Remote != nil && spec.Remote.Auth.Type == upstream.AuthTypeOAuth {
+		out.Status.OAuth = &OAuthStatus{SignedIn: oauthAt > 0}
+		if oauthAt > 0 {
+			// at holds the last save time.
+			at := unixTime(oauthAt)
+			out.Status.OAuth.UpdatedAt = &at
 		}
 	}
 	if caps != nil {
@@ -463,7 +475,12 @@ func (s *service) serverByID(ctx context.Context, id string) (Server, error) {
 	if err != nil {
 		return Server{}, err
 	}
-	return s.serverOf(row, caps, disabledTools(flags)[id])
+	// oauthAt holds the OAuth state save times.
+	oauthAt, err := s.Store.OAuthUpdatedTimes(ctx)
+	if err != nil {
+		return Server{}, err
+	}
+	return s.serverOf(row, caps, disabledTools(flags)[id], oauthAt[id])
 }
 
 // disabledTools maps each server ID to the names of its disabled tools.
@@ -508,12 +525,17 @@ func (s *service) listServers(ctx context.Context, _ *struct{}) (*ServerListOutp
 	}
 	// disabled holds the disabled tool names per server.
 	disabled := disabledTools(flags)
+	// oauthAt holds the OAuth state save times.
+	oauthAt, err := s.Store.OAuthUpdatedTimes(ctx)
+	if err != nil {
+		return nil, err
+	}
 	// out holds the list response.
 	out := &ServerListOutput{Body: make([]Server, 0, len(rows))}
 	// row holds one server row.
 	for _, row := range rows {
 		// sv holds the converted server.
-		sv, err := s.serverOf(row, capsByServer[row.ID], disabled[row.ID])
+		sv, err := s.serverOf(row, capsByServer[row.ID], disabled[row.ID], oauthAt[row.ID])
 		if err != nil {
 			return nil, err
 		}
@@ -607,6 +629,13 @@ func (s *service) updateServer(ctx context.Context, in *UpdateServerInput) (*Ser
 	raw, err := encodeSpec(b.Spec)
 	if err != nil {
 		return nil, err
+	}
+	// A token is bound to its server URL and client: another URL or client
+	// signs the server out before the change, so the token never reaches the new endpoint.
+	if oauthTargetChanged(row.Spec, b.Spec) {
+		if err := s.Upstream.SignOut(ctx, in.ID); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.Store.UpdateServer(ctx, in.ID, store.UpdateServerParams{
 		DisplayName: b.DisplayName, Description: b.Description, Icon: b.Icon, Kind: b.Spec.Kind,

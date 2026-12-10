@@ -455,7 +455,9 @@ func discoverLoop(ctx, readyCtx context.Context, endpoint string, attemptTimeout
 	}
 }
 
-// dialRemote connects to a remote MCP server with header auth, modern first.
+// dialRemote connects to a remote MCP server with header auth or the stored
+// OAuth token, modern first. An OAuth server uses Streamable HTTP only, because
+// the legacy HTTP+SSE client cannot send the token.
 func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor) (dialResult, error) {
 	m.setConnState(ctx, sup, StateConnecting)
 	row.probe.begin(stepConnect)
@@ -479,6 +481,22 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	}
 	// httpClient sends every upstream request with the resolved headers.
 	httpClient := &http.Client{Transport: ht}
+	// oauth reports a server that uses the stored OAuth token.
+	oauth := row.spec.Remote.Auth.Type == AuthTypeOAuth
+	// oauthHandler sends the stored token and never starts a sign-in; nil
+	// for other auth types. A server test (no server ID) has no token.
+	var oauthHandler *storedTokenHandler
+	if oauth {
+		oauthHandler = &storedTokenHandler{}
+		if row.id != "" {
+			// The stored token source stays nil without a sign-in.
+			oauthHandler.ts, err = m.storedTokenSource(ctx, row.id, oauthClient(header, remoteURL))
+			if err != nil {
+				row.probe.end(stepConnect, err)
+				return dialResult{}, err
+			}
+		}
+	}
 	// sseOpts starts the legacy SSE handshake with initialize: an SSE server
 	// fails the connection on a rejected server/discover.
 	sseOpts := &mcp.ClientSessionOptions{ProtocolVersion: legacyProtocolVersion}
@@ -496,8 +514,13 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	if mode == TransportSSE {
 		sess, err = connect(&mcp.SSEClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}, sseOpts)
 	} else {
-		sess, err = connect(&mcp.StreamableClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}, nil)
-		if err != nil && mode == TransportAuto && !ht.unauthorized() && ctx.Err() == nil {
+		// transport holds the Streamable HTTP client, with the token handler for OAuth.
+		transport := &mcp.StreamableClientTransport{Endpoint: row.spec.Remote.URL, HTTPClient: httpClient}
+		if oauthHandler != nil {
+			transport.OAuthHandler = oauthHandler
+		}
+		sess, err = connect(transport, nil)
+		if err != nil && mode == TransportAuto && !oauth && !ht.unauthorized() && ctx.Err() == nil {
 			// streamErr holds the Streamable HTTP failure for the combined report.
 			streamErr := err
 			// Auto mode falls back to legacy HTTP+SSE for servers without Streamable HTTP.
@@ -510,7 +533,7 @@ func (m *Manager) dialRemote(ctx context.Context, row serverRow, sup *supervisor
 	row.probe.end(stepConnect, err)
 	if err != nil {
 		if ht.unauthorized() {
-			return dialResult{}, &errUnauthorized{url: row.spec.Remote.URL}
+			return dialResult{}, &errUnauthorized{url: row.spec.Remote.URL, signIn: oauth}
 		}
 		return dialResult{}, fmt.Errorf("upstream: connect %q: %w", row.spec.Remote.URL, ht.statuses.wrap(err))
 	}

@@ -622,6 +622,20 @@
         ],
         "type": "object"
       },
+      "CompleteSignInInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "redirectUrl": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirectUrl"
+        ],
+        "type": "object"
+      },
       "ConsoleError": {
         "additionalProperties": false,
         "properties": {
@@ -1233,6 +1247,22 @@
         ],
         "type": "object"
       },
+      "OAuthStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "signedIn": {
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signedIn"
+        ],
+        "type": "object"
+      },
       "PackageSource": {
         "additionalProperties": false,
         "properties": {
@@ -1549,13 +1579,20 @@
       "RemoteAuth": {
         "additionalProperties": false,
         "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "clientSecretId": {
+            "type": "string"
+          },
           "secretId": {
             "type": "string"
           },
           "type": {
             "enum": [
               "none",
-              "bearer"
+              "bearer",
+              "oauth"
             ],
             "type": "string"
           }
@@ -1943,6 +1980,9 @@
           "healthy": {
             "type": "boolean"
           },
+          "oauth": {
+            "$ref": "#/components/schemas/OAuthStatus"
+          },
           "protocolVersion": {
             "type": "string"
           },
@@ -2082,6 +2122,18 @@
         },
         "required": [
           "required"
+        ],
+        "type": "object"
+      },
+      "StartSignInOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "authorizationUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorizationUrl"
         ],
         "type": "object"
       },
@@ -5583,6 +5635,230 @@
           }
         ],
         "summary": "Stream the container log of a running server",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/servers/{id}/oauth": {
+      "delete": {
+        "operationId": "sign-out-server",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete the stored OAuth token of a server",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/servers/{id}/oauth/complete": {
+      "post": {
+        "operationId": "complete-server-sign-in",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteSignInInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Complete an OAuth sign-in with the pasted redirect URL",
+        "tags": [
+          "servers"
+        ]
+      }
+    },
+    "/servers/{id}/oauth/start": {
+      "post": {
+        "operationId": "start-server-sign-in",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartSignInOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Start the OAuth sign-in of a remote server",
         "tags": [
           "servers"
         ]

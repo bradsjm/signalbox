@@ -109,7 +109,8 @@ func (s *service) registerSecrets(api huma.API) {
 }
 
 // specSecretIDs returns the secret IDs that a server spec JSON references in
-// env, headers, or remote auth; an undecodable spec references none.
+// env, headers, remote auth, or the OAuth client secret; an undecodable spec
+// references none.
 func specSecretIDs(raw string) []string {
 	// spec holds the decoded spec.
 	var spec upstream.ServerSpec
@@ -127,13 +128,13 @@ func specSecretIDs(raw string) []string {
 		for _, h := range spec.Remote.Headers {
 			ids = append(ids, h.SecretID)
 		}
-		ids = append(ids, spec.Remote.Auth.SecretID)
+		ids = append(ids, spec.Remote.Auth.SecretID, spec.Remote.Auth.ClientSecretID)
 	}
 	return ids
 }
 
 // secretUsers maps each secret ID to the sorted slugs of the servers whose
-// spec references it in env, headers, or remote auth.
+// spec references it in env, headers, remote auth, or the OAuth client secret.
 func (s *service) secretUsers(ctx context.Context) (map[string][]string, error) {
 	// rows holds every server row.
 	rows, err := s.Store.ListServers(ctx)

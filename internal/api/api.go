@@ -104,6 +104,8 @@ func Mount(mux *http.ServeMux, deps Deps) huma.API {
 	s.registerProfiles(api)
 	s.registerClients(api)
 	s.registerServers(api)
+	s.registerOAuth(api)
+	s.mountOAuthRoutes(mux)
 	s.registerConsole(api)
 	s.registerStreams(api)
 	s.registerCalls(api)

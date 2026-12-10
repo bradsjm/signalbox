@@ -159,6 +159,8 @@ export class MockDb {
   readonly payloads = new Map<string, CallPayload>();
   /** Failure state that a server returns to after each start until its secret or spec changes. */
   readonly failures = new Map<string, { state: string; reason: string }>();
+  /** Started OAuth sign-ins: state parameter to server ID. */
+  readonly signIns = new Map<string, string>();
   /** True while the admin session is valid. */
   signedIn = true;
   /** Gateway start time. */
@@ -982,6 +984,7 @@ export class MockDb {
       latencyMs: 250,
       weight: 3,
     };
+    this.syncOAuth(entry.server);
     this.servers.set(entry.server.id, entry);
     /** ID of one profile that gets the server. */
     for (const id of body.profileIds ?? []) {
@@ -1007,7 +1010,16 @@ export class MockDb {
     server.icon = body.icon ?? "";
     server.enabled = body.enabled;
     server.callTimeoutMs = body.callTimeoutMs ?? server.callTimeoutMs;
+    /** Old and new remote sources; another URL or client ID signs the server out, like the gateway. */
+    const [before, after] = [server.spec.remote, body.spec.remote];
+    if (
+      server.status.oauth?.signedIn &&
+      (before?.url !== after?.url || before?.auth.clientId !== after?.auth.clientId)
+    ) {
+      server.status.oauth = { signedIn: false };
+    }
     server.spec = body.spec;
+    this.syncOAuth(server);
     server.revision += 1;
     server.updatedAt = new Date().toISOString();
     this.failures.delete(id);
@@ -1295,8 +1307,12 @@ export class MockDb {
     }
     later(local ? 1500 : 400, () => this.setState(entry, "Connecting"));
     later(local ? 2800 : 1600, () => {
-      /** Stored failure of the server, if any. */
-      const failure = this.failures.get(server.id);
+      /** Stored failure of the server, or NeedsAuth for an OAuth server without a token. */
+      const failure =
+        this.failures.get(server.id) ??
+        (server.status.oauth && !server.status.oauth.signedIn
+          ? { state: "NeedsAuth", reason: "Sign in required." }
+          : undefined);
       if (failure) {
         this.setState(entry, failure.state, failure.reason);
         return;
@@ -1308,6 +1324,78 @@ export class MockDb {
       server.capabilities.fetchedAt = new Date().toISOString();
       this.setState(entry, "Ready");
     });
+  }
+
+  /** Sets `status.oauth` for a remote OAuth server and removes it for other servers, like the gateway. */
+  private syncOAuth(server: Server): void {
+    if (server.spec.remote?.auth.type !== "oauth") {
+      delete server.status.oauth;
+      return;
+    }
+    server.status.oauth ??= { signedIn: false };
+  }
+
+  /** Starts an OAuth sign-in and returns an authorization URL on the server origin. */
+  startSignIn(id: string): { authorizationUrl: string } {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    /** Remote source of the server. */
+    const remote = entry.server.spec.remote;
+    if (remote?.auth.type !== "oauth") {
+      throw new HttpError(409, "The server does not use OAuth.");
+    }
+    /** State parameter of the sign-in. */
+    const state = this.newId();
+    this.signIns.set(state, id);
+    return {
+      authorizationUrl: `${new URL(remote.url).origin}/authorize?response_type=code&client_id=signalbox&state=${state}`,
+    };
+  }
+
+  /** Completes a sign-in from the pasted redirect URL and starts the server with its token. */
+  completeSignIn(id: string, redirectUrl: string): void {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    /** Query of the pasted address, empty when it does not parse. */
+    let query = new URLSearchParams();
+    try {
+      query = new URL(redirectUrl.trim()).searchParams;
+    } catch {
+      // An address that does not parse has no code or state.
+    }
+    /** State and code of the authorization response. */
+    const [state, code] = [query.get("state"), query.get("code")];
+    if (!state || !code) {
+      throw new HttpError(422, "validation failed", [
+        {
+          location: "body.redirectUrl",
+          message:
+            "The address has no code or state. Paste the address of the page after the approval.",
+        },
+      ]);
+    }
+    if (this.signIns.get(state) !== id) {
+      throw new HttpError(404, "The sign-in expired or is unknown. Start the sign-in again.");
+    }
+    this.signIns.delete(state);
+    entry.server.status.oauth = { signedIn: true, updatedAt: new Date().toISOString() };
+    this.audit("server.signed_in", "server", id, `Server ${entry.server.slug} signed in`);
+    if (entry.server.enabled) {
+      this.start(entry);
+    }
+  }
+
+  /** Deletes the stored token of a server and restarts it, so it needs a new sign-in. */
+  signOut(id: string): void {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    if (entry.server.status.oauth) {
+      entry.server.status.oauth = { signedIn: false };
+    }
+    this.audit("server.signed_out", "server", id, `Server ${entry.server.slug} signed out`);
+    if (entry.server.enabled) {
+      this.start(entry);
+    }
   }
 
   /** Runs the stop sequence of a server. */
@@ -1780,6 +1868,7 @@ export function specSecrets(spec: ServerSpec): string[] {
     ...(spec.env ?? []).map((v) => v.secretId),
     ...(spec.remote?.headers ?? []).map((h) => h.secretId),
     spec.remote?.auth.secretId,
+    spec.remote?.auth.clientSecretId,
   ].filter((id): id is string => Boolean(id));
 }
 

@@ -49,6 +49,8 @@ const (
 	AuthTypeNone = "none"
 	// AuthTypeBearer sends an Authorization: Bearer header from a secret.
 	AuthTypeBearer = "bearer"
+	// AuthTypeOAuth sends the access token that an admin sign-in stored (TDS 5.3.6).
+	AuthTypeOAuth = "oauth"
 )
 
 // Container runtime networks from TDS section 5.7.
@@ -90,6 +92,10 @@ var (
 	ErrSpecAuth = errors.New("upstream: bearer auth needs a secretId")
 	// ErrSpecAuthType reports an unknown remote auth type.
 	ErrSpecAuthType = errors.New("upstream: unknown auth type")
+	// ErrSpecOAuthTransport reports OAuth on the legacy HTTP+SSE transport, which has no OAuth support.
+	ErrSpecOAuthTransport = errors.New("upstream: oauth needs the auto or streamable-http transport")
+	// ErrSpecOAuthClient reports a client secret without a client ID, or client fields on a non-OAuth auth type.
+	ErrSpecOAuthClient = errors.New("upstream: clientSecretId needs a clientId, and both apply to oauth only")
 	// ErrSpecPort reports a container-http server without a valid port.
 	ErrSpecPort = errors.New("upstream: container-http needs port 1-65535")
 	// ErrSpecPortUnused reports a port or path on a non-HTTP container kind.
@@ -168,7 +174,7 @@ type PackageSource struct {
 	Args []string `json:"args"`
 }
 
-// RemoteSource is a remote MCP server. M2 adds OAuth to RemoteAuth.
+// RemoteSource is a remote MCP server.
 type RemoteSource struct {
 	// URL is the remote MCP endpoint URL.
 	URL string `json:"url" format:"uri"`
@@ -202,10 +208,15 @@ type HeaderVar struct {
 
 // RemoteAuth selects how the gateway authenticates to a remote server.
 type RemoteAuth struct {
-	// Type is none or bearer.
-	Type string `json:"type" enum:"none,bearer"`
+	// Type is none, bearer, or oauth.
+	Type string `json:"type" enum:"none,bearer,oauth"`
 	// SecretID references the bearer token secret.
 	SecretID string `json:"secretId,omitempty"`
+	// ClientID is the optional pre-registered OAuth client ID; empty lets the
+	// gateway register itself with the authorization server.
+	ClientID string `json:"clientId,omitempty"`
+	// ClientSecretID references the optional secret of the pre-registered OAuth client.
+	ClientSecretID string `json:"clientSecretId,omitempty"`
 }
 
 // ContainerRuntime holds container limits and options (TDS section 5.4.3).
@@ -391,8 +402,21 @@ func validateRemoteSource(r *RemoteSource) error {
 		if r.Auth.SecretID == "" {
 			return field("remote.auth", ErrSpecAuth)
 		}
+	case AuthTypeOAuth:
+		if r.Auth.SecretID != "" {
+			return field("remote.auth", ErrSpecAuthType)
+		}
+		if r.Transport == TransportSSE {
+			return field("remote.transport", ErrSpecOAuthTransport)
+		}
+		if r.Auth.ClientSecretID != "" && r.Auth.ClientID == "" {
+			return field("remote.auth.clientId", ErrSpecOAuthClient)
+		}
 	default:
 		return field("remote.auth.type", ErrSpecAuthType)
+	}
+	if r.Auth.Type != AuthTypeOAuth && (r.Auth.ClientID != "" || r.Auth.ClientSecretID != "") {
+		return field("remote.auth.clientId", ErrSpecOAuthClient)
 	}
 	return nil
 }

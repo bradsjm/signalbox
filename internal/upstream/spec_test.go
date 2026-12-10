@@ -129,8 +129,28 @@ func TestServerSpecValidate(t *testing.T) {
 			s.Remote.Auth = RemoteAuth{Type: AuthTypeNone, SecretID: "s"}
 		}}, want: ErrSpecAuthType},
 		{name: "unknown auth type", m: mutate{base: "remote", breakRule: func(s *ServerSpec) {
-			s.Remote.Auth = RemoteAuth{Type: "oauth"}
+			s.Remote.Auth = RemoteAuth{Type: "basic"}
 		}}, want: ErrSpecAuthType},
+		{name: "oauth auto ok", m: mutate{base: "remote", breakRule: func(s *ServerSpec) {
+			s.Remote.Auth = RemoteAuth{Type: AuthTypeOAuth}
+		}}, want: nil},
+		{name: "oauth streamable with client ok", m: mutate{base: "remote", breakRule: func(s *ServerSpec) {
+			s.Remote.Transport = TransportStreamableHTTP
+			s.Remote.Auth = RemoteAuth{Type: AuthTypeOAuth, ClientID: "c", ClientSecretID: "s"}
+		}}, want: nil},
+		{name: "oauth over sse", m: mutate{base: "remote", breakRule: func(s *ServerSpec) {
+			s.Remote.Transport = TransportSSE
+			s.Remote.Auth = RemoteAuth{Type: AuthTypeOAuth}
+		}}, want: ErrSpecOAuthTransport, wantPath: "remote.transport"},
+		{name: "oauth client secret without client id", m: mutate{base: "remote", breakRule: func(s *ServerSpec) {
+			s.Remote.Auth = RemoteAuth{Type: AuthTypeOAuth, ClientSecretID: "s"}
+		}}, want: ErrSpecOAuthClient, wantPath: "remote.auth.clientId"},
+		{name: "oauth with bearer secret", m: mutate{base: "remote", breakRule: func(s *ServerSpec) {
+			s.Remote.Auth = RemoteAuth{Type: AuthTypeOAuth, SecretID: "s"}
+		}}, want: ErrSpecAuthType},
+		{name: "client id on bearer", m: mutate{base: "remote", breakRule: func(s *ServerSpec) {
+			s.Remote.Auth = RemoteAuth{Type: AuthTypeBearer, SecretID: "s", ClientID: "c"}
+		}}, want: ErrSpecOAuthClient},
 		{name: "http port zero", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Port = 0 }}, want: ErrSpecPort},
 		{name: "http port too big", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Port = 65536 }}, want: ErrSpecPort},
 		{name: "http port one ok", m: mutate{base: "http", breakRule: func(s *ServerSpec) { s.Container.Port = 1 }}, want: nil},

@@ -447,7 +447,7 @@ stateDiagram-v2
   Connecting --> Failed: error or timeout
   Failed --> Starting: backoff timer or Retry
   NeedsConfig --> Starting: config changed
-  NeedsAuth --> Connecting: credentials set
+  NeedsAuth --> Connecting: credentials set, OAuth sign-in, or Retry
   Stopping --> Disabled
 ```
 
@@ -456,6 +456,7 @@ stateDiagram-v2
 - Health: a `Ready` server has a health flag, `healthy` or `unhealthy`. It is `unhealthy` after a failed health check, or when more than 50% of its calls in the last minute end with a protocol error, timeout, or transport error. Tool results with `isError: true` do not count. An `unhealthy` server still takes calls.
 - Backoff: 1 s, doubled after each failure, maximum 60 s. A restart from `Ready` counts as a failure, unless the server stayed `Ready` for 5 min. After 5 consecutive failures, the server stays in `Failed` until the user selects Retry.
 - Failure reason: for container servers, the last 50 lines of stderr. For remote servers, the HTTP status and body summary.
+- `NeedsAuth`: a remote server that returns HTTP 401 waits without backoff. For auth type `oauth`, the reason is "Sign in required."; a supervised connection never starts a sign-in, and the admin signs in (section 5.3.6).
 
 #### 5.3.4 Health checks
 
@@ -469,6 +470,18 @@ stateDiagram-v2
 When a server becomes `Ready`, the gateway fetches all pages of `tools/list`, `prompts/list`, `resources/list`, and `resources/templates/list`. It stores the lists and the upstream `instructions` in `server_capabilities` with a content hash. The hash also covers the instructions, so changed instructions alone update the profile instructions. It compares the new lists with the previous lists and writes an activity event, for example "3 tools added, 1 removed". The UI shows cached lists while a server is not `Ready` and marks them as cached.
 
 When an upstream cannot send list-change notifications, the gateway refreshes its lists after `ttlMs` (minimum 60 s).
+
+#### 5.3.6 Upstream OAuth
+
+A remote server with `RemoteAuth` type `oauth` uses the OAuth 2.1 authorization code flow with PKCE (go-sdk `auth` package). OAuth requires the transport `auto` or `streamable-http`; `auto` does not fall back to HTTP+SSE for OAuth servers, because the SSE client cannot send the token.
+
+- Sign-in: the admin starts it (`POST /servers/{id}/oauth/start`). The gateway sends one `server/discover` request without credentials. When the server does not return HTTP 401, the sign-in fails ("The server did not ask for authorization."). Else the gateway reads the protected resource metadata and the authorization server metadata, selects a client, and returns the authorization URL. The admin approves access in a new browser tab.
+- Redirect URL: `<public URL>/oauth/callback`. The callback route completes the sign-in and redirects to `/servers/<id>?signin=ok` or `/servers/<id>?signin=error&message=<text>`; an unknown state redirects to `/servers?signin=error`. When the browser cannot reach the gateway, the admin pastes the final redirect URL (`POST /servers/{id}/oauth/complete`).
+- Client selection: a configured `clientId` (with an optional `clientSecretId`) selects the pre-registered client only. Without it, the gateway uses its Client ID Metadata Document (`<public URL>/oauth/client-metadata.json`) when the public URL uses HTTPS and the authorization server supports it, else Dynamic Client Registration (public client, `token_endpoint_auth_method` `none`).
+- Flow lifetime: a started sign-in waits at most 10 min for its code. Each state completes once, only for its own server.
+- Storage: the client registration and the token (with the refresh token) are stored encrypted in `server_oauth` (section 5.8). A refreshed token is stored again. A supervised connection sends the stored token and refreshes it; a missing, expired, or rejected token ends in `NeedsAuth`.
+- A completed sign-in writes the activity event `server.signed_in` and retries the server. Sign-out (`DELETE /servers/{id}/oauth`) deletes the stored state, writes `server.signed_out`, and restarts the server. A spec change that removes OAuth or changes the URL or the client ID signs the server out first, so a token never reaches another endpoint.
+- The gateway never logs and never returns tokens or client secrets. `ServerStatus.oauth` holds only `signedIn` and `updatedAt`.
 
 ### 5.4 Container runtime
 
@@ -692,6 +705,7 @@ SSE protocol (`GET /api/v1/live`):
 | `clients` | `id`, `name`, `description`, `profile_id`, `token_hash`, `token_prefix`, `last_seen_at`, `revoked_at` |
 | `secrets` | `id`, `name` (unique), `ciphertext`, `nonce`, timestamps |
 | `registry_credentials` | `id`, `registry` (unique host), `username`, `secret_id` (references `secrets`, delete restricted), timestamps |
+| `server_oauth` | `server_id`, `ciphertext`, `nonce`, `updated_at`: the encrypted OAuth client registration and token of a remote server (section 5.3.6) |
 | `settings` | Key-value settings |
 | `admin_users`, `admin_sessions` | One admin user in M1. Session records allow logout and revocation. |
 | `activity_events` | `ts`, `actor` (`admin`, `system`, `client`), `type`, `subject_type`, `subject_id`, `summary`, `details` |
@@ -727,7 +741,7 @@ type PackageSource struct {
 	Args      []string `json:"args"`
 }
 
-// RemoteSource is a remote MCP server. M2 adds OAuth to RemoteAuth.
+// RemoteSource is a remote MCP server.
 type RemoteSource struct {
 	URL       string      `json:"url" format:"uri"`
 	Transport string      `json:"transport" enum:"auto,streamable-http,sse"`
@@ -751,8 +765,10 @@ type HeaderVar struct {
 
 // RemoteAuth selects how the gateway authenticates to a remote server.
 type RemoteAuth struct {
-	Type     string `json:"type" enum:"none,bearer"`
-	SecretID string `json:"secretId,omitempty"` // bearer
+	Type           string `json:"type" enum:"none,bearer,oauth"`
+	SecretID       string `json:"secretId,omitempty"`       // bearer
+	ClientID       string `json:"clientId,omitempty"`       // oauth, optional pre-registered client
+	ClientSecretID string `json:"clientSecretId,omitempty"` // oauth, optional client secret
 }
 
 // ContainerRuntime holds container limits and options (section 5.4.3).
@@ -778,7 +794,7 @@ type Mount struct {
 `ServerSpec` implements the Huma `Resolver` interface. It checks only cross-field rules, because tags already cover single fields:
 
 - The source field matches `Kind`. `Env` and `Runtime` are empty for `remote`.
-- Each `EnvVar` and `HeaderVar` has exactly one of `Literal` and `SecretID`. `RemoteAuth` type `bearer` has a `SecretID`.
+- Each `EnvVar` and `HeaderVar` has exactly one of `Literal` and `SecretID`. `RemoteAuth` type `bearer` has a `SecretID`. Type `oauth` has no `SecretID`, needs the transport `auto` or `streamable-http`, and has a `ClientID` when it has a `ClientSecretID`; other types have neither.
 - `container-http` has `Port` 1 to 65535 and network access.
 - `Runtime.CPUs` is 0.25 to 8. `Runtime.MemoryMiB` is 128 to 16384.
 - No mount source is the Docker socket (`/var/run/docker.sock` or `/run/docker.sock`).
@@ -830,6 +846,7 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 - Encryption: AES-256-GCM for each value, random 96-bit nonce, and the secret ID as additional authenticated data.
 - API: create, update value, rename, and delete. Delete fails while a server references the secret. The API never returns a value. The UI shows "Set", the update time, and "Used by".
 - Use: the gateway decrypts values when it creates a container (environment) or sends a request to a remote server (headers).
+- OAuth state: the upstream OAuth client registration and token (section 5.3.6) use the same encryption with `oauth:<server ID>` as additional authenticated data. A referenced `clientSecretId` counts as a use of the secret.
 - Exposure: container environment is visible to any user of the Docker API (`docker inspect`). The Security section of the settings page states this.
 - Wrong key at startup: the gateway cannot decrypt secrets. Affected servers go to `NeedsConfig`, and the UI shows "Master key does not match stored secrets."
 - Key rotation is in M2.
@@ -847,6 +864,7 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | `/system` | `GET` returns the gateway version and start time |
 | `/servers` | list, create, get, update, delete. Actions: `start`, `stop`, `restart`, `pull`, `test`. Sub-resources: `capabilities`, `tools/{name}/settings` (`PUT {enabled, alias, description, descriptionMode}`), `presets` (list, create, `PUT` and `DELETE` on `presets/{presetId}`), `logs` (SSE), `tools/call`, `resources/read`, `prompts/get` |
 | `/servers/{id}/tools/call`, `/resources/read`, `/prompts/get` | `POST`. Calls the upstream directly through the supervisor session with the server call timeout. Profiles and the tool enabled flag do not apply. The response holds `outcome`, `durationMs`, the MCP `result` or the JSON-RPC `error`. Calls are not recorded as calls or activity; each writes one log line without arguments. The Try runner in the UI uses them. |
+| `/servers/{id}/oauth` | `POST start` returns `{authorizationUrl}` (409 when the server does not use OAuth, 502 when it does not return HTTP 401). `POST complete` with `{redirectUrl}` (the pasted final redirect URL; 422 without `code` and `state`, 404 for an unknown or expired sign-in, 502 when the token exchange fails). `DELETE` signs the server out. `GET /oauth/client-metadata.json` and `GET /oauth/callback` are plain routes outside `/api/v1`, without a session (section 5.3.6). |
 | `/servers/test` | `POST` with `{slug, callTimeoutMs, spec}`. The response is an SSE stream with typed events: `step`, `pull_progress`, `result`, `error`. The wizard and the server Settings tab use it. The browser reads it with `fetch` (`EventSource` cannot send `POST`). |
 | `/profiles` | list, create, get, update, delete. `preview` returns the exposed tool set, the client instructions, and a token estimate. |
 | `/clients` | list, create (returns the token once), get, update, delete, `rotate` |
@@ -874,7 +892,8 @@ Admin authentication:
 | Gateway to upstream code | Partly trusted third-party code | Container policy (section 5.4.3), no host environment, network choice per server, read-only mounts by default |
 | Upstream metadata | Not trusted | The UI shows tool annotations as hints. The MCP spec says that clients must treat annotations as untrusted unless the server is trusted. |
 | Gateway to Docker daemon | Root-equivalent | `dind` mode moves containers to a separate daemon. |
-| Data at rest | Sensitive | Secrets encrypted. Token hashes only. Payload capture off by default. |
+| Data at rest | Sensitive | Secrets and upstream OAuth tokens encrypted. Token hashes only. Payload capture off by default. |
+| Authorization server to `/oauth/callback` | Not trusted | Unauthenticated route; the random `state` of a started sign-in (10 min, one use, one server) and PKCE bind the code to the sign-in. |
 
 The gateway never logs environment values, header values, or tokens. Code review checks this rule.
 
@@ -1509,7 +1528,7 @@ M1 build order. Each slice ends in a working, tested state.
 
 ### M2: Depth
 
-- Upstream OAuth: authorization code with PKCE, Client ID Metadata Documents first, Dynamic Client Registration as fallback, pre-registered clients. `NeedsAuth` flow in the UI.
+- (done, backend) Upstream OAuth: authorization code with PKCE, Client ID Metadata Documents first, Dynamic Client Registration as fallback, pre-registered clients (section 5.3.6). `NeedsAuth` flow in the UI.
 - Legacy upstream elicitation bridged to MRTR (A9 for all combinations).
 - (done) Tool alias, description override, and parameter presets.
 - (done) "Try tool" runner with a form generated from `inputSchema`, resource reading, and prompt preview.

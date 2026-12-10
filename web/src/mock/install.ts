@@ -190,6 +190,14 @@ function routes(db: MockDb): Route[] {
       ({ params: [id = ""], signal }) => logStream(db, id, signal),
     ],
     ["POST", path("/servers/{id}/restart"), ({ params: [id = ""] }) => db.restart(id)],
+    ["POST", path("/servers/{id}/oauth/start"), ({ params: [id = ""] }) => db.startSignIn(id)],
+    [
+      "POST",
+      path("/servers/{id}/oauth/complete"),
+      ({ params: [id = ""], body }) =>
+        db.completeSignIn(id, (body as { redirectUrl: string }).redirectUrl),
+    ],
+    ["DELETE", path("/servers/{id}/oauth"), ({ params: [id = ""] }) => db.signOut(id)],
     ["POST", path("/servers/{id}/start"), ({ params: [id = ""] }) => db.setEnabled(id, true)],
     ["POST", path("/servers/{id}/stop"), ({ params: [id = ""] }) => db.setEnabled(id, false)],
     [

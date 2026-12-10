@@ -316,6 +316,8 @@ func runServe() error {
 			}
 		}),
 		upstream.WithStatsHandler(tel.ServerStats),
+		// The manager records the server.signed_in event of an OAuth sign-in.
+		upstream.WithActivity(tel.RecordActivity),
 	)
 	// teardownDocker stops the manager and containers on every exit path.
 	// The defer registers before Start so it also runs when Start fails,

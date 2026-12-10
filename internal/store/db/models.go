@@ -130,6 +130,13 @@ type ServerCapability struct {
 	Instructions    string
 }
 
+type ServerOauth struct {
+	ServerID   string
+	Ciphertext []byte
+	Nonce      []byte
+	UpdatedAt  int64
+}
+
 type Setting struct {
 	Key   string
 	Value string

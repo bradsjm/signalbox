@@ -170,10 +170,17 @@ func resolveHeaders(ctx context.Context, remote *RemoteSource, resolve SecretRes
 type errUnauthorized struct {
 	// url is the remote endpoint that refused credentials.
 	url string
+	// signIn marks an OAuth server, which needs an admin sign-in.
+	signIn bool
 }
 
-// Error returns the unauthorized server message.
-func (e *errUnauthorized) Error() string { return "upstream: unauthorized at " + e.url }
+// Error returns the unauthorized server message; an OAuth server asks for a sign-in.
+func (e *errUnauthorized) Error() string {
+	if e.signIn {
+		return "Sign in required."
+	}
+	return "upstream: unauthorized at " + e.url
+}
 
 // errHTTPStatus marks a failed connection after the server returned an
 // HTTP error status. Its text is the wrapped error, so state reasons stay

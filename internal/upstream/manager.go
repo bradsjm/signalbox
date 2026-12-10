@@ -281,10 +281,29 @@ type Manager struct {
 	// statsPrev holds the previous sample per server for the CPU delta. Only
 	// RunStats and sampleStats touch it, from one goroutine.
 	statsPrev map[string]statsBaseline
+	// activityFn records activity events of the manager, such as a finished
+	// OAuth sign-in; nil records none.
+	activityFn func(ctx context.Context, ev store.ActivityEvent) error
+	// oauthMu serializes OAuth state saves and sign-outs and guards oauthGen.
+	oauthMu sync.Mutex
+	// oauthGen counts the sign-outs of each server; a token source saves only
+	// while the count it started with is current.
+	oauthGen map[string]uint64
+	// flowsMu guards flows.
+	flowsMu sync.Mutex
+	// flows holds the started OAuth sign-ins by their state parameter.
+	flows map[string]*signInFlow
 }
 
-// Option configures a Manager. Slice 4 uses only WithProgressHandler.
+// Option configures a Manager.
 type Option func(*Manager)
+
+// WithActivity records the activity events of the manager, such as
+// server.signed_in after an OAuth sign-in, through fn.
+func WithActivity(fn func(ctx context.Context, ev store.ActivityEvent) error) Option {
+	// opt applies the activity recorder to the manager.
+	return func(m *Manager) { m.activityFn = fn }
+}
 
 // WithProgressHandler relays upstream progress notifications to the gateway
 // with the owning server ID. The gateway maps the gateway-unique token in
@@ -315,6 +334,9 @@ func New(st *store.Store, rt *docker.Runtime, resolve SecretResolver, onCaps fun
 		emitCh:  make(chan stateUpdate, 256),
 		now:     time.Now,
 		after:   time.After,
+		// oauthGen and flows hold the OAuth sign-out counts and sign-ins.
+		oauthGen: map[string]uint64{},
+		flows:    map[string]*signInFlow{},
 	}
 	// opt holds one caller option for application.
 	for _, opt := range opts {

@@ -216,6 +216,14 @@ export interface ClientWithToken {
   tokenPrefix: string;
 }
 
+export interface CompleteSignInInputBody {
+  /**
+     * @minLength 1
+     * @maxLength 8192
+     */
+  redirectUrl: string;
+}
+
 export interface ConsoleError {
   code?: number;
   data?: unknown;
@@ -335,9 +343,12 @@ export type RemoteAuthType = typeof RemoteAuthType[keyof typeof RemoteAuthType];
 export const RemoteAuthType = {
   none: 'none',
   bearer: 'bearer',
+  oauth: 'oauth',
 } as const;
 
 export interface RemoteAuth {
+  clientId?: string;
+  clientSecretId?: string;
   secretId?: string;
   type: RemoteAuthType;
 }
@@ -519,6 +530,11 @@ export interface MeOutputBody {
   id: string;
 }
 
+export interface OAuthStatus {
+  signedIn: boolean;
+  updatedAt?: string;
+}
+
 export type RuleKind = typeof RuleKind[keyof typeof RuleKind];
 
 
@@ -664,6 +680,7 @@ export interface ServerStatus {
   containerName: string;
   era: string;
   healthy: boolean;
+  oauth?: OAuthStatus;
   protocolVersion: string;
   reason: string;
   state: string;
@@ -804,6 +821,10 @@ export interface SetupInputBody {
 
 export interface SetupStatusOutputBody {
   required: boolean;
+}
+
+export interface StartSignInOutputBody {
+  authorizationUrl: string;
 }
 
 export interface SystemOutputBody {
@@ -4540,6 +4561,223 @@ export function useGetServerCapabilities<TData = Awaited<ReturnType<typeof getSe
 
 
 
+
+export const getSignOutServerUrl = (id: string,) => {
+
+
+
+
+  return `/servers/${id}/oauth`
+}
+
+/**
+ * @summary Delete the stored OAuth token of a server
+ */
+export const signOutServer = async (id: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getSignOutServerUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getSignOutServerMutationKey = () => ['signOutServer'] as const;
+
+export const getSignOutServerMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof signOutServer>>, TError,SignOutServerMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof signOutServer>>, TError,SignOutServerMutationVariables, TContext> => {
+
+const mutationKey = getSignOutServerMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof signOutServer>>, SignOutServerMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  signOutServer(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SignOutServerMutationResult = NonNullable<Awaited<ReturnType<typeof signOutServer>>>
+
+    export type SignOutServerMutationError = ErrorType<ErrorModel>
+    export type SignOutServerMutationVariables = {id: string}
+
+    /** @summary Delete the stored OAuth token of a server */
+export const useSignOutServer = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof signOutServer>>, TError,SignOutServerMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof signOutServer>>,
+        TError,
+        SignOutServerMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSignOutServerMutationOptions(options), queryClient);
+    }
+
+export const getCompleteServerSignInUrl = (id: string,) => {
+
+
+
+
+  return `/servers/${id}/oauth/complete`
+}
+
+/**
+ * @summary Complete an OAuth sign-in with the pasted redirect URL
+ */
+export const completeServerSignIn = async (id: string,
+    completeSignInInputBody: CompleteSignInInputBody, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getCompleteServerSignInUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(completeSignInInputBody)
+  }
+);}
+
+
+
+
+
+export const getCompleteServerSignInMutationKey = () => ['completeServerSignIn'] as const;
+
+export const getCompleteServerSignInMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeServerSignIn>>, TError,CompleteServerSignInMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof completeServerSignIn>>, TError,CompleteServerSignInMutationVariables, TContext> => {
+
+const mutationKey = getCompleteServerSignInMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof completeServerSignIn>>, CompleteServerSignInMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  completeServerSignIn(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CompleteServerSignInMutationResult = NonNullable<Awaited<ReturnType<typeof completeServerSignIn>>>
+    export type CompleteServerSignInMutationBody = CompleteSignInInputBody
+    export type CompleteServerSignInMutationError = ErrorType<ErrorModel>
+    export type CompleteServerSignInMutationVariables = {id: string;data: CompleteSignInInputBody}
+
+    /** @summary Complete an OAuth sign-in with the pasted redirect URL */
+export const useCompleteServerSignIn = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof completeServerSignIn>>, TError,CompleteServerSignInMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof completeServerSignIn>>,
+        TError,
+        CompleteServerSignInMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCompleteServerSignInMutationOptions(options), queryClient);
+    }
+
+export const getStartServerSignInUrl = (id: string,) => {
+
+
+
+
+  return `/servers/${id}/oauth/start`
+}
+
+/**
+ * @summary Start the OAuth sign-in of a remote server
+ */
+export const startServerSignIn = async (id: string, options?: Parameters<typeof apiFetch>[1]): Promise<StartSignInOutputBody> => {
+
+  return apiFetch<StartSignInOutputBody>(getStartServerSignInUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getStartServerSignInMutationKey = () => ['startServerSignIn'] as const;
+
+export const getStartServerSignInMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startServerSignIn>>, TError,StartServerSignInMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startServerSignIn>>, TError,StartServerSignInMutationVariables, TContext> => {
+
+const mutationKey = getStartServerSignInMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startServerSignIn>>, StartServerSignInMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  startServerSignIn(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartServerSignInMutationResult = NonNullable<Awaited<ReturnType<typeof startServerSignIn>>>
+
+    export type StartServerSignInMutationError = ErrorType<ErrorModel>
+    export type StartServerSignInMutationVariables = {id: string}
+
+    /** @summary Start the OAuth sign-in of a remote server */
+export const useStartServerSignIn = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startServerSignIn>>, TError,StartServerSignInMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof startServerSignIn>>,
+        TError,
+        StartServerSignInMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStartServerSignInMutationOptions(options), queryClient);
+    }
 
 export const getListToolPresetsUrl = (id: string,) => {
 

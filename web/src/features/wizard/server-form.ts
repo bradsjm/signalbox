@@ -101,7 +101,7 @@ export type SpecValues = {
     /** Transport choice. */
     transport: "auto" | "streamable-http" | "sse";
     /** Authentication type and, for bearer, the secret ID. */
-    auth: { type: "none" | "bearer"; secretId: string };
+    auth: { type: "none" | "bearer" | "oauth"; secretId: string };
     /** Custom header rows. */
     headers: VarRow[];
   };
@@ -240,7 +240,7 @@ export function buildSpec(values: SpecValues): ServerSpec {
       auth:
         r.auth.type === "bearer"
           ? { type: "bearer", ...(r.auth.secretId ? { secretId: r.auth.secretId } : {}) }
-          : { type: "none" },
+          : { type: r.auth.type },
     };
   }
   if (isContainer) {

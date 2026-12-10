@@ -764,8 +764,10 @@ export const ListServersResponseItem = zod.object({
 }).optional(),
   "remote": zod.object({
   "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
   "secretId": zod.string().optional(),
-  "type": zod.enum(['none', 'bearer'])
+  "type": zod.enum(['none', 'bearer', 'oauth'])
 }),
   "headers": zod.array(zod.object({
   "literal": zod.string().optional(),
@@ -795,6 +797,10 @@ export const ListServersResponseItem = zod.object({
   "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
+  "oauth": zod.object({
+  "signedIn": zod.boolean(),
+  "updatedAt": zod.iso.datetime({"offset":true}).optional()
+}).optional(),
   "protocolVersion": zod.string(),
   "reason": zod.string(),
   "state": zod.string()
@@ -847,8 +853,10 @@ export const CreateServerBody = zod.object({
 }).optional(),
   "remote": zod.object({
   "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
   "secretId": zod.string().optional(),
-  "type": zod.enum(['none', 'bearer'])
+  "type": zod.enum(['none', 'bearer', 'oauth'])
 }),
   "headers": zod.array(zod.object({
   "literal": zod.string().optional(),
@@ -924,8 +932,10 @@ export const CreateServerResponse = zod.object({
 }).optional(),
   "remote": zod.object({
   "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
   "secretId": zod.string().optional(),
-  "type": zod.enum(['none', 'bearer'])
+  "type": zod.enum(['none', 'bearer', 'oauth'])
 }),
   "headers": zod.array(zod.object({
   "literal": zod.string().optional(),
@@ -955,6 +965,10 @@ export const CreateServerResponse = zod.object({
   "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
+  "oauth": zod.object({
+  "signedIn": zod.boolean(),
+  "updatedAt": zod.iso.datetime({"offset":true}).optional()
+}).optional(),
   "protocolVersion": zod.string(),
   "reason": zod.string(),
   "state": zod.string()
@@ -1029,8 +1043,10 @@ export const GetServerResponse = zod.object({
 }).optional(),
   "remote": zod.object({
   "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
   "secretId": zod.string().optional(),
-  "type": zod.enum(['none', 'bearer'])
+  "type": zod.enum(['none', 'bearer', 'oauth'])
 }),
   "headers": zod.array(zod.object({
   "literal": zod.string().optional(),
@@ -1060,6 +1076,10 @@ export const GetServerResponse = zod.object({
   "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
+  "oauth": zod.object({
+  "signedIn": zod.boolean(),
+  "updatedAt": zod.iso.datetime({"offset":true}).optional()
+}).optional(),
   "protocolVersion": zod.string(),
   "reason": zod.string(),
   "state": zod.string()
@@ -1112,8 +1132,10 @@ export const UpdateServerBody = zod.object({
 }).optional(),
   "remote": zod.object({
   "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
   "secretId": zod.string().optional(),
-  "type": zod.enum(['none', 'bearer'])
+  "type": zod.enum(['none', 'bearer', 'oauth'])
 }),
   "headers": zod.array(zod.object({
   "literal": zod.string().optional(),
@@ -1189,8 +1211,10 @@ export const UpdateServerResponse = zod.object({
 }).optional(),
   "remote": zod.object({
   "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
   "secretId": zod.string().optional(),
-  "type": zod.enum(['none', 'bearer'])
+  "type": zod.enum(['none', 'bearer', 'oauth'])
 }),
   "headers": zod.array(zod.object({
   "literal": zod.string().optional(),
@@ -1220,6 +1244,10 @@ export const UpdateServerResponse = zod.object({
   "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
+  "oauth": zod.object({
+  "signedIn": zod.boolean(),
+  "updatedAt": zod.iso.datetime({"offset":true}).optional()
+}).optional(),
   "protocolVersion": zod.string(),
   "reason": zod.string(),
   "state": zod.string()
@@ -1273,6 +1301,47 @@ export const GetServerCapabilitiesResponse = zod.object({
   "readOnly": zod.boolean(),
   "title": zod.string().optional()
 })).nullable()
+})
+
+
+/**
+ * @summary Delete the stored OAuth token of a server
+ */
+export const SignOutServerParams = zod.object({
+  "id": zod.string()
+})
+
+export const SignOutServerResponse = zod.void()
+
+
+/**
+ * @summary Complete an OAuth sign-in with the pasted redirect URL
+ */
+export const CompleteServerSignInParams = zod.object({
+  "id": zod.string()
+})
+
+export const completeServerSignInBodyRedirectUrlMin = 1;
+export const completeServerSignInBodyRedirectUrlMax = 8192;
+
+
+
+export const CompleteServerSignInBody = zod.object({
+  "redirectUrl": zod.string().min(completeServerSignInBodyRedirectUrlMin).max(completeServerSignInBodyRedirectUrlMax)
+})
+
+export const CompleteServerSignInResponse = zod.void()
+
+
+/**
+ * @summary Start the OAuth sign-in of a remote server
+ */
+export const StartServerSignInParams = zod.object({
+  "id": zod.string()
+})
+
+export const StartServerSignInResponse = zod.object({
+  "authorizationUrl": zod.string()
 })
 
 
@@ -1482,8 +1551,10 @@ export const RestartServerResponse = zod.object({
 }).optional(),
   "remote": zod.object({
   "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
   "secretId": zod.string().optional(),
-  "type": zod.enum(['none', 'bearer'])
+  "type": zod.enum(['none', 'bearer', 'oauth'])
 }),
   "headers": zod.array(zod.object({
   "literal": zod.string().optional(),
@@ -1513,6 +1584,10 @@ export const RestartServerResponse = zod.object({
   "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
+  "oauth": zod.object({
+  "signedIn": zod.boolean(),
+  "updatedAt": zod.iso.datetime({"offset":true}).optional()
+}).optional(),
   "protocolVersion": zod.string(),
   "reason": zod.string(),
   "state": zod.string()
@@ -1577,8 +1652,10 @@ export const StartServerResponse = zod.object({
 }).optional(),
   "remote": zod.object({
   "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
   "secretId": zod.string().optional(),
-  "type": zod.enum(['none', 'bearer'])
+  "type": zod.enum(['none', 'bearer', 'oauth'])
 }),
   "headers": zod.array(zod.object({
   "literal": zod.string().optional(),
@@ -1608,6 +1685,10 @@ export const StartServerResponse = zod.object({
   "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
+  "oauth": zod.object({
+  "signedIn": zod.boolean(),
+  "updatedAt": zod.iso.datetime({"offset":true}).optional()
+}).optional(),
   "protocolVersion": zod.string(),
   "reason": zod.string(),
   "state": zod.string()
@@ -1672,8 +1753,10 @@ export const StopServerResponse = zod.object({
 }).optional(),
   "remote": zod.object({
   "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
   "secretId": zod.string().optional(),
-  "type": zod.enum(['none', 'bearer'])
+  "type": zod.enum(['none', 'bearer', 'oauth'])
 }),
   "headers": zod.array(zod.object({
   "literal": zod.string().optional(),
@@ -1703,6 +1786,10 @@ export const StopServerResponse = zod.object({
   "containerName": zod.string(),
   "era": zod.string(),
   "healthy": zod.boolean(),
+  "oauth": zod.object({
+  "signedIn": zod.boolean(),
+  "updatedAt": zod.iso.datetime({"offset":true}).optional()
+}).optional(),
   "protocolVersion": zod.string(),
   "reason": zod.string(),
   "state": zod.string()
