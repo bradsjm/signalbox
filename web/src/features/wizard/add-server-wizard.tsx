@@ -1,8 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { Box, Boxes, Check, Globe, Package, Terminal } from "lucide-react";
+import {
+  Box,
+  Boxes,
+  Check,
+  ChevronDown,
+  ClipboardPaste,
+  Globe,
+  Package,
+  Terminal,
+} from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ApiError } from "@/api/errors";
 import { fieldErrors } from "@/api/form-errors";
 import {
   getListServersQueryKey,
@@ -10,6 +20,7 @@ import {
   useGetDockerStatus,
   useGetSettings,
   useListServers,
+  useParseServerSnippet,
 } from "@/api/gen/signalbox";
 import { reportSubmitError } from "@/api/submit-error";
 import { Button } from "@/components/ui/button";
@@ -20,6 +31,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { ConfigurationFields } from "./configuration-fields";
 import { IdentityFields } from "./identity-fields";
@@ -28,6 +41,7 @@ import {
   buildTestBody,
   defaultFormValues,
   formFieldName,
+  formFromSnippet,
   type ServerKind,
   slugFromSource,
   stepOfField,
@@ -135,6 +149,18 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
   const autoSlug = useRef("");
   /** True while a create request runs. */
   const [creating, setCreating] = useState(false);
+  /** Mutation that parses a pasted snippet into a server definition. */
+  const parseSnippet = useParseServerSnippet();
+  /** True while the snippet panel of step 1 is open. */
+  const [snippetOpen, setSnippetOpen] = useState(false);
+  /** Text in the snippet field. */
+  const [snippetText, setSnippetText] = useState("");
+  /** Error under the snippet field, empty when there is none. */
+  const [snippetError, setSnippetError] = useState("");
+  /** Warnings of the last filled snippet; step 2 shows them. */
+  const [snippetWarnings, setSnippetWarnings] = useState<string[]>([]);
+  /** Element ID prefix of the snippet panel. */
+  const snippetId = useId();
   /** Heading of the current step; focus moves here when the step changes. */
   const heading = useRef<HTMLHeadingElement>(null);
   /** ID of the step form, which the footer buttons submit through their `form` attribute. */
@@ -268,6 +294,48 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
     // An HTTP container always needs the network, and step 2 shows that choice as fixed text.
     if (key === "container-http") {
       form.setFieldValue("spec.runtime.network", "network");
+    }
+  };
+
+  /**
+   * Parses the snippet text and fills the form with the result: the kind, the source, the
+   * environment and headers (secret rows without a selected secret), and the slug and display
+   * name. Then it opens step 2 with the snippet warnings.
+   */
+  const fillFromSnippet = async () => {
+    setSnippetError("");
+    if (snippetText.trim() === "") {
+      setSnippetError("Paste a command or config.");
+      return;
+    }
+    try {
+      /** Server definition that the gateway read from the snippet. */
+      const result = await parseSnippet.mutateAsync({ data: { text: snippetText } });
+      if (noDocker && result.kind !== "remote") {
+        setSnippetError("The snippet runs a container, which requires Docker access.");
+        return;
+      }
+      /** Form values of the snippet server. */
+      const filled = formFromSnippet(result);
+      // Each field is set, not reset: setting marks the form touched, so the defaults that the
+      // form hook receives on the next render do not replace the snippet values.
+      for (const key of Object.keys(filled) as (keyof typeof filled)[]) {
+        form.setFieldValue(key, filled[key]);
+      }
+      // The snippet names the server, so the wizard keeps its slug instead of proposing one.
+      setSlugEdited(true);
+      autoSlug.current = result.slug;
+      setErrors({});
+      setSnippetWarnings(result.warnings ?? []);
+      setStep(2);
+    } catch (error) {
+      /** Message of the snippet field error, when the gateway rejected the text. */
+      const message = error instanceof ApiError ? fieldErrors(error.problem).text : undefined;
+      if (message) {
+        setSnippetError(message);
+        return;
+      }
+      reportSubmitError(error, "Fill in", () => undefined);
     }
   };
 
@@ -425,6 +493,82 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                   </fieldset>
                 )}
               </form.Subscribe>
+            ) : null}
+            {step === 1 ? (
+              <div className="mt-2.5 rounded-lg border bg-card">
+                <button
+                  type="button"
+                  aria-expanded={snippetOpen}
+                  aria-controls={`${snippetId}-panel`}
+                  aria-labelledby={`${snippetId}-title`}
+                  aria-describedby={`${snippetId}-description`}
+                  className="flex w-full cursor-pointer items-start gap-2 rounded-lg p-3.5 text-left outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_3%)] focus-visible:ring-3 focus-visible:ring-ring/45 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+                  onClick={() => setSnippetOpen((open) => !open)}
+                >
+                  <ClipboardPaste aria-hidden="true" className="mt-0.5" />
+                  <span className="grid flex-1 gap-1">
+                    <span id={`${snippetId}-title`} className="font-medium">
+                      Paste a snippet
+                    </span>
+                    <span id={`${snippetId}-description`} className="text-xs text-muted-foreground">
+                      Fills the next steps from a docker run, npx, or uvx command, a URL, or an MCP
+                      JSON config.
+                    </span>
+                  </span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn("mt-0.5 transition-transform", snippetOpen && "rotate-180")}
+                  />
+                </button>
+                {snippetOpen ? (
+                  <div id={`${snippetId}-panel`} className="grid gap-1.5 border-t p-3.5">
+                    <Label htmlFor={`${snippetId}-text`}>Command or config</Label>
+                    <Textarea
+                      id={`${snippetId}-text`}
+                      value={snippetText}
+                      spellCheck={false}
+                      aria-invalid={snippetError !== ""}
+                      aria-describedby={`${snippetId}-error`}
+                      className="max-h-64 min-h-24 font-mono text-xs"
+                      placeholder="npx -y @modelcontextprotocol/server-everything"
+                      onChange={(event) => {
+                        setSnippetText(event.target.value);
+                        setSnippetError("");
+                      }}
+                    />
+                    <p
+                      id={`${snippetId}-error`}
+                      aria-live="polite"
+                      className="text-xs text-destructive empty:hidden"
+                    >
+                      {snippetError}
+                    </p>
+                    <div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={parseSnippet.isPending}
+                        onClick={() => void fillFromSnippet()}
+                      >
+                        Fill in
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {step === 2 && snippetWarnings.length > 0 ? (
+              <div
+                role="status"
+                className="mb-4 grid gap-1 rounded-lg border border-[color-mix(in_oklab,var(--warning)_30%,transparent)] bg-[color-mix(in_oklab,var(--warning)_8%,var(--card))] p-3 text-sm"
+              >
+                <p className="font-medium">Snippet warnings</p>
+                <ul className="grid list-disc gap-0.5 pl-5 text-xs">
+                  {snippetWarnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </div>
             ) : null}
             {step === 2 ? (
               <ConfigurationFields

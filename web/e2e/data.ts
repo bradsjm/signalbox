@@ -56,6 +56,7 @@ export const SERVERS = {
   remote: { slug: "e2e-remote", displayName: "E2E remote", tool: "echo" },
   npm: { slug: "e2e-npm", displayName: "E2E npm", tool: "echo" },
   pypi: { slug: "e2e-pypi", displayName: "E2E pypi", tool: "get_current_time" },
+  snippet: { slug: "e2e-snippet", displayName: "E2E snippet", tool: "echo" },
 } as const;
 
 /** Name of the profile and the client that the A6 spec creates. */

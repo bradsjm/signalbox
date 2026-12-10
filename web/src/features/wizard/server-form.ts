@@ -6,6 +6,7 @@ import type {
   RemoteAuth,
   Server,
   ServerSpec,
+  SnippetResult,
   TestServerRequest,
   UpdateServerRequest,
 } from "@/api/gen/signalbox";
@@ -348,8 +349,10 @@ function rowsFromApi(vars: (EnvVar | HeaderVar)[] | null): VarRow[] {
   }));
 }
 
-/** Converts a stored server to form values for the Settings tab. */
-export function formFromServer(server: Server): ServerFormValues {
+/** Converts a stored server, or a server that a snippet describes, to form values. */
+export function formFromServer(
+  server: Pick<Server, "slug" | "displayName" | "description" | "icon" | "callTimeoutMs" | "spec">,
+): ServerFormValues {
   /** Defaults that fill the fields of the kinds the server does not use. */
   const values = defaultFormValues(server.spec.kind);
   /** Stored spec. */
@@ -401,6 +404,32 @@ export function formFromServer(server: Server): ServerFormValues {
       keepDefaultCapabilities: spec.runtime.keepDefaultCapabilities,
     };
   }
+  return values;
+}
+
+/**
+ * Converts a parsed snippet to wizard form values. Each env variable and header that the snippet
+ * names in `secretEnv` becomes a secret row without a selected secret, so step 2 asks for one.
+ */
+export function formFromSnippet(result: SnippetResult): ServerFormValues {
+  /** Form values of the server that the snippet describes. */
+  const values = formFromServer({
+    slug: result.slug,
+    displayName: result.displayName,
+    description: "",
+    icon: "",
+    callTimeoutMs: 0,
+    spec: result.spec,
+  });
+  /** Names whose values must come from a secret. */
+  const secretNames = new Set(result.secretEnv ?? []);
+  /** Marks the rows that need a secret. */
+  const markSecrets = (rows: VarRow[]) =>
+    rows.map((row) =>
+      secretNames.has(row.name) ? { ...row, literal: "", secret: true, secretId: "" } : row,
+    );
+  values.spec.env = markSecrets(values.spec.env);
+  values.spec.remote.headers = markSecrets(values.spec.remote.headers);
   return values;
 }
 

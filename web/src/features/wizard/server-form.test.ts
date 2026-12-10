@@ -4,7 +4,8 @@
 // names above 64 characters (`longToolNames`), and report step errors by form field
 // (`validateStep`, including the CPU and memory bounds), read a stored timeout of 0 as an
 // empty field (`formFromServer`), and keep a pre-registered OAuth client through the Settings
-// round trip (`formFromServer` then `buildSpec`).
+// round trip (`formFromServer` then `buildSpec`), and turn a parsed snippet into form values
+// whose secret-named env rows and headers ask for a secret (`formFromSnippet`).
 // A dropped OAuth client makes the gateway sign the server out on the next Settings save.
 // Defect: a `null` or missing array, a leftover field of another kind, or a wrong slug rule makes
 // the create request fail with a 422 or creates a server the user did not configure; a wrong
@@ -16,6 +17,7 @@ import {
   buildSpec,
   defaultFormValues,
   formFromServer,
+  formFromSnippet,
   longToolNames,
   parseDotEnv,
   slugFromSource,
@@ -267,6 +269,69 @@ describe("validateStep", () => {
   it("requires the image of a container server although the generated schema allows an empty one", () => {
     expect(Object.keys(validateStep(defaultFormValues("container-stdio"), 2, []))).toEqual([
       "spec.container.image",
+    ]);
+  });
+});
+
+describe("formFromSnippet", () => {
+  it("asks for a secret for each name in secretEnv and keeps the other values as literals", () => {
+    /** Values of a parsed `npx` snippet with one secret and one literal variable. */
+    const values = formFromSnippet({
+      kind: "package",
+      slug: "github",
+      displayName: "github",
+      secretEnv: ["GITHUB_TOKEN"],
+      warnings: null,
+      spec: {
+        kind: "package",
+        package: {
+          ecosystem: "npm",
+          name: "@modelcontextprotocol/server-github",
+          version: "",
+          args: [],
+        },
+        env: [{ name: "GITHUB_TOKEN" }, { name: "LOG_LEVEL", literal: "debug" }],
+        runtime: {
+          cpus: 1,
+          memoryMiB: 1024,
+          network: "network",
+          mounts: [],
+          readOnlyRootFs: false,
+          keepDefaultCapabilities: false,
+        },
+      },
+    });
+    expect(values.slug).toBe("github");
+    expect(values.spec.kind).toBe("package");
+    expect(values.spec.package.name).toBe("@modelcontextprotocol/server-github");
+    expect(values.spec.env).toEqual([
+      { name: "GITHUB_TOKEN", literal: "", secret: true, secretId: "" },
+      { name: "LOG_LEVEL", literal: "debug", secret: false, secretId: "" },
+    ]);
+  });
+
+  it("marks a secret-named remote header as a secret row", () => {
+    /** Values of a parsed URL snippet with one secret header. */
+    const values = formFromSnippet({
+      kind: "remote",
+      slug: "example-com",
+      displayName: "example-com",
+      secretEnv: ["X-Api-Key"],
+      warnings: [],
+      spec: {
+        kind: "remote",
+        remote: {
+          url: "https://example.com/mcp",
+          transport: "auto",
+          headers: [{ name: "X-Api-Key" }],
+          auth: { type: "none" },
+        },
+        env: [],
+      },
+    });
+    expect(values.spec.remote.url).toBe("https://example.com/mcp");
+    expect(values.spec.remote.headers).toEqual([
+      { name: "X-Api-Key", literal: "", secret: true, secretId: "" },
     ]);
   });
 });

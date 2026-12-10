@@ -1,5 +1,5 @@
 // Contract (A3): a user adds each server kind (container stdio, container HTTP, remote, npm,
-// PyPI) through the wizard without typing JSON; the test step lists the discovered tools before
+// PyPI, and an npm server from a pasted npx snippet) through the wizard without typing JSON; the test step lists the discovered tools before
 // the server is created; the created server reaches Ready.
 // Defect it catches: a wizard step, field, or request body that breaks one kind, a test step that
 // shows no tools, or a created server that never starts.
@@ -130,4 +130,21 @@ test("PyPI package server", async ({ page }) => {
   await dialog.getByLabel("Package name", { exact: true }).fill(PYPI_PACKAGE.name);
   await dialog.getByLabel("Version", { exact: true }).fill(PYPI_PACKAGE.version);
   await finishWizard(page, dialog, SERVERS.pypi, READY_PACKAGE_MS);
+});
+
+test("npm package server from a pasted npx snippet", async ({ page }) => {
+  await login(page);
+  await page.goto("/servers");
+  await page.getByRole("button", { name: "Add server" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add server" });
+  await dialog.getByRole("button", { name: "Paste a snippet" }).click();
+  await dialog
+    .getByLabel("Command or config", { exact: true })
+    .fill(`npx -y ${NPM_PACKAGE.name}@${NPM_PACKAGE.version}`);
+  await dialog.getByRole("button", { name: "Fill in" }).click();
+  // The gateway parser fills step 2 with the package of the snippet.
+  await expect(dialog.getByRole("heading", { name: "Configuration" })).toBeVisible();
+  await expect(dialog.getByLabel("Package name", { exact: true })).toHaveValue(NPM_PACKAGE.name);
+  await expect(dialog.getByLabel("Version", { exact: true })).toHaveValue(NPM_PACKAGE.version);
+  await finishWizard(page, dialog, SERVERS.snippet, READY_PACKAGE_MS);
 });
