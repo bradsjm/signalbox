@@ -187,7 +187,7 @@ function TopologyPage() {
             ]}
             value={search.client ?? ""}
             onValueChange={(value) => update({ client: value || undefined })}
-            placeholder="All clients"
+            placeholder="Unknown client"
             searchLabel="Search clients"
             emptyText="No matching clients."
           />
@@ -203,7 +203,7 @@ function TopologyPage() {
             ]}
             value={search.server ?? ""}
             onValueChange={(value) => update({ server: value || undefined })}
-            placeholder="All servers"
+            placeholder="Unknown server"
             searchLabel="Search servers"
             emptyText="No matching servers."
           />
