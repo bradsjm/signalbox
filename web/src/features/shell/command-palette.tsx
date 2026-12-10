@@ -224,10 +224,14 @@ function PaletteSearch({ onClose }: PaletteSearchProps) {
   const actions = useServerActions();
   /** Query text typed by the admin. */
   const [query, setQuery] = useState("");
-  /** IDs of the last entries run, newest first. */
-  const [recent] = useState(() =>
-    (localStorage.getItem(RECENT_KEY) ?? "").split("\n").filter(Boolean),
-  );
+  /** IDs of the last entries run, newest first; empty while the browser blocks storage. */
+  const [recent] = useState(() => {
+    try {
+      return (localStorage.getItem(RECENT_KEY) ?? "").split("\n").filter(Boolean);
+    } catch {
+      return [];
+    }
+  });
   /** Servers list for attention, server, logs, and action commands. */
   const servers = useListServers();
   /** Clients list for direct client and connect commands. */
@@ -415,9 +419,11 @@ function PaletteSearch({ onClose }: PaletteSearchProps) {
         { value: "Recent", items: recentEntries },
         ...GROUPS.map((name) => ({
           value: name,
-          items: entries.filter(
-            (entry) => entry.group === name && entry.listed && !recentEntries.includes(entry),
-          ),
+          items: entries
+            .filter(
+              (entry) => entry.group === name && entry.listed && !recentEntries.includes(entry),
+            )
+            .slice(0, GROUP_LIMIT),
         })),
       ].filter((group) => group.items.length > 0);
     }
@@ -448,11 +454,15 @@ function PaletteSearch({ onClose }: PaletteSearchProps) {
   const run = (entry: CommandEntry) => {
     onClose();
     entry.run();
-    if (entry.group !== "Actions") {
-      localStorage.setItem(
-        RECENT_KEY,
-        [entry.id, ...recent.filter((id) => id !== entry.id)].slice(0, RECENT_LIMIT).join("\n"),
-      );
+    try {
+      if (entry.group !== "Actions") {
+        localStorage.setItem(
+          RECENT_KEY,
+          [entry.id, ...recent.filter((id) => id !== entry.id)].slice(0, RECENT_LIMIT).join("\n"),
+        );
+      }
+    } catch {
+      // A browser that blocks storage keeps no Recent group.
     }
   };
 

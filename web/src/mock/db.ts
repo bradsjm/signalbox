@@ -46,6 +46,7 @@ import type {
   ToolSettingsInputBody,
   UpdateServerRequest,
 } from "@/api/gen/signalbox";
+import { isErrorOutcome } from "@/components/outcome";
 import { SIGNALBOX_SERVER_ID } from "@/lib/server-names";
 import {
   DAY,
@@ -97,17 +98,10 @@ function seededRandom(seed: number): () => number {
 const ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /** Install tag that container names carry, as the gateway derives it from the install ID. */
 const INSTALL_TAG = "a3f9c1";
-/** Outcomes that count as errors, as `telemetry.IsErrorOutcome` defines them. */
-const NON_ERROR_OUTCOMES = new Set(["ok", "cancelled", "input_required"]);
 /** Window lengths of the call statistics and summaries. */
 const WINDOWS: Record<string, number> = { "1h": HOUR, "24h": DAY, "7d": 7 * DAY };
 /** Number of buckets in the call statistics. */
 const STAT_BUCKETS = 60;
-
-/** Returns true when an outcome counts as an error. */
-function isError(outcome: string): boolean {
-  return !NON_ERROR_OUTCOMES.has(outcome);
-}
 
 /** Returns the nearest-rank 95th percentile of the durations, or 0 for none. */
 function p95(durations: number[]): number {
@@ -461,7 +455,7 @@ export class MockDb {
     /** Adds one call to a counter set. */
     const add = (c: EdgeCounters & { durations: number[] }, call: CallRecord, at: number) => {
       /** True for an error outcome. */
-      const failed = isError(call.outcome) ? 1 : 0;
+      const failed = isErrorOutcome(call.outcome) ? 1 : 0;
       c.calls60m += 1;
       c.errors60m += failed;
       if (at >= now - 5 * MINUTE) {
@@ -858,7 +852,7 @@ export class MockDb {
         (c) =>
           (!clientId || c.clientId === clientId) &&
           (!serverId || c.serverId === serverId) &&
-          (!outcome || (outcome === "error" ? isError(c.outcome) : c.outcome === outcome)) &&
+          (!outcome || (outcome === "error" ? isErrorOutcome(c.outcome) : c.outcome === outcome)) &&
           (!kind || c.kind === kind) &&
           (!name || c.name === name) &&
           (!from || c.startedAt >= new Date(from).toISOString()) &&
@@ -903,7 +897,7 @@ export class MockDb {
       const bucket = buckets[Math.floor((Date.parse(call.startedAt) - start) / width)];
       if (bucket) {
         bucket.calls += 1;
-        bucket.errors += isError(call.outcome) ? 1 : 0;
+        bucket.errors += isErrorOutcome(call.outcome) ? 1 : 0;
         bucket.durations.push(call.durationMs);
       }
     }
@@ -950,7 +944,7 @@ export class MockDb {
       const group = groups.get(id) ?? { item: key, durations: [], clients: new Set() };
       groups.set(id, group);
       group.item.calls += 1;
-      group.item.errors += isError(call.outcome) ? 1 : 0;
+      group.item.errors += isErrorOutcome(call.outcome) ? 1 : 0;
       group.durations.push(call.durationMs);
       group.clients.add(call.clientId);
     }
