@@ -621,6 +621,9 @@ function rowErrors(rows: VarRow[], path: string, errors: Record<string, string>)
     const at = `${path}[${index}]`;
     /** Name as the gateway compares it. */
     const name = headers ? row.name.toLowerCase() : row.name;
+    if (row.name === "") {
+      errors[`${at}.name`] = "Enter a name.";
+    }
     if (headers && row.name !== "" && !HEADER_NAME.test(row.name)) {
       errors[`${at}.name`] ??=
         name === "authorization"

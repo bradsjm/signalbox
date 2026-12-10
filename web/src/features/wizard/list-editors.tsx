@@ -63,11 +63,11 @@ type RowListProps<T> = EditorProps<T> & {
   /** Singular noun of one row, for example "Argument", in the button names and the paste status. */
   noun: string;
   /**
-   * Column names above the rows from 640px up. With columns, each row is a card below 640px and a
-   * subgrid row of `className` above; without them, each row is one flex line.
+   * Column names above the rows of a list at least 32rem wide. With columns, each row is a card in
+   * a narrower list and a subgrid row of `className` in a wider one; without them, a flex line.
    */
   columns?: string[];
-  /** Grid template of the columns from 640px up. */
+  /** Grid template of the columns of a list at least 32rem wide. */
   className?: string;
   /** Value of a new row. */
   newRow: T;
@@ -125,12 +125,12 @@ function RowList<T>(props: RowListProps<T>) {
     );
   };
   return (
-    <FieldGroup id={id} label={label} hint={hint} error={error}>
+    <FieldGroup id={id} label={label} hint={hint} error={error} className="@container">
       <div ref={list} className={cn("grid gap-2", columns && className)}>
-        {columns ? (
+        {columns && rows.length > 0 ? (
           <div
             aria-hidden="true"
-            className="hidden text-xs font-medium text-muted-foreground sm:col-span-full sm:grid sm:grid-cols-subgrid"
+            className="hidden text-xs font-medium text-muted-foreground @lg:col-span-full @lg:grid @lg:grid-cols-subgrid"
           >
             {columns.map((column) => (
               <span key={column}>{column}</span>
@@ -145,7 +145,7 @@ function RowList<T>(props: RowListProps<T>) {
             className={cn(
               "flex flex-wrap items-center gap-1.5",
               columns &&
-                "rounded-md border p-2.5 sm:col-span-full sm:grid sm:grid-cols-subgrid sm:border-0 sm:p-0",
+                "rounded-md border p-2.5 @lg:col-span-full @lg:grid @lg:grid-cols-subgrid @lg:border-0 @lg:p-0",
             )}
           >
             {props.children({
@@ -181,7 +181,7 @@ function RowList<T>(props: RowListProps<T>) {
               size="icon-sm"
               data-remove
               aria-label={`Remove ${noun.toLowerCase()} ${index + 1}`}
-              className="ml-auto sm:ml-0"
+              className="ml-auto @lg:ml-0"
               onClick={() => {
                 onChange((list) => list.toSpliced(index, 1));
                 focusLater(`[data-row="${index}"] [data-remove]`, "[data-add]");
@@ -191,13 +191,13 @@ function RowList<T>(props: RowListProps<T>) {
             </Button>
             <p
               id={`${id}-${index}-error`}
-              className="basis-full text-xs text-destructive empty:hidden sm:col-span-full"
+              className="basis-full text-xs text-destructive empty:hidden @lg:col-span-full"
             >
               {props.rowError?.(index)}
             </p>
           </div>
         ))}
-        <div className="flex flex-wrap gap-1.5 sm:col-span-full">
+        <div className="flex flex-wrap gap-1.5 @lg:col-span-full">
           <Button
             type="button"
             variant="outline"
@@ -221,11 +221,11 @@ function RowList<T>(props: RowListProps<T>) {
   );
 }
 
-/** Cell of a row card with its column name, which shows only on the card below 640px. */
+/** Cell of a row card with its column name, which shows only on the card of a narrow list. */
 function Cell({ caption, children }: { caption: string; children: ReactNode }) {
   return (
     <div className="grid min-w-0 basis-full gap-1">
-      <span aria-hidden="true" className="text-xs text-muted-foreground sm:hidden">
+      <span aria-hidden="true" className="text-xs text-muted-foreground @lg:hidden">
         {caption}
       </span>
       {children}
@@ -480,7 +480,7 @@ export function VarEditor(props: VarEditorProps) {
         error={errors[path]}
         noun={noun}
         columns={["Name", "Value"]}
-        className="sm:grid-cols-[auto_minmax(12rem,1fr)_auto_auto_auto]"
+        className="@lg:grid-cols-[fit-content(18rem)_minmax(8rem,1fr)_auto_auto_auto]"
         value={value}
         onChange={onChange}
         newRow={literalRow("", "")}
@@ -516,7 +516,7 @@ export function VarEditor(props: VarEditorProps) {
                   aria-label={`${noun} ${index + 1} name`}
                   aria-invalid={Boolean(nameError) || (index === 0 && Boolean(errors[path]))}
                   aria-describedby={errorId}
-                  className="font-mono field-sizing-content sm:max-w-72 sm:min-w-40"
+                  className="min-w-32 font-mono field-sizing-content"
                   value={row.name}
                   onChange={(event) => update({ ...row, name: event.target.value })}
                   onPaste={(event) => {
@@ -610,7 +610,7 @@ export function MountsEditor({ value, onChange, hint, error }: MountsEditorProps
       error={error}
       noun="Mount"
       columns={["Type", "Source", "Container path"]}
-      className="sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_auto_auto]"
+      className="@lg:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_auto_auto]"
       value={value}
       onChange={onChange}
       newRow={{ type: "bind", source: "", target: "", readOnly: true }}
