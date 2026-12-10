@@ -27,6 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { MACHINE_TEXT } from "@/features/wizard/list-editors";
 import { returnFocusOf } from "@/lib/return-focus";
 import { useLive } from "@/live/live-store";
 
@@ -136,6 +137,7 @@ function CompleteSignInDialog({
           >
             {(field) => (
               <TextField
+                {...MACHINE_TEXT}
                 field={field}
                 label="Redirect URL"
                 hint={
@@ -148,9 +150,6 @@ function CompleteSignInDialog({
                 }
                 type="url"
                 autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                className="font-mono"
                 // Read-only instead of disabled, so the focus stays in the field after Enter.
                 readOnly={completed}
                 onPaste={(event) => {
