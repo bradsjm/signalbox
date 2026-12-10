@@ -112,7 +112,7 @@ function p95(durations: number[]): number {
 
 /** Tool that a profile exposes, with its exposed name and its server. */
 type ExposedTool = {
-  /** Exposed name: server slug, separator, tool name. */
+  /** Exposed name: server slug, separator, and the alias, tool name, or preset name. */
   name: string;
   /** Server that owns the tool. */
   entry: MockServer;
@@ -192,6 +192,10 @@ export class MockDb {
     this.agents = seed.agents;
     this.secrets = seed.secrets;
     this.registries = seed.registries;
+    /** Server ID and presets of one seeded server. */
+    for (const [serverId, presets] of Object.entries(seed.presets)) {
+      this.presets.set(serverId, presets);
+    }
     this.settings = seed.settings;
     this.docker = seed.docker;
     this.activity = seed.activity;
@@ -502,9 +506,14 @@ export class MockDb {
 
   // ---- Traffic ----
 
-  /** Returns the tools that a set of rules exposes, like `policy.BuildProfileView`. */
+  /**
+   * Returns the tools that a set of rules exposes, like `policy.BuildProfileView`: a tool rule
+   * matches a tool by name or alias and a preset by its name; a server rule includes the presets.
+   * A preset follows the enabled flag of its base tool and has the base schema without its fixed
+   * parameters.
+   */
   exposedTools(rules: Rule[] | null): ExposedTool[] {
-    /** Exposed tools, ordered by server slug and then by tool order. */
+    /** Exposed tools, ordered by server slug, then by tool order, then the presets. */
     const result: ExposedTool[] = [];
     /** Servers ordered by slug. */
     const ordered = [...this.servers.values()].toSorted((a, b) =>
@@ -525,15 +534,46 @@ export class MockDb {
           .filter((r) => r.kind === "tool" && r.serverId === entry.server.id)
           .map((r) => r.toolName),
       );
+      /** Prefix of the exposed names of the server. */
+      const prefix = entry.server.slug + this.settings.toolSeparator;
       /** One cached tool of the server. */
       for (const tool of entry.caps.tools ?? []) {
-        if ((all || allowed.has(tool.name)) && tool.enabled) {
-          result.push({
-            name: entry.server.slug + this.settings.toolSeparator + tool.name,
-            entry,
-            tool,
-          });
+        /** True when a rule names the tool by its name or alias. */
+        const named = allowed.has(tool.name) || (tool.alias !== "" && allowed.has(tool.alias));
+        if ((all || named) && tool.enabled) {
+          result.push({ name: prefix + (tool.alias || tool.name), entry, tool });
         }
+      }
+      /** One preset of the server. */
+      for (const preset of this.presets.get(entry.server.id) ?? []) {
+        /** Base tool of the preset. */
+        const base = entry.caps.tools?.find((t) => t.name === preset.toolName);
+        if (!base?.enabled || !(all || allowed.has(preset.name))) {
+          continue;
+        }
+        /** Base input schema. */
+        const schema = base.inputSchema as {
+          properties?: Record<string, unknown>;
+          required?: string[];
+        };
+        /** Names of the fixed parameters. */
+        const fixed = Object.keys(preset.arguments);
+        result.push({
+          name: prefix + preset.name,
+          entry,
+          tool: {
+            ...base,
+            name: preset.name,
+            description: preset.description || base.description,
+            inputSchema: {
+              ...schema,
+              properties: Object.fromEntries(
+                Object.entries(schema.properties ?? {}).filter(([key]) => !fixed.includes(key)),
+              ),
+              required: (schema.required ?? []).filter((key) => !fixed.includes(key)),
+            },
+          },
+        });
       }
     }
     return result;

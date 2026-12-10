@@ -11,6 +11,7 @@ import type {
   ServerStatus,
   Settings,
   ToolInfo,
+  ToolPreset,
 } from "@/api/gen/signalbox";
 
 /** One mock server: the stored record, its cached definitions, and its simulated traffic profile. */
@@ -87,6 +88,8 @@ export type MockSeed = {
   secrets: MockSecret[];
   /** Registry credentials, ordered by registry. */
   registries: MockRegistry[];
+  /** Parameter presets by server ID. */
+  presets: Record<string, ToolPreset[]>;
   /** Gateway settings. */
   settings: Settings;
   /** Docker engine status. */
@@ -354,14 +357,19 @@ export function typicalInstall(now: number): MockSeed {
             },
             { destructive: true, openWorld: true },
           ),
-          tool(
-            "search_code",
-            "Search code across repositories.",
-            {
-              query: ["string", "Search query in GitHub code search syntax.", true],
-            },
-            { readOnly: true, openWorld: true },
-          ),
+          {
+            ...tool(
+              "search_code",
+              "Search code across repositories.",
+              {
+                query: ["string", "Search query in GitHub code search syntax.", true],
+              },
+              { readOnly: true, openWorld: true },
+            ),
+            alias: "code_search",
+            descriptionOverride: "Prefer this tool over cloning a repository.",
+            descriptionMode: "append",
+          },
           tool(
             "delete_branch",
             "Delete a branch from a repository.",
@@ -1111,6 +1119,19 @@ export function typicalInstall(now: number): MockSeed {
     clients,
     agents,
     secrets,
+    presets: {
+      "01JQ8M3S0GGITHUB000000000A": [
+        {
+          id: "01JQ8M3S0GPRESETOPENISSUES",
+          toolName: "list_issues",
+          name: "list_open_issues",
+          description: "List the open issues of a repository, newest first.",
+          arguments: { state: "open" },
+          createdAt: ago(9 * DAY),
+          updatedAt: ago(9 * DAY),
+        },
+      ],
+    },
     registries: [
       {
         id: "01JQ8M3S0GREGISTRYGHCR0000",

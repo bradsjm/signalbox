@@ -1,12 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   getGetServerCapabilitiesQueryKey,
   getListServersQueryKey,
   type ToolInfo,
+  type ToolPreset,
   useGetServerCapabilities,
+  useGetSettings,
   useListProfiles,
+  useListToolPresets,
   useUpdateToolSettings,
 } from "@/api/gen/signalbox";
 import { CodeBlock } from "@/components/code-block";
@@ -36,14 +39,27 @@ import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
 import { ReadResourceSheet } from "@/features/try/read-resource-sheet";
 import { type ToolDraft, TryToolSheet } from "@/features/try/try-tool-sheet";
 import { annotationChips } from "./annotation-chips";
+import { PresetSheet } from "./preset-sheet";
 import { schemaParams } from "./schema-params";
 import type { ServerTabProps } from "./server-tab-props";
+import { DeletePresetDialog, ToolPresets } from "./tool-presets";
+import { ToolSettingsSheet } from "./tool-settings-sheet";
 import { useCallCounts } from "./use-call-counts";
 
-/** Grid row of the Tools tab: a tool with its calls in the last 24 hours. */
+/** Grid row of the Tools tab: a tool with its calls in the last 24 hours and its presets. */
 type ToolRow = ToolInfo & {
   /** Calls of the tool in the last 24 hours, or undefined while the count loads. */
   calls: number | undefined;
+  /** Presets of the tool ordered by name, or undefined while the presets load. */
+  presets: ToolPreset[] | undefined;
+};
+
+/** Preset sheet target: the base tool, and the preset to edit or undefined to add one. */
+type PresetTarget = {
+  /** Base tool of the preset. */
+  tool: ToolInfo;
+  /** Stored preset to edit, or undefined for a new preset. */
+  preset: ToolPreset | undefined;
 };
 
 /** Props of `EnabledSwitch`. */
@@ -149,10 +165,15 @@ type ToolDetailProps = {
   onViewJson: () => void;
   /** Opens the Try sheet for the tool. */
   onTry: () => void;
+  /** Presets section of the tool, or its loading or error state. */
+  presets: ReactNode;
 };
 
-/** Expanded row: the input schema as a parameter table, then the Try and View JSON buttons. */
-function ToolDetail({ tool, onViewJson, onTry }: ToolDetailProps) {
+/**
+ * Expanded row: the input schema as a parameter table, the Try and View JSON buttons, then the
+ * presets of the tool.
+ */
+function ToolDetail({ tool, onViewJson, onTry, presets }: ToolDetailProps) {
   /** Parameters of the input schema. */
   const params = schemaParams(tool.inputSchema);
   return (
@@ -191,11 +212,15 @@ function ToolDetail({ tool, onViewJson, onTry }: ToolDetailProps) {
           View JSON
         </Button>
       </div>
+      {presets}
     </div>
   );
 }
 
-/** Tools tab: the tool grid with annotation chips, the enabled switch, and the profiles that include each tool. */
+/**
+ * Tools tab: the tool grid with annotation chips, the enabled switch, and the profiles that include
+ * each tool. Edit opens the tool settings sheet; an expanded row lists the presets of the tool.
+ */
 export function ToolsTab({ server }: ServerTabProps) {
   /** Cached tools of the server. */
   const capabilities = useGetServerCapabilities(server.id);
@@ -203,6 +228,18 @@ export function ToolsTab({ server }: ServerTabProps) {
   const profiles = useListProfiles();
   /** Calls of the last 24 hours per tool name. */
   const counts = useCallCounts(server, "tool");
+  /** Presets of the server. */
+  const presets = useListToolPresets(server.id);
+  /** Settings that hold the tool separator of the exposed names. */
+  const settings = useGetSettings();
+  /** Tool separator; the default applies while the settings load. */
+  const separator = settings.data?.toolSeparator ?? "__";
+  /** Tool whose settings sheet is open. */
+  const [editing, setEditing] = useState<ToolInfo>();
+  /** Base tool and preset of the open preset sheet. */
+  const [presetTarget, setPresetTarget] = useState<PresetTarget>();
+  /** Preset whose delete confirmation is open. */
+  const [deleting, setDeleting] = useState<ToolPreset>();
   /** Tool whose JSON dialog is open. */
   const [viewing, setViewing] = useState<ToolInfo>();
   /** Tool whose Try sheet is open. */
@@ -220,14 +257,20 @@ export function ToolsTab({ server }: ServerTabProps) {
     },
     [trying],
   );
-  /** Grid rows: the tools with their call counts; a new row object makes the table read the new count. */
+  /**
+   * Grid rows: the tools with their call counts and presets; a new row object makes the table read
+   * the new values. The call log stores the exposed name, so an aliased tool counts under its alias.
+   */
   const rows = useMemo<ToolRow[]>(
     () =>
       (capabilities.data?.tools ?? []).map((tool) => ({
         ...tool,
-        calls: counts ? (counts.get(tool.name) ?? 0) : undefined,
+        calls: counts ? (counts.get(tool.alias || tool.name) ?? 0) : undefined,
+        presets: presets.data
+          ? presets.data.filter((preset) => preset.toolName === tool.name)
+          : undefined,
       })),
-    [capabilities.data, counts],
+    [capabilities.data, counts, presets.data],
   );
   /** Grid columns; the Profiles column reads the loaded profile list. */
   const columns = useMemo<DataColumn<ToolRow>[]>(
@@ -237,7 +280,25 @@ export function ToolsTab({ server }: ServerTabProps) {
         header: "Name",
         accessorFn: (row) => row.name,
         sortFn: "text",
-        cell: ({ row }) => <span className="font-mono">{row.original.name}</span>,
+        cell: ({ row }) => (
+          <div className="grid gap-0.5">
+            <span className="flex items-center gap-2">
+              <span className="font-mono">{row.original.name}</span>
+              {row.original.presets?.length ? (
+                <Badge variant="neutral">
+                  {row.original.presets.length === 1
+                    ? "1 preset"
+                    : `${row.original.presets.length} presets`}
+                </Badge>
+              ) : null}
+            </span>
+            {row.original.alias ? (
+              <span className="text-xs text-muted-foreground">
+                Alias <span className="font-mono">{row.original.alias}</span>
+              </span>
+            ) : null}
+          </div>
+        ),
       },
       {
         id: "title",
@@ -296,15 +357,26 @@ export function ToolsTab({ server }: ServerTabProps) {
         enableSorting: false,
         meta: { align: "end" },
         cell: ({ row }) => (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Try ${row.original.name}`}
-            data-testid={`try-tool-${row.original.name}`}
-            onClick={() => setTrying(row.original)}
-          >
-            Try
-          </Button>
+          <div className="flex justify-end gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Try ${row.original.name}`}
+              data-testid={`try-tool-${row.original.name}`}
+              onClick={() => setTrying(row.original)}
+            >
+              Try
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Edit ${row.original.name}`}
+              data-testid={`edit-tool-${row.original.name}`}
+              onClick={() => setEditing(row.original)}
+            >
+              Edit
+            </Button>
+          </div>
         ),
       },
     ],
@@ -328,8 +400,27 @@ export function ToolsTab({ server }: ServerTabProps) {
         data={rows}
         getRowId={(row) => row.name}
         expandLabel={(row) => `Show parameters of ${row.name}`}
+        expandTestId={(row) => `expand-tool-${row.name}`}
         renderExpanded={(row) => (
-          <ToolDetail tool={row} onViewJson={() => setViewing(row)} onTry={() => setTrying(row)} />
+          <ToolDetail
+            tool={row}
+            onViewJson={() => setViewing(row)}
+            onTry={() => setTrying(row)}
+            presets={
+              row.presets ? (
+                <ToolPresets
+                  toolName={row.name}
+                  presets={row.presets}
+                  onEdit={(preset) => setPresetTarget({ tool: row, preset })}
+                  onDelete={setDeleting}
+                />
+              ) : presets.isError ? (
+                <LoadError queries={[presets]} />
+              ) : (
+                <Skeleton className="h-16" />
+              )
+            }
+          />
         )}
         empty={
           server.enabled ? "No cached tools." : "No cached tools. Start the server to load them."
@@ -355,6 +446,31 @@ export function ToolsTab({ server }: ServerTabProps) {
           onClose={() => setReading(undefined)}
         />
       ) : null}
+      {editing ? (
+        <ToolSettingsSheet
+          key={editing.name}
+          server={server}
+          tool={editing}
+          separator={separator}
+          onClose={() => setEditing(undefined)}
+        />
+      ) : null}
+      {presetTarget ? (
+        <PresetSheet
+          key={presetTarget.preset?.id ?? `new-${presetTarget.tool.name}`}
+          server={server}
+          tool={presetTarget.tool}
+          preset={presetTarget.preset}
+          separator={separator}
+          onClose={() => setPresetTarget(undefined)}
+        />
+      ) : null}
+      <DeletePresetDialog
+        serverId={server.id}
+        preset={deleting}
+        exposedName={`${server.slug}${separator}${deleting?.name ?? ""}`}
+        onClose={() => setDeleting(undefined)}
+      />
     </section>
   );
 }

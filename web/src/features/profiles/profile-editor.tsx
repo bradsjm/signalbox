@@ -10,6 +10,7 @@ import {
   getGetProfileQueryKey,
   getGetServerCapabilitiesQueryOptions,
   getListProfilesQueryKey,
+  getListToolPresetsQueryOptions,
   type Profile,
   type Server,
   type ToolInfo,
@@ -49,7 +50,7 @@ import { DEFAULT_PROFILE_ID } from "../clients/client-form";
 import { visibleClients } from "../clients/visible-clients";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
 import { type ProfileTree, pruneTree, rulesToTree, treeToRules } from "./profile-rules";
-import { ProfileTreeEditor, type TreeNode } from "./profile-tree";
+import { ProfileTreeEditor, type TreeNode, type TreeTool } from "./profile-tree";
 import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
 
 /** Milliseconds that the summary waits after the last tree change before it asks the API. */
@@ -392,17 +393,48 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
       tools: results.map((result) => result.data?.tools ?? []),
     }),
   });
-  /** Servers with their tools for the tree. */
+  /** Parameter presets of every server; a tool rule includes a preset by its name. */
+  const presets = useQueries({
+    queries: (servers.data ?? []).map((server) => getListToolPresetsQueryOptions(server.id)),
+    combine: (results) => ({
+      pending: results.some((result) => result.isPending),
+      failed: results.filter((result) => result.isError && !result.data),
+      presets: results.map((result) => result.data ?? []),
+    }),
+  });
+  /**
+   * Servers with their tools for the tree: the listed tools, then each preset whose base tool the
+   * server lists, with the annotations of the base tool, as the gateway orders them.
+   */
   const nodes = useMemo<TreeNode[]>(
     () =>
-      (servers.data ?? []).map((server: Server, index) => ({
-        id: server.id,
-        displayName: server.displayName,
-        icon: server.icon,
-        resources: server.capabilities.resources,
-        tools: capabilities.tools[index] as ToolInfo[],
-      })),
-    [servers.data, capabilities.tools],
+      (servers.data ?? []).map((server: Server, index) => {
+        /** Listed tools of the server. */
+        const tools = (capabilities.tools[index] ?? []) as ToolInfo[];
+        /** Presets as tool rows; a preset of a tool that the server no longer lists is left out. */
+        const presetTools = (presets.presets[index] ?? []).flatMap((preset): TreeTool[] => {
+          /** Base tool of the preset. */
+          const base = tools.find((tool) => tool.name === preset.toolName);
+          return base
+            ? [
+                {
+                  ...base,
+                  name: preset.name,
+                  description: preset.description || base.description,
+                  presetOf: base.name,
+                },
+              ]
+            : [];
+        });
+        return {
+          id: server.id,
+          displayName: server.displayName,
+          icon: server.icon,
+          resources: server.capabilities.resources,
+          tools: [...tools, ...presetTools],
+        };
+      }),
+    [servers.data, capabilities.tools, presets.presets],
   );
   /** True while the delete confirmation is open. */
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -425,10 +457,19 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
     !settings.data ||
     capabilities.pending ||
     capabilities.failed.length > 0 ||
+    presets.pending ||
+    presets.failed.length > 0 ||
     (profileId !== undefined && !profile.data)
   ) {
     /** Queries that the editor needs; the profile query stays idle for a new profile. */
-    const required = [servers, clients, settings, profile, ...capabilities.failed];
+    const required = [
+      servers,
+      clients,
+      settings,
+      profile,
+      ...capabilities.failed,
+      ...presets.failed,
+    ];
     if (required.some((query) => query.isError)) {
       return <LoadError queries={required} />;
     }

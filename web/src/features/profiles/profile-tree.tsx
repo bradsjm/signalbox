@@ -61,6 +61,15 @@ function toolCount(count: number): string {
   return count === 1 ? "1 tool" : `${count} tools`;
 }
 
+/**
+ * Tool row data of the editor: a listed tool, or a parameter preset with the annotations of its
+ * base tool. A tool rule names either by its name.
+ */
+export type TreeTool = ToolInfo & {
+  /** Name of the base tool when the row is a preset; undefined for a listed tool. */
+  presetOf?: string;
+};
+
 /** Server with the data that the editor shows. */
 export type TreeNode = {
   /** Server ID. */
@@ -71,8 +80,8 @@ export type TreeNode = {
   icon: string;
   /** Number of resources, for a server without tools. */
   resources: number;
-  /** Tools of the server with their annotations. */
-  tools: ToolInfo[];
+  /** Tools of the server with their annotations, then its presets. */
+  tools: TreeTool[];
 };
 
 /** Props of `ProfileTreeEditor`. */
@@ -95,8 +104,8 @@ const treeServer = (node: TreeNode) => ({
 type ToolItem = {
   /** Tool name. */
   name: string;
-  /** Tool that the server lists, or undefined for an orphan tool rule. */
-  tool: ToolInfo | undefined;
+  /** Tool or preset that the server lists, or undefined for an orphan tool rule. */
+  tool: TreeTool | undefined;
 };
 
 /**
@@ -190,6 +199,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
           type="search"
           aria-label="Filter tools"
           placeholder="Filter tools"
+          data-testid="profile-tool-filter"
           className="w-full sm:w-56"
           value={filter}
           onChange={(event) => {
@@ -415,8 +425,13 @@ type ToolRowProps = {
  * which the server row puts its name.
  */
 function ToolRow({ id, item, checked, disabled, onChange }: ToolRowProps) {
-  /** Annotation words of the tool; an orphan rule has none and says so instead. */
-  const notes = item.tool ? annotationChips(item.tool) : [];
+  /** Preset note and annotation words of the tool; an orphan rule has none and says so instead. */
+  const notes = item.tool
+    ? [
+        ...(item.tool.presetOf ? [`Preset of ${item.tool.presetOf}`] : []),
+        ...annotationChips(item.tool),
+      ]
+    : [];
   /** True for a tool that the server marks destructive. */
   const destructive = item.tool?.destructive ?? false;
   return (

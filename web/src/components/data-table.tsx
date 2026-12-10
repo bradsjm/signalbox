@@ -78,6 +78,8 @@ type DataTableProps<TData extends RowData> = {
   renderExpanded?: (row: TData) => ReactNode;
   /** Accessible label of the expand button of a row. */
   expandLabel?: (row: TData) => string;
+  /** Test ID of the expand button of a row, for end-to-end tests. */
+  expandTestId?: (row: TData) => string;
 };
 
 /** Props of `SortIcon`. */
@@ -112,6 +114,7 @@ export function DataTable<TData extends RowData>({
   empty,
   renderExpanded,
   expandLabel,
+  expandTestId,
 }: DataTableProps<TData>) {
   /** Table instance with the sorted row model. */
   const table = useTable<typeof features, TData>({ features, columns, data, getRowId });
@@ -124,7 +127,8 @@ export function DataTable<TData extends RowData>({
   /** Number of rendered columns, for the spanning cells. */
   const columnCount = columns.length + (renderExpanded ? 1 : 0);
   return (
-    <div className="sb-surface overflow-clip">
+    // `min-w-0` lets the surface shrink in a grid or flex parent, so a wide table scrolls inside it.
+    <div className="sb-surface min-w-0 overflow-clip">
       <Table
         // The wrapper scrolls sideways on narrow screens, so it is a named, focusable region.
         containerProps={{
@@ -225,6 +229,7 @@ export function DataTable<TData extends RowData>({
                         variant="ghost"
                         size="icon-sm"
                         aria-label={expandLabel?.(row.original) ?? "Expand row"}
+                        data-testid={expandTestId?.(row.original)}
                         aria-expanded={open}
                         aria-controls={open ? panelId : undefined}
                         onClick={() =>

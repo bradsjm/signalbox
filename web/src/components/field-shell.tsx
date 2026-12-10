@@ -17,8 +17,8 @@ type FieldShellProps = {
   id: string;
   /** Visible label text. */
   label: string;
-  /** Persistent help text under the control. */
-  hint?: string;
+  /** Persistent help text under the control; inline elements such as monospace names are allowed. */
+  hint?: ReactNode;
   /** Error text, empty or undefined when the field is valid. */
   error?: string | undefined;
   /** Renders the control with the linking attributes. */
