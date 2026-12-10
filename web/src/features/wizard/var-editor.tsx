@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 import { SecretSelect } from "./secret-select";
 import { parseDotEnv, type VarRow } from "./server-form";
 import type { FieldErrors } from "./use-server-form";
@@ -175,7 +176,9 @@ export function VarEditor({
                 value={row.name}
                 onChange={(event) => onChange(patch(index, { name: event.target.value }))}
               />
-              <div className="min-w-48 flex-1">
+              {/* The secret picker and its Create secret button need about 18rem; a smaller minimum
+                  lets them overflow onto the Secret switch instead of wrapping the row. */}
+              <div className={cn("flex-1", row.secret ? "min-w-72" : "min-w-48")}>
                 {row.secret ? (
                   <SecretSelect
                     label={`${noun} ${index + 1}`}
