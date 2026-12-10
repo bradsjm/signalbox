@@ -7,8 +7,8 @@
 // No stronger existing test covers this: `schema-form.test.ts` covers the Try form, which keeps the
 // required flags and fills schema defaults; the preset mapping changes both.
 import { describe, expect, it } from "vitest";
-import { buildArguments } from "@/features/try/schema-form";
-import { presetFields, presetValues } from "./preset-form";
+import { buildArguments, formValues } from "@/features/try/schema-form";
+import { presetFields } from "./preset-form";
 
 /** Base tool schema with each field kind, required parameters, and schema defaults. */
 const SCHEMA = {
@@ -32,10 +32,10 @@ const SCHEMA = {
   required: ["owner", "limit", "draft", "filter"],
 };
 
-describe("presetFields and presetValues", () => {
+describe("presetFields and formValues", () => {
   it("starts a new preset empty, without defaults, and builds no fixed argument", () => {
     const fields = presetFields(SCHEMA) ?? [];
-    const built = buildArguments(fields, presetValues(fields, {}));
+    const built = buildArguments(fields, formValues(fields, {}));
     expect(built).toEqual({ args: {}, errors: {} });
   });
 
@@ -53,14 +53,14 @@ describe("presetFields and presetValues", () => {
       level: 2,
       version: "v1",
     };
-    const built = buildArguments(fields, presetValues(fields, args));
+    const built = buildArguments(fields, formValues(fields, args));
     expect(built.errors).toEqual({});
     expect(built.args).toStrictEqual(args);
   });
 
   it("keeps the fixed arguments that the admin fills and omits the other parameters", () => {
     const fields = presetFields(SCHEMA) ?? [];
-    const values = { ...presetValues(fields, {}), limit: "25", draft: true };
+    const values = { ...formValues(fields, {}), limit: "25", draft: true };
     expect(buildArguments(fields, values)).toEqual({
       args: { limit: 25, draft: true },
       errors: {},
@@ -69,7 +69,7 @@ describe("presetFields and presetValues", () => {
 
   it("keeps the required parameters of a nested object that the admin fills", () => {
     const fields = presetFields(SCHEMA) ?? [];
-    const values = { ...presetValues(fields, {}), filter: { state: "", closed: true } };
+    const values = { ...formValues(fields, {}), filter: { state: "", closed: true } };
     expect(buildArguments(fields, values).errors).toEqual({ "filter.state": { code: "required" } });
   });
 

@@ -104,7 +104,10 @@ describe("fieldsOf", () => {
       kind: "string",
       label: "Owner",
       description: "Repository owner.",
-      maxLength: 9,
+    });
+    // The limit of the non-null branch still applies.
+    expect(buildArguments(field ? [field] : [], { p: "0123456789" }).errors).toEqual({
+      p: { code: "maxLength", limit: 9 },
     });
     expect(initialValues(field ? [field] : [])).toEqual({ p: "" });
   });

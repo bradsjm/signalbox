@@ -2,9 +2,6 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
 import type { ConsoleResult, Server } from "@/api/gen/signalbox";
-import { bannerClass } from "@/components/banner";
-import { CodeBlock } from "@/components/code-block";
-import { Outcome } from "@/components/outcome";
 import {
   Sheet,
   SheetContent,
@@ -12,7 +9,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 /** Props of `TrySheet`. */
 type TrySheetProps = {
@@ -55,78 +51,6 @@ export function disabledReason(server: Server): string | undefined {
     return "Server is not ready.";
   }
   return undefined;
-}
-
-/** Props of `ResultPanel`. */
-type ResultPanelProps = {
-  /** Body that the runner sent. */
-  request: unknown;
-  /** Console response. */
-  response: ConsoleResult;
-  /** Formatted view of the result for the Result tab. */
-  children?: ReactNode;
-  /** Structured content of a tool result; adds the Structured tab when defined. */
-  structured?: unknown;
-};
-
-/** Outcome, duration, error, and the Result, Structured, and Raw tabs of one response. */
-export function ResultPanel({ request, response, children, structured }: ResultPanelProps) {
-  return (
-    <section className="grid gap-3" data-testid="try-result" aria-label="Result">
-      <div className="flex items-center gap-3 text-sm">
-        <Outcome outcome={response.outcome} />
-        <span className="text-xs tabular-nums text-muted-foreground">{response.durationMs} ms</span>
-      </div>
-      {response.error ? (
-        <div role="alert" className={bannerClass("fail", "grid gap-2")}>
-          <p className="break-words">
-            {response.error.code ? `Error ${response.error.code}: ` : ""}
-            {response.error.message}
-          </p>
-          {response.error.data !== undefined ? (
-            <CodeBlock code={JSON.stringify(response.error.data, null, 2)} language="json" />
-          ) : null}
-        </div>
-      ) : null}
-      <Tabs defaultValue={response.result ? "result" : "raw"}>
-        <TabsList variant="line">
-          {response.result ? <TabsTrigger value="result">Result</TabsTrigger> : null}
-          {structured !== undefined ? (
-            <TabsTrigger value="structured">Structured</TabsTrigger>
-          ) : null}
-          <TabsTrigger value="raw">Raw</TabsTrigger>
-        </TabsList>
-        {response.result ? (
-          <TabsContent value="result" className="grid gap-3 pt-2">
-            {children}
-          </TabsContent>
-        ) : null}
-        {structured !== undefined ? (
-          <TabsContent value="structured" className="pt-2">
-            <CodeBlock
-              code={JSON.stringify(structured, null, 2)}
-              language="json"
-              copyLabel="Copy structured content"
-            />
-          </TabsContent>
-        ) : null}
-        <TabsContent value="raw" className="grid gap-3 pt-2">
-          <CodeBlock
-            code={JSON.stringify(request, null, 2)}
-            language="json"
-            title="Request"
-            copyLabel="Copy request"
-          />
-          <CodeBlock
-            code={JSON.stringify(response, null, 2)}
-            language="json"
-            title="Response"
-            copyLabel="Copy response"
-          />
-        </TabsContent>
-      </Tabs>
-    </section>
-  );
 }
 
 /** Last request and response of one runner. */

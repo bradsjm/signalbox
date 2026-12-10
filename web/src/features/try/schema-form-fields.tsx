@@ -111,7 +111,7 @@ function fieldHint(field: FieldModel): ReactNode {
     .filter(Boolean)
     .join(", ");
   /** Regular expression of a string field. */
-  const pattern = field.kind === "string" ? field.pattern : undefined;
+  const pattern = field.kind === "string" ? shown(field.schema.pattern ?? "") : "";
   /** Schema default of a simple field; list, object, and JSON values show in the field. */
   const fallback = ["list", "object", "json"].includes(field.kind) ? null : field.schema.default;
   return (
@@ -231,7 +231,9 @@ function ValueControl({ field, value, control, line, onChange, ...events }: Valu
   /** True for a date-time, which the input shows in local time and the arguments hold in RFC 3339. */
   const dateTime = field.kind === "string" && field.inputType === "datetime-local";
   /** True for a number that cannot be negative, so the keypad needs no minus key. */
-  const positive = field.kind === "number" && (field.minimum ?? field.exclusiveMinimum ?? -1) >= 0;
+  const positive =
+    field.kind === "number" &&
+    Number(field.schema.minimum ?? field.schema.exclusiveMinimum ?? -1) >= 0;
   /** Attributes that the text input and the text areas share. */
   const shared = {
     ...control,

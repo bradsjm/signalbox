@@ -34,26 +34,12 @@ export type FieldModel =
       kind: "string";
       /** Native input type of the `format`, for example `url`; undefined for free text. */
       inputType?: string;
-      /** Minimum length in code points. */
-      minLength?: number;
-      /** Maximum length in code points. */
-      maxLength?: number;
-      /** Regular expression that the value must match. */
-      pattern?: string;
     })
   | (FieldBase & {
       /** Number input. */
       kind: "number";
       /** True for the JSON Schema type `integer`. */
       integer: boolean;
-      /** Inclusive lower bound. */
-      minimum?: number;
-      /** Inclusive upper bound. */
-      maximum?: number;
-      /** Exclusive lower bound. */
-      exclusiveMinimum?: number;
-      /** Exclusive upper bound. */
-      exclusiveMaximum?: number;
     })
   | (FieldBase & {
       /** Switch for a required boolean, Not set, True, and False for an optional one. */
@@ -248,9 +234,6 @@ function fieldOf(
         ...base,
         kind: "string",
         inputType: FORMAT_INPUTS[String(schema.format)],
-        minLength: finite(schema.minLength),
-        maxLength: finite(schema.maxLength),
-        pattern: typeof schema.pattern === "string" ? schema.pattern : undefined,
       };
     case "number":
     case "integer":
@@ -258,10 +241,6 @@ function fieldOf(
         ...base,
         kind: "number",
         integer: declared === "integer",
-        minimum: finite(schema.minimum),
-        maximum: finite(schema.maximum),
-        exclusiveMinimum: finite(schema.exclusiveMinimum),
-        exclusiveMaximum: finite(schema.exclusiveMaximum),
       };
     case "boolean":
       return { ...base, kind: "boolean" };
@@ -310,36 +289,61 @@ export function fieldsOf(
   );
 }
 
-/** Returns the start value of one field from its schema default. */
-function initialValue(field: FieldModel): FormValue {
-  /** Schema default. */
-  const value = field.schema.default;
+/**
+ * Returns the form value of one field from an argument value; undefined gives an empty field. A
+ * value of the wrong type stays visible as text, so the next build reports it.
+ */
+function formValue(field: FieldModel, value: unknown): FormValue {
   switch (field.kind) {
     case "string":
-      return typeof value === "string" ? value : "";
+      return typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value);
     case "number":
-      return typeof value === "number" ? String(value) : "";
+      return typeof value === "number" || typeof value === "string" ? String(value) : "";
     case "boolean":
+      // A required switch starts off; off does not count as a value.
       return typeof value === "boolean" ? value : field.required ? false : undefined;
     case "enum":
-      return field.options.some((option) => option.value === value) ? String(value) : "";
+      // Text comparison also restores a number that a preset stored as text.
+      return field.options.some((option) => String(option.value) === String(value))
+        ? String(value)
+        : "";
     case "const":
       return undefined;
     case "list":
       return Array.isArray(value)
-        ? value.filter((item) => typeof item === "string" || typeof item === "number").map(String)
+        ? value.map((item) => (typeof item === "string" ? item : JSON.stringify(item)))
         : [];
     case "object":
-      return initialValues(field.fields);
+      return formValues(field.fields, isRecord(value) ? value : {});
     case "json":
-      // Pydantic writes `default: null` for every optional parameter; null means no value.
-      return value === undefined || value === null ? "" : JSON.stringify(value, null, 2);
+      return value === undefined ? "" : JSON.stringify(value, null, 2);
   }
+}
+
+/**
+ * Returns the form values of the fields from arguments, for example the fixed arguments of a
+ * preset. A field without an argument starts empty.
+ */
+export function formValues(fields: FieldModel[], args: Record<string, unknown>): FormValues {
+  return Object.fromEntries(
+    fields.map((field) => [field.name, formValue(field, args[field.name])]),
+  );
+}
+
+/** Returns the arguments that the schema defaults set, also in nested objects. */
+function defaults(fields: FieldModel[]): Record<string, unknown> {
+  return Object.fromEntries(
+    fields.map((field) => [
+      field.name,
+      // Pydantic writes `default: null` for every optional parameter; null means no value.
+      field.kind === "object" ? defaults(field.fields) : (field.schema.default ?? undefined),
+    ]),
+  );
 }
 
 /** Returns the start values of the fields, with schema defaults filled in. */
 export function initialValues(fields: FieldModel[]): FormValues {
-  return Object.fromEntries(fields.map((field) => [field.name, initialValue(field)]));
+  return formValues(fields, defaults(fields));
 }
 
 /** Returns true when any field of the level holds a value that the user set or a default set. */
@@ -440,35 +444,51 @@ export function rfc3339(local: string): string {
   return `${wallClock(date)}${offset < 0 ? "-" : "+"}${hours}`;
 }
 
-/** Returns the first bound that the number breaks, or undefined. */
-function boundError(field: FieldModel & { kind: "number" }, value: number): FieldError | undefined {
-  if (field.minimum !== undefined && value < field.minimum) {
-    return { code: "minimum", limit: field.minimum };
-  }
-  if (field.maximum !== undefined && value > field.maximum) {
-    return { code: "maximum", limit: field.maximum };
-  }
-  if (field.exclusiveMinimum !== undefined && value <= field.exclusiveMinimum) {
-    return { code: "exclusiveMinimum", limit: field.exclusiveMinimum };
-  }
-  if (field.exclusiveMaximum !== undefined && value >= field.exclusiveMaximum) {
-    return { code: "exclusiveMaximum", limit: field.exclusiveMaximum };
+/** Schema keywords that limit a number or a string length. */
+type LimitCode =
+  | "minimum"
+  | "maximum"
+  | "exclusiveMinimum"
+  | "exclusiveMaximum"
+  | "minLength"
+  | "maxLength";
+
+/** Test of each limit keyword: true when the value breaks the limit. */
+const BREAKS: Record<LimitCode, (value: number, limit: number) => boolean> = {
+  minimum: (value, limit) => value < limit,
+  maximum: (value, limit) => value > limit,
+  exclusiveMinimum: (value, limit) => value <= limit,
+  exclusiveMaximum: (value, limit) => value >= limit,
+  minLength: (value, limit) => value < limit,
+  maxLength: (value, limit) => value > limit,
+};
+
+/** Limit keywords of a number, in the order that errors report them. */
+const NUMBER_LIMITS: LimitCode[] = ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"];
+
+/** Returns the first of the schema limits `codes` that the value breaks, or undefined. */
+function limitError(field: FieldModel, value: number, codes: LimitCode[]): FieldError | undefined {
+  for (const code of codes) {
+    /** Limit that the schema sets. */
+    const limit = finite(field.schema[code]);
+    if (limit !== undefined && BREAKS[code](value, limit)) {
+      return { code, limit };
+    }
   }
   return undefined;
 }
 
 /** Returns the error of a string value, or undefined when it is valid. */
-function stringError(field: FieldModel & { kind: "string" }, text: string): FieldError | undefined {
-  /** Length in code points, as JSON Schema counts it. */
-  const length = [...text].length;
-  if (field.minLength !== undefined && length < field.minLength) {
-    return { code: "minLength", limit: field.minLength };
+function stringError(field: FieldModel, text: string): FieldError | undefined {
+  /** Length error; JSON Schema counts the length in code points. */
+  const lengthError = limitError(field, [...text].length, ["minLength", "maxLength"]);
+  if (lengthError) {
+    return lengthError;
   }
-  if (field.maxLength !== undefined && length > field.maxLength) {
-    return { code: "maxLength", limit: field.maxLength };
-  }
+  /** Regular expression that the value must match. */
+  const pattern = field.schema.pattern;
   try {
-    if (field.pattern !== undefined && !new RegExp(field.pattern, "u").test(text)) {
+    if (typeof pattern === "string" && !new RegExp(pattern, "u").test(text)) {
       return { code: "pattern" };
     }
   } catch {
@@ -516,7 +536,7 @@ function buildField(
               ? { code: "number" }
               : field.integer && !Number.isInteger(number)
                 ? { code: "integer" }
-                : boundError(field, number),
+                : limitError(field, number, NUMBER_LIMITS),
           );
     }
     case "boolean":

@@ -25,11 +25,11 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
-import { buildArguments, type FormValues } from "@/features/try/schema-form";
+import { buildArguments, type FormValues, formValues } from "@/features/try/schema-form";
 import { SchemaFormFields } from "@/features/try/schema-form-fields";
 import { zodCheck } from "@/lib/zod-check";
 import { ExposedNameHint, isNameConflict, NAME_TAKEN, nameError } from "./exposed-name";
-import { presetFields, presetValues, useTakenNames } from "./preset-form";
+import { presetFields, useTakenNames } from "./preset-form";
 
 /** Prefix of the API field names of the fixed arguments, after `fieldErrors` removed `body.`. */
 const ARGUMENTS_PREFIX = "arguments.";
@@ -65,7 +65,7 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
   /** Optional fields of the base input schema, or undefined when it declares no properties. */
   const fields = useMemo(() => presetFields(tool.inputSchema), [tool.inputSchema]);
   /** Fixed values that the sheet starts with; a new preset starts empty, without schema defaults. */
-  const [initial] = useState(() => presetValues(fields ?? [], preset?.arguments ?? {}));
+  const [initial] = useState(() => formValues(fields ?? [], preset?.arguments ?? {}));
   /** Values of the fixed-value fields. */
   const [values, setValues] = useState<FormValues>(initial);
   /** API errors without a field, by API name: fixed arguments, such as a removed parameter. */

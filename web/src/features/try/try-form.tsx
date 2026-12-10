@@ -1,6 +1,8 @@
 import { ChevronDown } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { ConsoleResult, Server, ToolPreset } from "@/api/gen/signalbox";
+import { bannerClass } from "@/components/banner";
+import { CodeBlock } from "@/components/code-block";
 import { Outcome } from "@/components/outcome";
 import { focusFirstInvalid } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
@@ -10,17 +12,18 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { presetValues } from "@/features/server-detail/preset-form";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   buildArguments,
   type FieldModel,
   type FormValues,
+  formValues,
   initialValues,
   isRecord,
   ROOT_JSON_FIELD,
 } from "./schema-form";
 import { SchemaFormFields } from "./schema-form-fields";
-import { disabledReason, ResultPanel } from "./try-sheet";
+import { disabledReason } from "./try-sheet";
 
 /** True on macOS, iPadOS, and iOS, where the Run shortcut uses the Command key. */
 const APPLE_PLATFORM = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
@@ -58,9 +61,10 @@ type TryFormProps = {
 
 /**
  * Argument form of a Try sheet. Errors show after the first failed Run and then update on each
- * change; a Run with errors moves focus to the first invalid field. The Run bar sticks to the bottom of the
- * sheet, Ctrl+Enter or Cmd+Enter runs from any field, and the tab keeps the values in its session
- * storage under `sb:try:<serverId>:<storage>` until Reset.
+ * change; a Run with errors moves focus to the first invalid field. The Run bar sticks to the
+ * bottom of the sheet, Ctrl+Enter or Cmd+Enter runs from any field, and the tab keeps the values in
+ * its session storage under `sb:try:<serverId>:<storage>` until Reset. The result panel follows
+ * the form.
  */
 export function TryForm(props: TryFormProps) {
   /** Props that the form reads more than once. */
@@ -93,8 +97,8 @@ export function TryForm(props: TryFormProps) {
   const reasonId = useId();
   /** Prefix of the field ids. */
   const idPrefix = useId();
-  /** Wrapper of the result, the target of the outcome button. */
-  const resultRef = useRef<HTMLDivElement>(null);
+  /** Result panel, the target of the outcome button. */
+  const resultRef = useRef<HTMLElement>(null);
   return (
     <>
       <form
@@ -134,7 +138,7 @@ export function TryForm(props: TryFormProps) {
                       onSelect={() =>
                         setValues({
                           ...values,
-                          ...presetValues(
+                          ...formValues(
                             fields.filter((field) => field.name in preset.arguments),
                             preset.arguments,
                           ),
@@ -213,11 +217,62 @@ export function TryForm(props: TryFormProps) {
         </div>
       </form>
       {response ? (
-        <div ref={resultRef} className="scroll-mt-4">
-          <ResultPanel request={runner.request} response={response} structured={props.structured}>
-            {result}
-          </ResultPanel>
-        </div>
+        // The outcome and the duration show in the Run bar.
+        <section
+          ref={resultRef}
+          className="grid scroll-mt-4 gap-3"
+          data-testid="try-result"
+          aria-label="Result"
+        >
+          {response.error ? (
+            <div role="alert" className={bannerClass("fail", "grid gap-2")}>
+              <p className="break-words">
+                {response.error.code ? `Error ${response.error.code}: ` : ""}
+                {response.error.message}
+              </p>
+              {response.error.data !== undefined ? (
+                <CodeBlock code={JSON.stringify(response.error.data, null, 2)} language="json" />
+              ) : null}
+            </div>
+          ) : null}
+          <Tabs defaultValue={response.result ? "result" : "raw"}>
+            <TabsList variant="line">
+              {response.result ? <TabsTrigger value="result">Result</TabsTrigger> : null}
+              {props.structured !== undefined ? (
+                <TabsTrigger value="structured">Structured</TabsTrigger>
+              ) : null}
+              <TabsTrigger value="raw">Raw</TabsTrigger>
+            </TabsList>
+            {response.result ? (
+              <TabsContent value="result" className="grid gap-3 pt-2">
+                {result}
+              </TabsContent>
+            ) : null}
+            {props.structured !== undefined ? (
+              <TabsContent value="structured" className="pt-2">
+                <CodeBlock
+                  code={JSON.stringify(props.structured, null, 2)}
+                  language="json"
+                  copyLabel="Copy structured content"
+                />
+              </TabsContent>
+            ) : null}
+            <TabsContent value="raw" className="grid gap-3 pt-2">
+              <CodeBlock
+                code={JSON.stringify(runner.request, null, 2)}
+                language="json"
+                title="Request"
+                copyLabel="Copy request"
+              />
+              <CodeBlock
+                code={JSON.stringify(response, null, 2)}
+                language="json"
+                title="Response"
+                copyLabel="Copy response"
+              />
+            </TabsContent>
+          </Tabs>
+        </section>
       ) : null}
     </>
   );
