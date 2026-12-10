@@ -500,17 +500,13 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                   type="button"
                   aria-expanded={snippetOpen}
                   aria-controls={`${snippetId}-panel`}
-                  aria-labelledby={`${snippetId}-title`}
-                  aria-describedby={`${snippetId}-description`}
                   className="flex w-full cursor-pointer items-start gap-2 rounded-lg p-3.5 text-left outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_3%)] focus-visible:ring-3 focus-visible:ring-ring/45 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
                   onClick={() => setSnippetOpen((open) => !open)}
                 >
                   <ClipboardPaste aria-hidden="true" className="mt-0.5" />
                   <span className="grid flex-1 gap-1">
-                    <span id={`${snippetId}-title`} className="font-medium">
-                      Paste a snippet
-                    </span>
-                    <span id={`${snippetId}-description`} className="text-xs text-muted-foreground">
+                    <span className="font-medium">Paste a snippet</span>
+                    <span className="text-xs text-muted-foreground">
                       Fills the next steps from a docker run, npx, or uvx command, a URL, or an MCP
                       JSON config.
                     </span>
