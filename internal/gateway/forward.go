@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -387,19 +388,24 @@ type requestIdentity interface {
 
 // requestFacts returns the downstream era, agent label, and protocol version
 // of one request. An initialize request carries them in its params, because
-// its session has no initialize params yet.
+// its session has no initialize params yet. A legacy session reports the
+// version the gateway negotiated, not the version the client asked for.
 func requestFacts(req mcp.Request) (era, agentName, agentVersion, protocolVersion string) {
 	era = EraLegacy
 	// info holds the downstream client label, if the client sent one.
 	var info *mcp.Implementation
 	if init, ok := req.(*mcp.ServerRequest[*mcp.InitializeParams]); ok {
 		if init.Params != nil {
-			protocolVersion = init.Params.ProtocolVersion
-			era = eraOfProtocol(protocolVersion)
+			protocolVersion = negotiatedLegacyVersion(init.Params.ProtocolVersion)
 			info = init.Params.ClientInfo
 		}
 	} else if r, ok := req.(requestIdentity); ok {
 		protocolVersion = r.ProtocolVersion()
+		// A version outside _meta comes from the initialize params of a
+		// legacy session, so it is the requested version.
+		if _, inMeta := metaProtocolVersion(req); !inMeta && protocolVersion != "" {
+			protocolVersion = negotiatedLegacyVersion(protocolVersion)
+		}
 		era = eraOfProtocol(protocolVersion)
 		info = r.ClientInfo()
 	}
@@ -407,6 +413,42 @@ func requestFacts(req mcp.Request) (era, agentName, agentVersion, protocolVersio
 		agentName, agentVersion = info.Name, info.Version
 	}
 	return era, agentName, agentVersion, protocolVersion
+}
+
+// metaProtocolVersion returns the protocol version in the _meta of a modern
+// request. The list methods, ping, and notifications carry no params, so
+// HasParams guards GetParams, which returns a typed nil for them.
+func metaProtocolVersion(req mcp.Request) (string, bool) {
+	if !mcp.HasParams(req) {
+		return "", false
+	}
+	// params holds the present request params.
+	params := req.GetParams()
+	if params == nil {
+		return "", false
+	}
+	// version holds the _meta protocol version, if present.
+	version, ok := params.GetMeta()[mcp.MetaKeyProtocolVersion].(string)
+	return version, ok
+}
+
+// negotiatedLegacyVersion returns the version that the initialize handshake
+// of the go-sdk answers for a requested version: the requested version when
+// the SDK supports it and it is older than 2026-07-28, else the newest
+// supported version older than 2026-07-28.
+func negotiatedLegacyVersion(requested string) string {
+	// supported holds the SDK versions, newest first.
+	supported := mcp.SupportedProtocolVersions()
+	if requested < "2026-07-28" && slices.Contains(supported, requested) {
+		return requested
+	}
+	// v holds one supported version.
+	for _, v := range supported {
+		if v < "2026-07-28" {
+			return v
+		}
+	}
+	return ""
 }
 
 // eraOfProtocol maps one negotiated protocol version to modern or legacy.

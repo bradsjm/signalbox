@@ -5,13 +5,16 @@
 // Defect: a request that is not a finished call (initialize, tools/list)
 // leaves a new client invisible, an in-flight count that never returns to
 // zero shows a phantom busy edge, a missing address or protocol version
-// leaves the client page empty for them, and a leaked session entry shows a dead
+// leaves the client page empty for them, a legacy client shown with the
+// version it asked for instead of the negotiated one shows a wrong version
+// (and a wrong era), and a leaked session entry shows a dead
 // client as connected. No stronger test covers it: the telemetry tests feed
 // these hooks by hand and never see the real SDK request types.
 package gateway
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -62,6 +65,30 @@ func TestGateway_OnSeen(t *testing.T) {
 	for i, s := range got {
 		if want := (Seen{ClientID: "c1", AgentName: "test-client", AgentVersion: "1.0", Era: EraLegacy, SourceIP: "127.0.0.1", ProtocolVersion: "2025-11-25"}); s != want {
 			t.Fatalf("legacy seen[%d] = %+v, want %+v", i, s, want)
+		}
+	}
+	// asking sends initialize with versions the gateway does not negotiate;
+	// the SDK answers 2025-11-25 for both.
+	for i, asked := range []string{"2099-01-01", "2026-07-28"} {
+		token := "token-seen-asked-" + asked
+		env.addClient(t, "c-asked-"+asked, "default", token)
+		// The go-sdk client never sends such a version, so the request is raw.
+		code, h := rawLegacy(t, http.MethodPost, env.url, "Bearer "+token, "",
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"`+asked+
+				`","capabilities":{},"clientInfo":{"name":"test-client","version":"1.0"}}}`)
+		if code != http.StatusOK {
+			t.Fatalf("initialize(%s) status = %d", asked, code)
+		}
+		code, _ = rawLegacy(t, http.MethodPost, env.url, "Bearer "+token, h.Get("Mcp-Session-Id"),
+			`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+		if code != http.StatusOK {
+			t.Fatalf("tools/list(%s) status = %d", asked, code)
+		}
+		// s holds one event of the asking client.
+		for j, s := range drainSeen(env.seen) {
+			if s.ProtocolVersion != "2025-11-25" || s.Era != EraLegacy {
+				t.Fatalf("case %d seen[%d] = %+v, want legacy 2025-11-25", i, j, s)
+			}
 		}
 	}
 	// modern sends tools/list with the label in _meta.
