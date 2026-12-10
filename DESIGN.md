@@ -816,6 +816,7 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 - **Rail item:** a 40px square with the 16px icon. The label shows in a tooltip.
 - **Tabs:** text tabs 36px high and 12px apart. The selected tab uses Selection Blue Text and a 2px Selection Blue underline with round ends. A 6px Caution Amber or Stop Red dot after a label marks a tab whose content needs the admin.
 - **Back link:** a small ghost button with an `arrow-left` icon and the parent page name.
+- **Skip link:** the first focusable element of the shell, "Skip to content". It is hidden until it gets the keyboard focus, then shows as a secondary button over the top-left corner of the header and moves the focus to the page canvas.
 - **Command palette trigger:** Inset Fill, 32px, 8px corners, a 16px search icon, the placeholder in Ink 3, and the keyboard keys at the right.
 
 ### Header chips

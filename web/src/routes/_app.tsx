@@ -2,6 +2,7 @@ import { createFileRoute, Outlet, redirect, useRouterState } from "@tanstack/rea
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { getSetupStatus, me } from "@/api/gen/signalbox";
+import { Button } from "@/components/ui/button";
 import { CommandPalette } from "@/features/shell/command-palette";
 import { Sidebar } from "@/features/shell/sidebar";
 import { TopBar } from "@/features/shell/top-bar";
@@ -36,7 +37,7 @@ export const Route = createFileRoute("/_app")({
  * Shell with the live stream, sidebar, top bar, command palette, and page canvas. Below `md` the
  * sidebar moves into a sheet that the top bar opens; the page column never scrolls sideways.
  * A change of the page path moves the focus to the page canvas, so a screen reader announces the
- * new page.
+ * new page. The first focusable element is the skip link, which moves the focus to the canvas too.
  */
 function AppLayout() {
   /** True while the global command palette is open. */
@@ -64,6 +65,19 @@ function AppLayout() {
 
   return (
     <div className="flex min-h-svh bg-background">
+      {/* Hidden until it gets the keyboard focus; then it floats over the header corner. */}
+      <Button
+        render={<a href="#main" />}
+        variant="outline"
+        className="fixed top-2.5 left-2.5 z-50 not-focus:sr-only"
+        onClick={(event) => {
+          // Focuses the canvas in place, so the router does not handle the fragment as a navigation.
+          event.preventDefault();
+          main.current?.focus();
+        }}
+      >
+        Skip to content
+      </Button>
       <LiveProvider />
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
