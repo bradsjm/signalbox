@@ -32,6 +32,7 @@ import (
 	"signalbox/internal/docker"
 	"signalbox/internal/gateway"
 	"signalbox/internal/httpserver"
+	"signalbox/internal/lookup"
 	"signalbox/internal/policy"
 	"signalbox/internal/store"
 	"signalbox/internal/telemetry"
@@ -89,6 +90,8 @@ type envOpts struct {
 	// onCall receives each call record of the gateway when set, as the
 	// telemetry recorder does in cmd/signalbox.
 	onCall func(gateway.CallEvent)
+	// lookup replaces the registry client of the /lookup operations when set.
+	lookup lookup.Client
 }
 
 // resp is one HTTP response of the harness.
@@ -191,7 +194,7 @@ func newEnvOpts(t *testing.T, opts envOpts) *env {
 			deps := Deps{
 				Store: st, Policy: cache, Gateway: e.gw, Upstream: e.mgr,
 				PublicURL: "http://127.0.0.1:8080", Version: "test-1.2.3", StartedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-				OnSetup: func() { e.setupDone.Store(true) }, Live: live, Docker: opts.rt, KeepAlive: e.keepAlive, Done: e.shutdown,
+				OnSetup: func() { e.setupDone.Store(true) }, Live: live, Lookup: opts.lookup, Docker: opts.rt, KeepAlive: e.keepAlive, Done: e.shutdown,
 			}
 			e.gw.SetSystemTools(NewSystemTools(Mount(mux, deps), deps))
 		},

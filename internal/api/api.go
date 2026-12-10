@@ -20,6 +20,7 @@ import (
 
 	"signalbox/internal/docker"
 	"signalbox/internal/gateway"
+	"signalbox/internal/lookup"
 	"signalbox/internal/policy"
 	"signalbox/internal/store"
 	"signalbox/internal/upstream"
@@ -58,6 +59,9 @@ type Deps struct {
 	Live LiveSource
 	// Docker is the container runtime, nil when Docker mode is none.
 	Docker *docker.Runtime
+	// Lookup queries the public registries behind the /lookup operations; the
+	// zero value uses the public registry URLs.
+	Lookup lookup.Client
 	// Done closes at shutdown and ends the open SSE streams; nil never ends them.
 	Done <-chan struct{}
 	// KeepAlive replaces the 15 s keep-alive ticker of SSE streams in tests;
@@ -112,6 +116,7 @@ func Mount(mux *http.ServeMux, deps Deps) huma.API {
 	s.registerCalls(api)
 	s.registerDocker(api)
 	s.registerRegistries(api)
+	s.registerLookup(api)
 	s.registerConfig(api)
 	return api
 }

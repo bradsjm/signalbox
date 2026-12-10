@@ -24,6 +24,7 @@ internal/policy/      Client token auth, profile rules, BuildProfileView
 internal/telemetry/   Event bus, live state, call recorder
 internal/api/         Huma operations, API types, SSE streams
 internal/store/       SQLite, goose migrations, sqlc queries, secrets vault
+internal/lookup/      Registry lookups (npm, PyPI, Docker Hub, OCI tags) for wizard suggestions
 web/                  React SPA; web/embed.go embeds web/dist/app into the binary
 test/fixtures/        echo-mcp test MCP server (both eras, stdio and HTTP)
 test/acceptance/      Compose stack suite (build tag `acceptance`)
@@ -36,7 +37,7 @@ deploy/               Dockerfile, compose.socket.yaml, compose.dind.yaml
 
 | Package | May import |
 | --- | --- |
-| `store`, `docker` | no internal package |
+| `store`, `docker`, `lookup` | no internal package |
 | `telemetry`, `policy` | `store` |
 | `upstream` | `store`, `docker`, `telemetry` |
 | `gateway` | `policy`, `upstream`, `telemetry` |

@@ -937,6 +937,89 @@ export const PruneDockerOrphansResponse = zod.object({
 
 
 /**
+ * @summary List the tags of an image
+ */
+export const lookupImageTagsQueryImageMin = 1;
+export const lookupImageTagsQueryImageMax = 255;
+
+export const lookupImageTagsQueryPrefixMax = 128;
+
+
+
+export const LookupImageTagsQueryParams = zod.object({
+  "image": zod.string().min(lookupImageTagsQueryImageMin).max(lookupImageTagsQueryImageMax),
+  "prefix": zod.string().max(lookupImageTagsQueryPrefixMax).optional()
+})
+
+export const LookupImageTagsResponseItem = zod.object({
+  "detail": zod.string(),
+  "value": zod.string()
+})
+export const LookupImageTagsResponse = zod.array(LookupImageTagsResponseItem)
+
+
+/**
+ * @summary Search Docker Hub images
+ */
+export const lookupImagesQueryQueryMin = 2;
+export const lookupImagesQueryQueryMax = 255;
+
+
+
+export const LookupImagesQueryParams = zod.object({
+  "query": zod.string().min(lookupImagesQueryQueryMin).max(lookupImagesQueryQueryMax)
+})
+
+export const LookupImagesResponseItem = zod.object({
+  "detail": zod.string(),
+  "value": zod.string()
+})
+export const LookupImagesResponse = zod.array(LookupImagesResponseItem)
+
+
+/**
+ * @summary Search npm packages
+ */
+export const lookupNpmPackagesQueryQueryMin = 2;
+export const lookupNpmPackagesQueryQueryMax = 214;
+
+
+
+export const LookupNpmPackagesQueryParams = zod.object({
+  "query": zod.string().min(lookupNpmPackagesQueryQueryMin).max(lookupNpmPackagesQueryQueryMax)
+})
+
+export const LookupNpmPackagesResponseItem = zod.object({
+  "detail": zod.string(),
+  "value": zod.string()
+})
+export const LookupNpmPackagesResponse = zod.array(LookupNpmPackagesResponseItem)
+
+
+/**
+ * @summary List the versions of a package
+ */
+export const lookupPackageVersionsQueryNameMin = 1;
+export const lookupPackageVersionsQueryNameMax = 214;
+
+export const lookupPackageVersionsQueryPrefixMax = 128;
+
+
+
+export const LookupPackageVersionsQueryParams = zod.object({
+  "ecosystem": zod.enum(['npm', 'pypi']),
+  "name": zod.string().min(lookupPackageVersionsQueryNameMin).max(lookupPackageVersionsQueryNameMax),
+  "prefix": zod.string().max(lookupPackageVersionsQueryPrefixMax).optional()
+})
+
+export const LookupPackageVersionsResponseItem = zod.object({
+  "detail": zod.string(),
+  "value": zod.string()
+})
+export const LookupPackageVersionsResponse = zod.array(LookupPackageVersionsResponseItem)
+
+
+/**
  * @summary List profiles
  */
 export const ListProfilesResponseItem = zod.object({

@@ -823,6 +823,11 @@ export interface LoginInputBody {
   password: string;
 }
 
+export interface LookupItem {
+  detail: string;
+  value: string;
+}
+
 export interface MeOutputBody {
   id: string;
 }
@@ -1469,6 +1474,51 @@ export const GetCallSummaryKind = {
   tool: 'tool',
   prompt: 'prompt',
   resource: 'resource',
+} as const;
+
+export type LookupImageTagsParams = {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  image: string;
+  /** @maxLength 128 */
+  prefix?: string;
+};
+
+export type LookupImagesParams = {
+  /**
+   * @minLength 2
+   * @maxLength 255
+   */
+  query: string;
+};
+
+export type LookupNpmPackagesParams = {
+  /**
+   * @minLength 2
+   * @maxLength 214
+   */
+  query: string;
+};
+
+export type LookupPackageVersionsParams = {
+  ecosystem: LookupPackageVersionsEcosystem;
+  /**
+   * @minLength 1
+   * @maxLength 214
+   */
+  name: string;
+  /** @maxLength 128 */
+  prefix?: string;
+};
+
+export type LookupPackageVersionsEcosystem = typeof LookupPackageVersionsEcosystem[keyof typeof LookupPackageVersionsEcosystem];
+
+
+export const LookupPackageVersionsEcosystem = {
+  npm: 'npm',
+  pypi: 'pypi',
 } as const;
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
@@ -3441,6 +3491,438 @@ export const usePruneDockerOrphans = <TError = ErrorType<ErrorModel>,
       > => {
       return useMutation(getPruneDockerOrphansMutationOptions(options), queryClient);
     }
+
+export const getLookupImageTagsUrl = (params: LookupImageTagsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/lookup/image-tags?${stringifiedParams}` : `/lookup/image-tags`
+}
+
+/**
+ * @summary List the tags of an image
+ */
+export const lookupImageTags = async (params: LookupImageTagsParams, options?: Parameters<typeof apiFetch>[1]): Promise<LookupItem[] | null> => {
+
+  return apiFetch<LookupItem[] | null>(getLookupImageTagsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getLookupImageTagsQueryKey = (params?: LookupImageTagsParams,) => {
+    return [
+    `/lookup/image-tags`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getLookupImageTagsQueryOptions = <TData = Awaited<ReturnType<typeof lookupImageTags>>, TError = ErrorType<ErrorModel>>(params: LookupImageTagsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImageTags>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getLookupImageTagsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof lookupImageTags>>> = ({ signal }) => lookupImageTags(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof lookupImageTags>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type LookupImageTagsQueryResult = NonNullable<Awaited<ReturnType<typeof lookupImageTags>>>
+export type LookupImageTagsQueryError = ErrorType<ErrorModel>
+
+
+/** @summary List the tags of an image */
+export function useLookupImageTags<TData = Awaited<ReturnType<typeof lookupImageTags>>, TError = ErrorType<ErrorModel>>(
+ params: LookupImageTagsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImageTags>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof lookupImageTags>>,
+          TError,
+          Awaited<ReturnType<typeof lookupImageTags>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the tags of an image */
+export function useLookupImageTags<TData = Awaited<ReturnType<typeof lookupImageTags>>, TError = ErrorType<ErrorModel>>(
+ params: LookupImageTagsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImageTags>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof lookupImageTags>>,
+          TError,
+          Awaited<ReturnType<typeof lookupImageTags>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the tags of an image */
+export function useLookupImageTags<TData = Awaited<ReturnType<typeof lookupImageTags>>, TError = ErrorType<ErrorModel>>(
+ params: LookupImageTagsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImageTags>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the tags of an image */
+export function useLookupImageTags<TData = Awaited<ReturnType<typeof lookupImageTags>>, TError = ErrorType<ErrorModel>>(
+ params: LookupImageTagsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImageTags>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getLookupImageTagsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getLookupImagesUrl = (params: LookupImagesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/lookup/images?${stringifiedParams}` : `/lookup/images`
+}
+
+/**
+ * @summary Search Docker Hub images
+ */
+export const lookupImages = async (params: LookupImagesParams, options?: Parameters<typeof apiFetch>[1]): Promise<LookupItem[] | null> => {
+
+  return apiFetch<LookupItem[] | null>(getLookupImagesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getLookupImagesQueryKey = (params?: LookupImagesParams,) => {
+    return [
+    `/lookup/images`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getLookupImagesQueryOptions = <TData = Awaited<ReturnType<typeof lookupImages>>, TError = ErrorType<ErrorModel>>(params: LookupImagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getLookupImagesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof lookupImages>>> = ({ signal }) => lookupImages(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof lookupImages>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type LookupImagesQueryResult = NonNullable<Awaited<ReturnType<typeof lookupImages>>>
+export type LookupImagesQueryError = ErrorType<ErrorModel>
+
+
+/** @summary Search Docker Hub images */
+export function useLookupImages<TData = Awaited<ReturnType<typeof lookupImages>>, TError = ErrorType<ErrorModel>>(
+ params: LookupImagesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImages>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof lookupImages>>,
+          TError,
+          Awaited<ReturnType<typeof lookupImages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Search Docker Hub images */
+export function useLookupImages<TData = Awaited<ReturnType<typeof lookupImages>>, TError = ErrorType<ErrorModel>>(
+ params: LookupImagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImages>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof lookupImages>>,
+          TError,
+          Awaited<ReturnType<typeof lookupImages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Search Docker Hub images */
+export function useLookupImages<TData = Awaited<ReturnType<typeof lookupImages>>, TError = ErrorType<ErrorModel>>(
+ params: LookupImagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Search Docker Hub images */
+export function useLookupImages<TData = Awaited<ReturnType<typeof lookupImages>>, TError = ErrorType<ErrorModel>>(
+ params: LookupImagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupImages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getLookupImagesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getLookupNpmPackagesUrl = (params: LookupNpmPackagesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/lookup/npm-packages?${stringifiedParams}` : `/lookup/npm-packages`
+}
+
+/**
+ * @summary Search npm packages
+ */
+export const lookupNpmPackages = async (params: LookupNpmPackagesParams, options?: Parameters<typeof apiFetch>[1]): Promise<LookupItem[] | null> => {
+
+  return apiFetch<LookupItem[] | null>(getLookupNpmPackagesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getLookupNpmPackagesQueryKey = (params?: LookupNpmPackagesParams,) => {
+    return [
+    `/lookup/npm-packages`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getLookupNpmPackagesQueryOptions = <TData = Awaited<ReturnType<typeof lookupNpmPackages>>, TError = ErrorType<ErrorModel>>(params: LookupNpmPackagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupNpmPackages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getLookupNpmPackagesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof lookupNpmPackages>>> = ({ signal }) => lookupNpmPackages(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof lookupNpmPackages>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type LookupNpmPackagesQueryResult = NonNullable<Awaited<ReturnType<typeof lookupNpmPackages>>>
+export type LookupNpmPackagesQueryError = ErrorType<ErrorModel>
+
+
+/** @summary Search npm packages */
+export function useLookupNpmPackages<TData = Awaited<ReturnType<typeof lookupNpmPackages>>, TError = ErrorType<ErrorModel>>(
+ params: LookupNpmPackagesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupNpmPackages>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof lookupNpmPackages>>,
+          TError,
+          Awaited<ReturnType<typeof lookupNpmPackages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Search npm packages */
+export function useLookupNpmPackages<TData = Awaited<ReturnType<typeof lookupNpmPackages>>, TError = ErrorType<ErrorModel>>(
+ params: LookupNpmPackagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupNpmPackages>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof lookupNpmPackages>>,
+          TError,
+          Awaited<ReturnType<typeof lookupNpmPackages>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Search npm packages */
+export function useLookupNpmPackages<TData = Awaited<ReturnType<typeof lookupNpmPackages>>, TError = ErrorType<ErrorModel>>(
+ params: LookupNpmPackagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupNpmPackages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Search npm packages */
+export function useLookupNpmPackages<TData = Awaited<ReturnType<typeof lookupNpmPackages>>, TError = ErrorType<ErrorModel>>(
+ params: LookupNpmPackagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupNpmPackages>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getLookupNpmPackagesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getLookupPackageVersionsUrl = (params: LookupPackageVersionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/lookup/package-versions?${stringifiedParams}` : `/lookup/package-versions`
+}
+
+/**
+ * @summary List the versions of a package
+ */
+export const lookupPackageVersions = async (params: LookupPackageVersionsParams, options?: Parameters<typeof apiFetch>[1]): Promise<LookupItem[] | null> => {
+
+  return apiFetch<LookupItem[] | null>(getLookupPackageVersionsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getLookupPackageVersionsQueryKey = (params?: LookupPackageVersionsParams,) => {
+    return [
+    `/lookup/package-versions`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getLookupPackageVersionsQueryOptions = <TData = Awaited<ReturnType<typeof lookupPackageVersions>>, TError = ErrorType<ErrorModel>>(params: LookupPackageVersionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupPackageVersions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getLookupPackageVersionsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof lookupPackageVersions>>> = ({ signal }) => lookupPackageVersions(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof lookupPackageVersions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type LookupPackageVersionsQueryResult = NonNullable<Awaited<ReturnType<typeof lookupPackageVersions>>>
+export type LookupPackageVersionsQueryError = ErrorType<ErrorModel>
+
+
+/** @summary List the versions of a package */
+export function useLookupPackageVersions<TData = Awaited<ReturnType<typeof lookupPackageVersions>>, TError = ErrorType<ErrorModel>>(
+ params: LookupPackageVersionsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupPackageVersions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof lookupPackageVersions>>,
+          TError,
+          Awaited<ReturnType<typeof lookupPackageVersions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the versions of a package */
+export function useLookupPackageVersions<TData = Awaited<ReturnType<typeof lookupPackageVersions>>, TError = ErrorType<ErrorModel>>(
+ params: LookupPackageVersionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupPackageVersions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof lookupPackageVersions>>,
+          TError,
+          Awaited<ReturnType<typeof lookupPackageVersions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the versions of a package */
+export function useLookupPackageVersions<TData = Awaited<ReturnType<typeof lookupPackageVersions>>, TError = ErrorType<ErrorModel>>(
+ params: LookupPackageVersionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupPackageVersions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the versions of a package */
+export function useLookupPackageVersions<TData = Awaited<ReturnType<typeof lookupPackageVersions>>, TError = ErrorType<ErrorModel>>(
+ params: LookupPackageVersionsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof lookupPackageVersions>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getLookupPackageVersionsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getListProfilesUrl = () => {
 
