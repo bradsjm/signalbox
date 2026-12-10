@@ -157,13 +157,11 @@ for (const scheme of SCHEMES) {
       await audit(page, "wizard source");
 
       await chooseSource(dialog, /^Docker image \(HTTP\)/);
-      await dialog.getByRole("button", { name: "Next" }).click();
       await expect(dialog.getByLabel("Image", { exact: true })).toBeVisible();
       await audit(page, "wizard configuration container");
       await dialog.getByRole("button", { name: "Back" }).click();
 
       await chooseSource(dialog, /^Remote server/);
-      await dialog.getByRole("button", { name: "Next" }).click();
       await dialog.getByLabel("URL", { exact: true }).fill(REMOTE_URL);
       await audit(page, "wizard configuration remote");
       await dialog.getByRole("button", { name: "Next" }).click();

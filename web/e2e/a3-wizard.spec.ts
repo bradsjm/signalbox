@@ -31,13 +31,12 @@ const READY_MS = 60_000;
 /** Timeout for a package server: the runner image and the package must download first. */
 const READY_PACKAGE_MS = 180_000;
 
-/** Opens the wizard on the Servers page, picks the source card, and moves to step 2. */
+/** Opens the wizard on the Servers page and picks the source card, which opens step 2. */
 async function startWizard(page: Page, source: Source) {
   await page.goto("/servers");
   await page.getByRole("button", { name: "Add server" }).click();
   const dialog = page.getByRole("dialog", { name: "Add server" });
   await chooseSource(dialog, source);
-  await dialog.getByRole("button", { name: "Next" }).click();
   return dialog;
 }
 

@@ -67,17 +67,16 @@ export const SERVERS = {
 export const LIMITED = { profile: "Limited", client: "e2e-limited" } as const;
 
 /**
- * Selects a wizard source card. The radio input is visually hidden, so the click goes to the
- * card label that wraps it.
+ * Selects a wizard source card, which opens step 2. The radio input is visually hidden, so the
+ * click goes to the card label that wraps it.
  */
 export async function chooseSource(dialog: Locator, name: RegExp): Promise<void> {
-  const radio = dialog.getByRole("radio", { name });
   // The `has` locator is matched inside each label, so it starts at the page, not at the dialog.
   await dialog
     .locator("label")
     .filter({ has: dialog.page().getByRole("radio", { name }) })
     .click();
-  await expect(radio).toBeChecked();
+  await expect(dialog.getByRole("heading", { name: "Configuration" })).toBeFocused();
 }
 
 /** Logs in through the API so the browser context holds a session cookie. */

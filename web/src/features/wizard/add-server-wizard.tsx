@@ -408,6 +408,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                   /** True when the card runs a container, which requires Docker access. */
                   const disabled = card.key !== "remote" && noDocker;
                   return (
+                    // biome-ignore lint/a11y/useKeyWithClickEvents: the radio inside handles the keyboard, and Enter submits the step
                     <label
                       key={card.key}
                       className={cn(
@@ -415,6 +416,14 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                         selected ? "border-selection bg-selection-soft" : "hover:bg-muted",
                         disabled && "cursor-not-allowed opacity-60",
                       )}
+                      onClick={(event) => {
+                        // A pointer click (detail > 0) selects the card and opens step 2. The
+                        // arrow keys fire clicks with detail 0, so they only move the selection.
+                        if (event.detail > 0 && !disabled) {
+                          selectCard(card.key);
+                          setStep(2);
+                        }
+                      }}
                     >
                       <input
                         type="radio"
