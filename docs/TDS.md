@@ -1532,7 +1532,7 @@ M1 build order. Each slice ends in a working, tested state.
 
 ### M2: Depth
 
-- (done) Upstream OAuth: authorization code with PKCE, Client ID Metadata Documents first, Dynamic Client Registration as fallback, pre-registered clients (section 5.3.6). The UI signs in and out from the server pages (section 6.4.4).
+- (done) Upstream OAuth: authorization code with PKCE; a pre-registered client first, then Client ID Metadata Documents (HTTPS public URL only), then Dynamic Client Registration (section 5.3.6). The UI signs in and out from the server pages (section 6.4.4).
 - Legacy upstream elicitation bridged to MRTR (A9 for all combinations).
 - (done) Tool alias, description override, and parameter presets.
 - (done) "Try tool" runner with a form generated from `inputSchema`, resource reading, and prompt preview.
