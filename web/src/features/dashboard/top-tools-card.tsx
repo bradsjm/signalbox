@@ -18,7 +18,7 @@ export function TopToolsCard({ window }: TopToolsCardProps) {
   const summary = useGetCallSummary({ window, groupBy: "name", kind: "tool" });
   /** The most called tools, most calls first. */
   const top = useMemo(
-    () => [...(summary.data?.items ?? [])].sort((a, b) => b.calls - a.calls).slice(0, TOP),
+    () => (summary.data?.items ?? []).toSorted((a, b) => b.calls - a.calls).slice(0, TOP),
     [summary.data],
   );
   /** Largest count, for proportional bar widths. */

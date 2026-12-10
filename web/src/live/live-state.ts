@@ -147,11 +147,11 @@ export function applyDelta(state: LiveState, delta: LiveDelta, nowMs: number): L
     toolEdges: mergeBy(state.toolEdges, delta.toolEdges, toolEdgeKey),
     recentCalls:
       calls.length > 0
-        ? [...calls].reverse().concat(state.recentCalls).slice(0, MAX_RECENT)
+        ? calls.toReversed().concat(state.recentCalls).slice(0, MAX_RECENT)
         : state.recentCalls,
     activity:
       activity.length > 0
-        ? [...activity].reverse().concat(state.activity).slice(0, MAX_RECENT)
+        ? activity.toReversed().concat(state.activity).slice(0, MAX_RECENT)
         : state.activity,
     pulses:
       calls.length > 0 || Object.keys(state.pulses).length > 0

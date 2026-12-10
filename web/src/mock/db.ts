@@ -1326,7 +1326,7 @@ export class MockDb {
   /** Lists the presets of a server. */
   listPresets(id: string): ToolPreset[] {
     this.serverEntry(id);
-    return [...(this.presets.get(id) ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+    return (this.presets.get(id) ?? []).toSorted((a, b) => a.name.localeCompare(b.name));
   }
 
   /** Creates a preset. */
