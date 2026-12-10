@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useState } from "react";
-import { toast } from "sonner";
 import {
   type Client,
   getGetClientQueryKey,
@@ -8,6 +7,7 @@ import {
   useDeleteClient,
   useRotateClientToken,
 } from "@/api/gen/signalbox";
+import { reportFailure } from "@/api/submit-error";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -81,7 +81,7 @@ export function useIssueToken(): IssueToken {
         ]);
         setIssued({ clientId: client.id, token: result.token, finalFocus });
       } catch (error) {
-        toast.error(`${verb} failed. ${error instanceof Error ? error.message : String(error)}`);
+        reportFailure(error, verb);
       }
     },
     [mutateAsync, reset, queryClient],
@@ -177,9 +177,7 @@ export function ClientActionDialogs({
                   await onDeleted?.();
                   queryClient.removeQueries({ queryKey: getGetClientQueryKey(client.id) });
                 } catch (error) {
-                  toast.error(
-                    `Deleting ${client.name} failed. ${error instanceof Error ? error.message : String(error)}`,
-                  );
+                  reportFailure(error, `Deleting ${client.name}`);
                 }
               }}
             >

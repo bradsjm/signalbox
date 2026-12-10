@@ -1,4 +1,5 @@
 import { CircleX, RotateCw } from "lucide-react";
+import { errorMessage } from "@/api/errors";
 import { bannerClass } from "@/components/banner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -33,7 +34,7 @@ export function LoadError({ queries, className }: LoadErrorProps) {
   /** Error of the first failed query. */
   const error = failed[0]?.error;
   /** Reason text: the error message, which for an `ApiError` is the problem detail or title. */
-  const reason = error instanceof Error ? error.message : String(error ?? "");
+  const reason = errorMessage(error ?? "");
   /** True while a refetch of a failed query runs. */
   const retrying = failed.some((query) => query.isFetching);
   return (

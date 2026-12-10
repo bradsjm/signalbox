@@ -2,7 +2,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
 import {
   getListSecretsQueryKey,
   type Secret,
@@ -15,6 +14,7 @@ import {
   useUpdateSecretValue,
 } from "@/api/gen/signalbox";
 import { CreateSecretBody, RenameSecretBody, UpdateSecretValueBody } from "@/api/gen/signalbox.zod";
+import { reportFailure } from "@/api/submit-error";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { RelativeTime } from "@/components/relative-time";
@@ -251,9 +251,7 @@ export function SecretsTab() {
                     await remove.mutateAsync({ id: dialog.secret.id });
                     await refresh();
                   } catch (error) {
-                    toast.error(
-                      `Delete failed. ${error instanceof Error ? error.message : String(error)}`,
-                    );
+                    reportFailure(error, "Delete");
                   }
                 }}
               >

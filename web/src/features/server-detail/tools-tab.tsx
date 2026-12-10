@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import {
   getGetServerCapabilitiesQueryKey,
   getListServersQueryKey,
@@ -12,6 +11,7 @@ import {
   useListToolPresets,
   useUpdateToolSettings,
 } from "@/api/gen/signalbox";
+import { reportFailure } from "@/api/submit-error";
 import { CodeBlock } from "@/components/code-block";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
@@ -95,9 +95,7 @@ function EnabledSwitch({ serverId, tool }: EnabledSwitchProps) {
             },
           });
         } catch (error) {
-          toast.error(
-            `Saving ${tool.name} failed. ${error instanceof Error ? error.message : String(error)}`,
-          );
+          reportFailure(error, `Saving ${tool.name}`);
         }
         await Promise.all([
           queryClient.invalidateQueries({

@@ -1,5 +1,5 @@
 import { toast } from "sonner";
-import { ApiError } from "./errors";
+import { ApiError, errorMessage } from "./errors";
 import { fieldErrors } from "./form-errors";
 
 /**
@@ -31,5 +31,10 @@ export function reportSubmitError(
       }
     }
   }
-  toast.error(`${action} failed. ${error instanceof Error ? error.message : String(error)}`);
+  reportFailure(error, action);
+}
+
+/** Shows an error toast that names the failed action (`<subject> failed.`) and the reason. */
+export function reportFailure(error: unknown, subject: string): void {
+  toast.error(`${subject} failed. ${errorMessage(error)}`);
 }

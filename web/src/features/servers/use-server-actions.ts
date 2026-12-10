@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { toast } from "sonner";
+import { errorMessage } from "@/api/errors";
 import {
   getGetServerCapabilitiesQueryKey,
   getGetServerQueryKey,
@@ -82,9 +83,7 @@ export function useServerActions(): ServerActions {
         await refresh(server.id, deleted);
         return true;
       } catch (error) {
-        toast.error(
-          `${action} failed for ${server.displayName}. ${error instanceof Error ? error.message : String(error)}`,
-        );
+        toast.error(`${action} failed for ${server.displayName}. ${errorMessage(error)}`);
         return false;
       }
     };

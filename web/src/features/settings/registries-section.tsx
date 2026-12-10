@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
 import {
   getListRegistryCredentialsQueryKey,
   type RegistryCredential,
@@ -10,6 +9,7 @@ import {
   useListRegistryCredentials,
   useUpdateRegistryCredential,
 } from "@/api/gen/signalbox";
+import { reportFailure } from "@/api/submit-error";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { RelativeTime } from "@/components/relative-time";
@@ -195,9 +195,7 @@ export function RegistriesSection() {
                     await remove.mutateAsync({ id: dialog.credential.id });
                     await refresh();
                   } catch (error) {
-                    toast.error(
-                      `Delete failed. ${error instanceof Error ? error.message : String(error)}`,
-                    );
+                    reportFailure(error, "Delete");
                   }
                 }}
               >

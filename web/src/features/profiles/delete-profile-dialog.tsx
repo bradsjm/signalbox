@@ -7,6 +7,7 @@ import {
   type Profile,
   useDeleteProfile,
 } from "@/api/gen/signalbox";
+import { reportFailure } from "@/api/submit-error";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -77,9 +78,7 @@ export function DeleteProfileDialog({
                   // A client moved to the profile after the dialog opened.
                   toast.error("A client uses this profile. Move it to another profile first.");
                 } else {
-                  toast.error(
-                    `Deleting ${profile.name} failed. ${error instanceof Error ? error.message : String(error)}`,
-                  );
+                  reportFailure(error, `Deleting ${profile.name}`);
                 }
               }
             }}

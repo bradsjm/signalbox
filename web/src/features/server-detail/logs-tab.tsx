@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnsiUp } from "ansi_up";
 import { Download, Pause, Play } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ApiError } from "@/api/errors";
+import { ApiError, errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -110,7 +110,7 @@ function streamMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 409) {
     return "The server is not running.";
   }
-  return error instanceof Error ? error.message : String(error);
+  return errorMessage(error);
 }
 
 /** Props of `LogsTab`. */

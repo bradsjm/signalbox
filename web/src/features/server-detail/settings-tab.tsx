@@ -11,7 +11,7 @@ import {
   useRestartServer,
   useUpdateServer,
 } from "@/api/gen/signalbox";
-import { reportSubmitError } from "@/api/submit-error";
+import { reportFailure, reportSubmitError } from "@/api/submit-error";
 import { FormActionBar } from "@/components/form-action-bar";
 import { Button } from "@/components/ui/button";
 import { ConfigurationFields } from "@/features/wizard/configuration-fields";
@@ -161,9 +161,7 @@ export function SettingsTab({ server }: ServerTabProps) {
         try {
           await restart.mutateAsync({ id: server.id });
         } catch (error) {
-          toast.error(
-            `Server saved. Restart failed. ${error instanceof Error ? error.message : String(error)}`,
-          );
+          reportFailure(error, "Server saved. Restart");
           return;
         }
       }

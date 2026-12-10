@@ -10,7 +10,7 @@ import {
   useSignOutServer,
   useStartServerSignIn,
 } from "@/api/gen/signalbox";
-import { reportSubmitError } from "@/api/submit-error";
+import { reportFailure, reportSubmitError } from "@/api/submit-error";
 import { FieldShell } from "@/components/field-shell";
 import { RelativeTime } from "@/components/relative-time";
 import { StatePill } from "@/components/state-pill";
@@ -222,7 +222,7 @@ export function SignInAction({ server, size = "default" }: SignInActionProps) {
       window.open(response.authorizationUrl, "_blank", "noopener,noreferrer");
       setStarted({ url: response.authorizationUrl, finalFocus });
     } catch (error) {
-      toast.error(`Sign-in failed. ${error instanceof Error ? error.message : String(error)}`);
+      reportFailure(error, "Sign-in");
     }
   };
 
@@ -296,7 +296,7 @@ export function SignInSection({ server }: SignInSectionProps) {
         }
       });
     } catch (error) {
-      toast.error(`Sign-out failed. ${error instanceof Error ? error.message : String(error)}`);
+      reportFailure(error, "Sign-out");
     }
   };
 

@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Equal, FileUp, Loader, Pencil, Plus } from "lucide-react";
 import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ApiError } from "@/api/errors";
+import { ApiError, errorMessage } from "@/api/errors";
 import {
   type ConfigDocument,
   type ConfigImportError,
@@ -11,6 +11,7 @@ import {
   useApplyConfigImport,
   usePreviewConfigImport,
 } from "@/api/gen/signalbox";
+import { reportFailure } from "@/api/submit-error";
 import { bannerClass } from "@/components/banner";
 import { FieldShell } from "@/components/field-shell";
 import { PasswordInput } from "@/components/password-input";
@@ -78,11 +79,6 @@ function problemErrors(error: unknown): ConfigImportError[] | undefined {
     location: item.location ?? "body",
     message: item.message ?? "",
   }));
-}
-
-/** Returns the message of a failed request. */
-function failureText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Returns "1 error" or "N errors". */
@@ -164,7 +160,7 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
       const fields = problemErrors(error);
       setCheckErrors(fields ?? []);
       if (!fields) {
-        setFileError(`Check failed. ${failureText(error)}`);
+        setFileError(`Check failed. ${errorMessage(error)}`);
       }
     } finally {
       if (current === checkRef.current) {
@@ -247,7 +243,7 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
         setApplyErrors(fields);
         return;
       }
-      toast.error(`Import failed. ${failureText(error)}`);
+      reportFailure(error, "Import");
     }
   };
 

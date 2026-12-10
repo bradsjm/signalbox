@@ -1,8 +1,8 @@
 import { useForm } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { toast } from "sonner";
 import { getExportConfigQueryOptions, useGetSettings } from "@/api/gen/signalbox";
+import { reportFailure } from "@/api/submit-error";
 import { CopyButton } from "@/components/copy-button";
 import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
@@ -70,7 +70,7 @@ function ConfigRows() {
       link.click();
       URL.revokeObjectURL(link.href);
     } catch (error) {
-      toast.error(`Export failed. ${error instanceof Error ? error.message : String(error)}`);
+      reportFailure(error, "Export");
     } finally {
       setExporting(false);
     }

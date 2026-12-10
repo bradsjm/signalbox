@@ -7,6 +7,7 @@ import {
   useGetDockerStatus,
   usePruneDockerOrphans,
 } from "@/api/gen/signalbox";
+import { reportFailure } from "@/api/submit-error";
 import { LoadError } from "@/components/load-error";
 import {
   AlertDialog,
@@ -122,9 +123,7 @@ export function DockerTab() {
                     );
                     await queryClient.invalidateQueries({ queryKey: getGetDockerStatusQueryKey() });
                   } catch (error) {
-                    toast.error(
-                      `Cleanup failed. ${error instanceof Error ? error.message : String(error)}`,
-                    );
+                    reportFailure(error, "Cleanup");
                   }
                 }}
               >

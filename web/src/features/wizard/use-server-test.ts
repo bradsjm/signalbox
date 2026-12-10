@@ -1,5 +1,5 @@
 import { useCallback, useReducer, useRef } from "react";
-import { ApiError } from "@/api/errors";
+import { ApiError, errorMessage } from "@/api/errors";
 import type { TestErrorEvent, TestResultEvent, TestServerRequest } from "@/api/gen/signalbox";
 import { type SSEEvent, streamSSE, type TestEvents } from "@/live/sse";
 
@@ -139,7 +139,7 @@ export function useServerTest(): ServerTest {
           } else {
             dispatch({
               type: "message",
-              message: error instanceof Error ? error.message : String(error),
+              message: errorMessage(error),
             });
           }
         },

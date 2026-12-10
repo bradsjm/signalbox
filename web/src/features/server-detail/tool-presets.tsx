@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import {
   getListToolPresetsQueryKey,
   type ToolPreset,
   useDeleteToolPreset,
 } from "@/api/gen/signalbox";
+import { reportFailure } from "@/api/submit-error";
 import { RowActionsMenu } from "@/components/row-actions-menu";
 import {
   AlertDialog,
@@ -186,9 +186,7 @@ export function DeletePresetDialog({
               try {
                 await remove.mutateAsync({ id: serverId, presetId: preset.id });
               } catch (error) {
-                toast.error(
-                  `Deleting ${preset.name} failed. ${error instanceof Error ? error.message : String(error)}`,
-                );
+                reportFailure(error, `Deleting ${preset.name}`);
               }
               await Promise.all([
                 queryClient.invalidateQueries({ queryKey: getListToolPresetsQueryKey(serverId) }),

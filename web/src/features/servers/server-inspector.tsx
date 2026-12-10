@@ -11,7 +11,6 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { toast } from "sonner";
 import {
   getGetServerCapabilitiesQueryKey,
   getListServersQueryKey,
@@ -19,6 +18,7 @@ import {
   useGetServerCapabilities,
   useUpdateToolSettings,
 } from "@/api/gen/signalbox";
+import { reportFailure } from "@/api/submit-error";
 import { LoadError } from "@/components/load-error";
 import { StatePill } from "@/components/state-pill";
 import { Chip } from "@/components/ui/badge";
@@ -119,9 +119,7 @@ function ToolList({ server }: ToolListProps) {
                   },
                 });
               } catch (error) {
-                toast.error(
-                  `Saving ${tool.name} failed. ${error instanceof Error ? error.message : String(error)}`,
-                );
+                reportFailure(error, `Saving ${tool.name}`);
               }
               await Promise.all([
                 queryClient.invalidateQueries({
