@@ -90,10 +90,13 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
         if (isNameConflict(error)) {
           setServerErrors({ alias: NAME_TAKEN });
         } else {
-          reportSubmitError(error, `Saving ${tool.name}`, setServerErrors, [
-            "alias",
-            "description",
-          ]);
+          // The description field is hidden in Upstream mode, so its error goes to the toast then.
+          reportSubmitError(
+            error,
+            `Saving ${tool.name}`,
+            setServerErrors,
+            value.descriptionMode === "none" ? ["alias"] : ["alias", "description"],
+          );
         }
         return;
       }

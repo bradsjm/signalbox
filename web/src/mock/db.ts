@@ -592,8 +592,8 @@ export class MockDb {
     );
     /** Chosen tool; earlier tools of a server are more popular. */
     const chosen = this.pick(tools, (t) => {
-      /** Position of the tool in its server. */
-      const index = t.entry.caps.tools?.indexOf(t.tool) ?? 0;
+      /** Position of the tool in its server; a preset, which is not in the list, counts as first. */
+      const index = Math.max(0, t.entry.caps.tools?.indexOf(t.tool) ?? 0);
       return t.entry.weight / (index + 1) ** 0.8;
     });
     if (!chosen) {
