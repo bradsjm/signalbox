@@ -78,7 +78,7 @@ const SIGNALBOX_LEVELS: (SegmentedOption<ProfileSignalboxTools> & {
   {
     value: "manage",
     label: "Manage",
-    hint: "Operate, and create, change, or delete servers, clients, and profiles. New servers run containers on the Docker host.",
+    hint: "Operate, and create, change, or delete servers, clients, and profiles. New servers run containers on the Docker host. A client can read stored secret values by pointing a server that uses them at its own image or URL.",
   },
 ];
 
