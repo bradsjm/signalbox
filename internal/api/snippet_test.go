@@ -5,8 +5,9 @@
 // that runs or expands anything other than $NAME references, and text that is
 // no supported format, give 422 on body.text.
 // Defect: a parser that evaluates `$(...)`, keeps a secret value in the spec,
-// reads a `docker run` option value as the image, or loses quoting breaks the
-// wizard prefill or leaks a pasted token into the form.
+// reads a `docker run` option value as the image, reads an npx or uvx option
+// value as the package, expands ~, makes a home path a named volume, or loses
+// quoting breaks the wizard prefill or leaks a pasted token into the form.
 // No stronger existing test covers this: the spec tests start from a ServerSpec.
 package api
 
@@ -75,6 +76,33 @@ func TestParseSnippet(t *testing.T) {
 			kind: "package", slug: "pkg", displayName: "pkg",
 			spec:     `{"kind":"package","package":{"ecosystem":"npm","name":"pkg","version":"","args":[]},"env":[],` + rt("network", `[]`) + `}`,
 			warnings: []string{`Ignored option "--no-install".`},
+		},
+		{
+			name: "docker run with home, variable, and relative mount sources and an unknown value option",
+			text: "docker run --gpus all -v ~/data:/data -v $HOME/x:/x:ro -v ./rel:/r img",
+			kind: "container-stdio", slug: "img", displayName: "img",
+			spec: `{"kind":"container-stdio","container":{"image":"img","args":[]},"env":[],` +
+				rt("network", `[{"type":"bind","source":"~/data","target":"/data","readOnly":false},{"type":"bind","source":"${HOME}/x","target":"/x","readOnly":true},{"type":"bind","source":"./rel","target":"/r","readOnly":false}]`) + `}`,
+			warnings: []string{
+				`Ignored option "--gpus".`,
+				`The mount source "~/data" is not an absolute path. Enter the full host path.`,
+				`The mount source "${HOME}/x" is not an absolute path. Enter the full host path.`,
+				`The mount source "./rel" is not an absolute path. Enter the full host path.`,
+			},
+		},
+		{
+			name: "npx with a home path argument and a package option",
+			text: "npx -p other server-filesystem ~/Documents",
+			kind: "package", slug: "server-filesystem", displayName: "server-filesystem",
+			spec:     `{"kind":"package","package":{"ecosystem":"npm","name":"server-filesystem","version":"","args":["~/Documents"]},"env":[],` + rt("network", `[]`) + `}`,
+			warnings: []string{`Ignored option "-p".`},
+		},
+		{
+			name: "uvx with value options before the package",
+			text: "uvx --python 3.12 --from mcp-x mcp-x-server",
+			kind: "package", slug: "mcp-x-server", displayName: "mcp-x-server",
+			spec:     `{"kind":"package","package":{"ecosystem":"pypi","name":"mcp-x-server","version":"","args":[]},"env":[],` + rt("network", `[]`) + `}`,
+			warnings: []string{`Ignored option "--python".`, `Ignored option "--from".`},
 		},
 		{
 			name: "uvx with pinned version",
@@ -177,6 +205,7 @@ func TestParseSnippet_Rejected(t *testing.T) {
 		"empty servers":        `{"mcpServers":{}}`,
 		"command not mapped":   `{"command":"node","args":["x.js"]}`,
 		"no command or url":    `{"foo":1}`,
+		"json other scheme":    `{"url":"ws://x.test/mcp"}`,
 		"env not strings":      `{"command":"npx","args":["p"],"env":{"A":1}}`,
 	}
 	// text holds one rejected snippet.

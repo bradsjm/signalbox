@@ -48,14 +48,34 @@ var dockerValueFlags = map[string]bool{
 	"--restart": true, "--add-host": true, "--cap-add": true, "--cap-drop": true, "--device": true,
 	"--dns": true, "--expose": true, "--group-add": true, "--ipc": true, "--log-driver": true,
 	"--log-opt": true, "--pid": true, "--security-opt": true, "--shm-size": true, "--tmpfs": true,
-	"--ulimit": true, "--volumes-from": true, "--cpu-shares": true,
+	"--ulimit": true, "--volumes-from": true, "--cpu-shares": true, "--attach": true, "--gpus": true,
+	"--runtime": true, "--health-cmd": true, "--health-interval": true, "--health-timeout": true,
+	"--health-retries": true, "--health-start-period": true, "--memory-swap": true,
+	"--memory-reservation": true, "--memory-swappiness": true, "--cpuset-cpus": true, "--cpuset-mems": true,
+	"--cpu-period": true, "--cpu-quota": true, "--sysctl": true, "--cidfile": true, "--domainname": true,
+	"--ip": true, "--ip6": true, "--link": true, "--mac-address": true, "--stop-signal": true,
+	"--stop-timeout": true, "--storage-opt": true, "--userns": true, "--uts": true, "--cgroupns": true,
+	"--cgroup-parent": true, "--isolation": true, "--blkio-weight": true, "--device-cgroup-rule": true,
+	"--dns-option": true, "--dns-search": true, "--label-file": true, "--network-alias": true,
+	"--oom-score-adj": true, "--pids-limit": true, "--detach-keys": true, "--annotation": true,
 }
 
 // dockerShortFlags maps the short `docker run` options that take a value to their long names.
 var dockerShortFlags = map[string]string{
 	"-e": "--env", "-v": "--volume", "-p": "--publish", "-u": "--user", "-w": "--workdir",
-	"-m": "--memory", "-l": "--label", "-h": "--hostname",
+	"-m": "--memory", "-l": "--label", "-h": "--hostname", "-a": "--attach", "-c": "--cpu-shares",
 }
+
+// packageValueFlags holds the `npx` and `uvx` options that take a value in
+// the next word; the parser skips the value with the option.
+var packageValueFlags = map[string]bool{
+	"-p": true, "--package": true, "--from": true, "--with": true, "-w": true, "--with-editable": true,
+	"--with-requirements": true, "--python": true, "--index": true, "--index-url": true,
+	"--extra-index-url": true, "--default-index": true, "--constraints": true, "--overrides": true,
+}
+
+// volumeNamePattern matches a Docker named volume; every other mount source is a host path.
+var volumeNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 // ParseSnippetBody is the parse-server-snippet request body.
 type ParseSnippetBody struct {
@@ -269,7 +289,7 @@ func parseSnippetURL(text string) (*SnippetResult, error) {
 func remoteBuilder(text string) (*snippetBuilder, error) {
 	// u holds the parsed URL.
 	u, err := url.Parse(text)
-	if err != nil || u.Hostname() == "" || strings.ContainsAny(text, " \t\r\n") {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || strings.ContainsAny(text, " \t\r\n") {
 		return nil, errSnippetUnrecognized
 	}
 	// b holds the definition under construction.
@@ -427,10 +447,14 @@ func (b *snippetBuilder) dockerMount(option string) {
 		b.ignored("--volume")
 		return
 	}
-	// mount holds the new mount; a source path makes a bind, a name a volume.
-	mount := upstream.Mount{Type: "volume", Source: b.plain(parts[0]), Target: b.plain(parts[1])}
-	if strings.HasPrefix(parts[0], "/") || strings.HasPrefix(parts[0], ".") || strings.HasPrefix(parts[0], "~") {
+	// mount holds the new mount; a volume name makes a volume, every other source a bind.
+	mount := upstream.Mount{Type: "volume", Source: parts[0], Target: b.plain(parts[1])}
+	if !volumeNamePattern.MatchString(parts[0]) {
 		mount.Type = "bind"
+		// Docker needs an absolute host path; ~, $HOME, and relative paths do not work.
+		if !strings.HasPrefix(parts[0], "/") {
+			b.warnf("The mount source %q is not an absolute path. Enter the full host path.", parts[0])
+		}
 	}
 	if len(parts) == 3 {
 		// opt holds one comma-separated mount option.
@@ -445,11 +469,18 @@ func (b *snippetBuilder) dockerMount(option string) {
 
 // packageRun reads the arguments after `npx` or `uvx`.
 func (b *snippetBuilder) packageRun(runner string, args []string) error {
+	// skip is true when the word is the value of the option before it.
+	skip := false
 	for i, arg := range args {
+		if skip {
+			skip = false
+			continue
+		}
 		if strings.HasPrefix(arg, "-") {
 			if arg != "-y" && arg != "--yes" {
 				b.ignored(arg)
 			}
+			skip = packageValueFlags[arg]
 			continue
 		}
 		// name and version are the two parts of the package argument.
@@ -485,8 +516,8 @@ func (b *snippetBuilder) packageRun(runner string, args []string) error {
 
 // shellWords splits one command line into words with the shell grammar. It
 // accepts quoting, escapes, line continuations, and `$NAME` or `${NAME}`
-// references, which stay in the word as `${NAME}`. It rejects everything else
-// that a shell would run or expand.
+// references, which stay in the word as `${NAME}`, and a leading ~, which stays
+// as written. It rejects everything else that a shell would run or expand.
 func shellWords(text string) ([]string, error) {
 	// file holds the parsed script.
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).Parse(strings.NewReader(text), "")
@@ -508,6 +539,10 @@ func shellWords(text string) ([]string, error) {
 	for _, arg := range call.Args {
 		if !simpleWord(arg) {
 			return nil, errSnippetUnrecognized
+		}
+		// A leading unquoted ~ stays literal: an escape stops the tilde expansion of Literal.
+		if lit, ok := arg.Parts[0].(*syntax.Lit); ok && strings.HasPrefix(lit.Value, "~") {
+			lit.Value = `\` + lit.Value
 		}
 		// text holds the word without quotes and escapes.
 		text, err := expand.Literal(cfg, arg)
