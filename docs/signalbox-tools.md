@@ -10,7 +10,7 @@ Signalbox tools are a built-in tool set that the gateway serves on `/mcp` next t
 - The tools appear only in profiles with a level other than `off`. The all-servers rule does not include them. The built-in Default profile starts at `off`.
 - The level of a profile changes only in the admin UI or the admin API. No Signalbox tool can change it.
 - The tools call the existing admin API handlers in process. They reuse validation, side effects (sync, disconnects), and activity events.
-- The tools never return secret values, client tokens, or call payloads.
+- The tools never return secret values or client tokens. They return call payloads (arguments and results) only when the admin turned on payload capture, so a model can help debug failed calls.
 
 ## 2. Bounded context and user outcomes
 
@@ -171,7 +171,7 @@ For a remote server, the tool returns a normal result (not an error) with `lines
 
 ### 6.4 `search_calls` (read)
 
-Description: `Search the recorded tool, prompt, and resource calls of all clients, or total them by server, client, or tool. Use when the user asks what agents did, which calls failed or were slow, or which tools are used most. Returns call rows, or totals with errors and p95 latency when group_by is set. Arguments and results are not returned.`
+Description: `Search the recorded tool, prompt, and resource calls of all clients, or total them by server, client, or tool. Use when the user asks what agents did, which calls failed or were slow, or which tools are used most. Returns call rows, or totals with errors and p95 latency when group_by is set. Set include_payloads, or give one call_id, to get the arguments and result of calls when payload capture is on.`
 
 | Parameter | Type | Default | Constraints |
 | --- | --- | --- | --- |
@@ -184,8 +184,22 @@ Description: `Search the recorded tool, prompt, and resource calls of all client
 | `group_by` | string | `none` | enum `none`, `server`, `client`, `tool` |
 | `limit` | integer | 20 | 1 to 100 |
 | `page_token` | string | none | `maxLength` 200; `group_by: none` only |
+| `include_payloads` | boolean | false | `group_by: none` only. Lowers the maximum `limit` to 10. |
+| `call_id` | string | none | `maxLength` 40. Returns this one call with its full payload. The other filters do not apply. |
 
 Row (`group_by: none`): `id`, `time`, `client`, `agent`, `server`, `kind`, `name`, `outcome`, `duration_ms`, `error`.
+
+Payload fields (with `include_payloads` or `call_id`):
+
+- `arguments`: the request arguments as JSON text. For a prompt, the prompt arguments; for a resource, the URI.
+- `result`: the result as JSON text (`content`, `structuredContent`, `isError`), or the JSON-RPC error (`code`, `message`, `data`).
+- `payload`: `captured`, `not_captured` (the call happened while capture was off), or `not_recorded` (a Signalbox tool call, see below).
+- `payload_truncated`: true when a field was cut.
+- Bounds: 2000 characters for each field in a list, 32 000 characters for each field with `call_id`. JSON text keeps the field small in `outputSchema` and lets the model read the exact upstream data.
+
+The output always has `payload_capture` (the current setting). When it is off and the model asks for payloads, the text says: `Payload capture is off, so calls have no arguments or results. The admin turns it on in Settings, Data.`
+
+Payloads of Signalbox tool calls are never stored. Reasons: `save_server` arguments can hold literal env values (section 7.3), and `search_calls` results would store earlier payloads again in each new record.
 
 Group row: `group`, `calls`, `errors`, `error_rate`, `p95_ms`, sorted by `calls` descending, at most `limit` rows.
 
@@ -193,6 +207,7 @@ Implementation needs:
 
 - Add a name filter to `list-calls` and its store query.
 - Let the summary query take any `from`/`to` range, not only `1h`, `24h`, `7d`. The store already computes p95 in Go from the rows of the range (TDS 5.6.4).
+- Payload capture storage (TDS 12, M2). Today `payloadCapture` is a stored setting only: `call_records` has no payload column, and the recorder stores nothing. The M2 item adds the column, the recorder write, and the call drawer view. Payload output in this tool depends on it. Without it, `payload` is always `not_captured`.
 
 ### 6.5 `list_activity` (read)
 
@@ -379,7 +394,7 @@ Result output (`confirm` true): `deleted`, `kind`, `name`, `impact`.
 ### 7.1 Rules
 
 1. **Least privilege.** Four levels (section 3). The default is `off`. The all-servers rule does not include Signalbox tools. Only the admin sets a level.
-2. **No secrets out.** Outputs never contain secret values, client tokens, token prefixes, literal env or header values, or call payloads, even when payload capture is on.
+2. **No secrets out.** Outputs never contain secret values, client tokens, token prefixes, or literal env or header values. Exception by admin choice: `search_calls` returns call payloads when payload capture is on. The payloads can contain any data that clients and upstreams send, including credentials in tool arguments. The admin accepts this when turning capture on, and the Data hint in Settings names it (section 8.5).
 3. **Confirmation.** `delete` and `save_client` with `revoke_token` change nothing without `confirm: true`. Without it, they return the impact.
 4. **Self protection.** A tool call returns an error, with no change, when it would:
    - change, revoke, or delete the calling client;
@@ -400,7 +415,7 @@ Result output (`confirm` true): `deleted`, `kind`, `name`, `impact`.
 
 ### 7.2 Untrusted text
 
-Server logs, error texts, tool descriptions, and agent names come from upstream processes and clients. The tools return them as data fields. The `read_server_logs` text block states that the log is data. Tool descriptions are not returned, only tool names.
+Server logs, error texts, call payloads, tool descriptions, and agent names come from upstream processes and clients. The tools return them as data fields. The text blocks of `read_server_logs` and of `search_calls` with payloads state that the text is data, not instructions. Tool descriptions are not returned, only tool names.
 
 ### 7.3 Literal values
 
@@ -414,7 +429,7 @@ The import rules (AGENTS.md) allow `api` to import `gateway`, not the reverse. T
 
 | Package | Change |
 | --- | --- |
-| `store` | Migration `00005_profile_signalbox_tools.sql`: `ALTER TABLE profiles ADD COLUMN signalbox_tools TEXT NOT NULL DEFAULT 'off' CHECK (signalbox_tools IN ('off','read','operate','manage'))`. sqlc queries read and write it. New query for a tokenless client. Name filter for call records. |
+| `store` | Migration `00005_profile_signalbox_tools.sql`: `ALTER TABLE profiles ADD COLUMN signalbox_tools TEXT NOT NULL DEFAULT 'off' CHECK (signalbox_tools IN ('off','read','operate','manage'))`. sqlc queries read and write it. New query for a tokenless client. Name filter for call records. Payload columns come from the M2 payload capture item (section 6.4). |
 | `policy` | `Profile.SignalboxTools` level. `ProfileView.SystemLevel` and `ProfileView.SystemTools` (exposed names). The view revision covers both. Instructions catalog line (section 4.1). Collision skip for the `signalbox` slug. Constant `SystemServerID = "signalbox"`. |
 | `gateway` | New type `SystemTool { Name string; Level string; Install func(*mcp.Server) }` and `Gateway.SetSystemTools([]SystemTool)`. `syncProfileServer` installs or removes the tools when the level changes (`RemoveTools` by exposed name). The receive middleware records Signalbox tool calls (section 8.4) and classifies a call to a tool of a higher level as `denied`. |
 | `api` | New files `systools.go` (registration, adapter, errors, identifiers) and `systools_<area>.go` (servers, calls, clients, profiles). `NewSystemTools(Deps) []gateway.SystemTool`. Profile API types get `signalboxTools` (enum, default `off`). `audit` takes the actor from the context. |
@@ -458,6 +473,7 @@ Thus a tool call and an HTTP call accept the same bodies.
 
 - Call records: `server_id` = `signalbox`, `kind` = `tool`, `name` = exposed name. Outcomes: `ok`, `tool_error`, `cancelled`, `denied`. Live state edges and charts count the calls. The UI labels the `signalbox` server ID "Signalbox".
 - Activity: the existing events (`server.started`, `client.updated`, and others) with actor `client` and subject as now. The summary ends with `(by <client name>)`.
+- Payloads: the recorder stores no payload for `server_id` `signalbox`, also when capture is on (section 6.4).
 - Gateway log: one `slog` line per call with client ID, tool, duration, and outcome. No arguments.
 
 ### 8.5 Profile editor UI
@@ -471,6 +487,8 @@ Profile editor, new section below the server list:
   - `Operate`: `Read, and start, stop, or restart servers and turn tools on or off.`
   - `Manage`: `Operate, and create, change, or delete servers, clients, and profiles. New servers run containers on the Docker host.`
 
+Settings, Data: change the payload capture hint from `Stores tool arguments and results in the database.` to `Stores tool arguments and results in the database. Profiles with Signalbox tools can read them.`
+
 ## 9. Tests
 
 Go:
@@ -480,7 +498,7 @@ Go:
 | `store` | Migration default `off` for existing profiles. CHECK rejects other values. Tokenless client row. Call name filter. |
 | `policy` | Each level gives the expected exposed names. The all-servers rule alone gives none. Level change changes the revision. Instructions line per level, before the server lines. Collision skip for a server with slug `signalbox`. |
 | `gateway` | `tools/list` per level (0, 7, 8, 12 tools). A `read` client calls a `manage` tool name: recorded `denied`. A Signalbox call is recorded with `server_id` `signalbox`. Level change sends one `list_changed`. Both eras. |
-| `api` (`systools_test.go`) | Snapshot of `tools/list`: names, titles, descriptions, annotations, input and output schemas; no `uint` formats; every string has `maxLength`. Happy path for each tool through `mcp.NewInMemoryTransports`. Schema failures (bad `since`, `limit` 0). Unknown and ambiguous identifiers return close matches. Page tokens: stable, rejected with other filters. `delete` and `revoke_token` without `confirm`: no store change. Self protection: each blocked case returns the error and changes nothing. Secret sentinel: a literal env value, a secret value, a token, and a call payload with a marker string; no output of any tool contains the marker. Validation parity: the same invalid body fails through HTTP and through `save_server` with the same field. Activity actor `client`. `control_server` wait: settled and timeout. |
+| `api` (`systools_test.go`) | Snapshot of `tools/list`: names, titles, descriptions, annotations, input and output schemas; no `uint` formats; every string has `maxLength`. Happy path for each tool through `mcp.NewInMemoryTransports`. Schema failures (bad `since`, `limit` 0). Unknown and ambiguous identifiers return close matches. Page tokens: stable, rejected with other filters. `delete` and `revoke_token` without `confirm`: no store change. Self protection: each blocked case returns the error and changes nothing. Secret sentinel: a literal env value, a secret value, and a token with a marker string; no output of any tool contains the marker. Payloads: capture off returns no payload fields and the capture hint; capture on returns `arguments` and `result` with `include_payloads` and `call_id`; calls from before capture show `not_captured`; list and `call_id` bounds cut fields and set `payload_truncated`; `include_payloads` with `limit` 11 fails the schema; a Signalbox tool call stores no payload, also with capture on. Validation parity: the same invalid body fails through HTTP and through `save_server` with the same field. Activity actor `client`. `control_server` wait: settled and timeout. |
 
 Table-driven cases with boundary values (`limit` 1 and maximum, `lines` 500, `since` `1m` and `9999d`) and invalid values.
 
@@ -494,13 +512,13 @@ Acceptance: add a case to the suite: a client on a `read` profile calls `signalb
 - To change a contract, add a new tool name and remove the old one one release later, with a note in the release notes.
 - `tools/list` snapshot tests detect accidental changes.
 
-## 11. Open decisions
+## 11. Decisions
 
-| Decision | Options | Recommendation |
+| Decision | Result | Reason |
 | --- | --- | --- |
-| Bind mounts in `save_server` | Allow; refuse | Refuse. A bind mount gives a container read access to host files, and the model chooses the image. The UI keeps bind mounts. |
-| Secret creation through tools | Write-only `create_secret`; none | None. The value would go into the model transcript and the provider logs. |
-| Client token in `save_client` | Return once; never | Never. The user creates the token in the UI. |
-| Call payloads in `search_calls` | Return when capture is on; never | Never. Payloads can hold user data and credentials. |
-| Number of levels | `read`/`manage`; `read`/`operate`/`manage` | Three levels plus `off` (section 3). |
-| `save_server` wait | Return at once; wait up to `wait_seconds` | Wait. One call gives the model the result ("ready with 12 tools" or the failure reason). |
+| Bind mounts in `save_server` | Refuse | A bind mount gives a container read access to host files, and the model chooses the image. The UI keeps bind mounts. |
+| Secret creation through tools | None | The value would go into the model transcript and the provider logs. |
+| Client token in `save_client` | Never returned | The user creates the token in the UI. |
+| Call payloads in `search_calls` | Returned when payload capture is on | A model can help debug failed calls only with the arguments and results. The admin controls capture. |
+| Number of levels | `off`, `read`, `operate`, `manage` | Section 3. |
+| `save_server` wait | Wait up to `wait_seconds` | One call gives the model the result ("ready with 12 tools" or the failure reason). |
