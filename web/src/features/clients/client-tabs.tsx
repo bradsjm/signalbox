@@ -22,6 +22,7 @@ import { ConnectPanel } from "@/features/connect/connect-panel";
 import { DestructiveCount, destructiveCount, ToolChips } from "@/features/profiles/tool-chips";
 import { useProfilePreview } from "@/features/profiles/use-profile-preview";
 import { agentLabel } from "@/lib/agent";
+import { SIGNALBOX_SERVER_ID, SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
 import { ClientForm } from "./client-form";
 
@@ -117,15 +118,16 @@ type ServerGroup = {
 
 /**
  * Groups exposed tool names by server. The exposed name of a tool is the server slug, the tool
- * name separator, and the tool name, so each listed tool maps back to its server exactly; a name
- * that no listed tool produces lands in `unknown`.
+ * name separator, and the tool name, so each listed tool maps back to its server exactly. A name
+ * with the prefix of the built-in Signalbox tools that no listed tool produces lands in
+ * `signalbox` without its prefix; any other name lands in `unknown`.
  */
 function groupTools(
   names: string[],
   servers: Server[],
   toolsByServer: ToolInfo[][],
   separator: string,
-): { groups: ServerGroup[]; unknown: string[] } {
+): { groups: ServerGroup[]; signalbox: string[]; unknown: string[] } {
   /** Server and tool of every exposed name that a listed tool produces. */
   const byName = new Map<string, { server: Server; tool: ToolInfo }>();
   servers.forEach((server, index) => {
@@ -136,14 +138,22 @@ function groupTools(
   });
   /** Groups by server ID, in the order of their first tool. */
   const groups = new Map<string, ServerGroup>();
+  /** Names of the built-in Signalbox tools, without their prefix. */
+  const signalbox: string[] = [];
   /** Names without a listed tool. */
   const unknown: string[] = [];
+  /** Prefix of the exposed names of the built-in Signalbox tools. */
+  const signalboxPrefix = `${SIGNALBOX_SERVER_ID}${separator}`;
   /** One exposed name. */
   for (const name of names) {
     /** Server and tool of the name, if a listed tool produces it. */
     const match = byName.get(name);
     if (!match) {
-      unknown.push(name);
+      if (name.startsWith(signalboxPrefix)) {
+        signalbox.push(name.slice(signalboxPrefix.length));
+      } else {
+        unknown.push(name);
+      }
       continue;
     }
     /** Group of the server so far. */
@@ -155,6 +165,7 @@ function groupTools(
     groups: [...groups.values()].sort((a, b) =>
       a.server.displayName.localeCompare(b.server.displayName),
     ),
+    signalbox,
     unknown,
   };
 }
@@ -199,6 +210,8 @@ export function ClientAccessTab({ client }: ClientTabProps) {
   const required = [profile, preview, servers, settings, ...capabilities.failed];
   /** Number of exposed tools. */
   const total = preview.data?.tools?.length ?? 0;
+  /** Number of servers with exposed tools; the built-in Signalbox tools count as one. */
+  const serverCount = grouped ? grouped.groups.length + (grouped.signalbox.length > 0 ? 1 : 0) : 0;
   return (
     <section className="grid grid-cols-1 gap-5" aria-labelledby="client-access-heading">
       <h2 id="client-access-heading" className="sr-only">
@@ -216,8 +229,8 @@ export function ClientAccessTab({ client }: ClientTabProps) {
           </Link>
           {grouped ? (
             <span className="text-muted-foreground tabular-nums">
-              {total} {total === 1 ? "tool" : "tools"} on {grouped.groups.length}{" "}
-              {grouped.groups.length === 1 ? "server" : "servers"}
+              {total} {total === 1 ? "tool" : "tools"} on {serverCount}{" "}
+              {serverCount === 1 ? "server" : "servers"}
             </span>
           ) : null}
         </p>
@@ -267,6 +280,29 @@ export function ClientAccessTab({ client }: ClientTabProps) {
               </ul>
             </section>
           ))}
+          {grouped.signalbox.length > 0 ? (
+            <section aria-labelledby="access-signalbox" className="grid min-w-0 gap-1.5">
+              <div className="flex items-baseline gap-2 px-1">
+                {/* The built-in tools have no server page, so the heading is not a link. */}
+                <h3 id="access-signalbox" className="sb-heading">
+                  {SIGNALBOX_SERVER_NAME}
+                </h3>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {grouped.signalbox.length} {grouped.signalbox.length === 1 ? "tool" : "tools"}
+                </span>
+              </div>
+              <ul className="sb-inset-group m-0">
+                {grouped.signalbox.map((name) => (
+                  <li
+                    key={name}
+                    className="sb-inset-row flex min-h-9 items-center px-3.5 py-1.5 font-mono text-xs break-all"
+                  >
+                    {name}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {grouped.unknown.length > 0 ? (
             <section aria-labelledby="access-unknown" className="grid min-w-0 gap-1.5">
               <h3 id="access-unknown" className="sb-heading px-1">

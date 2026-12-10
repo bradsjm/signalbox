@@ -12,9 +12,16 @@ import { SubjectActivity } from "@/components/activity-list";
 import { DetailHeader, DetailHeaderSkeleton } from "@/components/detail-header";
 import { LoadError } from "@/components/load-error";
 import { PresenceDot } from "@/components/presence-dot";
+import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { type ClientAction, ClientActionDialogs } from "@/features/clients/client-action-dialogs";
+import {
+  type ClientAction,
+  ClientActionDialogs,
+  hasNoToken,
+  NoTokenBadge,
+  useIssueToken,
+} from "@/features/clients/client-action-dialogs";
 import {
   ClientAccessTab,
   ClientConnectTab,
@@ -69,6 +76,8 @@ function ClientPage() {
   const presence = useLive((state) => state.clients[clientId]?.presence);
   /** Action whose confirmation is open: rotate token or delete. */
   const [confirming, setConfirming] = useState<ClientAction>();
+  /** Token issuer of the Create token button, with its token dialog. */
+  const tokens = useIssueToken();
 
   if (client.error instanceof ApiError && client.error.status === 404) {
     return (
@@ -88,6 +97,8 @@ function ClientPage() {
   const data = client.data;
   /** True for the built-in anonymous client, which has no token to rotate and cannot be deleted. */
   const anonymous = data.id === ANONYMOUS_CLIENT_ID;
+  /** True for a client without a token, which gets Create token instead of Rotate token. */
+  const tokenless = hasNoToken(data);
   return (
     <div className="grid grid-cols-1 gap-5">
       <DetailHeader
@@ -95,7 +106,24 @@ function ClientPage() {
         backLabel="Clients"
         title={data.name}
         subtitle={data.tokenPrefix ? `${data.tokenPrefix}…` : undefined}
-        status={<PresenceDot presence={presence} />}
+        status={
+          <>
+            <PresenceDot presence={presence} />
+            {tokenless ? <NoTokenBadge /> : null}
+          </>
+        }
+        actions={
+          tokenless ? (
+            <Button
+              type="button"
+              disabled={tokens.pendingId !== undefined}
+              onClick={() => void tokens.issue(data, "Creating the token")}
+            >
+              <KeyRound aria-hidden="true" />
+              Create token
+            </Button>
+          ) : undefined
+        }
         menuLabel={`More actions for ${data.name}`}
         menu={
           <>
@@ -112,10 +140,12 @@ function ClientPage() {
             </DropdownMenuItem>
             {anonymous ? null : (
               <>
-                <DropdownMenuItem onSelect={() => setConfirming("rotate")}>
-                  <KeyRound aria-hidden="true" />
-                  Rotate token
-                </DropdownMenuItem>
+                {tokenless ? null : (
+                  <DropdownMenuItem onSelect={() => setConfirming("rotate")}>
+                    <KeyRound aria-hidden="true" />
+                    Rotate token
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={() => setConfirming("delete")}>
                   <Trash2 aria-hidden="true" />
@@ -160,6 +190,7 @@ function ClientPage() {
           <SubjectActivity subjectId={data.id} />
         </TabsContent>
       </Tabs>
+      {tokens.dialog}
       <ClientActionDialogs
         client={data}
         action={confirming}

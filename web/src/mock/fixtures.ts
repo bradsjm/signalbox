@@ -1118,15 +1118,29 @@ export function typicalInstall(now: number): MockSeed {
     ] as const
   )
     .toSorted((a, b) => a[0] - b[0])
-    .map(([age, type, subjectType, subjectId, summary], index) => ({
-      id: `01JQ8M3S0GACTIVITY${String(index).padStart(8, "0")}`,
-      at: ago(age),
-      actor: "admin",
-      type,
-      subjectType,
-      subjectId,
-      summary,
-    }));
+    .map(
+      ([age, type, subjectType, subjectId, summary], index): ActivityEvent => ({
+        id: `01JQ8M3S0GACTIVITY${String(index).padStart(8, "0")}`,
+        at: ago(age),
+        actor: "admin",
+        type,
+        subjectType,
+        subjectId,
+        summary,
+      }),
+    )
+    .concat({
+      // A client created the Release bot through the Signalbox tools, so the event has actor
+      // `client` and the gateway names the client at the end of the summary.
+      id: "01JQ8M3S0GACTIVITYSYSTOOL1",
+      at: ago(2 * DAY),
+      actor: "client",
+      type: "client.created",
+      subjectType: "client",
+      subjectId: "01JQ8M3S0GCLIENTRELEASE00",
+      summary: "Client Release bot created (by Claude Code (laptop))",
+    })
+    .toSorted((a, b) => b.at.localeCompare(a.at));
 
   return {
     servers,

@@ -1,5 +1,6 @@
 import type { CallRecord } from "@/api/gen/signalbox";
 import type { CodeLanguage } from "@/components/code-block";
+import { SIGNALBOX_SERVER_ID } from "@/lib/server-names";
 
 /** Display form of one captured payload part: the arguments or the result of a call. */
 export type PayloadPartView = {
@@ -31,9 +32,6 @@ export function payloadPartView(part: unknown, truncated: boolean): PayloadPartV
 
 /** Outcomes of calls that the gateway refuses before routing; they never store a payload. */
 const REFUSED_OUTCOMES = new Set(["denied", "unknown"]);
-
-/** Server ID of the built-in Signalbox tools, whose calls never store a payload. */
-const SIGNALBOX_SERVER_ID = "signalbox";
 
 /**
  * Reports whether the drawer states that payload capture was off for a call. That is true for a

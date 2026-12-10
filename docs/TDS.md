@@ -1195,6 +1195,7 @@ Purpose: show which clients use which servers and tools, live.
 - If the live connection is `Offline`, a banner says "Live data stopped. Reconnecting..." with a "Reconnect" button.
 - Client node: client name, agent labels (for example "Claude Code 2.4"), presence dot, era badge (`modern` or `legacy`).
 - Server node: icon, display name, kind icon, state pill, tool count.
+- Signalbox node: the built-in Signalbox tools (section 5.11) take the first server row while a shown client's profile has a level other than `off`, or a shown client called them in the window. The node shows the brand mark, "Signalbox", and "Built-in tools". A profile level other than `off` gives the client a baseline edge to it. The side panel of the node has no server link, because no server page exists for it. The server filter lists "Signalbox" last.
 - Edge: width scales with calls per minute. The edge is dashed and animated while a call is in flight. A pulse runs once for each finished call, with a maximum of 4 pulses per second on an edge. Red marks an edge with errors in the last minute.
 - Hover on an edge: calls, errors, p95, last tool, last call time.
 - Select a node or an edge: a side panel shows details, per-tool call counts on that path, and recent calls, with links to the client page or server page.
@@ -1264,12 +1265,13 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 
 #### 6.4.6 Clients
 
-- Grid: name, profile, token prefix ("No token" for a client that a Signalbox tool created, section 5.11.5), presence, agent labels, era, last seen, calls 24 h.
+- Grid: name, profile, token prefix, presence, agent labels, era, last seen, calls 24 h. A client without a token (created by a Signalbox tool, section 5.11.5) shows "No token" in the token column with a "Create token" icon button; the row menu has "Create token" in place of "Rotate token".
+- Create token: calls `rotate-client-token` with no confirmation, because no token stops working. The token dialog with the "Connect" panel follows, as after a rotation. The client page shows a "No token" badge beside the presence and a "Create token" button in the header.
 - "New client" dialog: name, description, profile. On create, a second dialog shows the token once and the "Connect" panel.
 - Connect panel: a permanent "Connect" tab on the client page, and the dialog after create or rotation. After the dialog closes, snippets show `<YOUR_TOKEN>`. A toggle selects "Include token" or "Use environment variable". The dialog shows "Waiting for the first request...", which changes to the agent label and era when the `client.seen` event arrives. Snippets: copyable setup snippets for Claude Code (`.mcp.json` or `claude mcp add --transport http ... --header`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), and a generic HTTP client, plus steps for a Claude Desktop custom connector ("Request headers"). All five clients accept a static `Authorization: Bearer` header (M0 spike 4). The gateway generates each snippet from a template with the endpoint URL and token. The templates live in code and need a check against each client release.
 - Client detail tabs:
   - Overview: presence, agent label with version, era, last seen, open legacy sessions. The gateway records the client protocol version and source IP (section 5.6.3); behind a reverse proxy the source IP is the proxy address. The Overview shows them after the era.
-  - Access: the exposed tool list from the profile, with a link to the profile editor.
+  - Access: the exposed tool list from the profile, with a link to the profile editor. The Signalbox tools of the profile level show in a "Signalbox" group without a server link.
   - Usage: calls by server and by tool over time.
   - Activity: activity events for this client.
 - Token rotation: the confirmation text is "Rotate token? The current token stops working immediately."
@@ -1291,13 +1293,14 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 - One row per server, collapsed by default: a disclosure with the server icon, name, and access summary, and an Off / Selected / All scope control (rules in section 5.5.2). Only the All summary says "new tools included". The summary counts the included destructive tools in the warning tone. Choosing Selected opens the tool list; from All it keeps every current tool as a tool rule. Each tool row has a switch, a warning dot for a destructive tool, its description, and its annotations as text. The presets of a server follow its tools as rows with the annotations of their base tool and the note "Preset of <tool>"; a switch writes a tool rule with the preset name. The tool name lines up with the server name. Search and annotation filters open every server with a match. "Select all read-only" adds every tool with the read-only annotation as tool rules. A server with no tools offers only Off and All and shows "No tools, N resources".
 - Saving a profile with connected clients shows "Connected clients reconnect to get the new tools." only when legacy sessions or listen streams exist.
 - Summary: tool count, estimated context tokens of the tool definitions (characters divided by 4), and the clients that use the profile. mcpx has a similar estimator (`services/tool-token-estimator.ts`).
-- Section "Signalbox tools" below the server list: the level control with its hints (section 5.11.7). The summary counts the Signalbox tools of the level.
+- Section "Signalbox tools" below the server list: one "Access level" row with the segmented control Off, Read, Operate, Manage and the hint of the selected level (section 5.11.7); Off has no hint. The editor sends the level in the preview and the save body, because the API sets an omitted level to `off`. The summary counts the Signalbox tools of the level.
 
 #### 6.4.8 Activity
 
 - Two tabs: "Tool calls" (from `/calls`) and "System events" (from `/activity`). Each tab reads one table, so paging stays simple.
 - Streaming table (Dockhand pattern): time (monospace), type icon, actor, subject, summary, outcome.
-- Filters: client, server, outcome, and time range on "Tool calls"; type and time range on "System events". The type "Configuration" lists actor `admin`, and "Lifecycle" lists actor `system` (server state events).
+- Filters: client, server, outcome, and time range on "Tool calls"; type and time range on "System events". The type "Configuration" lists actor `admin`, and "Lifecycle" lists actor `system` (server state events). The server filter ends with "Signalbox" for calls of the built-in Signalbox tools (server ID `signalbox`).
+- The Server column and the call drawer show the server ID `signalbox` as "Signalbox", as plain text with no server link and no "Server logs" link. The Actor column shows actor `client` (a change through the Signalbox tools) as "Client".
 - "Stream" toggle. When the user scrolls away from the top, the table pauses and shows "N new events".
 - The details drawer for a call shows client, agent, server, tool, start time, duration, outcome, and error. When the call has a stored payload (`hasPayload`), the drawer fetches the record by ID (`GET /calls/{id}`) and shows two read-only JSON views, "Arguments" and "Result", each with a copy button. A part that the recorder cut shows as its raw JSON text with wrapped lines and the note "Truncated at 64 KiB." under it. A call without a payload shows "Payload capture was off for this call." only when payload capture is on now and the call is not denied, unknown, or a call to the built-in Signalbox tools (these never store a payload). List requests return `hasPayload` but never the payload.
 

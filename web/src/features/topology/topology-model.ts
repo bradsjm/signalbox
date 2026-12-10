@@ -1,6 +1,7 @@
 import type { Edge, Node } from "@xyflow/react";
 import type { Client, EdgeLive, Profile, Server, ToolEdgeLive } from "@/api/gen/signalbox";
 import { rulesToTree } from "@/features/profiles/profile-rules";
+import { SIGNALBOX_SERVER_ID, SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { edgeKey, type LiveState } from "@/live/live-state";
 
 /** Time window of the call counters on the graph. */
@@ -88,8 +89,10 @@ export type ServerNodeData = {
   state: string;
   /** Health flag. */
   healthy: boolean;
-  /** Number of tools that the server lists. */
+  /** Number of tools that the server lists; 0 for the built-in Signalbox tools, whose count depends on the profile. */
   tools: number;
+  /** True for the built-in Signalbox tools, which have no server page. */
+  builtIn: boolean;
 };
 
 /** Data of a tool node. */
@@ -165,6 +168,18 @@ export type TopologySelection =
 /** No-call pulse list that all edges without pulses share. */
 const NO_PULSES: number[] = [];
 
+/** Server node data of the built-in Signalbox tools; the gateway serves them, so they are always ready. */
+const SIGNALBOX_NODE: ServerNodeData = {
+  serverId: SIGNALBOX_SERVER_ID,
+  name: SIGNALBOX_SERVER_NAME,
+  icon: "",
+  kind: "builtin",
+  state: "Ready",
+  healthy: true,
+  tools: 0,
+  builtIn: true,
+};
+
 /** Returns the stroke width of an edge: 1 plus the base-2 logarithm of the calls per minute, at most 7. */
 export function strokeWidth(callsPerMinute: number): number {
   return 1 + Math.min(6, Math.log2(1 + callsPerMinute));
@@ -226,17 +241,55 @@ function rowY(index: number): number {
 /**
  * Builds the nodes and edges of the topology graph. One edge joins each client to each server
  * that its profile allows, plus each live edge with calls in the window. Live entries for a
- * client or server that is not in the lists are ignored.
+ * client or server that is not in the lists are ignored. The built-in Signalbox tools take the
+ * first server row while a shown client's profile has a Signalbox tools level other than `off`
+ * or a shown client called them in the window; that profile level allows the route.
  */
 export function buildTopology(input: TopologyInput): Topology {
   /** Clients that pass the filter, sorted by name. */
   const clients = input.clients
     .filter((client) => !input.clientId || client.id === input.clientId)
     .sort((a, b) => a.name.localeCompare(b.name));
-  /** Servers that pass the filter, sorted by display name. */
-  const servers = input.servers
+  /** IDs of the shown clients. */
+  const clientIds = new Set(clients.map((client) => client.id));
+  /** Listed servers that pass the filter, sorted by display name. */
+  const listed = input.servers
     .filter((server) => !input.serverId || server.id === input.serverId)
     .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  /** IDs of the shown clients whose profile allows the Signalbox tools. */
+  const signalboxUsers = new Set(
+    clients
+      .filter(
+        (client) =>
+          (input.profiles.find((profile) => profile.id === client.profileId)?.signalboxTools ??
+            "off") !== "off",
+      )
+      .map((client) => client.id),
+  );
+  /** True when the Signalbox tools pass the server filter and a shown client may use or used them. */
+  const signalboxShown =
+    (!input.serverId || input.serverId === SIGNALBOX_SERVER_ID) &&
+    (signalboxUsers.size > 0 ||
+      Object.values(input.live.edges).some(
+        (live) =>
+          live.serverId === SIGNALBOX_SERVER_ID &&
+          clientIds.has(live.clientId) &&
+          counters(live, input.window).calls > 0,
+      ));
+  /** Server column: the built-in Signalbox tools first when shown, then the listed servers. */
+  const servers: ServerNodeData[] = [
+    ...(signalboxShown ? [SIGNALBOX_NODE] : []),
+    ...listed.map((server) => ({
+      serverId: server.id,
+      name: server.displayName,
+      icon: server.icon,
+      kind: server.spec.kind,
+      state: input.live.servers[server.id]?.state ?? server.status.state,
+      healthy: input.live.servers[server.id]?.healthy ?? server.status.healthy,
+      tools: server.capabilities.tools,
+      builtIn: false,
+    })),
+  ];
   /** Client nodes. */
   const clientNodes: TopologyNode[] = clients.map((client, index) => {
     /** Live facts of the client. */
@@ -263,7 +316,7 @@ export function buildTopology(input: TopologyInput): Topology {
   });
   /** Server nodes. */
   const serverNodes: TopologyNode[] = servers.map((server, index) => ({
-    id: `server:${server.id}`,
+    id: `server:${server.serverId}`,
     type: "server",
     position: { x: COLUMN_X.server, y: rowY(index) },
     width: NODE_WIDTH,
@@ -271,16 +324,8 @@ export function buildTopology(input: TopologyInput): Topology {
     draggable: false,
     focusable: false,
     ariaRole: "group",
-    ariaLabel: `Server ${server.displayName}`,
-    data: {
-      serverId: server.id,
-      name: server.displayName,
-      icon: server.icon,
-      kind: server.spec.kind,
-      state: input.live.servers[server.id]?.state ?? server.status.state,
-      healthy: input.live.servers[server.id]?.healthy ?? server.status.healthy,
-      tools: server.capabilities.tools,
-    },
+    ariaLabel: `Server ${server.name}`,
+    data: server,
   }));
 
   /** Edges by `clientId|serverId`, so a route that is both allowed and live appears once. */
@@ -307,7 +352,7 @@ export function buildTopology(input: TopologyInput): Topology {
         clientId,
         clientName: clients.find((client) => client.id === clientId)?.name ?? clientId,
         serverId,
-        serverName: servers.find((server) => server.id === serverId)?.displayName ?? serverId,
+        serverName: servers.find((server) => server.serverId === serverId)?.name ?? serverId,
         tool: "",
         calls,
         errors,
@@ -324,12 +369,13 @@ export function buildTopology(input: TopologyInput): Topology {
     });
   };
   /** IDs of the shown servers. */
-  const serverIds = new Set(servers.map((server) => server.id));
-  /** IDs of the shown clients. */
-  const clientIds = new Set(clients.map((client) => client.id));
+  const serverIds = new Set(servers.map((server) => server.serverId));
   for (const client of clients) {
-    for (const serverId of allowedServers(client, input.profiles, servers)) {
+    for (const serverId of allowedServers(client, input.profiles, listed)) {
       addRoute(client.id, serverId);
+    }
+    if (signalboxShown && signalboxUsers.has(client.id)) {
+      addRoute(client.id, SIGNALBOX_SERVER_ID);
     }
   }
   for (const live of Object.values(input.live.edges)) {
@@ -344,7 +390,7 @@ export function buildTopology(input: TopologyInput): Topology {
   placeLabels(
     [...routes.values()],
     (id) => clients.findIndex((client) => client.id === id),
-    (id) => servers.findIndex((server) => server.id === id),
+    (id) => servers.findIndex((server) => server.serverId === id),
   );
 
   /** Tool nodes and their edges for the server in `toolsOf`. */
@@ -425,12 +471,12 @@ function placeLabels(
  */
 function buildTools(
   input: TopologyInput,
-  servers: Server[],
+  servers: ServerNodeData[],
   clientIds: Set<string>,
 ): { nodes: TopologyNode[]; edges: TopologyEdge[] } {
   /** Server of the tool column. */
   const serverId = input.toolsOf;
-  if (!serverId || !servers.some((server) => server.id === serverId)) {
+  if (!serverId || !servers.some((server) => server.serverId === serverId)) {
     return { nodes: [], edges: [] };
   }
   /** Summed counters by tool name. */
@@ -446,7 +492,7 @@ function buildTools(
       clientId: "",
       clientName: "",
       serverId,
-      serverName: servers.find((server) => server.id === serverId)?.displayName ?? serverId,
+      serverName: servers.find((server) => server.serverId === serverId)?.name ?? serverId,
       tool: live.tool,
       calls: 0,
       errors: 0,

@@ -2,12 +2,16 @@
 // fails, and the activity log records it as `denied` with the client and the exposed tool name.
 // A parameter preset created on the Tools tab stores its fixed value with its JSON type, shows as
 // a tool of its server in the profile editor, and its rule adds the preset tool to the preview.
+// The Signalbox tools level Read of the profile editor adds the 7 read tools to the preview count,
+// saves with the profile, and lets a client of the profile call `signalbox__status` (TDS 5.11).
 // Defect it catches: a profile editor that saves wrong rules, a gateway that leaks tools of other
 // profiles, a denied call that is allowed or not recorded, a preset form that sends a number as a
-// string, or a profile editor that does not list presets or writes no rule for them.
-// Why no stronger test covers it: Go tests cover profile views, presets, and denial without the UI,
-// and Vitest covers the preset form model without the API; only this test builds the profile,
-// client, and preset through the UI and checks the result through the API and MCP.
+// string, a profile editor that does not list presets or writes no rule for them, or a profile
+// editor that previews or saves another Signalbox tools level than the selected one.
+// Why no stronger test covers it: Go tests cover profile views, presets, denial, and the Signalbox
+// tools without the UI, and Vitest covers the preset form model without the API; only this test
+// builds the profile, client, preset, and level through the UI and checks the result through the
+// API and MCP.
 import { expect, test } from "@playwright/test";
 import { LIMITED, login, SERVERS } from "./data";
 import { McpSession } from "./mcp";
@@ -22,6 +26,7 @@ type ApiProfile = {
   id: string;
   name: string;
   rules: { kind: string; serverId?: string; toolName?: string }[];
+  signalboxTools: string;
 };
 
 /** One client as the API lists it. */
@@ -35,6 +40,20 @@ type ApiPreset = { toolName: string; name: string; arguments: Record<string, unk
 
 /** Name of the preset that this spec creates on the `slow` tool of the remote server. */
 const PRESET = "slow_short";
+
+/** Name of the client that calls the Signalbox tools with the Limited profile. */
+const SIGNALBOX_CLIENT = "e2e-signalbox";
+
+/** Signalbox tools of the level Read, without the `signalbox__` prefix (TDS 5.11.1). */
+const READ_TOOLS = [
+  "status",
+  "list_servers",
+  "read_server_logs",
+  "search_calls",
+  "list_activity",
+  "list_clients",
+  "list_profiles",
+];
 
 test("a client sees only its profile tools and a denied call is recorded", async ({ page }) => {
   await login(page);
@@ -149,4 +168,76 @@ test("a preset is a tool of its server in the profile editor and in the profile 
     `${SERVERS.remote.slug}__${SERVERS.remote.tool}`,
     `${SERVERS.remote.slug}__${PRESET}`,
   ]);
+});
+
+test("the Signalbox tools level Read adds its tools to the preview and serves them on /mcp", async ({
+  page,
+}) => {
+  await login(page);
+  const profiles = (await (await page.request.get("/api/v1/profiles")).json()) as ApiProfile[];
+  const limited = profiles.find((profile) => profile.name === LIMITED.profile);
+  expect(limited?.signalboxTools).toBe("off");
+
+  // The stored Limited profile exposes the remote echo tool only; Read adds the 7 read tools.
+  await page.goto(`/profiles/${limited?.id}`);
+  const count = page.getByTestId("profile-tool-count");
+  await expect(count).toHaveAttribute("data-count", "1");
+  const previewed = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/v1/profiles/${limited?.id}/preview`) &&
+      (response.request().postData() ?? "").includes('"signalboxTools":"read"'),
+  );
+  // The segment of a level is the radio beside the hidden input with the level value.
+  const read = page.locator('#profile-signalbox-tools [role="radio"]:has(+ input[value="read"])');
+  await read.click();
+  await expect(read).toBeChecked();
+  const preview = (await (await previewed).json()) as { tools: string[] };
+  expect(preview.tools.filter((name) => name.startsWith("signalbox__")).sort()).toEqual(
+    READ_TOOLS.map((name) => `signalbox__${name}`).sort(),
+  );
+  await expect(count).toHaveAttribute("data-count", "8");
+
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/v1/profiles/${limited?.id}`) &&
+      response.request().method() === "PUT",
+  );
+  await page.locator('form button[type="submit"]').click();
+  expect((await saved).ok()).toBe(true);
+  const stored = (await (
+    await page.request.get(`/api/v1/profiles/${limited?.id}`)
+  ).json()) as ApiProfile;
+  expect(stored.signalboxTools).toBe("read");
+  expect(stored.rules).toEqual(limited?.rules);
+
+  // A client of its own with the Limited profile, so its call list holds only this test's call.
+  const created = await page.request.post("/api/v1/clients", {
+    data: { name: SIGNALBOX_CLIENT, description: "", profileId: limited?.id },
+  });
+  expect(created.ok()).toBe(true);
+  const { id: clientId, token } = (await created.json()) as { id: string; token: string };
+
+  const session = new McpSession(new URL("/mcp", page.url()).toString(), token);
+  expect((await session.initialize()).error).toBeUndefined();
+  expect(
+    (await session.listToolNames()).filter((name) => name.startsWith("signalbox__")).sort(),
+  ).toEqual(READ_TOOLS.map((name) => `signalbox__${name}`).sort());
+  const status = await session.callTool("signalbox__status", {});
+  expect(status.error).toBeUndefined();
+  expect(status.result?.isError).not.toBe(true);
+  // The status window defaults to 1h (TDS 5.11.4).
+  expect((status.result?.structuredContent as { window?: string } | undefined)?.window).toBe("1h");
+
+  await expect
+    .poll(
+      async () => {
+        const response = await page.request.get(
+          `/api/v1/calls?clientId=${clientId}&serverId=signalbox`,
+        );
+        const page1 = (await response.json()) as { items: ApiCall[] };
+        return page1.items.map((call) => ({ name: call.name, outcome: call.outcome }));
+      },
+      { timeout: 15_000 },
+    )
+    .toEqual([{ name: "signalbox__status", outcome: "ok" }]);
 });

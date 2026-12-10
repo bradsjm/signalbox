@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Cpu, User } from "lucide-react";
+import { Bot, Cpu, User } from "lucide-react";
 import type { Ref } from "react";
 import { type ActivityEvent, listActivity } from "@/api/gen/signalbox";
 import { FeedTable } from "@/components/feed-table";
@@ -8,10 +8,14 @@ import { LoadMore } from "@/components/load-more";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatClock, formatDateTime } from "@/lib/format";
 
-/** Visible label and icon of each event actor; any other actor shows its raw value with the gateway icon. */
+/**
+ * Visible label and icon of each event actor; any other actor shows its raw value with the gateway
+ * icon. Actor `client` is a client that used the Signalbox tools; the summary names the client.
+ */
 const ACTORS: Record<string, { label: string; icon: typeof User }> = {
   admin: { label: "Admin", icon: User },
   system: { label: "Gateway", icon: Cpu },
+  client: { label: "Client", icon: Bot },
 };
 
 /** Props of `ActivityTable`. */

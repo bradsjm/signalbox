@@ -23,6 +23,7 @@ import { CallsFeed } from "@/features/activity/calls-feed";
 import { EventsFeed, type EventType } from "@/features/activity/events-feed";
 import { type ActivityRange, RANGES } from "@/features/activity/range";
 import { visibleClients } from "@/features/clients/visible-clients";
+import { SIGNALBOX_SERVER_ID, SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { oneOf, optional, text } from "@/routes/-search";
 
 /** Value of the filter selects that stands for no filter. */
@@ -163,6 +164,8 @@ function ActivityPage() {
                     {server.displayName}
                   </SelectItem>
                 ))}
+                {/* Calls of the built-in Signalbox tools carry this server ID. */}
+                <SelectItem value={SIGNALBOX_SERVER_ID}>{SIGNALBOX_SERVER_NAME}</SelectItem>
               </SelectContent>
             </Select>
             <Select

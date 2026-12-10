@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agentLabel } from "@/lib/agent";
 import { formatDateTime, formatLatency } from "@/lib/format";
+import { SIGNALBOX_SERVER_ID } from "@/lib/server-names";
 import { payloadPartView, showsCaptureOffNotice } from "./call-payload";
 
 /** Props of `CallDetailsSheet`. */
@@ -231,8 +232,11 @@ export function CallDetailsSheet({
         ["Era", <EraBadge key="era" era={call.era} />],
         [
           "Server",
-          // A denied or unknown call has no server, so the row shows a hyphen and no link.
-          call.serverId ? (
+          // A denied or unknown call has no server, so the row shows a hyphen and no link. The
+          // built-in Signalbox tools have no server page, so their name is plain text.
+          call.serverId === SIGNALBOX_SERVER_ID ? (
+            <span key="server">{serverName}</span>
+          ) : call.serverId ? (
             <Link
               key="server"
               to="/servers/$serverId"
@@ -269,9 +273,9 @@ export function CallDetailsSheet({
       ]
     : [];
 
-  /** Link to the Logs tab of the server, for an outcome that the server caused. */
+  /** Link to the Logs tab of the server, for an outcome that the server caused; the built-in Signalbox tools have no logs. */
   const logsLink =
-    call?.serverId && SERVER_FAULTS.has(call.outcome) ? (
+    call?.serverId && call.serverId !== SIGNALBOX_SERVER_ID && SERVER_FAULTS.has(call.outcome) ? (
       <Link
         to="/servers/$serverId"
         params={{ serverId: call.serverId }}

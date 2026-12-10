@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/sheet";
 import { agentLabel } from "@/lib/agent";
 import { formatClock } from "@/lib/format";
+import { SIGNALBOX_SERVER_ID, serverNames } from "@/lib/server-names";
 import type { LiveState } from "@/live/live-state";
 import { counters, type TopologySelection, type TopologyWindow } from "./topology-model";
 
@@ -51,16 +52,21 @@ export function TopologyPanel({
     (candidate) =>
       selection !== undefined && selection.kind !== "server" && candidate.id === selection.clientId,
   );
-  /** Server of the selection, if any. */
-  const server = servers.find(
-    (candidate) =>
-      selection !== undefined && selection.kind !== "client" && candidate.id === selection.serverId,
-  );
+  /** Server ID of the selection, if any; it can be the built-in Signalbox tools, which no listed server has. */
+  const serverId = selection !== undefined && selection.kind !== "client" ? selection.serverId : "";
+  /** Listed server of the selection, if any. */
+  const server = servers.find((candidate) => candidate.id === serverId);
+  /** Display name of each server by ID, with the built-in Signalbox tools. */
+  const names = useMemo(() => serverNames(servers), [servers]);
+  /** Display name of the selected server, or empty without one. */
+  const serverName = names.get(serverId) ?? "";
+  /** True when the built-in Signalbox tools are selected; they have no server page and no state. */
+  const signalbox = serverId === SIGNALBOX_SERVER_ID;
   /** Tool call counts on the selected path, most calls first, and the newest calls of the path. */
   const { tools, calls } = useMemo(() => {
     /** True when a record belongs to the selected path. */
-    const matches = (clientId: string, serverId: string): boolean =>
-      (!client || client.id === clientId) && (!server || server.id === serverId);
+    const matches = (clientId: string, recordServerId: string): boolean =>
+      (!client || client.id === clientId) && (!serverName || serverId === recordServerId);
     return {
       tools: Object.values(live.toolEdges)
         .filter((edge) => matches(edge.clientId, edge.serverId))
@@ -70,9 +76,7 @@ export function TopologyPanel({
             (client
               ? ""
               : `${clients.find((c) => c.id === edge.clientId)?.name ?? edge.clientId}: `) +
-            (server
-              ? ""
-              : `${servers.find((s) => s.id === edge.serverId)?.displayName ?? edge.serverId} / `) +
+            (serverName ? "" : `${names.get(edge.serverId) ?? edge.serverId} / `) +
             edge.tool,
           calls: counters(edge, window).calls,
         }))
@@ -82,7 +86,7 @@ export function TopologyPanel({
         .filter((call) => matches(call.clientId, call.serverId))
         .slice(0, PANEL_CALLS),
     };
-  }, [client, server, clients, servers, live.toolEdges, live.recentCalls, window]);
+  }, [client, serverId, serverName, clients, names, live.toolEdges, live.recentCalls, window]);
   /** Live facts of the client. */
   const clientLive = client ? live.clients[client.id] : undefined;
   /** Live facts of the server. */
@@ -93,15 +97,17 @@ export function TopologyPanel({
         <SheetHeader>
           <SheetTitle>
             {selection?.kind === "edge"
-              ? `${client?.name ?? ""} to ${server?.displayName ?? ""}`
-              : (client?.name ?? server?.displayName ?? "Details")}
+              ? `${client?.name ?? ""} to ${serverName}`
+              : (client?.name ?? (serverName || "Details"))}
           </SheetTitle>
           <SheetDescription>
             {selection?.kind === "edge"
               ? "Route from a client to a server."
               : selection?.kind === "client"
                 ? "Client"
-                : "Server"}
+                : signalbox
+                  ? "Built-in tools"
+                  : "Server"}
           </SheetDescription>
         </SheetHeader>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-4 pb-4">

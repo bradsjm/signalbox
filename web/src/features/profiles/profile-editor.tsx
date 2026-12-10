@@ -12,6 +12,7 @@ import {
   getListProfilesQueryKey,
   getListToolPresetsQueryOptions,
   type Profile,
+  type ProfileSignalboxTools,
   type Server,
   type ToolInfo,
   useCreateProfile,
@@ -41,6 +42,7 @@ import {
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { BudgetMeter, type MeterTone } from "@/components/ui/meter";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { compactCount } from "@/lib/format";
@@ -48,6 +50,7 @@ import { useDebounced } from "@/lib/use-debounced";
 import { zodCheck } from "@/lib/zod-check";
 import { DEFAULT_PROFILE_ID } from "../clients/client-form";
 import { visibleClients } from "../clients/visible-clients";
+import { InsetField } from "../settings/inset-rows";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
 import { type ProfileTree, pruneTree, rulesToTree, treeToRules } from "./profile-rules";
 import { ProfileTreeEditor, type TreeNode, type TreeTool } from "./profile-tree";
@@ -56,12 +59,37 @@ import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
 /** Milliseconds that the summary waits after the last tree change before it asks the API. */
 const PREVIEW_DEBOUNCE_MS = 300;
 
+/** Signalbox tools levels in the order of the level control, each with its hint (TDS 5.11.7). */
+const SIGNALBOX_LEVELS: (SegmentedOption<ProfileSignalboxTools> & {
+  /** Hint under the label while the level is selected; empty for Off. */
+  hint: string;
+})[] = [
+  { value: "off", label: "Off", hint: "" },
+  {
+    value: "read",
+    label: "Read",
+    hint: "Server state and logs, calls, activity, clients, and profiles.",
+  },
+  {
+    value: "operate",
+    label: "Operate",
+    hint: "Read, and start, stop, or restart servers and turn tools on or off.",
+  },
+  {
+    value: "manage",
+    label: "Manage",
+    hint: "Operate, and create, change, or delete servers, clients, and profiles. New servers run containers on the Docker host.",
+  },
+];
+
 /** Props of `SummaryCard`. */
 type SummaryCardProps = {
   /** ID of an existing profile; the preview does not save the rules. */
   profileId: string;
   /** Rules to preview. */
   rules: ReturnType<typeof treeToRules>;
+  /** Signalbox tools level to preview; the count and the token estimate include its tools. */
+  signalboxTools: ProfileSignalboxTools;
   /** Clients that use the profile. */
   clients: Client[];
 };
@@ -100,13 +128,16 @@ function InstructionsDialog({ instructions, onClose }: InstructionsDialogProps) 
  * Summary card: tool count, context-token budget meter (debounced), the client instructions, and
  * assigned clients.
  */
-function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
-  /** Rules as a string, so the debounce compares by value. */
-  const key = useDebounced(JSON.stringify(rules), PREVIEW_DEBOUNCE_MS);
-  /** Settled rules parsed back from the key. */
-  const settled = useMemo(() => JSON.parse(key) as typeof rules, [key]);
-  /** Preview of the settled rules. */
-  const preview = useProfilePreview(profileId, settled);
+function SummaryCard({ profileId, rules, signalboxTools, clients }: SummaryCardProps) {
+  /** Rules and level as a string, so the debounce compares by value. */
+  const key = useDebounced(JSON.stringify({ rules, signalboxTools }), PREVIEW_DEBOUNCE_MS);
+  /** Settled rules and level parsed back from the key. */
+  const settled = useMemo(
+    () => JSON.parse(key) as { rules: typeof rules; signalboxTools: ProfileSignalboxTools },
+    [key],
+  );
+  /** Preview of the settled rules and level. */
+  const preview = useProfilePreview(profileId, settled.rules, settled.signalboxTools);
   /** Estimated tokens of the exposed tool definitions and the instructions. */
   const tokens = preview.data?.tokenEstimate ?? 0;
   /** Instructions that clients of the previewed rules receive; empty when no server is included. */
@@ -142,7 +173,11 @@ function SummaryCard({ profileId, rules, clients }: SummaryCardProps) {
                 ≈ {compactCount(tokens)}{" "}
                 <span className="text-xs font-normal text-muted-foreground">tokens</span>
               </span>
-              <span className="text-xs text-muted-foreground">
+              <span
+                data-testid="profile-tool-count"
+                data-count={toolCount}
+                className="text-xs text-muted-foreground"
+              >
                 {toolCount} {toolCount === 1 ? "tool" : "tools"}
               </span>
             </div>
@@ -194,7 +229,10 @@ type ProfileFormProps = {
   initialTree: ProfileTree;
 };
 
-/** Profile form: Name, Description, the tree editor, the summary card, and the sticky save bar. */
+/**
+ * Profile form: Name, Description, the tree editor, the Signalbox tools level, the summary card,
+ * and the sticky save bar.
+ */
 function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps) {
   /** Query client that refreshes profile data after a save. */
   const queryClient = useQueryClient();
@@ -206,20 +244,22 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
   const update = useUpdateProfile();
   /** Field errors that the API returned for the last submit, by field name. */
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
-  /** Form state with the name, description, and tree. */
+  /** Form state with the name, description, tree, and Signalbox tools level. */
   const form = useForm({
     defaultValues: {
       name: profile?.name ?? "",
       description: profile?.description ?? "",
       tree: initialTree,
+      signalboxTools: profile?.signalboxTools ?? ("off" as ProfileSignalboxTools),
     },
     onSubmit: async ({ value }) => {
       setServerErrors({});
-      /** Body of the save request. */
+      /** Body of the save request; the API sets an omitted level to off, so the body always has it. */
       const data = {
         name: value.name,
         description: value.description,
         rules: treeToRules(pruneTree(value.tree, nodes)),
+        signalboxTools: value.signalboxTools,
       };
       try {
         if (profile) {
@@ -308,11 +348,14 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
         </div>
         {/* The summary follows the fields on a narrow screen and sits beside the tree on a wide one. */}
         <div className="lg:sticky lg:top-16 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <form.Subscribe selector={(state) => state.values.tree}>
-            {(tree) => (
+          <form.Subscribe
+            selector={(state) => [state.values.tree, state.values.signalboxTools] as const}
+          >
+            {([tree, signalboxTools]) => (
               <SummaryCard
                 profileId={profile?.id ?? DEFAULT_PROFILE_ID}
                 rules={treeToRules(pruneTree(tree, nodes))}
+                signalboxTools={signalboxTools}
                 clients={clients}
               />
             )}
@@ -339,6 +382,41 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
               />
             )}
           </form.Field>
+        </section>
+        <section
+          className="grid min-w-0 gap-3 lg:col-start-1"
+          aria-labelledby="profile-signalbox-heading"
+        >
+          <h2 id="profile-signalbox-heading" className="sb-heading">
+            Signalbox tools
+          </h2>
+          <div className="sb-inset-group">
+            <form.Field name="signalboxTools">
+              {(field) => (
+                <InsetField
+                  id="profile-signalbox-tools"
+                  label="Access level"
+                  hint={SIGNALBOX_LEVELS.find((level) => level.value === field.state.value)?.hint}
+                  error={serverErrors.signalboxTools}
+                >
+                  {(props) => (
+                    <SegmentedControl
+                      id={props.id}
+                      aria-label="Signalbox tools access level"
+                      aria-describedby={props["aria-describedby"]}
+                      aria-invalid={props["aria-invalid"]}
+                      options={SIGNALBOX_LEVELS}
+                      value={field.state.value}
+                      onValueChange={(level) => {
+                        setServerErrors({});
+                        field.handleChange(level);
+                      }}
+                    />
+                  )}
+                </InsetField>
+              )}
+            </form.Field>
+          </div>
         </section>
       </div>
       <form.Subscribe selector={(state) => [!state.isDefaultValue, state.isSubmitting] as const}>

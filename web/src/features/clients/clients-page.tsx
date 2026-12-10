@@ -19,10 +19,16 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agentLabel } from "@/lib/agent";
 import { useSearchShortcut } from "@/lib/use-search-shortcut";
 import { useLive } from "@/live/live-store";
-import { type ClientAction, ClientActionDialogs } from "./client-action-dialogs";
+import {
+  type ClientAction,
+  ClientActionDialogs,
+  hasNoToken,
+  useIssueToken,
+} from "./client-action-dialogs";
 import { NewClientDialog } from "./new-client-dialog";
 import { TokenDialog } from "./token-dialog";
 import { ANONYMOUS_CLIENT_ID, visibleClients } from "./visible-clients";
@@ -76,6 +82,8 @@ export function ClientsPage() {
   const [created, setCreated] = useState<{ id: string; token: string }>();
   /** Client of the last row confirmation and its action; the client stays after close for the exit fade. */
   const [confirming, setConfirming] = useState<{ client: Client; action?: ClientAction }>();
+  /** Token issuer of the Create token buttons, with its token dialog. */
+  const { issue, pendingId, dialog: issuedTokenDialog } = useIssueToken();
   /** Opens or closes the New client dialog through the URL, so a link can open it too. */
   const setCreating = (open: boolean) =>
     void navigate({ to: "/clients", search: open ? { add: true } : {}, replace: !open });
@@ -133,6 +141,29 @@ export function ClientsPage() {
         cell: ({ row }) =>
           row.original.tokenPrefix ? (
             <span className="font-mono">{row.original.tokenPrefix}…</span>
+          ) : hasNoToken(row.original) ? (
+            // Plain text and an icon button keep the column about as narrow as a token prefix, so
+            // the grid still fits at 1440 px; the row menu and the client page name the action.
+            <span className="inline-flex items-center gap-1.5">
+              <span className="whitespace-nowrap text-warning">No token</span>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-xs"
+                      aria-label={`Create token for ${row.original.name}`}
+                      disabled={pendingId !== undefined}
+                      onClick={() => void issue(row.original, "Creating the token")}
+                    />
+                  }
+                >
+                  <KeyRound aria-hidden="true" />
+                </TooltipTrigger>
+                <TooltipContent>Create token</TooltipContent>
+              </Tooltip>
+            </span>
           ) : (
             <span className="text-muted-foreground">-</span>
           ),
@@ -204,12 +235,23 @@ export function ClientsPage() {
             {/* The anonymous client has no token and cannot be deleted. */}
             {row.original.id === ANONYMOUS_CLIENT_ID ? null : (
               <>
-                <DropdownMenuItem
-                  onSelect={() => setConfirming({ client: row.original, action: "rotate" })}
-                >
-                  <KeyRound aria-hidden="true" />
-                  Rotate token
-                </DropdownMenuItem>
+                {/* A client without a token gets its first one at once; a token rotation needs a confirmation. */}
+                {hasNoToken(row.original) ? (
+                  <DropdownMenuItem
+                    disabled={pendingId !== undefined}
+                    onSelect={() => void issue(row.original, "Creating the token")}
+                  >
+                    <KeyRound aria-hidden="true" />
+                    Create token
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    onSelect={() => setConfirming({ client: row.original, action: "rotate" })}
+                  >
+                    <KeyRound aria-hidden="true" />
+                    Rotate token
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"
@@ -224,7 +266,7 @@ export function ClientsPage() {
         ),
       },
     ],
-    [navigate],
+    [navigate, issue, pendingId],
   );
 
   /** Rows after the anonymous rule and the search, with live facts and call counts added. */
@@ -320,6 +362,7 @@ export function ClientsPage() {
           onClose={() => setCreated(undefined)}
         />
       ) : null}
+      {issuedTokenDialog}
       <ClientActionDialogs
         client={confirming?.client}
         action={confirming?.action}

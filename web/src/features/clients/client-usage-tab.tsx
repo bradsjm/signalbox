@@ -10,6 +10,7 @@ import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatLatency } from "@/lib/format";
+import { serverNames } from "@/lib/server-names";
 import type { ClientTabProps } from "./client-tabs";
 
 /** Grid row of a usage table: one server or one tool of the client. */
@@ -89,8 +90,8 @@ export function ClientUsageTab({ client }: ClientTabProps) {
   const servers = useListServers();
   /** Rows of the By server table. */
   const serverRows = useMemo(() => {
-    /** Display name of each server by ID. */
-    const names = new Map((servers.data ?? []).map((server) => [server.id, server.displayName]));
+    /** Display name of each server by ID, with the built-in Signalbox tools. */
+    const names = serverNames(servers.data ?? []);
     return toRows(byServer.data?.items, (item) => names.get(item.serverId) ?? item.serverId);
   }, [byServer.data, servers.data]);
   /** Rows of the By tool table. */

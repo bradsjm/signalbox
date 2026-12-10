@@ -28,6 +28,7 @@ import { TopologyGraph } from "@/features/topology/topology-graph";
 import type { TopologySelection, TopologyWindow } from "@/features/topology/topology-model";
 import { TopologyPanel } from "@/features/topology/topology-panel";
 import { TopologyTable } from "@/features/topology/topology-table";
+import { SIGNALBOX_SERVER_ID, SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { reconnectLive } from "@/live/live-provider";
 import { useLive, useLiveStatus } from "@/live/live-store";
 import { flag, oneOf, optional, text } from "@/routes/-search";
@@ -214,6 +215,8 @@ function TopologyPage() {
                   {server.displayName}
                 </SelectItem>
               ))}
+              {/* The graph shows the built-in Signalbox tools as a server node. */}
+              <SelectItem value={SIGNALBOX_SERVER_ID}>{SIGNALBOX_SERVER_NAME}</SelectItem>
             </SelectContent>
           </Select>
           <div className="flex items-center gap-2 px-1">

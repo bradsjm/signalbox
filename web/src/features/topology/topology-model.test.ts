@@ -2,10 +2,13 @@
  * Contract: `buildTopology` turns clients, servers, profiles, and live counters into the nodes and
  * edges of the Topology graph (TDS 6.4.2): one edge per route that a profile allows plus every
  * live edge with calls, window counters, `activeOnly`, tool nodes, and stroke width by call rate.
+ * The built-in Signalbox tools (server ID `signalbox`, TDS 5.11) are a server node in the first row
+ * while a shown client's profile has a level other than `off` or a shown client called them.
  * Defect: a wrong route from a profile rule, a counter of the wrong window, a dropped or invented
  * edge, a live ID that is not in the lists reaching the graph, or a wrong stroke width shows the
  * user a topology that does not match the gateway. Two edge labels on one spot hide each other, so
- * the user cannot read or click the lower one.
+ * the user cannot read or click the lower one. Signalbox tool calls dropped as an unknown server,
+ * or a Signalbox node for a gateway where no client can use them, misreport who uses them.
  * No stronger test exists: the model is pure logic; no Go or browser test checks these rules.
  */
 import { describe, expect, it } from "vitest";
@@ -285,6 +288,54 @@ describe("buildTopology", () => {
       buildTopology(input({ live, window: "5m" })).edges.find((e) => e.id === "route:c-all|s1")
         ?.style?.strokeWidth,
     ).toBe(2);
+  });
+
+  it("routes each client whose profile has a Signalbox tools level to a node in the first server row", () => {
+    const profiles = PROFILES.map((p) =>
+      p.id === "p-srv" ? { ...p, signalboxTools: "read" as const } : p,
+    );
+    const topology = buildTopology(input({ profiles }));
+    expect(pairs(topology)).toEqual([
+      "client:c-all>server:s1",
+      "client:c-all>server:s2",
+      "client:c-srv>server:s1",
+      "client:c-srv>server:signalbox",
+      "client:c-tool>server:s2",
+    ]);
+    const at = (id: string) => topology.nodes.find((n) => n.id === id)?.position;
+    expect(at("server:signalbox")).toEqual({ x: 640, y: 0 });
+    expect(at("server:s2")).toEqual({ x: 640, y: 72 });
+    expect(at("server:s1")).toEqual({ x: 640, y: 144 });
+    expect(topology.nodes.find((n) => n.id === "server:signalbox")?.data).toMatchObject({
+      builtIn: true,
+    });
+    // The server filter keeps the node alone, and a filter for another server hides it.
+    const servers = (over: Partial<TopologyInput>) =>
+      buildTopology(input({ profiles, ...over }))
+        .nodes.filter((n) => n.type === "server")
+        .map((n) => n.id);
+    expect(servers({ serverId: "signalbox" })).toEqual(["server:signalbox"]);
+    expect(servers({ serverId: "s1" })).toEqual(["server:s1"]);
+    // The client filter on a client without a level hides it too.
+    expect(servers({ clientId: "c-all" })).toEqual(["server:s2", "server:s1"]);
+  });
+
+  it("shows Signalbox tool calls of a client without a level only while they are in the window", () => {
+    const live = liveOf(
+      [edge("c-none", "signalbox", { calls60m: 2 })],
+      [toolEdge("c-none", "signalbox", "signalbox__status", { calls60m: 2 })],
+    );
+    const hour = buildTopology(input({ live, window: "1h", toolsOf: "signalbox" }));
+    expect(pairs(hour)).toEqual([
+      "client:c-all>server:s1",
+      "client:c-all>server:s2",
+      "client:c-none>server:signalbox",
+      "client:c-srv>server:s1",
+      "client:c-tool>server:s2",
+      "server:signalbox>tool:signalbox|signalbox__status",
+    ]);
+    const fiveMinutes = buildTopology(input({ live, window: "5m" }));
+    expect(fiveMinutes.nodes.some((n) => n.id === "server:signalbox")).toBe(false);
   });
 
   it("places the call labels of a dense graph so that no two labels overlap", () => {

@@ -27,6 +27,7 @@ import { PresenceDot } from "@/components/presence-dot";
 import { StatePill } from "@/components/state-pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ServerIcon } from "@/features/servers/server-icon";
+import { BrandMark } from "@/features/shell/brand-mark";
 import { agentLabel } from "@/lib/agent";
 import { formatLatency, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -300,7 +301,11 @@ function ClientNode({ data }: NodeProps<TopologyNode>) {
   );
 }
 
-/** Server node: icon, name, kind icon, state, and tool count. */
+/**
+ * Server node: icon, name, kind icon, state, and tool count. The built-in Signalbox tools show the
+ * brand mark and "Built-in tools" instead, because the gateway serves them and their tool count
+ * depends on the profile of each client.
+ */
 function ServerNode({ data }: NodeProps<TopologyNode>) {
   /** Typed data of the node. */
   const server = data as ServerNodeData;
@@ -310,18 +315,32 @@ function ServerNode({ data }: NodeProps<TopologyNode>) {
     <>
       <Handle type="target" position={Position.Left} isConnectable={false} className="opacity-0" />
       <NodeCard selection={{ kind: "server", serverId: server.serverId }}>
-        <span className="flex items-center gap-2">
-          <ServerIcon name={server.icon} />
-          <span className="truncate font-medium">{server.name}</span>
-          <KindIcon
-            className="ml-auto size-3.5 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-        </span>
-        <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <StatePill state={server.state} healthy={server.healthy} />
-          <span>{server.tools === 1 ? "1 tool" : `${server.tools} tools`}</span>
-        </span>
+        {server.builtIn ? (
+          <>
+            <span className="flex items-center gap-2">
+              <BrandMark className="size-4" />
+              <span className="truncate font-medium">{server.name}</span>
+            </span>
+            <span className="flex min-h-5.5 items-center text-xs text-muted-foreground">
+              Built-in tools
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="flex items-center gap-2">
+              <ServerIcon name={server.icon} />
+              <span className="truncate font-medium">{server.name}</span>
+              <KindIcon
+                className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </span>
+            <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <StatePill state={server.state} healthy={server.healthy} />
+              <span>{server.tools === 1 ? "1 tool" : `${server.tools} tools`}</span>
+            </span>
+          </>
+        )}
       </NodeCard>
       <Handle type="source" position={Position.Right} isConnectable={false} className="opacity-0" />
     </>

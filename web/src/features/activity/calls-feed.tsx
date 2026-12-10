@@ -8,6 +8,7 @@ import { Outcome } from "@/components/outcome";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentLabel } from "@/lib/agent";
 import { formatClock, formatDateTime, formatLatency } from "@/lib/format";
+import { serverNames as serverNamesOf } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
 import { CallDetailsSheet } from "./call-details-sheet";
 import { FeedBar } from "./feed-bar";
@@ -118,11 +119,8 @@ export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeed
     () => new Map(clients.map((client) => [client.id, client.name])),
     [clients],
   );
-  /** Display name of each server by ID. */
-  const serverNames = useMemo(
-    () => new Map(servers.map((server) => [server.id, server.displayName])),
-    [servers],
-  );
+  /** Display name of each server by ID, with the built-in Signalbox tools. */
+  const serverNames = useMemo(() => serverNamesOf(servers), [servers]);
   if (!query.data) {
     return query.isError ? <LoadError queries={[query]} /> : <Skeleton className="h-64" />;
   }

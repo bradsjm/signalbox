@@ -46,6 +46,7 @@ import type {
   ToolSettingsInputBody,
   UpdateServerRequest,
 } from "@/api/gen/signalbox";
+import { SIGNALBOX_SERVER_ID } from "@/lib/server-names";
 import {
   DAY,
   HOUR,
@@ -619,6 +620,32 @@ export class MockDb {
     return result;
   }
 
+  /** Creates one call of a Signalbox tool: fast, in process, and never with a payload (TDS 5.11.7). */
+  private makeSignalboxCall(
+    agent: MockAgent,
+    clientId: string,
+    names: string[],
+    at: number,
+  ): CallRecord {
+    /** Tool of the call, without the prefix. */
+    const tool = names[Math.floor(this.random() * names.length)] ?? "status";
+    return {
+      id: this.newId(),
+      startedAt: new Date(at).toISOString(),
+      durationMs: Math.round(4 + this.random() * 40),
+      clientId,
+      agentName: agent.agentName,
+      agentVersion: agent.agentVersion,
+      era: agent.era,
+      serverId: SIGNALBOX_SERVER_ID,
+      kind: "tool",
+      name: `${SIGNALBOX_SERVER_ID}${this.settings.toolSeparator}${tool}`,
+      outcome: "ok",
+      error: "",
+      hasPayload: false,
+    };
+  }
+
   /** Creates one call of an agent at time `at`, or undefined when its profile exposes nothing. */
   private makeCall(agent: MockAgent, at: number): CallRecord | undefined {
     /** Client of the agent. */
@@ -626,10 +653,15 @@ export class MockDb {
     if (!client) {
       return undefined;
     }
+    /** Profile of the client. */
+    const profile = this.profiles.find((p) => p.id === client.profileId);
+    /** Signalbox tool names of the profile level; a few calls of such a client go to them. */
+    const signalboxTools = signalboxToolNames(profile?.signalboxTools ?? "off");
+    if (signalboxTools.length > 0 && this.random() < 0.08) {
+      return this.makeSignalboxCall(agent, client.id, signalboxTools, at);
+    }
     /** Tools of the client's profile. */
-    const tools = this.exposedTools(
-      this.profiles.find((p) => p.id === client.profileId)?.rules ?? [],
-    );
+    const tools = this.exposedTools(profile?.rules ?? []);
     /** Chosen tool; earlier tools of a server are more popular. */
     const chosen = this.pick(tools, (t) => {
       /** Position of the tool in its server; a preset, which is not in the list, counts as first. */

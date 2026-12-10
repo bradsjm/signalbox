@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import type { Client, Server } from "@/api/gen/signalbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { errorRateTone } from "@/lib/format";
+import { serverNames as serverNamesOf } from "@/lib/server-names";
 import { useLive, useLiveStatus } from "@/live/live-store";
 
 /** Most routes that the card lists; the Topology page shows all of them. */
@@ -55,11 +56,8 @@ export function ActiveRoutesCard({ clients, servers }: ActiveRoutesCardProps) {
     () => new Map(clients.map((client) => [client.id, client.name])),
     [clients],
   );
-  /** Display name of each server by ID. */
-  const serverNames = useMemo(
-    () => new Map(servers.map((server) => [server.id, server.displayName])),
-    [servers],
-  );
+  /** Display name of each server by ID, with the built-in Signalbox tools. */
+  const serverNames = useMemo(() => serverNamesOf(servers), [servers]);
 
   return (
     <section

@@ -24,6 +24,8 @@ type TokenDialogProps = {
   token: string;
   /** Closes the dialog; the caller then drops the token. */
   onClose: () => void;
+  /** Element that takes the focus when the dialog closes; undefined keeps the default return. */
+  finalFocus?: () => HTMLElement | true;
 };
 
 /**
@@ -32,7 +34,7 @@ type TokenDialogProps = {
  * this dialog, never in the query cache. A status line changes from waiting to connected when the
  * live stream shows a request from the client that is newer than the one known at open time.
  */
-export function TokenDialog({ clientId, token, onClose }: TokenDialogProps) {
+export function TokenDialog({ clientId, token, onClose, finalFocus }: TokenDialogProps) {
   /** Live facts of the client. */
   const live = useLive((state) => state.clients[clientId]);
   /** Status of the live stream; the baseline below waits for live data. */
@@ -54,7 +56,7 @@ export function TokenDialog({ clientId, token, onClose }: TokenDialogProps) {
   const connected = live !== undefined && baselineMs !== null && lastSeenMs > baselineMs;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>Client token</DialogTitle>
           <DialogDescription>Copy the token now. It is not shown again.</DialogDescription>
