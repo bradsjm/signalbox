@@ -569,7 +569,6 @@ M0 spike 1 ran this flow through a direct socket, the Tecnativa proxy (HAProxy i
 #### 5.4.6 Images
 
 - The gateway pulls an image when it is missing, or when the user selects "Pull latest". It streams `POST /images/create` progress to the UI.
-- After a pull, the gateway records the image digest in the server status.
 - Private registry credentials: a credential stores a registry host, a user name, and a secret that holds the password (`registry_credentials`, migration 8). Before a pull, the gateway takes the registry host of the image reference: the part before the first `/` when it contains `.` or `:` or equals `localhost`, otherwise `docker.io`. When a credential names that host, the gateway decrypts the password and sends `X-Registry-Auth` (base64url JSON with user name, password, and server address) with `POST /images/create`. A password that cannot be decrypted puts the server in `NeedsConfig`. A secret that a credential uses cannot be deleted. The API never returns the password.
 - Container statistics: every 10 s the gateway samples each `Ready` container once (`GET /containers/{id}/stats?stream=false`). Memory in use is `memory_stats.usage` minus `memory_stats.stats.inactive_file`, not below 0. CPU percent is `(Δcontainer CPU / Δhost CPU) × online CPUs × 100` between two consecutive samples of the same container (100 is one full CPU), so a server reports it from its second sample on. The previous sample is dropped when the server leaves `Ready` or its container changes.
 
@@ -885,7 +884,7 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | `/calls` | Tool calls. Query with filters and cursor paging, get one record, statistics (`/calls/stats`: 60 buckets with calls, errors, and p95), and totals (`/calls/summary`: calls, errors, p95, and distinct clients for 1 h, 24 h, or 7 d, grouped by `none`, `server`, `client`, or `name`, with server, client, kind, and name filters; `from` and `to` replace the window and the response window is `custom`). The calls list also filters by exact `name`. `GET /calls/{id}` returns the stored `payload` (`arguments`, `result`, `truncated`); lists return only `hasPayload`. |
 | `/live` | SSE (section 5.6.3) |
 | `/docker` | status, `prune-orphans` |
-| `/settings` | get, update. Settings: `publicURL`, `toolSeparator`, `extraAllowedHosts`, `clientAuthMode`, `payloadCapture`, `defaultCallTimeoutMs` (1 000 to 600 000, default 120 000; applies to servers whose `callTimeoutMs` is 0, read at each call) |
+| `/settings` | get, update. Settings: `publicURL`, `toolSeparator`, `extraAllowedHosts`, `clientAuthMode`, `payloadCapture`, `defaultCallTimeoutMs` (1 000 to 600 000, default 120 000; applies to servers whose `callTimeoutMs` is 0, read at each call), `metricsEnabled` (default off; turns on `GET /metrics`, section 5.6.5) |
 
 Admin authentication:
 
@@ -1224,7 +1223,7 @@ Tabs:
 
 | Tab | Content |
 | --- | --- |
-| Overview | Current state and last state change, connection facts (era, protocol version, server info, image reference or URL, container name), resource limits, call timeout (or the default from Settings), call and latency charts (slice 7), last failure reason with stderr lines. The image digest is M2. |
+| Overview | Current state and last state change, connection facts (era, protocol version, server info, image reference or URL, container name), resource limits, call timeout (or the default from Settings), call and latency charts (slice 7), last failure reason with stderr lines. |
 | Tools | Grid: name, title, annotation chips (read-only, destructive, idempotent, open world), enabled switch, profiles that include the tool, calls 24 h. An expanded row shows the input and output schema as a parameter table. "View JSON" opens a read-only, formatted `<pre>` view with a copy button. "Try" opens a sheet with a form generated from `inputSchema`, then shows the result as formatted content, structured content, and raw JSON. Destructive tools ask for confirmation. Elicitation requests show a form and the runner retries. The name cell shows the alias and the number of presets. "Edit" opens the "Tool settings" sheet (section 5.5.3): "Exposed name" (the alias; the hint shows the full exposed name and warns above 64 characters), "Description" with Upstream / Append / Replace and the override text, and the enabled switch. Under the parameters, the expanded row lists the presets of the tool (name, fixed values, description) with "Add preset", edit, and delete. The preset sheet has "Name", "Description", and the base tool parameters as optional fields generated from `inputSchema`; each filled field becomes a fixed argument with its JSON type. |
 | Prompts | Grid: name, arguments, calls, "Preview" |
 | Resources | Grid: URI, name, MIME type, "Read". Templates in a second section; "Read" asks for their variables. URI conflicts at the top. |
@@ -1734,7 +1733,9 @@ M1 build order. Each slice ends in a working, tested state.
 - (done) Prometheus `/metrics` endpoint (mcpx parity): `GET /metrics` behind the `metricsEnabled` setting, with the switch in Settings, Data.
 - (done) Payload capture: a payload column on `call_records` written when `payloadCapture` is on, and the arguments and result view in the call details drawer (section 6.4.8).
 - (done) Client source IP and protocol version: recorded in the `clients` table and the live state, and shown on the client Overview tab.
-- (done, backend) Signalbox tools: built-in MCP tools for the gateway itself, per profile level (section 5.11). The profile editor control and the tokenless client state follow.
+- (done) Signalbox tools: built-in MCP tools for the gateway itself, per profile level (section 5.11), with the profile editor level control and Create token for tokenless clients (sections 6.4.6 and 6.4.7).
+
+M2 exit status (2026-12-09): done. On `main`, `scripts/check.sh`, `scripts/integration.sh`, and `scripts/acceptance.sh` in both Compose modes pass (A1 to A9, A9 for all four era combinations, load smoke with 0 lost calls). `scripts/e2e.sh` passes 32 specs; the A3 "container HTTP server" spec is excluded on this host, because the OrbStack VM cannot route to Docker bridge networks, so it is unverified for M2. `GET /metrics` returns 404 while `metricsEnabled` is off, and `tools/list` returns the 7 read tools for a `read` profile and none for the Default profile.
 
 ### M3: Reach
 
