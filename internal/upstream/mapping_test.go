@@ -6,6 +6,14 @@
 // No stronger test covers this: docker unit tests cover the policy, not the
 // ServerSpec mapping.
 //
+// Contract (runner images): the runner image table has exactly the runtime
+// versions of the PackageSource.RuntimeVersion enum, each default is a version
+// of its own ecosystem, and a runtime version selects its image.
+// Defect: an enum value without a table row starts a container with an empty
+// image; a row without an enum value can never be selected.
+// No stronger test covers this: the OpenAPI enum comes from the struct tag,
+// and nothing else compares it with the table.
+//
 // Contract (headerTransport): configured secret headers and the bearer token
 // go only to the configured origin, never to a redirect target.
 // Defect: a 307 redirect to another origin received Authorization and the
@@ -18,9 +26,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,6 +110,24 @@ func TestMapToContainerKinds(t *testing.T) {
 			wantCache: "sb-cache-slug",
 			wantEnv: []string{"PLAIN=yes", "HOME=/tmp",
 				"NPM_CONFIG_CACHE=/cache/npm", "NPM_CONFIG_LOGLEVEL=silent", "NPM_CONFIG_UPDATE_NOTIFIER=false"},
+		},
+		{
+			name: "npm runtime version",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemNPM, Name: "pkg", RuntimeVersion: "node22"},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "node:22-slim",
+			wantCmd:   []string{"npx", "--yes", "--silent", "pkg"},
+			wantCache: "sb-cache-slug",
+		},
+		{
+			name: "pypi runtime version",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg", RuntimeVersion: "python3.10"},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "ghcr.io/astral-sh/uv:python3.10-bookworm-slim",
+			wantCmd:   []string{"uvx", "--quiet", "pkg"},
+			wantCache: "sb-cache-slug",
 		},
 		{
 			name: "npm latest",
@@ -393,5 +422,29 @@ func TestHeaderTransportSameOriginOnly(t *testing.T) {
 	leaked := <-seen
 	if leaked.Get("Authorization") != "" || leaked.Get("X-Secret") != "" {
 		t.Fatalf("redirect target headers = %v, want no Authorization and no X-Secret", leaked)
+	}
+}
+
+func TestRunnerImagesMatchRuntimeVersionEnum(t *testing.T) {
+	// tag holds the struct field of the runtime version.
+	tag, ok := reflect.TypeOf(PackageSource{}).FieldByName("RuntimeVersion")
+	if !ok {
+		t.Fatal("PackageSource has no RuntimeVersion field")
+	}
+	// enum holds the sorted enum values of the API schema.
+	enum := strings.Split(tag.Tag.Get("enum"), ",")
+	slices.Sort(enum)
+	// keys holds the sorted runtime versions of the image table.
+	keys := slices.Sorted(maps.Keys(runnerImages))
+	if !slices.Equal(enum, keys) {
+		t.Fatalf("enum = %v, runnerImages keys = %v; want equal", enum, keys)
+	}
+	for ecosystem, version := range defaultRuntimeVersion {
+		if !SupportsRuntimeVersion(ecosystem, version) {
+			t.Fatalf("default %q of %s is not a runtime version of that ecosystem", version, ecosystem)
+		}
+	}
+	if len(defaultRuntimeVersion) != 2 {
+		t.Fatalf("defaultRuntimeVersion has %d ecosystems, want 2", len(defaultRuntimeVersion))
 	}
 }

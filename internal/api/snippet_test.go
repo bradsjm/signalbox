@@ -7,7 +7,9 @@
 // Defect: a parser that evaluates `$(...)`, keeps a secret value in the spec,
 // reads a `docker run` option value as the image, reads an npx or uvx option
 // value as the package, expands ~, makes a home path a named volume, or loses
-// quoting breaks the wizard prefill or leaks a pasted token into the form.
+// quoting breaks the wizard prefill or leaks a pasted token into the form. A
+// parser that drops the uvx Python option, or accepts an unsupported version,
+// starts the server on the wrong Python.
 // No stronger existing test covers this: the spec tests start from a ServerSpec.
 package api
 
@@ -102,8 +104,27 @@ func TestParseSnippet(t *testing.T) {
 			name: "uvx with value options before the package",
 			text: "uvx --python 3.12 --from mcp-x mcp-x-server",
 			kind: "package", slug: "mcp-x-server", displayName: "mcp-x-server",
-			spec:     `{"kind":"package","package":{"ecosystem":"pypi","name":"mcp-x-server","version":"","args":[]},"env":[],` + rt("network", `[]`) + `}`,
-			warnings: []string{`Ignored option "--python".`, `Ignored option "--from".`},
+			spec:     `{"kind":"package","package":{"ecosystem":"pypi","name":"mcp-x-server","version":"","runtimeVersion":"python3.12","args":[]},"env":[],` + rt("network", `[]`) + `}`,
+			warnings: []string{`Ignored option "--from".`},
+		},
+		{
+			name: "uvx with an inline python option",
+			text: "uvx --python=3.11 pkg",
+			kind: "package", slug: "pkg", displayName: "pkg",
+			spec: `{"kind":"package","package":{"ecosystem":"pypi","name":"pkg","version":"","runtimeVersion":"python3.11","args":[]},"env":[],` + rt("network", `[]`) + `}`,
+		},
+		{
+			name: "uvx with the short python option",
+			text: "uvx -p 3.14 pkg",
+			kind: "package", slug: "pkg", displayName: "pkg",
+			spec: `{"kind":"package","package":{"ecosystem":"pypi","name":"pkg","version":"","runtimeVersion":"python3.14","args":[]},"env":[],` + rt("network", `[]`) + `}`,
+		},
+		{
+			name: "uvx with an unsupported python version",
+			text: "uvx --python 3.9 pkg",
+			kind: "package", slug: "pkg", displayName: "pkg",
+			spec:     `{"kind":"package","package":{"ecosystem":"pypi","name":"pkg","version":"","args":[]},"env":[],` + rt("network", `[]`) + `}`,
+			warnings: []string{`Python version "3.9" is not available. The server uses the default version.`},
 		},
 		{
 			name: "uvx with pinned version",

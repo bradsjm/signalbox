@@ -13,11 +13,20 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { MACHINE_TEXT, MountsEditor, TokenListEditor, VarEditor } from "./list-editors";
 import { SecretSelect } from "./secret-select";
-import { ENV_NAME, HEADER_NAME, type ServerFormValues } from "./server-form";
+import {
+  ENV_NAME,
+  HEADER_NAME,
+  runtimeVersionNumber,
+  runtimeVersionsOf,
+  type ServerFormValues,
+} from "./server-form";
 import type { FieldGroupProps } from "./use-server-form";
 
 /** Labels of the authentication types. */
 const AUTH_LABELS = { none: "None", bearer: "Bearer token from a secret", oauth: "OAuth" };
+
+/** Select value of the default runtime version; Base UI Select needs a non-empty item value. */
+const DEFAULT_RUNTIME = "default";
 
 /** Element id of the bearer secret picker, which takes the focus after "Use bearer authentication". */
 const BEARER_SECRET_ID = "server-bearer-secret";
@@ -35,7 +44,9 @@ type ConfigurationFieldsProps = FieldGroupProps & {
  */
 export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationFieldsProps) {
   /** True while any Advanced field has an error, so the section must be visible. */
-  const runtimeError = Object.keys(errors).some((key) => key.startsWith("spec.runtime"));
+  const runtimeError = Object.keys(errors).some(
+    (key) => key.startsWith("spec.runtime") || key === "spec.package.runtimeVersion",
+  );
   /** True while the Advanced section is open; it opens for an error and stays open until closed. */
   const [advancedOpen, setAdvancedOpen] = useState(runtimeError);
   // Opens the Advanced section when an error appears in it.
@@ -327,6 +338,54 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                   Advanced
                 </summary>
                 <div className="mt-4 grid gap-4">
+                  {spec.kind === "package" ? (
+                    <form.Field name="spec.package.runtimeVersion">
+                      {(field) => {
+                        /** Runtime versions of the selected ecosystem. */
+                        const versions = runtimeVersionsOf(spec.package.ecosystem);
+                        /** Select items: the default, then each version by its number. */
+                        const items: Record<string, string> = { [DEFAULT_RUNTIME]: "Default" };
+                        for (const version of versions) {
+                          items[version] = runtimeVersionNumber(version);
+                        }
+                        /** Stored value, or the default when it belongs to the other ecosystem. */
+                        const value =
+                          versions.find((v) => v === field.state.value) ?? DEFAULT_RUNTIME;
+                        return (
+                          <ControlField
+                            field={field}
+                            label={
+                              spec.package.ecosystem === "pypi"
+                                ? "Python version"
+                                : "Node.js version"
+                            }
+                            error={errors[field.name]}
+                          >
+                            {(control) => (
+                              <Select
+                                items={items}
+                                value={value}
+                                onValueChange={(next) => {
+                                  field.handleChange(versions.find((v) => v === next) ?? "");
+                                }}
+                              >
+                                <SelectTrigger {...control} className="w-full max-w-40">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {Object.entries(items).map(([key, label]) => (
+                                    <SelectItem key={key} value={key}>
+                                      {label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
+                          </ControlField>
+                        );
+                      }}
+                    </form.Field>
+                  ) : null}
                   <div className="grid gap-4 sm:grid-cols-2">
                     <form.Field name="spec.runtime.cpus">
                       {(field) => (

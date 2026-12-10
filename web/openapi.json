@@ -1896,6 +1896,19 @@
           "name": {
             "type": "string"
           },
+          "runtimeVersion": {
+            "enum": [
+              "node22",
+              "node24",
+              "node26",
+              "python3.10",
+              "python3.11",
+              "python3.12",
+              "python3.13",
+              "python3.14"
+            ],
+            "type": "string"
+          },
           "version": {
             "type": "string"
           }

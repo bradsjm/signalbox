@@ -106,6 +106,8 @@ var (
 	ErrSpecNetwork = errors.New("upstream: container-http requires network access")
 	// ErrSpecPackage reports a package source without an ecosystem or name.
 	ErrSpecPackage = errors.New("upstream: package needs an ecosystem and a name")
+	// ErrSpecRuntimeVersion reports a runtime version that does not belong to the package ecosystem.
+	ErrSpecRuntimeVersion = errors.New("upstream: runtime version does not match the ecosystem")
 	// ErrSpecURL reports a remote URL that does not parse as http(s).
 	ErrSpecURL = errors.New("upstream: remote url must be an http or https URL")
 	// ErrSpecTransport reports an unknown remote transport.
@@ -170,6 +172,8 @@ type PackageSource struct {
 	Name string `json:"name"`
 	// Version is the package version, or empty for latest.
 	Version string `json:"version"`
+	// RuntimeVersion selects the Node.js or Python version of the runner image; empty uses the default.
+	RuntimeVersion string `json:"runtimeVersion,omitempty" enum:"node22,node24,node26,python3.10,python3.11,python3.12,python3.13,python3.14"`
 	// Args holds the package arguments.
 	Args []string `json:"args"`
 }
@@ -359,13 +363,17 @@ func validateContainerSource(kind string, c *ContainerSource) error {
 	return nil
 }
 
-// validatePackageSource checks the ecosystem and the package name.
+// validatePackageSource checks the ecosystem, the package name, and the
+// runtime version.
 func validatePackageSource(p *PackageSource) error {
 	if p.Ecosystem != EcosystemNPM && p.Ecosystem != EcosystemPyPI {
 		return field("package.ecosystem", ErrSpecPackage)
 	}
 	if strings.TrimSpace(p.Name) == "" {
 		return field("package.name", ErrSpecPackage)
+	}
+	if p.RuntimeVersion != "" && !SupportsRuntimeVersion(p.Ecosystem, p.RuntimeVersion) {
+		return field("package.runtimeVersion", ErrSpecRuntimeVersion)
 	}
 	return nil
 }

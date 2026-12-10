@@ -469,13 +469,29 @@ func (b *snippetBuilder) dockerMount(option string) {
 	b.mounts = append(b.mounts, mount)
 }
 
-// packageRun reads the arguments after `npx` or `uvx`.
+// packageRun reads the arguments after `npx` or `uvx`. The uvx Python option
+// (`--python X`, `--python=X`, `-p X`) selects the runtime version when X is a
+// supported Python version; any other value gives a warning.
 func (b *snippetBuilder) packageRun(runner string, args []string) error {
 	// skip is true when the word is the value of the option before it.
 	skip := false
+	// python holds the value of the uvx Python option, or "" without one.
+	python := ""
 	for i, arg := range args {
 		if skip {
 			skip = false
+			continue
+		}
+		if runner == "uvx" && (arg == "--python" || arg == "-p") {
+			if i+1 < len(args) {
+				python = args[i+1]
+			}
+			skip = true
+			continue
+		}
+		// value holds the value of a `--python=X` option.
+		if value, ok := strings.CutPrefix(arg, "--python="); ok && runner == "uvx" {
+			python = value
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
@@ -508,8 +524,17 @@ func (b *snippetBuilder) packageRun(runner string, args []string) error {
 		for _, word := range args[i+1:] {
 			rest = append(rest, b.plain(word))
 		}
+		// runtime holds the runtime version of a supported uvx Python option.
+		runtime := ""
+		if python != "" {
+			if upstream.SupportsRuntimeVersion(upstream.EcosystemPyPI, "python"+python) {
+				runtime = "python" + python
+			} else {
+				b.warnf("Python version %q is not available. The server uses the default version.", python)
+			}
+		}
 		b.spec.Kind = upstream.KindPackage
-		b.spec.Package = &upstream.PackageSource{Ecosystem: ecosystem, Name: name, Version: version, Args: rest}
+		b.spec.Package = &upstream.PackageSource{Ecosystem: ecosystem, Name: name, Version: version, RuntimeVersion: runtime, Args: rest}
 		b.name = name[strings.LastIndex(name, "/")+1:]
 		return nil
 	}

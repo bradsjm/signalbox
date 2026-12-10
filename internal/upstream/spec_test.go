@@ -168,6 +168,17 @@ func TestServerSpecValidate(t *testing.T) {
 		{name: "stdio with path", m: mutate{base: "stdio", breakRule: func(s *ServerSpec) { s.Container.Path = "/mcp" }}, want: ErrSpecPortUnused},
 		{name: "package bad ecosystem", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.Ecosystem = "cargo" }}, want: ErrSpecPackage},
 		{name: "package empty name", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.Name = "" }}, want: ErrSpecPackage},
+		{name: "npm with python runtime", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.RuntimeVersion = "python3.12" }}, want: ErrSpecRuntimeVersion, wantPath: "package.runtimeVersion"},
+		{name: "pypi with node runtime", m: mutate{base: "package", breakRule: func(s *ServerSpec) {
+			s.Package.Ecosystem = EcosystemPyPI
+			s.Package.RuntimeVersion = "node24"
+		}}, want: ErrSpecRuntimeVersion, wantPath: "package.runtimeVersion"},
+		{name: "unknown runtime", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.RuntimeVersion = "node20" }}, want: ErrSpecRuntimeVersion, wantPath: "package.runtimeVersion"},
+		{name: "npm runtime ok", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.RuntimeVersion = "node22" }}, want: nil},
+		{name: "pypi runtime ok", m: mutate{base: "package", breakRule: func(s *ServerSpec) {
+			s.Package.Ecosystem = EcosystemPyPI
+			s.Package.RuntimeVersion = "python3.10"
+		}}, want: nil},
 		{name: "remote bad url scheme", m: mutate{base: "remote", breakRule: func(s *ServerSpec) { s.Remote.URL = "ftp://x.example/m" }}, want: ErrSpecURL},
 		{name: "remote empty url", m: mutate{base: "remote", breakRule: func(s *ServerSpec) { s.Remote.URL = "" }}, want: ErrSpecURL},
 		{name: "remote no host", m: mutate{base: "remote", breakRule: func(s *ServerSpec) { s.Remote.URL = "http://" }}, want: ErrSpecURL},

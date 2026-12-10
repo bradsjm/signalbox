@@ -1739,6 +1739,10 @@ func (t *sysTools) buildSpec(ctx context.Context, base upstream.ServerSpec, in s
 		if spec.Package == nil {
 			spec.Package = &upstream.PackageSource{Ecosystem: upstream.EcosystemNPM, Args: []string{}}
 		}
+		// A runtime version belongs to one ecosystem, so a new ecosystem drops it.
+		if in.Ecosystem != nil && *in.Ecosystem != spec.Package.Ecosystem {
+			spec.Package.RuntimeVersion = ""
+		}
 		setIf(&spec.Package.Ecosystem, in.Ecosystem)
 		if in.Package != nil {
 			spec.Package.Name, spec.Package.Version = splitPackage(*in.Package, spec.Package.Ecosystem)

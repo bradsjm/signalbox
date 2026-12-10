@@ -345,11 +345,26 @@ export const PackageSourceEcosystem = {
   pypi: 'pypi',
 } as const;
 
+export type PackageSourceRuntimeVersion = typeof PackageSourceRuntimeVersion[keyof typeof PackageSourceRuntimeVersion];
+
+
+export const PackageSourceRuntimeVersion = {
+  node22: 'node22',
+  node24: 'node24',
+  node26: 'node26',
+  python310: 'python3.10',
+  python311: 'python3.11',
+  python312: 'python3.12',
+  python313: 'python3.13',
+  python314: 'python3.14',
+} as const;
+
 export interface PackageSource {
   /** @nullable */
   args: string[] | null;
   ecosystem: PackageSourceEcosystem;
   name: string;
+  runtimeVersion?: PackageSourceRuntimeVersion;
   version: string;
 }
 

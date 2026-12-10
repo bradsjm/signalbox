@@ -8,8 +8,11 @@
 // name from a slug (`readableName`), read a stored timeout of 0 as an
 // empty field (`formFromServer`), and keep a pre-registered OAuth client through the Settings
 // round trip (`formFromServer` then `buildSpec`), and turn a parsed snippet into form values
-// whose secret-named env rows and headers ask for a secret (`formFromSnippet`).
-// A dropped OAuth client makes the gateway sign the server out on the next Settings save.
+// whose secret-named env rows and headers ask for a secret (`formFromSnippet`). `buildSpec`
+// sends a package runtime version only for its own ecosystem, and the Settings round trip keeps it.
+// A dropped OAuth client makes the gateway sign the server out on the next Settings save. A
+// runtime version of the other ecosystem makes the save fail with a 422; a dropped one moves the
+// server back to the default runtime.
 // Defect: a `null` or missing array, a leftover field of another kind, or a wrong slug rule makes
 // the create request fail with a 422 or creates a server the user did not configure; a wrong
 // `.env` parse stores wrong values; a wrong length check hides a name that clients reject; a
@@ -151,13 +154,35 @@ describe("buildSpec", () => {
   it("defaults the package version to latest and sends empty args", () => {
     /** Form state of a package server with a blank version. */
     const values = defaultFormValues("package");
-    values.spec.package = { ecosystem: "pypi", name: "mcp-server-time", version: "", args: [] };
+    values.spec.package = {
+      ecosystem: "pypi",
+      name: "mcp-server-time",
+      version: "",
+      runtimeVersion: "",
+      args: [],
+    };
     expect(buildSpec(values.spec).package).toEqual({
       ecosystem: "pypi",
       name: "mcp-server-time",
       version: "latest",
       args: [],
     });
+  });
+
+  it("sends a runtime version only when it belongs to the ecosystem", () => {
+    /** Form state of a PyPI package server. */
+    const values = defaultFormValues("package");
+    values.spec.package = {
+      ecosystem: "pypi",
+      name: "pkg",
+      version: "1.0",
+      runtimeVersion: "python3.12",
+      args: [],
+    };
+    expect(buildSpec(values.spec).package?.runtimeVersion).toBe("python3.12");
+    // A Node.js version left from the npm card is not sent for a PyPI package.
+    values.spec.package.runtimeVersion = "node24";
+    expect(buildSpec(values.spec).package).not.toHaveProperty("runtimeVersion");
   });
 });
 
@@ -223,6 +248,25 @@ describe("formFromServer", () => {
       clientId: "pre-client",
       clientSecretId: "sec_1",
     });
+  });
+
+  it("keeps the runtime version when the Settings form saves the spec again", () => {
+    /** Stored npm server with a Node.js version. */
+    const server: Server = {
+      ...remoteServer,
+      spec: {
+        kind: "package",
+        env: [],
+        package: {
+          ecosystem: "npm",
+          name: "pkg",
+          version: "1.0",
+          runtimeVersion: "node22",
+          args: [],
+        },
+      },
+    };
+    expect(buildSpec(formFromServer(server).spec).package?.runtimeVersion).toBe("node22");
   });
 });
 

@@ -14,12 +14,14 @@
 // call record or activity event holds an argument value, also after a failed
 // call, and failure reasons hold no URL credential. Tool-created volumes get
 // the install namespace. search_calls finds a bare Signalbox tool name, and
-// list_activity takes the ID of a deleted item.
+// list_activity takes the ID of a deleted item. An ecosystem change drops the
+// runtime version of the old ecosystem.
 // Defect: a tool that leaks a secret into a model transcript, lets a model
 // disconnect itself or widen its own access, deletes without confirm, accepts
 // a body that the HTTP path rejects, or changes its definitions unnoticed; a
 // tool that mounts the gateway data volume, or a call record that stores a
-// literal env value from an error text.
+// literal env value from an error text; an ecosystem change that keeps a
+// runtime version of the old ecosystem and so fails validation.
 // No stronger existing test covers this: the gateway tests use fake tools,
 // and the admin API tests never call the tool adapter. The tests dial the real
 // /mcp handler instead of in-memory transports, because the tools read the
@@ -866,6 +868,37 @@ func TestSystemTools_ValidationParity(t *testing.T) {
 	}
 	if _, err := s.e.st.GetServerBySlug(s.e.ctx, "slow"); err == nil {
 		t.Errorf("server slow exists after the rejected create")
+	}
+}
+
+func TestSystemTools_EcosystemChangeDropsRuntimeVersion(t *testing.T) {
+	s := newSysEnv(t, "manage")
+	// r holds the HTTP response for a PyPI server with a runtime version.
+	r := s.e.do(http.MethodPost, "/api/v1/servers", map[string]any{
+		"slug": "py", "displayName": "py", "enabled": false, "profileIds": []string{},
+		"spec": map[string]any{"kind": "package", "env": []any{},
+			"package": map[string]any{"ecosystem": "pypi", "name": "pkg", "version": "", "runtimeVersion": "python3.12", "args": []string{}},
+			"runtime": map[string]any{"cpus": 1, "memoryMiB": 1024, "network": "network", "mounts": []any{},
+				"readOnlyRootFs": false, "keepDefaultCapabilities": false}},
+	}, s.cookie)
+	if r.status != http.StatusCreated {
+		t.Fatalf("HTTP create = %d %s, want 201", r.status, r.body)
+	}
+	s.ok(t, "save_server", map[string]any{"action": "update", "server": "py", "ecosystem": "npm"}, nil)
+	// row holds the stored server.
+	row, err := s.e.st.GetServerBySlug(s.e.ctx, "py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// spec holds the stored package source.
+	var spec struct {
+		Package map[string]any `json:"package"`
+	}
+	if err := json.Unmarshal([]byte(row.Spec), &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Package["ecosystem"] != "npm" || spec.Package["runtimeVersion"] != nil {
+		t.Fatalf("stored package = %v, want ecosystem npm without runtimeVersion", spec.Package)
 	}
 }
 

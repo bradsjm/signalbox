@@ -4,12 +4,14 @@ import type {
   HeaderVar,
   Mount,
   RemoteAuth,
+  PackageSourceRuntimeVersion as RuntimeVersion,
   Server,
   ServerSpec,
   SnippetResult,
   TestServerRequest,
   UpdateServerRequest,
 } from "@/api/gen/signalbox";
+import { PackageSourceRuntimeVersion } from "@/api/gen/signalbox";
 import { CreateServerBody } from "@/api/gen/signalbox.zod";
 import { issueText } from "@/lib/zod-check";
 
@@ -35,6 +37,21 @@ export const KIND_FILTERS = [
   "PyPI package",
   "Remote",
 ];
+
+/** Runtime version prefix of each package ecosystem. */
+const RUNTIME_PREFIX = { npm: "node", pypi: "python" } as const;
+
+/** Returns the runtime versions of a package ecosystem in API order, oldest first. */
+export function runtimeVersionsOf(ecosystem: "npm" | "pypi"): RuntimeVersion[] {
+  return Object.values(PackageSourceRuntimeVersion).filter((v) =>
+    v.startsWith(RUNTIME_PREFIX[ecosystem]),
+  );
+}
+
+/** Returns the version number of a runtime version, for example "3.12" for "python3.12". */
+export function runtimeVersionNumber(version: RuntimeVersion): string {
+  return version.replace(/^[a-z]+/, "");
+}
 
 /** Label of a server kind for the Servers grid; a package shows its ecosystem. */
 export function kindLabel(spec: Pick<ServerSpec, "kind" | "package">): string {
@@ -93,6 +110,8 @@ export type SpecValues = {
     name: string;
     /** Version or tag; blank means `latest`. */
     version: string;
+    /** Node.js or Python version of the runner; blank means the default. */
+    runtimeVersion: RuntimeVersion | "";
     /** Argument tokens. */
     args: string[];
   };
@@ -167,7 +186,7 @@ export function defaultFormValues(kind: ServerKind = "container-stdio"): ServerF
     spec: {
       kind,
       container: { image: "", command: [], args: [], port: "", path: "/mcp" },
-      package: { ecosystem: "npm", name: "", version: "latest", args: [] },
+      package: { ecosystem: "npm", name: "", version: "latest", runtimeVersion: "", args: [] },
       remote: {
         url: "",
         transport: "auto",
@@ -257,10 +276,13 @@ export function buildSpec(values: SpecValues): ServerSpec {
   if (values.kind === "package") {
     /** Form values of the package source. */
     const p = values.package;
+    /** Runtime version when it belongs to the ecosystem; a value left from the other one drops. */
+    const runtimeVersion = runtimeVersionsOf(p.ecosystem).find((v) => v === p.runtimeVersion);
     spec.package = {
       ecosystem: p.ecosystem,
       name: p.name.trim(),
       version: p.version.trim() === "" ? "latest" : p.version.trim(),
+      ...(runtimeVersion ? { runtimeVersion } : {}),
       args: tokens(p.args),
     };
   }
@@ -373,7 +395,11 @@ export function formFromServer(
     };
   }
   if (spec.package) {
-    values.spec.package = { ...spec.package, args: spec.package.args ?? [] };
+    values.spec.package = {
+      ...spec.package,
+      runtimeVersion: spec.package.runtimeVersion ?? "",
+      args: spec.package.args ?? [],
+    };
   }
   if (spec.remote) {
     values.spec.remote = {

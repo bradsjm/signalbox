@@ -14,13 +14,42 @@ import (
 	"signalbox/internal/docker"
 )
 
-// Runner images and environment from TDS section 5.3.1.
-const (
-	// runnerImageNPM runs npm packages with npx.
-	runnerImageNPM = "node:26-slim"
-	// runnerImagePyPI runs PyPI packages with uvx.
-	runnerImagePyPI = "ghcr.io/astral-sh/uv:python3.13-bookworm-slim"
-)
+// runnerImages maps each package runtime version to its ecosystem and runner
+// image (TDS 5.3.1). npm packages run with npx, PyPI packages with uvx. The
+// keys must equal the enum of PackageSource.RuntimeVersion.
+var runnerImages = map[string]struct{ ecosystem, image string }{
+	"node22":     {EcosystemNPM, "node:22-slim"},
+	"node24":     {EcosystemNPM, "node:24-slim"},
+	"node26":     {EcosystemNPM, "node:26-slim"},
+	"python3.10": {EcosystemPyPI, "ghcr.io/astral-sh/uv:python3.10-bookworm-slim"},
+	"python3.11": {EcosystemPyPI, "ghcr.io/astral-sh/uv:python3.11-bookworm-slim"},
+	"python3.12": {EcosystemPyPI, "ghcr.io/astral-sh/uv:python3.12-bookworm-slim"},
+	"python3.13": {EcosystemPyPI, "ghcr.io/astral-sh/uv:python3.13-bookworm-slim"},
+	"python3.14": {EcosystemPyPI, "ghcr.io/astral-sh/uv:python3.14-bookworm-slim"},
+}
+
+// defaultRuntimeVersion maps each ecosystem to the runtime version that an
+// empty PackageSource.RuntimeVersion uses.
+var defaultRuntimeVersion = map[string]string{EcosystemNPM: "node26", EcosystemPyPI: "python3.13"}
+
+// SupportsRuntimeVersion reports whether version is a runtime version of the
+// ecosystem.
+func SupportsRuntimeVersion(ecosystem, version string) bool {
+	// runner holds the table row of the version.
+	runner, ok := runnerImages[version]
+	return ok && runner.ecosystem == ecosystem
+}
+
+// runnerImage returns the runner image of a package: the image of its runtime
+// version, or of the ecosystem default when the version is empty.
+func runnerImage(p PackageSource) string {
+	// version holds the runtime version that selects the image.
+	version := p.RuntimeVersion
+	if version == "" {
+		version = defaultRuntimeVersion[p.Ecosystem]
+	}
+	return runnerImages[version].image
+}
 
 // SecretResolver decrypts one secret value by ID for container environment
 // and remote headers. It is store.RevealSecret in production.
@@ -101,8 +130,8 @@ func mapToContainer(slug, revision string, spec ServerSpec, resolvedEnv []string
 	case KindPackage:
 		cs.CacheVolume = "sb-cache-" + slug
 		cs.Env = append(append([]string{}, cs.Env...), "HOME=/tmp")
+		cs.Image = runnerImage(*spec.Package)
 		if spec.Package.Ecosystem == EcosystemNPM {
-			cs.Image = runnerImageNPM
 			// ref holds the package reference with an optional version pin.
 			ref := spec.Package.Name
 			if spec.Package.Version != "" {
@@ -115,7 +144,6 @@ func mapToContainer(slug, revision string, spec ServerSpec, resolvedEnv []string
 				"NPM_CONFIG_UPDATE_NOTIFIER=false",
 			)
 		} else {
-			cs.Image = runnerImagePyPI
 			// ref holds the package reference with an optional version pin.
 			// "latest" is not a PEP 440 version, so it means no pin.
 			ref := spec.Package.Name

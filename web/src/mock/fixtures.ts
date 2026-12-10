@@ -610,7 +610,13 @@ export function typicalInstall(now: number): MockSeed {
         spec: {
           kind: "package",
           env: [],
-          package: { ecosystem: "pypi", name: "mcp-server-fetch", version: "2026.2.3", args: [] },
+          package: {
+            ecosystem: "pypi",
+            name: "mcp-server-fetch",
+            version: "2026.2.3",
+            runtimeVersion: "python3.12",
+            args: [],
+          },
           runtime: runtime("network"),
         },
         status: {
