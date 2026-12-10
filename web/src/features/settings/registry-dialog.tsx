@@ -70,7 +70,7 @@ type RegistryDialogProps = {
  * Dialog with the registry host, the user name, and the secret that holds the password, for adding
  * and editing a registry credential. The Registry field suggests the known registries and the
  * registries of container server images that have no credential yet; it lowercases what the admin
- * types and turns a pasted image reference or URL into its host. The password is picked from the
+ * types and turns an image reference or URL into its host. The password is picked from the
  * stored secrets, so the dialog never shows or sends a password.
  */
 export function RegistryDialog({
@@ -116,8 +116,11 @@ export function RegistryDialog({
             name="registry"
             validators={{ onChange: checkRegistry }}
             listeners={{
+              // A typed or pasted image reference or URL becomes its lower-case host.
               onChange: ({ value, fieldApi }) =>
-                fieldApi.setValue(value.toLowerCase(), { dontRunListeners: true }),
+                fieldApi.setValue(value.includes("/") ? registryHost(value) : value.toLowerCase(), {
+                  dontRunListeners: true,
+                }),
             }}
           >
             {(field) => (
@@ -131,14 +134,6 @@ export function RegistryDialog({
                 autoComplete="off"
                 spellCheck={false}
                 className="font-mono"
-                onPaste={(event) => {
-                  /** Pasted text; only an image reference or a URL replaces the field. */
-                  const text = event.clipboardData.getData("text");
-                  if (text.includes("/")) {
-                    event.preventDefault();
-                    field.handleChange(registryHost(text));
-                  }
-                }}
               />
             )}
           </form.Field>

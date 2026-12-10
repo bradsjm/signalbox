@@ -126,7 +126,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
       .map((node) => {
         /** True when the server name matches the filter text. */
         const nameMatches = needle !== "" && node.displayName.toLowerCase().includes(needle);
-        /** True when a tool name, description, or annotation word passes the filter text. */
+        /** True when a tool name or description passes the filter text. */
         const textMatches = (...texts: string[]) =>
           needle === "" || nameMatches || texts.some((text) => text.toLowerCase().includes(needle));
         /** Tool rows: the listed tools, then the orphan tool rules (hidden under an annotation filter, which they have no data for). */
@@ -135,7 +135,7 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
             .filter(
               (tool) =>
                 (annotation === "all" || tool[annotation]) &&
-                textMatches(tool.name, tool.description ?? "", ...annotationChips(tool)),
+                textMatches(tool.name, tool.description ?? ""),
             )
             .map((tool) => ({ name: tool.name, tool })),
           ...(annotating ? [] : orphanTools(tree, treeServer(node)))
