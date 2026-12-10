@@ -251,6 +251,8 @@ func (g *Gateway) BridgeElicitation(ctx context.Context, serverID string, params
 			return &mcp.ElicitResult{Action: "cancel"}, nil
 		}
 	case <-ctx.Done():
+		// The upstream withdrew the elicitation; the call can take its next one.
+		g.pending.unclaim(p, ask)
 		return nil, ctx.Err()
 	}
 }
@@ -418,8 +420,8 @@ func (r *pendingRegistry) claim(serverID string, params *mcp.ElicitParams) (*pen
 	return match, ask, n
 }
 
-// unclaim clears an ask that the upstream withdrew before any handler took
-// it, so the call waits on the upstream again.
+// unclaim clears an ask that the upstream withdrew, before or after a
+// handler took it, so the call can take the next elicitation of the upstream.
 func (r *pendingRegistry) unclaim(p *pendingCall, ask *elicitAsk) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

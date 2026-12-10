@@ -1,12 +1,13 @@
 // Contract: a legacy upstream elicitation/create reaches the downstream
 // client of the one call that caused it as an MRTR round and the answer goes
 // back to the upstream (A9 with a legacy upstream); an ambiguous elicitation
-// is declined; a pending call expires after 10 min without a retry; a retry
+// is declined; an elicitation that the upstream withdraws frees its call
+// for the next one; a pending call expires after 10 min without a retry; a retry
 // for an ended pending call or with a wrong answer type is -32602; a
 // downstream cancel ends the upstream call; completion/complete routes
 // prompt and template references to their upstream.
 // Defect: a lost or misrouted elicitation answer, an elicitation delivered
-// to another client's call, a pending call that never ends, a replayed state
+// to another client's call, a withdrawn elicitation that blocks the next one, a pending call that never ends, a replayed state
 // that resumes a finished call, or a completion sent to the wrong server or
 // name.
 // No stronger test covers it: TestGateway_MRTR uses modern upstreams only,
@@ -291,5 +292,56 @@ func TestGateway_Completions(t *testing.T) {
 	})
 	if code := callCode(t, err); code != -32602 {
 		t.Fatalf("unknown ref code = %d, want -32602", code)
+	}
+}
+
+// TestGateway_BridgeWithdrawnElicitation checks that an elicitation which the
+// upstream withdraws after the handler took it frees the call: the next
+// elicitation of the same call reaches it instead of a decline.
+func TestGateway_BridgeWithdrawnElicitation(t *testing.T) {
+	// g holds only the pending registry that the bridge uses.
+	g := &Gateway{}
+	// p holds one pending call that runs until the test ends it.
+	p := g.pending.start(context.Background(), forwardCall{serverID: "s1", clientID: "c1", timeout: time.Minute},
+		func(ctx context.Context) (any, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+	t.Cleanup(p.cancel)
+	// bridge runs one elicitation in the background and returns its result channel.
+	bridge := func(ctx context.Context) chan error {
+		// errc receives the bridge error; nil means an answer.
+		errc := make(chan error, 1)
+		go func() {
+			res, err := g.BridgeElicitation(ctx, "s1", &mcp.ElicitParams{Message: "name?"})
+			if err == nil && res.Action != "accept" {
+				t.Errorf("BridgeElicitation() action = %q, want accept", res.Action)
+			}
+			errc <- err
+		}()
+		return errc
+	}
+	// take waits for the call to receive an elicitation.
+	take := func() *elicitAsk {
+		select {
+		case ask := <-p.elicit:
+			return ask
+		case <-time.After(2 * time.Second):
+			t.Fatal("the pending call received no elicitation")
+			return nil
+		}
+	}
+	// withdrawCtx is the context that the upstream cancels.
+	withdrawCtx, withdraw := context.WithCancel(context.Background())
+	first := bridge(withdrawCtx)
+	take()
+	withdraw()
+	if err := <-first; err != context.Canceled {
+		t.Fatalf("withdrawn BridgeElicitation() = %v, want context.Canceled", err)
+	}
+	second := bridge(context.Background())
+	take().answer <- &mcp.ElicitResult{Action: "accept"}
+	if err := <-second; err != nil {
+		t.Fatalf("second BridgeElicitation() = %v, want an answer", err)
 	}
 }
