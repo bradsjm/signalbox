@@ -19,7 +19,6 @@ import {
   type FormValues,
   formValues,
   initialValues,
-  isRecord,
   ROOT_JSON_FIELD,
 } from "./schema-form";
 import { SchemaFormFields } from "./schema-form-fields";
@@ -55,8 +54,6 @@ type TryFormProps = {
    * form, and the outcome in the Run bar scrolls to it.
    */
   result?: ReactNode;
-  /** Structured content of a tool result; adds the Structured tab when defined. */
-  structured?: unknown;
 };
 
 /**
@@ -76,11 +73,10 @@ export function TryForm(props: TryFormProps) {
   /** Session storage key of the values. */
   const key = storage ? `sb:try:${server.id}:${storage}` : "";
   /** Entered values; values that this form stored in the tab win over the schema defaults. */
-  const [values, setValues] = useState<FormValues>(() => {
-    /** Values that the tab stored under the key. */
-    const stored: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
-    return { ...initialValues(model), ...(isRecord(stored) ? (stored as FormValues) : {}) };
-  });
+  const [values, setValues] = useState<FormValues>(() => ({
+    ...initialValues(model),
+    ...JSON.parse(sessionStorage.getItem(key) ?? "{}"),
+  }));
   /** True after the first failed Run; from then on the errors show. */
   const [checked, setChecked] = useState(false);
   // The values stay for the tab only, because arguments can hold secrets.
@@ -217,7 +213,8 @@ export function TryForm(props: TryFormProps) {
         </div>
       </form>
       {response ? (
-        // The outcome and the duration show in the Run bar.
+        // The outcome and the duration show in the Run bar. Structured content of a tool result
+        // adds the Structured tab.
         <section
           ref={resultRef}
           className="grid scroll-mt-4 gap-3"
@@ -238,7 +235,7 @@ export function TryForm(props: TryFormProps) {
           <Tabs defaultValue={response.result ? "result" : "raw"}>
             <TabsList variant="line">
               {response.result ? <TabsTrigger value="result">Result</TabsTrigger> : null}
-              {props.structured !== undefined ? (
+              {response.result?.structuredContent !== undefined ? (
                 <TabsTrigger value="structured">Structured</TabsTrigger>
               ) : null}
               <TabsTrigger value="raw">Raw</TabsTrigger>
@@ -248,10 +245,10 @@ export function TryForm(props: TryFormProps) {
                 {result}
               </TabsContent>
             ) : null}
-            {props.structured !== undefined ? (
+            {response.result?.structuredContent !== undefined ? (
               <TabsContent value="structured" className="pt-2">
                 <CodeBlock
-                  code={JSON.stringify(props.structured, null, 2)}
+                  code={JSON.stringify(response.result?.structuredContent, null, 2)}
                   language="json"
                   copyLabel="Copy structured content"
                 />

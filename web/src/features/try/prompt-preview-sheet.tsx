@@ -7,7 +7,7 @@ import {
 } from "@/api/gen/signalbox";
 import { Chip } from "@/components/ui/badge";
 import { ContentView, type McpPromptMessage } from "./mcp-content";
-import { fieldsOf, stringsSchema } from "./schema-form";
+import { stringFields } from "./schema-form";
 import { TryForm } from "./try-form";
 import { TrySheet, useConsoleRequest } from "./try-sheet";
 
@@ -24,10 +24,7 @@ type PromptPreviewSheetProps = {
 /** Prompt preview sheet: a form for the prompt arguments, then the messages that the prompt returns. */
 export function PromptPreviewSheet({ server, prompt, onClose }: PromptPreviewSheetProps) {
   /** Fields of the prompt arguments; empty without arguments. */
-  const fields = useMemo(
-    () => fieldsOf(stringsSchema(prompt.arguments ?? [])) ?? [],
-    [prompt.arguments],
-  );
+  const fields = useMemo(() => stringFields(prompt.arguments ?? []), [prompt.arguments]);
   /** Sends one prompt request. */
   const send = useCallback(
     (body: PromptPreviewBody, signal: AbortSignal) =>

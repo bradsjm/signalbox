@@ -18,7 +18,7 @@ import {
   parseJson,
   ROOT_JSON_FIELD,
   rfc3339,
-  stringsSchema,
+  stringFields,
 } from "./schema-form";
 
 /** Returns the fields of a schema with one property `p` of the given schema. */
@@ -378,20 +378,17 @@ describe("date-time conversion", () => {
   });
 });
 
-describe("stringsSchema", () => {
-  it("builds string properties with the required names", () => {
+describe("stringFields", () => {
+  it("builds text fields with the required names", () => {
     expect(
-      stringsSchema([
+      stringFields([
         { name: "who", description: "Who to greet.", required: true },
         { name: "tone" },
       ]),
-    ).toEqual({
-      type: "object",
-      properties: {
-        who: { type: "string", description: "Who to greet." },
-        tone: { type: "string", description: undefined },
-      },
-      required: ["who"],
-    });
+    ).toMatchObject([
+      { kind: "string", name: "who", description: "Who to greet.", required: true },
+      { kind: "string", name: "tone", description: "", required: false },
+    ]);
+    expect(stringFields([])).toEqual([]);
   });
 });

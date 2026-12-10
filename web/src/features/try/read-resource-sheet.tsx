@@ -6,7 +6,7 @@ import {
   type TemplateInfo,
 } from "@/api/gen/signalbox";
 import { type McpResourceContents, ResourceContentsView } from "./mcp-content";
-import { fieldsOf, stringsSchema } from "./schema-form";
+import { stringFields } from "./schema-form";
 import { TryForm } from "./try-form";
 import { disabledReason, TrySheet, useConsoleRequest } from "./try-sheet";
 import { expandTemplate, templateVariables } from "./uri-template";
@@ -33,8 +33,7 @@ export function ReadResourceSheet({ server, target, onClose }: ReadResourceSheet
   const template = "template" in target ? target.template : undefined;
   /** Fields of the template variables; empty for a plain URI. */
   const fields = useMemo(
-    () =>
-      template ? (fieldsOf(stringsSchema(templateVariables(template.uriTemplate))) ?? []) : [],
+    () => (template ? stringFields(templateVariables(template.uriTemplate)) : []),
     [template],
   );
   /** URI of a plain target, read when the sheet opens. */

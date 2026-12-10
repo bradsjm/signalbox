@@ -109,24 +109,6 @@ function finite(value: unknown): number | undefined {
 }
 
 /**
- * Returns the single type of a schema: the `type` string, the one non-null entry of a `type` list,
- * undefined without `type`, or null when the type list has no single entry.
- */
-function singleType(schema: Record<string, unknown>): string | undefined | null {
-  /** Declared type. */
-  const type = schema.type;
-  if (typeof type === "string") {
-    return type;
-  }
-  if (Array.isArray(type)) {
-    /** Declared types without `null`. */
-    const types = type.filter((entry) => entry !== "null");
-    return types.length === 1 && typeof types[0] === "string" ? types[0] : null;
-  }
-  return type === undefined ? undefined : null;
-}
-
-/**
  * Returns the options of an enum whose values are all strings, numbers, or booleans, labeled by
  * the legacy `enumNames` when present; undefined for any other `enum`.
  */
@@ -219,16 +201,16 @@ function fieldOf(
   if (options) {
     return { ...base, kind: "enum", options };
   }
-  /** Single declared type, undefined without one, null for a mixed type. */
-  const declared = singleType(schema);
+  /** Declared types without `null`; more than one is a mixed type, which only JSON can hold. */
+  const types = [schema.type ?? []].flat().filter((type) => type !== "null");
   if (
     schema.enum !== undefined ||
-    declared === null ||
+    types.length > 1 ||
     UNSUPPORTED_KEYWORDS.some((keyword) => keyword in schema)
   ) {
     return json;
   }
-  switch (declared ?? (isRecord(schema.properties) ? "object" : undefined)) {
+  switch (types[0] ?? (isRecord(schema.properties) ? "object" : undefined)) {
     case "string":
       return {
         ...base,
@@ -240,7 +222,7 @@ function fieldOf(
       return {
         ...base,
         kind: "number",
-        integer: declared === "integer",
+        integer: types[0] === "integer",
       };
     case "boolean":
       return { ...base, kind: "boolean" };
@@ -445,24 +427,27 @@ export function rfc3339(local: string): string {
   return `${wallClock(date)}${offset < 0 ? "-" : "+"}${hours}`;
 }
 
-/** Schema keywords that limit a number or a string length. */
-type LimitCode =
-  | "minimum"
-  | "maximum"
-  | "exclusiveMinimum"
-  | "exclusiveMaximum"
-  | "minLength"
-  | "maxLength";
-
-/** Test of each limit keyword: true when the value breaks the limit. */
-const BREAKS: Record<LimitCode, (value: number, limit: number) => boolean> = {
-  minimum: (value, limit) => value < limit,
-  maximum: (value, limit) => value > limit,
-  exclusiveMinimum: (value, limit) => value <= limit,
-  exclusiveMaximum: (value, limit) => value >= limit,
-  minLength: (value, limit) => value < limit,
-  maxLength: (value, limit) => value > limit,
+/** Schema keywords that limit a number or a string length, with the test that a value breaks. */
+const BREAKS = {
+  minimum: (value: number, limit: number) => value < limit,
+  maximum: (value: number, limit: number) => value > limit,
+  exclusiveMinimum: (value: number, limit: number) => value <= limit,
+  exclusiveMaximum: (value: number, limit: number) => value >= limit,
+  minLength: (value: number, limit: number) => value < limit,
+  maxLength: (value: number, limit: number) => value > limit,
 };
+
+/** Schema keyword that limits a number or a string length. */
+type LimitCode = keyof typeof BREAKS;
+
+/** Returns the limits that the field schema sets as hint sentences, for example "Minimum is 1.". */
+export function limitHints(field: FieldModel): string[] {
+  return (Object.keys(BREAKS) as LimitCode[]).flatMap((code) => {
+    /** Limit that the schema sets. */
+    const limit = finite(field.schema[code]);
+    return limit === undefined ? [] : [errorMessage({ code, limit })];
+  });
+}
 
 /** Limit keywords of a number, in the order that errors report them. */
 const NUMBER_LIMITS: LimitCode[] = ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"];
@@ -562,7 +547,7 @@ function buildField(
       if (!field.required && !hasValue(field.fields, nested)) {
         return undefined;
       }
-      return buildLevel(field.fields, nested, errors);
+      return buildArguments(field.fields, nested, errors).args;
     }
     case "json": {
       /** Parsed value or its error. */
@@ -576,12 +561,16 @@ function buildField(
   }
 }
 
-/** Builds the arguments object of one level of fields. */
-function buildLevel(
+/**
+ * Builds the call arguments from the form values. Empty optional values are omitted. The errors map
+ * holds one error per invalid field path; the arguments are valid only when it is empty. A nested
+ * object level adds its errors to the map of the whole form.
+ */
+export function buildArguments(
   fields: FieldModel[],
   values: FormValues,
-  errors: Record<string, FieldError>,
-): Record<string, unknown> {
+  errors: Record<string, FieldError> = {},
+): { args: Record<string, unknown>; errors: Record<string, FieldError> } {
   /** Arguments of the level. */
   const args: Record<string, unknown> = {};
   for (const field of fields) {
@@ -591,20 +580,7 @@ function buildLevel(
       args[field.name] = built;
     }
   }
-  return args;
-}
-
-/**
- * Builds the call arguments from the form values. Empty optional values are omitted. The errors map
- * holds one error per invalid field path; the arguments are valid only when it is empty.
- */
-export function buildArguments(
-  fields: FieldModel[],
-  values: FormValues,
-): { args: Record<string, unknown>; errors: Record<string, FieldError> } {
-  /** Errors by field path. */
-  const errors: Record<string, FieldError> = {};
-  return { args: buildLevel(fields, values, errors), errors };
+  return { args, errors };
 }
 
 /** Field of a schema without declared properties: one JSON object that holds all arguments. */
@@ -618,15 +594,17 @@ export const ROOT_JSON_FIELD: FieldModel = {
   schema: { type: "object" },
 };
 
-/** Builds an object schema of string properties, for prompt arguments and template variables. */
-export function stringsSchema(
+/** Returns text fields for named strings, such as prompt arguments and template variables. */
+export function stringFields(
   names: { name: string; description?: string; required?: boolean }[],
-): Record<string, unknown> {
-  return {
-    type: "object",
-    properties: Object.fromEntries(
-      names.map((entry) => [entry.name, { type: "string", description: entry.description }]),
-    ),
-    required: names.filter((entry) => entry.required).map((entry) => entry.name),
-  };
+): FieldModel[] {
+  return (
+    fieldsOf({
+      type: "object",
+      properties: Object.fromEntries(
+        names.map((entry) => [entry.name, { type: "string", description: entry.description }]),
+      ),
+      required: names.filter((entry) => entry.required).map((entry) => entry.name),
+    }) ?? []
+  );
 }

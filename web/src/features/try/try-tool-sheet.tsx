@@ -142,7 +142,6 @@ export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolS
         runner={runner}
         presets={presets}
         onRun={(args) => (tool.destructive ? setConfirming(args) : start(args))}
-        structured={response?.result?.structuredContent}
         result={
           inputRequests.length > 0 ? (
             inputRequests.map(([id, item]) =>

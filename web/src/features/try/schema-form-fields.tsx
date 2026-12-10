@@ -17,13 +17,13 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import {
-  type EnumOption,
   errorMessage,
   type FieldError,
   type FieldModel,
   type FormValue,
   type FormValues,
   isRecord,
+  limitHints,
   localDateTime,
   parseJson,
   rfc3339,
@@ -31,31 +31,6 @@ import {
 
 /** Select and segmented value that stands for an unset optional value. */
 const UNSET = "__unset__";
-
-/** Attributes that keep the browser from changing machine text: no capitals, corrections, or autofill. */
-const MACHINE_TEXT = {
-  autoCapitalize: "none",
-  autoCorrect: "off",
-  autoComplete: "off",
-  spellCheck: false,
-} as const;
-
-/** Options of an optional boolean. */
-const BOOLEAN_OPTIONS = [
-  { value: UNSET, label: "Not set" },
-  { value: "true", label: "True" },
-  { value: "false", label: "False" },
-];
-
-/** Schema keywords of value limits, with the hint text before the limit. */
-const LIMITS = [
-  ["minimum", "minimum"],
-  ["maximum", "maximum"],
-  ["exclusiveMinimum", "greater than"],
-  ["exclusiveMaximum", "less than"],
-  ["minLength", "minimum length"],
-  ["maxLength", "maximum length"],
-] as const;
 
 /** Linking attributes of a control: from the field shell, or an id and a name for a list item. */
 type ControlAttributes = Partial<FieldControlProps> & { "aria-label"?: string };
@@ -101,85 +76,32 @@ function FieldLabel({ field }: { field: FieldModel }) {
 
 /** Hint of a generated field: the description, then one line with the limits and the default. */
 function fieldHint(field: FieldModel): ReactNode {
-  /** Number kind and limits as one sentence without its period. */
-  const line = [
-    field.kind === "number" ? (field.integer ? "Whole number" : "Number") : "",
-    ...LIMITS.map(([key, text]) =>
-      typeof field.schema[key] === "number" ? `${text} ${field.schema[key]}` : "",
-    ),
-  ]
-    .filter(Boolean)
-    .join(", ");
-  /** Regular expression of a string field. */
-  const pattern = field.kind === "string" ? shown(field.schema.pattern ?? "") : "";
   /** Schema default of a simple field; list, object, and JSON values show in the field. */
   const fallback = ["list", "object", "json"].includes(field.kind) ? null : field.schema.default;
+  /** Number kind, limits, and default as sentences. */
+  const line = [
+    field.kind === "number" ? (field.integer ? "Whole number." : "Number.") : "",
+    ...limitHints(field),
+    fallback != null ? `Default: ${shown(fallback)}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  /** Regular expression of a string field. */
+  const pattern = field.kind === "string" ? shown(field.schema.pattern ?? "") : "";
   return (
     <>
       {field.description}
-      {line || pattern || fallback != null ? (
+      {line || pattern ? (
         <span className="block">
-          {line ? `${line.charAt(0).toUpperCase()}${line.slice(1)}. ` : null}
+          {line}
           {pattern ? (
             <>
-              Pattern <span className="font-mono">{pattern}</span>.{" "}
+              {line ? " " : null}Pattern <span className="font-mono">{pattern}</span>.
             </>
           ) : null}
-          {fallback != null ? `Default: ${shown(fallback)}.` : null}
         </span>
       ) : null}
     </>
-  );
-}
-
-/** Props of `EnumSelect`. */
-type EnumSelectProps = {
-  /** Linking attributes of the trigger. */
-  control: ControlAttributes;
-  /** Allowed values. */
-  options: EnumOption[];
-  /** Text of the current value; empty for unset. */
-  value: string;
-  /** True when the select offers "Not set". */
-  optional: boolean;
-  /** Receives the text of the chosen value; empty for unset. */
-  onChange: (value: string) => void;
-};
-
-/**
- * Pick list over fixed values with an optional "Not set" entry: a select, or a combobox with a
- * search field for more than 8 values.
- */
-function EnumSelect({ control, options, value, optional, onChange }: EnumSelectProps) {
-  /** Options in display order with their values as text; the empty value stands for "Not set". */
-  const items = [
-    ...(optional || value === "" ? [{ value: "", label: "Not set" }] : []),
-    ...options.map((option) => ({ value: String(option.value), label: option.label })),
-  ];
-  return options.length > 8 ? (
-    <Combobox
-      {...control}
-      className="w-full"
-      items={items}
-      value={value}
-      onValueChange={onChange}
-      placeholder="Not set"
-      searchLabel="Search values"
-      emptyText="No matching values."
-    />
-  ) : (
-    <Select value={value || UNSET} onValueChange={(next) => onChange(next === UNSET ? "" : next)}>
-      <SelectTrigger {...control} className="w-full">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {items.map((item) => (
-          <SelectItem key={item.value} value={item.value || UNSET}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   );
 }
 
@@ -198,22 +120,44 @@ type ValueControlProps = Pick<ComponentProps<"input">, "onKeyDown" | "onPaste"> 
 };
 
 /**
- * Control of one simple field. Free text is a text area that grows with its lines, JSON is a mono
- * text area that formats valid JSON on blur, and numbers and formats use a text input with the
- * matching keypad or the native input of the format, so the browser never blocks Run.
+ * Control of one simple field. A pick list is a select, or a combobox with a search field for more
+ * than 8 values. Free text is a text area that grows with its lines, JSON is a mono text area that
+ * formats valid JSON on blur, and numbers and formats use a text input with the matching keypad or
+ * the native input of the format, so the browser never blocks Run.
  */
 function ValueControl({ field, value, control, line, onChange, ...events }: ValueControlProps) {
   /** Value as text. */
   const text = typeof value === "string" ? value : "";
   if (field.kind === "enum") {
-    return (
-      <EnumSelect
-        control={control}
-        options={field.options}
+    /** Options with their values as text; the empty value stands for "Not set". */
+    const items = [
+      ...(!field.required || text === "" ? [{ value: "", label: "Not set" }] : []),
+      ...field.options.map((option) => ({ value: String(option.value), label: option.label })),
+    ];
+    return field.options.length > 8 ? (
+      <Combobox
+        {...control}
+        className="w-full"
+        items={items}
         value={text}
-        optional={!field.required}
-        onChange={onChange}
+        onValueChange={onChange}
+        placeholder="Not set"
+        searchLabel="Search values"
+        emptyText="No matching values."
       />
+    ) : (
+      <Select value={text || UNSET} onValueChange={(next) => onChange(next === UNSET ? "" : next)}>
+        <SelectTrigger {...control} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value || UNSET}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     );
   }
   if (field.kind === "boolean") {
@@ -222,7 +166,11 @@ function ValueControl({ field, value, control, line, onChange, ...events }: Valu
     ) : (
       <SegmentedControl
         {...control}
-        options={BOOLEAN_OPTIONS}
+        options={[
+          { value: UNSET, label: "Not set" },
+          { value: "true", label: "True" },
+          { value: "false", label: "False" },
+        ]}
         value={value === undefined ? UNSET : String(value)}
         onValueChange={(next) => onChange(next === UNSET ? undefined : next === "true")}
       />
@@ -234,18 +182,19 @@ function ValueControl({ field, value, control, line, onChange, ...events }: Valu
   const positive =
     field.kind === "number" &&
     Number(field.schema.minimum ?? field.schema.exclusiveMinimum ?? -1) >= 0;
-  /** Attributes that the text input and the text areas share. */
+  /** Attributes that the text input and the text areas share; machine text keeps its letters. */
   const shared = {
     ...control,
-    ...MACHINE_TEXT,
+    autoCapitalize: "none",
+    autoCorrect: "off",
+    autoComplete: "off",
+    spellCheck: false,
     readOnly: field.kind === "const",
     placeholder: Array.isArray(field.schema.examples)
       ? shown(field.schema.examples[0])
-      : field.kind === "json" && field.schema.type === "array"
-        ? "[]"
-        : field.kind === "json" && field.schema.type === "object"
-          ? "{}"
-          : undefined,
+      : field.kind === "json"
+        ? { array: "[]", object: "{}" }[String(field.schema.type)]
+        : undefined,
     value: field.kind === "const" ? shown(field.value) : dateTime ? localDateTime(text) : text,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       onChange(dateTime ? rfc3339(event.target.value) : event.target.value),
