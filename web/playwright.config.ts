@@ -2,12 +2,13 @@ import { defineConfig, devices } from "@playwright/test";
 
 /**
  * Spec files in run order. Each spec needs the data of the earlier ones: setup creates the admin,
- * A4 creates the secret, A3 creates the servers, A6 creates the profile and client, A5 makes the
+ * the leave guard spec edits a settings form without saving it, A4 creates the secret, A3 creates the servers, A6 creates the profile and client, A5 makes the
  * calls that fill the Activity page, the config spec exports and re-imports all of it, and the axe
  * spec visits all of them.
  */
 const SPEC_ORDER = [
   "setup.spec.ts",
+  "leave-guard.spec.ts",
   "a4-secrets.spec.ts",
   "a3-wizard.spec.ts",
   "a6-profiles.spec.ts",

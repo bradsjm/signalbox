@@ -277,6 +277,8 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
             to: "/profiles/$profileId",
             params: { profileId: created.id },
             replace: true,
+            // The form still holds the created values, so the leave dialog must not ask.
+            ignoreBlocker: true,
           });
         }
         await Promise.all([
@@ -438,7 +440,8 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
                 setServerErrors({});
                 form.reset();
               } else {
-                void navigate({ to: "/profiles" });
+                // Cancel discards the new profile, so the leave dialog must not ask again.
+                void navigate({ to: "/profiles", ignoreBlocker: true });
               }
             }}
           />
@@ -597,7 +600,7 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
         open={deleteOpen}
         clients={clients.data}
         onClose={() => setDeleteOpen(false)}
-        onDeleted={() => void navigate({ to: "/profiles" })}
+        onDeleted={() => void navigate({ to: "/profiles", ignoreBlocker: true })}
       />
     </div>
   );

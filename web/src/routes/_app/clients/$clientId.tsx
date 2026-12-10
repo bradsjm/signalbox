@@ -195,7 +195,7 @@ function ClientPage() {
         client={data}
         action={confirming}
         onClose={() => setConfirming(undefined)}
-        onDeleted={() => navigate({ to: "/clients" })}
+        onDeleted={() => navigate({ to: "/clients", ignoreBlocker: true })}
       />
     </div>
   );

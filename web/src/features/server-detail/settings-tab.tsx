@@ -80,7 +80,7 @@ export function SettingsTab({ server }: ServerTabProps) {
       return;
     }
     if (problem.status === 401) {
-      void navigate({ to: "/login", search: { redirect: location.href } });
+      void navigate({ to: "/login", search: { redirect: location.href }, ignoreBlocker: true });
       return;
     }
     /** Field messages of the problem by form field name. */

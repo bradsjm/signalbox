@@ -221,7 +221,7 @@ function ServerPage() {
             <AlertDialogAction
               onClick={async () => {
                 if (await actions.remove(data)) {
-                  await navigate({ to: "/servers" });
+                  await navigate({ to: "/servers", ignoreBlocker: true });
                 }
               }}
             >
