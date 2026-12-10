@@ -136,6 +136,9 @@ Web (`web/`):
 - Biome: 2-space indent, 100-column lines, recommended rules, organized imports. Check with `bun run lint`; fix with `bunx biome check --write .`.
 - Biome ignores `src/api/gen`, `src/routeTree.gen.ts`, `src/components/ui` (copied shadcn components), and `dist`.
 - Put routes in `src/routes/` (TanStack file routes), screens in `src/features/<area>/`, shared widgets in `src/components/`, live SSE code in `src/live/`, API helpers in `src/api/`, and the mock gateway in `src/mock/`.
+- Build components on Base UI (`@base-ui/react`), not Radix. Use the `render` prop to change the rendered element. Do not use `asChild`.
+- Style component states with the custom variants in `src/styles.css`, for example `data-open:`, `data-checked:`, and `data-disabled:`. Do not use `data-[state=open]:`.
+- Use the design tokens in `src/styles.css`. Each themed token is a `light-dark()` pair, so do not add `dark:` classes or raw palette colors such as `gray-900`.
 - Call the API through the generated hooks; they route requests through `src/api/fetcher.ts` (`apiFetch`).
 - Write JSDoc comments on declarations and config properties, as the existing files do.
 - The UI never asks the user to edit JSON (TDS 6). Use forms, wizards, and editors.
