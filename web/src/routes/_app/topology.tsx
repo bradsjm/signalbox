@@ -13,15 +13,9 @@ import {
 import { bannerClass } from "@/components/banner";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { visibleClients } from "@/features/clients/visible-clients";
@@ -33,9 +27,6 @@ import { SIGNALBOX_SERVER_ID, SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { reconnectLive } from "@/live/live-provider";
 import { useLive, useLiveStatus } from "@/live/live-store";
 import { flag, oneOf, optional, text } from "@/routes/-search";
-
-/** Value of the filter selects that stands for no filter. */
-const ALL = "all";
 
 /** Windows that the segmented control offers, with their labels. */
 const WINDOWS: SegmentedOption<TopologyWindow>[] = [
@@ -186,40 +177,36 @@ function TopologyPage() {
             value={search.window}
             onValueChange={(value) => update({ window: value })}
           />
-          <Select
-            value={search.client ?? ALL}
-            onValueChange={(value) => update({ client: value === ALL ? undefined : value })}
-          >
-            <SelectTrigger aria-label="Client filter" size="sm" className="w-full sm:w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>All clients</SelectItem>
-              {shown.map((client) => (
-                <SelectItem key={client.id} value={client.id}>
-                  {client.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select
-            value={search.server ?? ALL}
-            onValueChange={(value) => update({ server: value === ALL ? undefined : value })}
-          >
-            <SelectTrigger aria-label="Server filter" size="sm" className="w-full sm:w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>All servers</SelectItem>
-              {servers.data.map((server) => (
-                <SelectItem key={server.id} value={server.id}>
-                  {server.displayName}
-                </SelectItem>
-              ))}
-              {/* The graph shows the built-in Signalbox tools as a server node. */}
-              <SelectItem value={SIGNALBOX_SERVER_ID}>{SIGNALBOX_SERVER_NAME}</SelectItem>
-            </SelectContent>
-          </Select>
+          <Combobox
+            aria-label="Client filter"
+            size="sm"
+            className="w-full sm:w-40"
+            items={[
+              { value: "", label: "All clients" },
+              ...shown.map((client) => ({ value: client.id, label: client.name })),
+            ]}
+            value={search.client ?? ""}
+            onValueChange={(value) => update({ client: value || undefined })}
+            placeholder="All clients"
+            searchLabel="Search clients"
+            emptyText="No matching clients."
+          />
+          <Combobox
+            aria-label="Server filter"
+            size="sm"
+            className="w-full sm:w-40"
+            items={[
+              { value: "", label: "All servers" },
+              ...servers.data.map((server) => ({ value: server.id, label: server.displayName })),
+              // The graph shows the built-in Signalbox tools as a server node.
+              { value: SIGNALBOX_SERVER_ID, label: SIGNALBOX_SERVER_NAME },
+            ]}
+            value={search.server ?? ""}
+            onValueChange={(value) => update({ server: value || undefined })}
+            placeholder="All servers"
+            searchLabel="Search servers"
+            emptyText="No matching servers."
+          />
           <div className="flex items-center gap-2 px-1">
             <Switch
               id="topology-tools"

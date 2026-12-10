@@ -65,6 +65,10 @@ function SelectValue({ ...props }: React.ComponentProps<typeof SelectPrimitive.V
   return <SelectPrimitive.Value data-slot="select-value" {...props} />;
 }
 
+/** Classes of a select trigger: a text field look with the chevron; `Combobox` reuses them. */
+export const selectTriggerClass =
+  "flex w-fit items-center justify-between gap-2 rounded-sm border border-input bg-card py-1.5 pr-2.5 pl-3 text-sm whitespace-nowrap text-foreground shadow-1 transition-[color,border-color,box-shadow] duration-150 outline-none hover:border-input-hover focus-visible:border-selection focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-ink-4 disabled:shadow-none aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:min-h-8 data-[size=sm]:min-h-7 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+
 /** Combobox button that opens the select listbox. */
 function SelectTrigger({
   className,
@@ -78,10 +82,7 @@ function SelectTrigger({
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       data-size={size}
-      className={cn(
-        "flex w-fit items-center justify-between gap-2 rounded-sm border border-input bg-card py-1.5 pr-2.5 pl-3 text-sm whitespace-nowrap text-foreground shadow-1 transition-[color,border-color,box-shadow] duration-150 outline-none hover:border-input-hover focus-visible:border-selection focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-ink-4 disabled:shadow-none aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-placeholder:text-muted-foreground data-[size=default]:min-h-8 data-[size=sm]:min-h-7 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-        className,
-      )}
+      className={cn(selectTriggerClass, className)}
       {...props}
     >
       {children}

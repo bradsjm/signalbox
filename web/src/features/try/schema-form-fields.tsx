@@ -1,6 +1,7 @@
 import { Plus, X } from "lucide-react";
 import { type FieldControlProps, FieldShell } from "@/components/field-shell";
 import { Button } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -55,21 +56,36 @@ type EnumSelectProps = {
   onChange: (value: string) => void;
 };
 
-/** Select over a list of string values with an optional "Not set" entry. */
+/**
+ * Pick list over string values with an optional "Not set" entry: a select, or a combobox with a
+ * search field for more than 8 values.
+ */
 function EnumSelect({ control, options, value, optional, onChange }: EnumSelectProps) {
-  return (
-    <Select
-      value={value === "" ? UNSET : value}
-      onValueChange={(next) => onChange(next === UNSET ? "" : next)}
-    >
+  /** Options in display order; the empty value stands for "Not set". */
+  const items = [
+    ...(optional || value === "" ? [{ value: "", label: "Not set" }] : []),
+    ...options.map((option) => ({ value: option, label: option })),
+  ];
+  return options.length > 8 ? (
+    <Combobox
+      {...control}
+      className="w-full"
+      items={items}
+      value={value}
+      onValueChange={onChange}
+      placeholder="Not set"
+      searchLabel="Search values"
+      emptyText="No matching values."
+    />
+  ) : (
+    <Select value={value || UNSET} onValueChange={(next) => onChange(next === UNSET ? "" : next)}>
       <SelectTrigger {...control} className="w-full">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {optional || value === "" ? <SelectItem value={UNSET}>Not set</SelectItem> : null}
-        {options.map((option) => (
-          <SelectItem key={option} value={option}>
-            {option}
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value || UNSET}>
+            {item.label}
           </SelectItem>
         ))}
       </SelectContent>

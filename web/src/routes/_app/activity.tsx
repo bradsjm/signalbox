@@ -10,6 +10,7 @@ import {
 } from "@/api/gen/signalbox";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
 import {
   Select,
   SelectContent,
@@ -134,40 +135,37 @@ function ActivityPage() {
         </TabsList>
         <TabsContent value="calls" className="grid gap-3">
           <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center">
-            <Select
-              value={search.client ?? ALL}
-              onValueChange={(value) => update({ client: value === ALL ? undefined : value })}
-            >
-              <SelectTrigger aria-label="Client filter" className="w-full sm:w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>All clients</SelectItem>
-                {visibleClients(clients.data, settings.data.clientAuthMode).map((client) => (
-                  <SelectItem key={client.id} value={client.id}>
-                    {client.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              value={search.server ?? ALL}
-              onValueChange={(value) => update({ server: value === ALL ? undefined : value })}
-            >
-              <SelectTrigger aria-label="Server filter" className="w-full sm:w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>All servers</SelectItem>
-                {servers.data.map((server) => (
-                  <SelectItem key={server.id} value={server.id}>
-                    {server.displayName}
-                  </SelectItem>
-                ))}
-                {/* Calls of the built-in Signalbox tools carry this server ID. */}
-                <SelectItem value={SIGNALBOX_SERVER_ID}>{SIGNALBOX_SERVER_NAME}</SelectItem>
-              </SelectContent>
-            </Select>
+            <Combobox
+              aria-label="Client filter"
+              className="w-full sm:w-44"
+              items={[
+                { value: "", label: "All clients" },
+                ...visibleClients(clients.data, settings.data.clientAuthMode).map((client) => ({
+                  value: client.id,
+                  label: client.name,
+                })),
+              ]}
+              value={search.client ?? ""}
+              onValueChange={(value) => update({ client: value || undefined })}
+              placeholder="All clients"
+              searchLabel="Search clients"
+              emptyText="No matching clients."
+            />
+            <Combobox
+              aria-label="Server filter"
+              className="w-full sm:w-44"
+              items={[
+                { value: "", label: "All servers" },
+                ...servers.data.map((server) => ({ value: server.id, label: server.displayName })),
+                // Calls of the built-in Signalbox tools carry this server ID.
+                { value: SIGNALBOX_SERVER_ID, label: SIGNALBOX_SERVER_NAME },
+              ]}
+              value={search.server ?? ""}
+              onValueChange={(value) => update({ server: value || undefined })}
+              placeholder="All servers"
+              searchLabel="Search servers"
+              emptyText="No matching servers."
+            />
             <Select
               value={search.outcome ?? ALL}
               onValueChange={(value) => update({ outcome: value === ALL ? undefined : value })}
