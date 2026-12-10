@@ -518,7 +518,7 @@ A cool neutral family with one confident blue, and signal colors that stay off u
 - **Selection Blue** (`selection-blue`): the hue of the operator's hand. Use it for the selected tab underline, a switch or a checkbox that is on, a dragged divider, a selected topology edge, and in-progress spinners. It is never a fill under white text: white reaches only 4.25:1 on it.
 - **Primary** (`primary`, prose name Selection Blue Deep): the fill of the one primary button of a view and of the brand tile. White text reaches 5.27:1 on it.
 - **Primary Press** (`primary-press`): the hover, pressed, and open state of the primary fill. White text reaches 6.75:1.
-- **Selection Blue Soft** and **Ring** (`selection-blue-soft`, `selection-blue-ring`): the current sidebar item, a selected table row, a selected topology node, the info banner, text selection, and the 3px focus ring.
+- **Selection Blue Soft** and **Ring** (`selection-blue-soft`, `selection-blue-ring`): the current sidebar item, a selected table row, a selected topology node, the info banner, text selection, search matches in the log viewer, and the 3px focus ring.
 - **Selection Blue Text** (`selection-blue-text`): blue words, such as links and the selected tab label. It reaches 4.5:1 on Panel, Canvas, Inset Fill, Pressed Fill, and Selection Blue Soft in each theme.
 
 ### Neutrals
@@ -668,7 +668,7 @@ The app is a sidebar and a header around a scrolling page of cards. The Topology
 - **Rhythm:** a 4px base. Card padding is 16px (`s-4`). Rows inside a card are 12px apart (`s-3`). Related controls are 8px apart (`s-2`). Cards are 16px apart, and page sections are 24px apart (`s-6`).
 - **Controls:** 32px high, or 28px for the small size. Settings rows are at least 44px high.
 - **Dashboard grid:** the KPI strip is one card with four cells divided by hairlines: 4 columns from 1024px, 2 columns from 640px, and 1 column below. From 1280px, Server fleet and Recent calls share a row at 1.45 to 1. From 1024px, Active routes and Top tools share a row in 2 equal columns.
-- **Toolbars:** a filter bar sits under the page header: search field, selects, and segmented filters at 8px gaps. Below 640px it becomes a two-column grid.
+- **Toolbars:** a filter bar sits under the page header: search field, selects, and segmented filters at 8px gaps. Below 640px it becomes a two-column grid. A ghost "Clear filters" button shows when a filter differs from its default. The search field takes `/`.
 
 ### Tables
 
@@ -683,12 +683,12 @@ The app is a sidebar and a header around a scrolling page of cards. The Topology
 
 - The Servers page splits the table and the inspector with a draggable divider (`react-resizable-panels`). The divider is a 1px hairline with an 8px hit area. It shows a 2px Selection Blue line on hover and while the admin drags it.
 - Below 1024px, the inspector opens as a right sheet.
-- Sheets (call details, try tool, tool settings, preset, topology selection) attach to the right edge and scroll inside. They are 448px wide, and full width below 640px.
+- Sheets (call details, try tool, tool settings, preset, topology selection) attach to the right edge and scroll inside. They are 448px wide, and full width below 640px. The Run bar of the try sheets sticks to the bottom of the sheet with a keyboard key hint.
 
 ### Forms
 
 - Settings forms sit in inset groups at most 672px wide. A compact control (switch, segmented control, number field, button) sits at the right of its label and hint. A text field or a text area sits under its label at the full row width. Below 640px every control moves under its label.
-- The save bar sits under the form with a hairline above it. It shows "Unsaved changes" in Ink 3 when the form is dirty, then Cancel and the primary Save. It sticks to the bottom of the viewport on opaque Canvas, so Save stays in reach on a long form. Below 640px its buttons wrap.
+- The save bar sits under the form with a hairline above it. It shows "Unsaved changes" in Ink 3 when the form is dirty, then Cancel and the primary Save. It sticks to the bottom of the viewport on opaque Canvas, so Save stays in reach on a long form. Below 640px its buttons wrap. Save and Cancel use `aria-disabled` while there is nothing to save, so they keep the focus. A short edit summary can show before "Unsaved changes"; the profile editor shows the tool count and token estimate below 1024px.
 - The Add server wizard is a dialog up to 896px wide. From 640px the step list sits in a 208px (13rem) column at the left. Below 640px the step list hides.
 
 ### Topology canvas
@@ -771,7 +771,7 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 - **Shape:** 8px corners, 32px high with 12px side padding, or 28px high with 10px padding for the small size. Icon buttons are square at the control height. Icons are 16px with a 6px gap.
 - **Secondary (default):** Panel, a Hairline Strong border, the resting shadow, and Button text in Ink 1. Hover uses Inset Fill, and pressed or open uses Pressed Fill.
 - **Primary:** Primary fill and white text. Hover, pressed, and an open split menu use Primary Press. Use one primary button in each view region: the page header, a dialog, a sheet, or a save bar.
-- **Disabled:** a disabled primary, secondary, danger, or Destroy button uses Panel, the Hairline Strong border, Ink 4 text, and no shadow. A disabled ghost button stays transparent with Ink 4 text. A disabled primary button is never pale blue, so blue marks only an action that the admin can take.
+- **Disabled:** a disabled primary, secondary, danger, or Destroy button uses Panel, the Hairline Strong border, Ink 4 text, and no shadow. A disabled ghost button stays transparent with Ink 4 text. A disabled primary button is never pale blue, so blue marks only an action that the admin can take. A destructive menu item that is disabled uses Ink 4.
 - **Ghost:** transparent with Ink 2 text, and Inset Fill with Ink 1 text on hover. Use it for icon actions in rows, the back link, and header controls.
 - **Danger:** Stop Red Text on a secondary or a ghost button, with a Stop Red Soft hover. A ghost danger button in a row stays Ink 2 until hover.
 - **Destroy:** the Stop Red Deep fill with white text, and Stop Red Press on hover. Use it only for the confirm button of a delete, a rotate, or a leave-without-saving dialog.
@@ -799,15 +799,16 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 
 - **Text field:** Panel, a Hairline Strong border, 8px corners, 32px high, 10px side padding, Body text, and the resting shadow. Hover darkens the border to Hairline Hover. Focus turns the border Selection Blue with the 3px ring.
 - **Placeholder:** Ink 3 at full opacity.
+- **Required cue:** admin forms mark optional fields with "(optional)" in Ink 3 after the label. Generated tool argument forms mark required fields with "Required".
 - **Read-only:** Inset Fill and Ink 2 text, with the text still selectable.
 - **Error:** a Stop Red Text border and ring, and a 12px Stop Red Text line under the field.
 - **Machine-text fields** (image reference, URL, slug, package name, variable names): the Mono face.
-- **Select:** a trigger that looks like a text field, with a 16px chevron in Ink 3. The list is a menu.
+- **Select:** a trigger that looks like a text field, with a 16px chevron in Ink 3. The list is a menu. A pick list that can have more than 8 options has a search field in its popup (`Combobox`).
 - **Switch:** a 32px by 18px track, Pressed Fill with a Hairline Strong border when off, Selection Blue when on, and a white 14px thumb with the resting shadow.
 - **Checkbox:** 16px, 4px corners, a Hairline Strong border, and a Selection Blue fill with a white check when on.
 - **Segmented control:** a Pressed Fill track with 8px corners and 2px padding. The selected option sits on a Panel thumb with 6px corners and the resting shadow, and its text is Ink 1. Other options are Ink 2. The selection is neutral, because a filter or a mode is not the operator's current object. Counts inside options are Caption in Ink 3.
 - **Number field:** a text field with a unit suffix in Ink 3 and stepper buttons inside the field with 7px inner corners.
-- **Token list and key-value editors** (arguments, environment, headers): rows of text fields with a drag handle, a status stamp glyph, a secret toggle, and a ghost remove button.
+- **Token list and key-value editors** (arguments, environment, headers): rows of text fields with move up and move down buttons, a status stamp glyph, a secret toggle, and a ghost remove button. A column header row names the columns. Below 640px each row becomes a card.
 
 ### Navigation
 
@@ -861,13 +862,13 @@ The signature screen: the track diagram of the signal box.
 
 ### Dialogs, sheets, and floating surfaces
 
-- **Dialog:** Panel, 16px corners, the popover shadow, and 24px padding. It is at most 448px wide, or the full width minus 32px on phones. It holds a Title, Body text, and the buttons at the bottom right: secondary Cancel first, then the primary or the Destroy action.
+- **Dialog:** Panel, 16px corners, the popover shadow, and 24px padding. It is at most 448px wide, or the full width minus 32px on phones. It holds a Title, Body text, and the buttons at the bottom right: secondary Cancel first, then the primary or the Destroy action. An async confirm stays open and busy until the action ends; a failure shows as a fail banner in the dialog. A dialog or sheet with unsaved input ignores outside clicks and asks before Escape or Close discards it.
 - **Wizard:** the dialog look, up to 896px wide, with the step list at the left. The current step uses Selection Blue Text and a Selection Blue step number circle. A finished step shows a pass stamp glyph.
 - **Sheet:** Panel, the popover shadow, a hairline on its inner edge, 448px wide, and a header with the Title, a Label description, and a ghost close button.
 - **Menu and popover:** Panel, 12px corners, a hairline, the popover shadow, and 4px padding. Menu rows are 32px high with 6px corners, a 16px icon in Ink 3, and Body text. The highlighted row uses Inset Fill. A destructive menu item uses Stop Red Text.
 - **Tooltip:** Panel, 6px corners, a hairline, the popover shadow, and Label text in Ink 1, at most 320px wide.
 - **Toast** (`sonner`): Panel, 12px corners, a hairline, the popover shadow, Body text, and a 16px stamp glyph in its signal color. An error toast stays open until the admin closes it with a 24px ghost close button at its end.
-- **Command palette:** a dialog 512px wide, 12% of the viewport height from the top, with a borderless search field over the result list. Result rows are 36px high with a 24px icon tile, the label, and a detail in Ink 3. The keyboard row uses Inset Fill.
+- **Command palette:** a dialog 512px wide, 12% of the viewport height from the top, with a borderless search field over the result list. Result rows are 36px high with a 24px icon tile, the label, and a detail in Ink 3. The keyboard row uses Inset Fill. Matched text in a label is bold, an empty query shows a Recent group, and a status line states the result count.
 - **Keyboard key:** 20px high, 6px corners, Panel with a hairline, and Caption text in Ink 3 (`.sb-kbd`).
 
 ### Code, JSON, and logs
