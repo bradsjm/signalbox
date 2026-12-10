@@ -55,8 +55,11 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 			g.recordSession(req, clientID)
 			if clientID != "" && g.onSeen != nil {
 				// era, agentName and agentVersion describe the caller.
-				era, agentName, agentVersion := requestFacts(req)
-				g.onSeen(Seen{ClientID: clientID, AgentName: agentName, AgentVersion: agentVersion, Era: era})
+				era, agentName, agentVersion, protocolVersion := requestFacts(req)
+				g.onSeen(Seen{
+					ClientID: clientID, AgentName: agentName, AgentVersion: agentVersion, Era: era,
+					SourceIP: g.clientAddr(clientID), ProtocolVersion: protocolVersion,
+				})
 			}
 			// outcome holds denied or unknown for names outside the view.
 			outcome, owner := g.classify(clientID, method, req)
@@ -76,7 +79,7 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 			}
 			if callErr != nil && (outcome == OutcomeDenied || outcome == OutcomeUnknown) {
 				// era, agentName and agentVersion describe the caller.
-				era, agentName, agentVersion := requestFacts(req)
+				era, agentName, agentVersion, _ := requestFacts(req)
 				// name holds the exposed name or URI of the request.
 				name, kind := requestName(method, req)
 				g.emit(CallEvent{
@@ -382,26 +385,28 @@ type requestIdentity interface {
 	ClientInfo() *mcp.Implementation
 }
 
-// requestFacts returns the downstream era and agent label of one request.
-// An initialize request carries them in its params, because its session has
-// no initialize params yet.
-func requestFacts(req mcp.Request) (era, agentName, agentVersion string) {
+// requestFacts returns the downstream era, agent label, and protocol version
+// of one request. An initialize request carries them in its params, because
+// its session has no initialize params yet.
+func requestFacts(req mcp.Request) (era, agentName, agentVersion, protocolVersion string) {
 	era = EraLegacy
 	// info holds the downstream client label, if the client sent one.
 	var info *mcp.Implementation
 	if init, ok := req.(*mcp.ServerRequest[*mcp.InitializeParams]); ok {
 		if init.Params != nil {
-			era = eraOfProtocol(init.Params.ProtocolVersion)
+			protocolVersion = init.Params.ProtocolVersion
+			era = eraOfProtocol(protocolVersion)
 			info = init.Params.ClientInfo
 		}
 	} else if r, ok := req.(requestIdentity); ok {
-		era = eraOfProtocol(r.ProtocolVersion())
+		protocolVersion = r.ProtocolVersion()
+		era = eraOfProtocol(protocolVersion)
 		info = r.ClientInfo()
 	}
 	if info != nil {
 		agentName, agentVersion = info.Name, info.Version
 	}
-	return era, agentName, agentVersion
+	return era, agentName, agentVersion, protocolVersion
 }
 
 // eraOfProtocol maps one negotiated protocol version to modern or legacy.
@@ -449,7 +454,7 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string, pr
 		clientID := requestClient(req)
 		defer g.trackInFlight(clientID, serverID)()
 		// era, agentName and agentVersion describe the caller.
-		era, agentName, agentVersion := requestFacts(req)
+		era, agentName, agentVersion, _ := requestFacts(req)
 		// payloads holds the captured arguments and result of this call.
 		var payloads callPayloads
 		if g.capturesPayloads(serverID) {
@@ -575,7 +580,7 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 		clientID := requestClient(req)
 		defer g.trackInFlight(clientID, serverID)()
 		// era, agentName and agentVersion describe the caller.
-		era, agentName, agentVersion := requestFacts(req)
+		era, agentName, agentVersion, _ := requestFacts(req)
 		// payloads holds the captured arguments and result of this call.
 		var payloads callPayloads
 		if g.capturesPayloads(serverID) {
@@ -676,7 +681,7 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 		clientID := requestClient(req)
 		defer g.trackInFlight(clientID, serverID)()
 		// era, agentName and agentVersion describe the caller.
-		era, agentName, agentVersion := requestFacts(req)
+		era, agentName, agentVersion, _ := requestFacts(req)
 		// uri is the downstream and upstream resource URI.
 		uri := req.Params.URI
 		// payloads holds the captured arguments and result of this call.

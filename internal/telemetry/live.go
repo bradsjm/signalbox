@@ -52,6 +52,11 @@ type ClientLive struct {
 	AgentVersion string `json:"agentVersion"`
 	// Era is the last seen protocol era.
 	Era string `json:"era"`
+	// ProtocolVersion is the last seen MCP protocol version, empty when unknown.
+	ProtocolVersion string `json:"protocolVersion"`
+	// SourceIP is the last seen remote address host of the client connection,
+	// empty when unknown. Behind a reverse proxy it is the proxy address.
+	SourceIP string `json:"sourceIp"`
 	// Presence is active, idle, or offline.
 	Presence string `json:"presence"`
 	// LastSeen is the time of the last request.
@@ -481,7 +486,7 @@ func (l *live) recordCall(c Call) {
 	isErr := IsErrorOutcome(c.Outcome)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.seenLocked(c.ClientID, c.AgentName, c.AgentVersion, c.Era, now)
+	l.seenLocked(c.ClientID, c.AgentName, c.AgentVersion, c.Era, "", "", now)
 	if c.ServerID != "" && !l.goneLocked(c.ClientID) && !l.goneLocked(c.ServerID) {
 		// ek keys the client to server edge.
 		ek := edgeKey{c.ClientID, c.ServerID}
@@ -518,9 +523,10 @@ func (l *live) recordCall(c Call) {
 }
 
 // seenLocked updates one client and queues it for the database write. An
-// empty label field keeps the stored value, so a request without clientInfo
-// does not erase the label. The caller holds l.mu.
-func (l *live) seenLocked(clientID, agentName, agentVersion, era string, now time.Time) {
+// empty field keeps the stored value, so a request without clientInfo does
+// not erase the label and a finished call does not erase the address. The
+// caller holds l.mu.
+func (l *live) seenLocked(clientID, agentName, agentVersion, era, sourceIP, protocolVersion string, now time.Time) {
 	if clientID == "" || l.goneLocked(clientID) {
 		return
 	}
@@ -539,6 +545,12 @@ func (l *live) seenLocked(clientID, agentName, agentVersion, era string, now tim
 	if era != "" {
 		cs.info.Era = era
 	}
+	if sourceIP != "" {
+		cs.info.SourceIP = sourceIP
+	}
+	if protocolVersion != "" {
+		cs.info.ProtocolVersion = protocolVersion
+	}
 	cs.info.LastSeen = now
 	cs.dirty = true
 	cs.persist = true
@@ -546,12 +558,12 @@ func (l *live) seenLocked(clientID, agentName, agentVersion, era string, now tim
 
 // Seen marks one client as seen now, for requests that are not finished
 // calls, such as initialize and tools/list.
-func (l *live) Seen(clientID, agentName, agentVersion, era string) {
+func (l *live) Seen(clientID, agentName, agentVersion, era, sourceIP, protocolVersion string) {
 	// now is the time of the request.
 	now := l.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.seenLocked(clientID, agentName, agentVersion, era, now)
+	l.seenLocked(clientID, agentName, agentVersion, era, sourceIP, protocolVersion, now)
 }
 
 // InFlight adds delta to the running call count of one edge, never below
@@ -585,7 +597,8 @@ func (l *live) restoreClients(rows []db.Client) {
 		}
 		l.clients[row.ID] = &clientState{info: ClientLive{
 			ID: row.ID, AgentName: row.AgentName, AgentVersion: row.AgentVersion,
-			Era: row.Era, LastSeen: time.UnixMilli(row.LastSeenAt.Int64).UTC(),
+			Era: row.Era, SourceIP: row.SourceIp, ProtocolVersion: row.ProtocolVersion,
+			LastSeen: time.UnixMilli(row.LastSeenAt.Int64).UTC(),
 		}, dirty: true}
 	}
 }

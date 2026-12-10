@@ -1,19 +1,19 @@
 -- Client rows for the policy token cache and the admin API.
 
 -- name: ListClients :many
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
 FROM clients ORDER BY name;
 
 -- name: ListSeenClients :many
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
 FROM clients WHERE last_seen_at IS NOT NULL ORDER BY id;
 
 -- name: GetClientByID :one
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
 FROM clients WHERE id = ?;
 
 -- name: GetClientByTokenHash :one
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
 FROM clients WHERE token_hash = ?;
 
 -- name: CreateClient :exec
@@ -27,7 +27,7 @@ UPDATE clients SET name = ?, description = ?, profile_id = ?, updated_at = ? WHE
 UPDATE clients SET token_hash = ?, token_prefix = ?, updated_at = ? WHERE id = ?;
 
 -- name: UpdateClientSeen :exec
-UPDATE clients SET last_seen_at = ?, agent_name = ?, agent_version = ?, era = ? WHERE id = ?;
+UPDATE clients SET last_seen_at = ?, agent_name = ?, agent_version = ?, era = ?, source_ip = ?, protocol_version = ? WHERE id = ?;
 
 -- name: DeleteClient :execrows
 DELETE FROM clients WHERE id = ? AND id != 'anonymous';

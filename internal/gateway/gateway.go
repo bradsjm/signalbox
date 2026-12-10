@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"reflect"
 	"regexp"
@@ -246,6 +247,11 @@ type Gateway struct {
 	// closing counts the closeSessions runs in progress per session; a call
 	// on such a session does not start.
 	closing map[*mcp.ServerSession]int
+	// addrsMu guards addrs.
+	addrsMu sync.Mutex
+	// addrs maps client IDs to the remote address host of their latest
+	// authenticated request. It holds one entry per client ID.
+	addrs map[string]string
 	// initLocks maps client IDs to the *sync.Mutex that serializes the legacy
 	// initialize requests of that client.
 	initLocks sync.Map
@@ -274,6 +280,12 @@ type Seen struct {
 	AgentVersion string
 	// Era is modern or legacy.
 	Era string
+	// SourceIP is the remote address host of the client connection, empty when
+	// unknown. The gateway reads no proxy header, so behind a reverse proxy
+	// it is the proxy address.
+	SourceIP string
+	// ProtocolVersion is the MCP protocol version of the request, empty when unknown.
+	ProtocolVersion string
 }
 
 // WithOnSeen sets the sink that receives every request and notification
@@ -314,6 +326,7 @@ func New(st *store.Store, cache *policy.Cache, mgr *upstream.Manager, version st
 		revisions: map[string]string{}, meta: map[string]serverMeta{},
 		modern:   map[string]map[uint64]context.CancelFunc{},
 		progress: map[string]progressRoute{},
+		addrs:    map[string]string{},
 	}
 	// opt holds one caller option for application.
 	for _, opt := range opts {
@@ -487,6 +500,7 @@ func (g *Gateway) Handler() http.Handler {
 	// router sends modern POSTs to the stateless handler and everything else
 	// to the legacy handler, per TDS section 5.2.1.
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.recordAddr(r)
 		if r.Method == http.MethodPost && isModernVersion(r.Header.Get("MCP-Protocol-Version")) {
 			tracked.ServeHTTP(w, r)
 			return
@@ -518,6 +532,33 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		authed.ServeHTTP(w, r)
 	})
+}
+
+// recordAddr stores the remote address host of one authenticated request
+// under its client ID, for the Seen events of the receive middleware. It
+// reads no proxy header: the address is the direct peer of the connection.
+func (g *Gateway) recordAddr(r *http.Request) {
+	// ti holds the verified bearer identity of the request.
+	ti := auth.TokenInfoFromContext(r.Context())
+	if ti == nil || ti.UserID == "" {
+		return
+	}
+	// host holds the peer address without the port; a value that does not
+	// split stays whole.
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	g.addrsMu.Lock()
+	g.addrs[ti.UserID] = host
+	g.addrsMu.Unlock()
+}
+
+// clientAddr returns the stored remote address host of one client, or empty.
+func (g *Gateway) clientAddr(clientID string) string {
+	g.addrsMu.Lock()
+	defer g.addrsMu.Unlock()
+	return g.addrs[clientID]
 }
 
 // cancelSessionCalls cancels the in-flight calls of the legacy session that

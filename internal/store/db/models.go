@@ -51,19 +51,21 @@ type CallRecord struct {
 }
 
 type Client struct {
-	ID           string
-	Name         string
-	Description  string
-	ProfileID    string
-	TokenHash    []byte
-	TokenPrefix  string
-	LastSeenAt   sql.NullInt64
-	RevokedAt    sql.NullInt64
-	CreatedAt    int64
-	UpdatedAt    int64
-	AgentName    string
-	AgentVersion string
-	Era          string
+	ID              string
+	Name            string
+	Description     string
+	ProfileID       string
+	TokenHash       []byte
+	TokenPrefix     string
+	LastSeenAt      sql.NullInt64
+	RevokedAt       sql.NullInt64
+	CreatedAt       int64
+	UpdatedAt       int64
+	AgentName       string
+	AgentVersion    string
+	Era             string
+	SourceIp        string
+	ProtocolVersion string
 }
 
 type Profile struct {

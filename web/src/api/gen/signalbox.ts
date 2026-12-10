@@ -202,6 +202,8 @@ export interface ClientLive {
   lastSeen: string;
   openSessions: number;
   presence: string;
+  protocolVersion: string;
+  sourceIp: string;
 }
 
 export interface ClientWithToken {

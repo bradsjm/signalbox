@@ -1,11 +1,12 @@
 // Contract: the live state serves the live UI. Any request marks a client
 // seen without losing its label, in-flight counts and the 5-minute window
-// reach the edges, open sessions keep a client active, tool edges and
+// reach the edges, a request without an address or protocol version keeps
+// the stored ones, open sessions keep a client active, tool edges and
 // activity events travel in deltas, a streamed call carries the ID of its
 // stored row, and client presence survives a restart through the clients table.
 //
 // Defects that fail these tests: a label-less request that erases the stored
-// agent name, an in-flight count that goes negative or never reaches a delta,
+// agent name or source address, an in-flight count that goes negative or never reaches a delta,
 // a 5-minute window of 4 or 6 slots, presence that ignores open sessions,
 // tool edges that appear only in snapshots, an activity event that is stored
 // but never streamed (or the reverse), a streamed call whose ID differs from
@@ -38,15 +39,15 @@ func TestLive_SeenKeepsLabelAndMarksActive(t *testing.T) {
 	clock := &fakeClock{}
 	clock.Set(t0)
 	l := newLive(clock.Now)
-	l.Seen("c1", "agent", "2.0", "legacy")
+	l.Seen("c1", "agent", "2.0", "legacy", "192.0.2.7", "2025-11-25")
 	clock.Set(t0.Add(10 * time.Second))
-	// A later request without clientInfo must not erase the label.
-	l.Seen("c1", "", "", "")
+	// A later request without clientInfo or address must not erase them.
+	l.Seen("c1", "", "", "", "", "")
 	got := l.Snapshot().Clients
 	if len(got) != 1 {
 		t.Fatalf("clients = %+v, want one", got)
 	}
-	want := ClientLive{ID: "c1", AgentName: "agent", AgentVersion: "2.0", Era: "legacy", Presence: PresenceActive, LastSeen: t0.Add(10 * time.Second)}
+	want := ClientLive{ID: "c1", AgentName: "agent", AgentVersion: "2.0", Era: "legacy", SourceIP: "192.0.2.7", ProtocolVersion: "2025-11-25", Presence: PresenceActive, LastSeen: t0.Add(10 * time.Second)}
 	if got[0] != want {
 		t.Fatalf("client = %+v, want %+v", got[0], want)
 	}
@@ -118,7 +119,7 @@ func TestLive_OpenSessionsKeepClientActive(t *testing.T) {
 	// open is the session count that the fake counter reports for c1.
 	open := 0
 	l.sessions = func() map[string]int { return map[string]int{"c1": open} }
-	l.Seen("c1", "agent", "1", "legacy")
+	l.Seen("c1", "agent", "1", "legacy", "", "")
 	deltas, cancel := l.Subscribe()
 	defer cancel()
 	l.emitDelta()
@@ -238,14 +239,14 @@ func TestService_LoadRestoresPresenceFromStore(t *testing.T) {
 	svc, _ := newTestService(t, nil, WithClock(clock.Now))
 	// The seed client "anonymous" exists in every database.
 	seen := t0.Add(-2 * time.Hour)
-	if err := svc.store.UpdateClientSeen(context.Background(), "anonymous", seen, "agent", "3.1", "modern"); err != nil {
+	if err := svc.store.UpdateClientSeen(context.Background(), "anonymous", seen, "agent", "3.1", "modern", "198.51.100.4", "2026-07-28"); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	got := svc.Snapshot().Clients
-	want := ClientLive{ID: "anonymous", AgentName: "agent", AgentVersion: "3.1", Era: "modern", Presence: PresenceIdle, LastSeen: seen}
+	want := ClientLive{ID: "anonymous", AgentName: "agent", AgentVersion: "3.1", Era: "modern", SourceIP: "198.51.100.4", ProtocolVersion: "2026-07-28", Presence: PresenceIdle, LastSeen: seen}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("clients = %+v, want [%+v]", got, want)
 	}
@@ -259,17 +260,17 @@ func TestService_FlushTickPersistsSeenClient(t *testing.T) {
 	ctx := context.Background()
 	go svc.Run(ctx)
 	t.Cleanup(func() { _ = svc.Close(ctx) })
-	svc.Seen("anonymous", "agent", "3.1", "legacy")
+	svc.Seen("anonymous", "agent", "3.1", "legacy", "203.0.113.9", "2025-06-18")
 	// The second send completes only after the loop finished the first tick.
 	send(t, flush, time.Time{})
 	send(t, flush, time.Time{})
 	var lastSeen int64
-	var name, version, era string
-	if err := raw.QueryRow(`SELECT last_seen_at, agent_name, agent_version, era FROM clients WHERE id = 'anonymous'`).
-		Scan(&lastSeen, &name, &version, &era); err != nil {
+	var name, version, era, ip, protocol string
+	if err := raw.QueryRow(`SELECT last_seen_at, agent_name, agent_version, era, source_ip, protocol_version FROM clients WHERE id = 'anonymous'`).
+		Scan(&lastSeen, &name, &version, &era, &ip, &protocol); err != nil {
 		t.Fatal(err)
 	}
-	if lastSeen != t0.UnixMilli() || name != "agent" || version != "3.1" || era != "legacy" {
-		t.Fatalf("stored client = %d %s %s %s, want %d agent 3.1 legacy", lastSeen, name, version, era, t0.UnixMilli())
+	if lastSeen != t0.UnixMilli() || name != "agent" || version != "3.1" || era != "legacy" || ip != "203.0.113.9" || protocol != "2025-06-18" {
+		t.Fatalf("stored client = %d %s %s %s %s %s, want %d agent 3.1 legacy 203.0.113.9 2025-06-18", lastSeen, name, version, era, ip, protocol, t0.UnixMilli())
 	}
 }

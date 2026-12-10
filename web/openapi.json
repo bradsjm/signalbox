@@ -564,6 +564,12 @@
           },
           "presence": {
             "type": "string"
+          },
+          "protocolVersion": {
+            "type": "string"
+          },
+          "sourceIp": {
+            "type": "string"
           }
         },
         "required": [
@@ -572,6 +578,8 @@
           "agentName",
           "agentVersion",
           "era",
+          "protocolVersion",
+          "sourceIp",
           "presence",
           "lastSeen"
         ],

@@ -1,9 +1,11 @@
 // Contract: the gateway reports every identified downstream request to the
-// seen hook with the client label and era, brackets each forwarded upstream
+// seen hook with the client label, era, protocol version, and the remote
+// address host of the connection, brackets each forwarded upstream
 // call with in-flight +1 and -1, and counts open legacy sessions per client.
 // Defect: a request that is not a finished call (initialize, tools/list)
 // leaves a new client invisible, an in-flight count that never returns to
-// zero shows a phantom busy edge, and a leaked session entry shows a dead
+// zero shows a phantom busy edge, a missing address or protocol version
+// leaves the client page empty for them, and a leaked session entry shows a dead
 // client as connected. No stronger test covers it: the telemetry tests feed
 // these hooks by hand and never see the real SDK request types.
 package gateway
@@ -58,7 +60,7 @@ func TestGateway_OnSeen(t *testing.T) {
 	}
 	// s holds one legacy event.
 	for i, s := range got {
-		if want := (Seen{ClientID: "c1", AgentName: "test-client", AgentVersion: "1.0", Era: EraLegacy}); s != want {
+		if want := (Seen{ClientID: "c1", AgentName: "test-client", AgentVersion: "1.0", Era: EraLegacy, SourceIP: "127.0.0.1", ProtocolVersion: "2025-11-25"}); s != want {
 			t.Fatalf("legacy seen[%d] = %+v, want %+v", i, s, want)
 		}
 	}
@@ -71,7 +73,7 @@ func TestGateway_OnSeen(t *testing.T) {
 	}
 	// s holds one modern event.
 	for i, s := range got {
-		if want := (Seen{ClientID: "c2", AgentName: "test-client", AgentVersion: "1.0", Era: EraModern}); s != want {
+		if want := (Seen{ClientID: "c2", AgentName: "test-client", AgentVersion: "1.0", Era: EraModern, SourceIP: "127.0.0.1", ProtocolVersion: "2026-07-28"}); s != want {
 			t.Fatalf("modern seen[%d] = %+v, want %+v", i, s, want)
 		}
 	}

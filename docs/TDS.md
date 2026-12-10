@@ -659,7 +659,7 @@ The recorder inserts rows in batches every 1 s or every 200 rows. List requests 
 
 Memory model:
 
-- Clients: last seen time, agent label (`clientInfo` name and version), era, and open legacy sessions. The gateway marks a client as seen on every MCP request and notification, including `initialize` and list requests, not only on finished calls. A request without `clientInfo` keeps the stored label. The flush loop writes changed last seen time, agent label, and era to the `clients` table every 1 s (migration 3), and the gateway loads them at startup, so presence survives a restart.
+- Clients: last seen time, agent label (`clientInfo` name and version), era, MCP protocol version, source IP, and open legacy sessions. The gateway marks a client as seen on every MCP request and notification, including `initialize` and list requests, not only on finished calls. A request without `clientInfo` keeps the stored label. The source IP is the host part of the remote address of the TCP connection of the latest authenticated request of the client; the gateway reads no proxy header (`X-Forwarded-For` and similar), so behind a reverse proxy the source IP is the proxy address. The protocol version is the version of the request (the version that the client sends in `initialize`, then the negotiated version for a legacy session, or the `MCP-Protocol-Version` of a modern request). A finished call keeps the stored source IP and protocol version. The flush loop writes changed last seen time, agent label, era, source IP, and protocol version to the `clients` table every 1 s (migrations 3 and 9), and the gateway loads them at startup, so presence survives a restart.
 - Servers: state, health flag, and, for a `Ready` container server, `cpuPercent`, `memoryBytes`, and `memoryLimitBytes` from the container statistics sample (section 5.4.6). The values are absent for remote servers, before the second sample, and in every other state; a state change clears them.
 - Edges (client to server): in-flight count (the forwarding handlers add 1 at start and subtract 1 on return), calls and errors in a ring buffer of 60 one-second slots and 60 one-minute slots, with sums for 60 s, 5 min, and 60 min, the last 64 durations (for the p95 on hover), last tool, last call time.
 - Tool edges (client, server, tool): the same counters. The snapshot holds the top 50 with calls in the last 60 min; deltas hold the changed ones.
@@ -702,7 +702,7 @@ SSE protocol (`GET /api/v1/live`):
 | `tool_settings` | `server_id`, `tool_name`, `enabled`, `alias`, `description`, `description_mode` (`none`, `append`, `replace`) |
 | `tool_presets` | `id`, `server_id`, `tool_name`, `name` (unique per server), `description`, `arguments` (JSON object of fixed values), timestamps |
 | `profiles`, `profile_rules` | Profile metadata and rules (section 5.5.2) |
-| `clients` | `id`, `name`, `description`, `profile_id`, `token_hash`, `token_prefix`, `last_seen_at`, `revoked_at` |
+| `clients` | `id`, `name`, `description`, `profile_id`, `token_hash`, `token_prefix`, `last_seen_at`, `agent_name`, `agent_version`, `era`, `source_ip`, `protocol_version`, `revoked_at` |
 | `secrets` | `id`, `name` (unique), `ciphertext`, `nonce`, timestamps |
 | `registry_credentials` | `id`, `registry` (unique host), `username`, `secret_id` (references `secrets`, delete restricted), timestamps |
 | `server_oauth` | `server_id`, `ciphertext`, `nonce`, `updated_at`: the encrypted OAuth client registration and token of a remote server (section 5.3.6) |
@@ -1078,7 +1078,7 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 - "New client" dialog: name, description, profile. On create, a second dialog shows the token once and the "Connect" panel.
 - Connect panel: a permanent "Connect" tab on the client page, and the dialog after create or rotation. After the dialog closes, snippets show `<YOUR_TOKEN>`. A toggle selects "Include token" or "Use environment variable". The dialog shows "Waiting for the first request...", which changes to the agent label and era when the `client.seen` event arrives. Snippets: copyable setup snippets for Claude Code (`.mcp.json` or `claude mcp add --transport http ... --header`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), and a generic HTTP client, plus steps for a Claude Desktop custom connector ("Request headers"). All five clients accept a static `Authorization: Bearer` header (M0 spike 4). The gateway generates each snippet from a template with the endpoint URL and token. The templates live in code and need a check against each client release.
 - Client detail tabs:
-  - Overview: presence, agent label with version, era, last seen, open legacy sessions. The client protocol version and source IP are not recorded in M1.
+  - Overview: presence, agent label with version, era, last seen, open legacy sessions. The gateway records the client protocol version and source IP (section 5.6.3); behind a reverse proxy the source IP is the proxy address. The Overview shows them in a later UI step.
   - Access: the exposed tool list from the profile, with a link to the profile editor.
   - Usage: calls by server and by tool over time.
   - Activity: activity events for this client.
@@ -1540,7 +1540,7 @@ M1 build order. Each slice ends in a working, tested state.
 - `⌘K` command palette (`cmdk`).
 - Prometheus `/metrics` endpoint (mcpx parity).
 - (done, backend) Payload capture storage: a payload column on `call_records` written when `payloadCapture` is on. The arguments and result view in the call details drawer is open.
-- Client source IP and protocol version on the client Overview tab.
+- (done, backend) Client source IP and protocol version: recorded in the `clients` table and the live state. The client Overview tab shows them in a later UI step.
 
 ### M3: Reach
 

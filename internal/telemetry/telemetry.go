@@ -282,7 +282,7 @@ func (s *Service) persistClients(ctx context.Context) {
 	// cl holds one client to write.
 	for _, cl := range s.live.takePersist() {
 		// err reports the failed write.
-		if err := s.store.UpdateClientSeen(writeCtx, cl.ID, cl.LastSeen, cl.AgentName, cl.AgentVersion, cl.Era); err != nil {
+		if err := s.store.UpdateClientSeen(writeCtx, cl.ID, cl.LastSeen, cl.AgentName, cl.AgentVersion, cl.Era, cl.SourceIP, cl.ProtocolVersion); err != nil {
 			slog.Warn("telemetry persist client", "client", cl.ID, "error", err)
 		}
 	}

@@ -17,6 +17,8 @@ const client = (id: string, lastSeen: string) => ({
   agentName: "a",
   agentVersion: "1",
   era: "modern",
+  protocolVersion: "2026-07-28",
+  sourceIp: "192.0.2.1",
   presence: "active",
   lastSeen,
   openSessions: 1,

@@ -377,7 +377,7 @@ func runServe() error {
 			})
 		}),
 		gateway.WithOnSeen(func(s gateway.Seen) {
-			tel.Seen(s.ClientID, s.AgentName, s.AgentVersion, s.Era)
+			tel.Seen(s.ClientID, s.AgentName, s.AgentVersion, s.Era, s.SourceIP, s.ProtocolVersion)
 		}),
 		gateway.WithOnInFlight(tel.InFlight),
 	)

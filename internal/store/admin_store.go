@@ -172,11 +172,13 @@ func (s *Store) InsertActivityEvent(ctx context.Context, ev ActivityEvent) (id s
 	return id, time.UnixMilli(ts), nil
 }
 
-// UpdateClientSeen stores the last seen time and agent label of one client.
-func (s *Store) UpdateClientSeen(ctx context.Context, id string, lastSeen time.Time, agentName, agentVersion, era string) error {
+// UpdateClientSeen stores the last seen time, agent label, source IP, and
+// protocol version of one client.
+func (s *Store) UpdateClientSeen(ctx context.Context, id string, lastSeen time.Time, agentName, agentVersion, era, sourceIP, protocolVersion string) error {
 	return s.writes.UpdateClientSeen(ctx, db.UpdateClientSeenParams{
 		LastSeenAt: sql.NullInt64{Int64: lastSeen.UnixMilli(), Valid: true},
-		AgentName:  agentName, AgentVersion: agentVersion, Era: era, ID: id,
+		AgentName:  agentName, AgentVersion: agentVersion, Era: era,
+		SourceIp: sourceIP, ProtocolVersion: protocolVersion, ID: id,
 	})
 }
 

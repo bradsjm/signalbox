@@ -53,7 +53,7 @@ func (q *Queries) DeleteClient(ctx context.Context, id string) (int64, error) {
 }
 
 const getClientByID = `-- name: GetClientByID :one
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
 FROM clients WHERE id = ?
 `
 
@@ -74,12 +74,14 @@ func (q *Queries) GetClientByID(ctx context.Context, id string) (Client, error) 
 		&i.AgentName,
 		&i.AgentVersion,
 		&i.Era,
+		&i.SourceIp,
+		&i.ProtocolVersion,
 	)
 	return i, err
 }
 
 const getClientByTokenHash = `-- name: GetClientByTokenHash :one
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
 FROM clients WHERE token_hash = ?
 `
 
@@ -100,13 +102,15 @@ func (q *Queries) GetClientByTokenHash(ctx context.Context, tokenHash []byte) (C
 		&i.AgentName,
 		&i.AgentVersion,
 		&i.Era,
+		&i.SourceIp,
+		&i.ProtocolVersion,
 	)
 	return i, err
 }
 
 const listClients = `-- name: ListClients :many
 
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
 FROM clients ORDER BY name
 `
 
@@ -134,6 +138,8 @@ func (q *Queries) ListClients(ctx context.Context) ([]Client, error) {
 			&i.AgentName,
 			&i.AgentVersion,
 			&i.Era,
+			&i.SourceIp,
+			&i.ProtocolVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -149,7 +155,7 @@ func (q *Queries) ListClients(ctx context.Context) ([]Client, error) {
 }
 
 const listSeenClients = `-- name: ListSeenClients :many
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
 FROM clients WHERE last_seen_at IS NOT NULL ORDER BY id
 `
 
@@ -176,6 +182,8 @@ func (q *Queries) ListSeenClients(ctx context.Context) ([]Client, error) {
 			&i.AgentName,
 			&i.AgentVersion,
 			&i.Era,
+			&i.SourceIp,
+			&i.ProtocolVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -217,15 +225,17 @@ func (q *Queries) UpdateClient(ctx context.Context, arg UpdateClientParams) (int
 }
 
 const updateClientSeen = `-- name: UpdateClientSeen :exec
-UPDATE clients SET last_seen_at = ?, agent_name = ?, agent_version = ?, era = ? WHERE id = ?
+UPDATE clients SET last_seen_at = ?, agent_name = ?, agent_version = ?, era = ?, source_ip = ?, protocol_version = ? WHERE id = ?
 `
 
 type UpdateClientSeenParams struct {
-	LastSeenAt   sql.NullInt64
-	AgentName    string
-	AgentVersion string
-	Era          string
-	ID           string
+	LastSeenAt      sql.NullInt64
+	AgentName       string
+	AgentVersion    string
+	Era             string
+	SourceIp        string
+	ProtocolVersion string
+	ID              string
 }
 
 func (q *Queries) UpdateClientSeen(ctx context.Context, arg UpdateClientSeenParams) error {
@@ -234,6 +244,8 @@ func (q *Queries) UpdateClientSeen(ctx context.Context, arg UpdateClientSeenPara
 		arg.AgentName,
 		arg.AgentVersion,
 		arg.Era,
+		arg.SourceIp,
+		arg.ProtocolVersion,
 		arg.ID,
 	)
 	return err

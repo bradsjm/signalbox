@@ -405,6 +405,8 @@ export class MockDb {
         agentName: agent.agentName,
         agentVersion: agent.agentVersion,
         era: agent.era,
+        protocolVersion: agent.protocolVersion,
+        sourceIp: agent.sourceIp,
         lastSeen: client.lastSeenAt,
         openSessions: sessions,
         presence: sessions > 0 || age < MINUTE ? "active" : age < DAY ? "idle" : "offline",

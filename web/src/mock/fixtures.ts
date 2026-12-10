@@ -35,6 +35,10 @@ export type MockAgent = {
   agentVersion: string;
   /** Protocol era of the agent. */
   era: "modern" | "legacy";
+  /** MCP protocol version that the agent negotiates. */
+  protocolVersion: string;
+  /** Remote address that the gateway sees for the agent. */
+  sourceIp: string;
   /** Relative share of the calls that come from this agent. */
   weight: number;
   /** Time before now at which the agent stopped, in milliseconds; 0 for an agent that still runs. */
@@ -975,6 +979,8 @@ export function typicalInstall(now: number): MockSeed {
       agentName: "claude-code",
       agentVersion: "2.4.1",
       era: "modern",
+      protocolVersion: "2026-07-28",
+      sourceIp: "192.168.1.20",
       weight: 6,
       quietForMs: 0,
     },
@@ -983,6 +989,8 @@ export function typicalInstall(now: number): MockSeed {
       agentName: "cursor",
       agentVersion: "1.9.3",
       era: "legacy",
+      protocolVersion: "2025-11-25",
+      sourceIp: "192.168.1.34",
       weight: 3,
       quietForMs: 0,
     },
@@ -991,6 +999,8 @@ export function typicalInstall(now: number): MockSeed {
       agentName: "jupyter-mcp",
       agentVersion: "0.8.0",
       era: "legacy",
+      protocolVersion: "2025-11-25",
+      sourceIp: "10.0.4.12",
       weight: 2,
       quietForMs: 2 * HOUR + 14 * MINUTE,
     },
@@ -999,6 +1009,8 @@ export function typicalInstall(now: number): MockSeed {
       agentName: "ci-runner",
       agentVersion: "1.0.0",
       era: "modern",
+      protocolVersion: "2026-07-28",
+      sourceIp: "10.0.8.3",
       weight: 2,
       quietForMs: 30 * HOUR,
     },
