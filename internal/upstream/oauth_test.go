@@ -5,11 +5,20 @@
 // is used without registration, the client ID metadata document only with an
 // HTTPS public URL, a refreshed token is stored again, a sign-out stops a
 // later save, and a server test without a token reports the auth class.
+// A second sign-in replaces a Ready session and older token sources cannot
+// store over it; a sign-out during the sign-in challenge stops that sign-in's
+// save; a refresh follows no redirect to another origin; a rejected refresh
+// (any OAuth error) ends in NeedsAuth; an HTTP 403 reaches the caller with
+// its JSON-RPC error instead of a sign-in failure.
 // Defect: a plaintext token in the database, a dial that registers a new
 // client at the authorization server on every 401, a pre-registered client
 // replaced by a metadata document or registration, an http:// client ID URL,
 // an expired or unknown state that still completes, a refreshed token that is
-// lost on restart, or a token saved again after sign-out.
+// lost on restart, or a token saved again after sign-out; a re-sign-in that
+// keeps the old session and lets its refresh overwrite the new state, a
+// sign-in that reads the generation after a concurrent sign-out, a refresh
+// token sent to a redirect target on another origin, invalid_client that
+// leaves the server in backoff, or a 403 reported as "sign in required".
 // No stronger existing test covers this: TestRemoteUnauthorizedNeedsAuth
 // covers only the 401 classification of auth type none.
 package upstream
@@ -20,10 +29,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -342,7 +354,7 @@ func TestOAuthRefreshPersistsAndSignOutStopsSaves(t *testing.T) {
 		AuthStyle: int(oauth2.AuthStyleInParams),
 		Token:     &oauth2.Token{AccessToken: "old-access", RefreshToken: "rt-" + oauthMarker, Expiry: time.Now().Add(-time.Hour)},
 	}
-	if err := fx.m.saveOAuthState("o1", 0, expired); err != nil {
+	if _, err := fx.m.saveOAuthState("o1", 0, expired, false); err != nil {
 		t.Fatalf("saveOAuthState() = %v", err)
 	}
 	fx.provider.SetExpiresIn(1)
@@ -386,5 +398,207 @@ func TestOAuthProbeReportsAuth(t *testing.T) {
 	var pe *ProbeError
 	if !errors.As(err, &pe) || pe.Kind != FailAuth {
 		t.Fatalf("Probe() = %v, want a ProbeError of kind %q", err, FailAuth)
+	}
+}
+
+// settledState returns the next state change that ends a dial: Ready,
+// NeedsAuth, NeedsConfig, or Failed.
+func (fx *oauthFixture) settledState(t *testing.T) State {
+	t.Helper()
+	// deadline bounds the wait.
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case s := <-fx.states:
+			if s == StateReady || s == StateNeedsAuth || s == StateNeedsConfig || s == StateFailed {
+				return s
+			}
+		case <-deadline:
+			t.Fatalf("no settled state within 5 s")
+		}
+	}
+}
+
+// signIn runs one complete sign-in of o1 and returns the stored access token.
+func (fx *oauthFixture) signIn(t *testing.T) string {
+	t.Helper()
+	// u holds the authorization URL.
+	u := fx.begin(t, "http://gw.example")
+	if _, err := fx.m.CompleteSignIn("o1", u.Query().Get("state"), oauthserver.GoodCode, ""); err != nil {
+		t.Fatalf("CompleteSignIn() = %v", err)
+	}
+	return fx.storedToken(t)
+}
+
+// storedState decrypts and decodes the stored state of o1.
+func (fx *oauthFixture) storedState(t *testing.T) oauthState {
+	t.Helper()
+	// raw holds the decrypted state.
+	raw, err := fx.st.LoadOAuthState(context.Background(), "o1")
+	if err != nil {
+		t.Fatalf("LoadOAuthState() = %v", err)
+	}
+	// st holds the decoded state.
+	var st oauthState
+	if err := json.Unmarshal(raw, &st); err != nil || st.Token == nil {
+		t.Fatalf("decode state %v", err)
+	}
+	return st
+}
+
+// TestOAuthSecondSignInReplacesSession signs in twice on a Ready server. The
+// second sign-in restarts the session with its token, and the token source
+// of the first session cannot store its refresh over the new state.
+func TestOAuthSecondSignInReplacesSession(t *testing.T) {
+	fx := newOAuthFixture(t, RemoteAuth{Type: AuthTypeOAuth})
+	fx.signIn(t)
+	fx.waitState(t, StateReady)
+	// first holds the state and generation that the first session's token source uses.
+	first, firstGen := fx.storedState(t), fx.m.oauthGeneration("o1")
+	// second holds the access token of the second sign-in; the fixture accepts only it.
+	second := fx.signIn(t)
+	if s := fx.settledState(t); s != StateReady {
+		t.Fatalf("state after the second sign-in = %s, want Ready", s)
+	}
+	if got := fx.provider.Access(); got != second {
+		t.Fatalf("fixture access token = %q, want the second sign-in %q", got, second)
+	}
+	// An expired token makes the first session's source refresh at once.
+	first.Token.Expiry = time.Now().Add(-time.Hour)
+	// old holds the token source of the first session.
+	old := fx.m.tokenSource("o1", firstGen, first, oauthClient(nil, &url.URL{Scheme: "http", Host: "unused.example"}))
+	// refreshed holds the token that the old source refreshed.
+	refreshed, err := old.Token()
+	if err != nil || refreshed.AccessToken == second {
+		t.Fatalf("old Token() = %v, %v; want a new refreshed token", refreshed, err)
+	}
+	if got := fx.storedToken(t); got != second {
+		t.Fatalf("stored token = %q, want the second sign-in %q", got, second)
+	}
+}
+
+// TestOAuthRefreshRedirectStaysInOrigin answers a refresh with HTTP 307 to
+// another origin; the refresh token never reaches that origin.
+func TestOAuthRefreshRedirectStaysInOrigin(t *testing.T) {
+	fx := newOAuthFixture(t, RemoteAuth{Type: AuthTypeOAuth})
+	// hits counts the requests that reach the other origin.
+	var hits atomic.Int32
+	// other is the foreign origin of the redirect.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(other.Close)
+	// redirector is the token endpoint that redirects every request.
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/token", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirector.Close)
+	// expired holds a state whose token must refresh at the redirector.
+	expired := oauthState{
+		ClientID: "c", ClientSecret: "CLIENTSECRET-" + oauthMarker, TokenURL: redirector.URL + "/token",
+		AuthStyle: int(oauth2.AuthStyleInParams),
+		Token:     &oauth2.Token{AccessToken: "old-access", RefreshToken: "rt-" + oauthMarker, Expiry: time.Now().Add(-time.Hour)},
+	}
+	if _, err := fx.m.saveOAuthState("o1", fx.m.oauthGeneration("o1"), expired, false); err != nil {
+		t.Fatalf("saveOAuthState() = %v", err)
+	}
+	// remote holds the server endpoint that the dial passes to oauthClient.
+	remote, _ := url.Parse(fx.provider.URL + "/mcp")
+	// ts holds the token source of a supervised dial.
+	ts, err := fx.m.storedTokenSource(context.Background(), "o1", oauthClient(nil, remote))
+	if err != nil || ts == nil {
+		t.Fatalf("storedTokenSource() = %v, %v", ts, err)
+	}
+	if tok, err := ts.Token(); err == nil && tok != nil {
+		t.Fatalf("Token() = %v, want no token after a refused redirect", tok)
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("other origin received %d requests, want 0", n)
+	}
+}
+
+// TestOAuthSignOutDuringChallengeStopsSave signs the server out while the
+// sign-in waits for its 401 challenge; the sign-in then stores nothing.
+func TestOAuthSignOutDuringChallengeStopsSave(t *testing.T) {
+	fx := newOAuthFixture(t, RemoteAuth{Type: AuthTypeOAuth})
+	// reached closes when the challenge arrives; release lets it answer.
+	reached, release := make(chan struct{}), make(chan struct{})
+	// once holds only the first challenge, the one of the sign-in.
+	var once sync.Once
+	fx.provider.SetChallengeHook(func() { once.Do(func() { close(reached); <-release }) })
+	// begun receives the authorization URL of the sign-in and its error.
+	begun := make(chan error, 1)
+	// raw holds the authorization URL; it is read after begun delivers.
+	var raw string
+	go func() {
+		var err error
+		raw, err = fx.m.BeginSignIn(context.Background(), "o1", "http://gw.example")
+		begun <- err
+	}()
+	<-reached
+	if err := fx.m.SignOut(context.Background(), "o1"); err != nil {
+		t.Fatalf("SignOut() = %v", err)
+	}
+	close(release)
+	if err := <-begun; err != nil {
+		t.Fatalf("BeginSignIn() = %v", err)
+	}
+	// u holds the authorization URL of the held sign-in.
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse %q = %v", raw, err)
+	}
+	if _, err := fx.m.CompleteSignIn("o1", u.Query().Get("state"), oauthserver.GoodCode, ""); !errors.Is(err, errSignedOut) {
+		t.Fatalf("CompleteSignIn() = %v, want errSignedOut", err)
+	}
+	if _, err := fx.st.LoadOAuthState(context.Background(), "o1"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("LoadOAuthState() = %v, want sql.ErrNoRows", err)
+	}
+}
+
+// TestOAuthForbiddenReachesCaller tests an OAuth server that answers HTTP 403
+// with a JSON-RPC error; the test reports that error, not a sign-in failure.
+func TestOAuthForbiddenReachesCaller(t *testing.T) {
+	fx := newOAuthFixture(t, RemoteAuth{Type: AuthTypeOAuth})
+	// forbidden refuses every request with a JSON-RPC error.
+	forbidden := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32042,"message":"scope missing"}}`))
+	}))
+	t.Cleanup(forbidden.Close)
+	// spec holds the OAuth spec under test.
+	spec := ServerSpec{Kind: KindRemote, Remote: &RemoteSource{URL: forbidden.URL + "/mcp", Transport: TransportAuto, Auth: RemoteAuth{Type: AuthTypeOAuth}}}
+	_, err := fx.m.Probe(context.Background(), "forbidden-test", spec, 5*time.Second, ProbeHooks{})
+	// pe holds the structured failure.
+	var pe *ProbeError
+	if !errors.As(err, &pe) || pe.Kind != FailMCP || pe.MCPCode != -32042 {
+		t.Fatalf("Probe() = %#v, want a ProbeError of kind %q with code -32042", err, FailMCP)
+	}
+}
+
+// TestOAuthRejectedRefreshNeedsAuth stores an expired token whose refresh
+// the token endpoint rejects with invalid_client; the server waits in NeedsAuth.
+func TestOAuthRejectedRefreshNeedsAuth(t *testing.T) {
+	fx := newOAuthFixture(t, RemoteAuth{Type: AuthTypeOAuth})
+	fx.provider.SetRefreshError("invalid_client")
+	// expired holds a state whose token must refresh.
+	expired := oauthState{
+		ClientID: oauthserver.DCRClientID, TokenURL: fx.provider.URL + "/token", AuthURL: fx.provider.URL + "/authorize",
+		AuthStyle: int(oauth2.AuthStyleInParams),
+		Token:     &oauth2.Token{AccessToken: "old-access", RefreshToken: "rt-" + oauthMarker, Expiry: time.Now().Add(-time.Hour)},
+	}
+	if _, err := fx.m.saveOAuthState("o1", fx.m.oauthGeneration("o1"), expired, false); err != nil {
+		t.Fatalf("saveOAuthState() = %v", err)
+	}
+	fx.m.Retry("o1")
+	if s := fx.settledState(t); s != StateNeedsAuth {
+		t.Fatalf("state = %s, want NeedsAuth", s)
+	}
+	// reqs holds the token requests; the dial must have tried the refresh.
+	reqs := fx.provider.TokenRequests()
+	if len(reqs) == 0 || reqs[0].GrantType != "refresh_token" {
+		t.Fatalf("token requests = %+v, want a refresh", reqs)
 	}
 }

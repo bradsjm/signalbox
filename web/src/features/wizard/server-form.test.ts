@@ -2,8 +2,10 @@
 // (`buildSpec` sends `[]` for empty arrays and drops the fields of other kinds), propose a valid
 // slug from the source (`slugFromSource`), import `.env` text (`parseDotEnv`), flag exposed tool
 // names above 64 characters (`longToolNames`), and report step errors by form field
-// (`validateStep`, including the CPU and memory bounds), and read a stored timeout of 0 as an
-// empty field (`formFromServer`).
+// (`validateStep`, including the CPU and memory bounds), read a stored timeout of 0 as an
+// empty field (`formFromServer`), and keep a pre-registered OAuth client through the Settings
+// round trip (`formFromServer` then `buildSpec`).
+// A dropped OAuth client makes the gateway sign the server out on the next Settings save.
 // Defect: a `null` or missing array, a leftover field of another kind, or a wrong slug rule makes
 // the create request fail with a 422 or creates a server the user did not configure; a wrong
 // `.env` parse stores wrong values; a wrong length check hides a name that clients reject.
@@ -150,44 +152,67 @@ describe("buildSpec", () => {
 });
 
 describe("formFromServer", () => {
+  /** Stored remote server with the default timeout and no auth. */
+  const remoteServer: Server = {
+    id: "id1",
+    slug: "s",
+    displayName: "S",
+    description: "",
+    icon: "",
+    enabled: true,
+    revision: 1,
+    callTimeoutMs: 0,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    capabilities: {
+      prompts: 0,
+      resources: 0,
+      templates: 0,
+      tools: 0,
+      enabledTools: 0,
+      serverInfo: { name: "", version: "" },
+    },
+    status: {
+      state: "Ready",
+      healthy: true,
+      reason: "",
+      era: "",
+      protocolVersion: "",
+      changedAt: "2026-01-01T00:00:00Z",
+      containerName: "",
+    },
+    spec: {
+      kind: "remote",
+      env: [],
+      remote: { url: "https://x.test", transport: "auto", headers: [], auth: { type: "none" } },
+    },
+  };
+
   it("maps a stored timeout of 0 to an empty field and a value to seconds", () => {
-    /** Stored remote server with the default timeout. */
+    expect(formFromServer(remoteServer).callTimeoutSec).toBe("");
+    expect(formFromServer({ ...remoteServer, callTimeoutMs: 45000 }).callTimeoutSec).toBe("45");
+  });
+
+  it("keeps the pre-registered OAuth client when the Settings form saves the spec again", () => {
+    /** Stored OAuth server with a pre-registered client and client secret. */
     const server: Server = {
-      id: "id1",
-      slug: "s",
-      displayName: "S",
-      description: "",
-      icon: "",
-      enabled: true,
-      revision: 1,
-      callTimeoutMs: 0,
-      createdAt: "2026-01-01T00:00:00Z",
-      updatedAt: "2026-01-01T00:00:00Z",
-      capabilities: {
-        prompts: 0,
-        resources: 0,
-        templates: 0,
-        tools: 0,
-        enabledTools: 0,
-        serverInfo: { name: "", version: "" },
-      },
-      status: {
-        state: "Ready",
-        healthy: true,
-        reason: "",
-        era: "",
-        protocolVersion: "",
-        changedAt: "2026-01-01T00:00:00Z",
-        containerName: "",
-      },
+      ...remoteServer,
       spec: {
         kind: "remote",
         env: [],
-        remote: { url: "https://x.test", transport: "auto", headers: [], auth: { type: "none" } },
+        remote: {
+          url: "https://x.test",
+          transport: "auto",
+          headers: [],
+          auth: { type: "oauth", clientId: "pre-client", clientSecretId: "sec_1" },
+        },
       },
     };
-    expect(formFromServer(server).callTimeoutSec).toBe("");
-    expect(formFromServer({ ...server, callTimeoutMs: 45000 }).callTimeoutSec).toBe("45");
+    expect(buildSpec(formFromServer(server).spec).remote?.auth).toEqual({
+      type: "oauth",
+      clientId: "pre-client",
+      clientSecretId: "sec_1",
+    });
   });
 });
 

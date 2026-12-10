@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 
@@ -92,12 +93,21 @@ type persistingSource struct {
 }
 
 // Token returns a valid token and stores it when its access token changed.
-// A failed save is logged without token data; the token stays usable.
+// A failed save is logged without token data; the token stays usable. A
+// refresh that the token endpoint rejects with an OAuth error (any
+// *oauth2.RetrieveError, such as invalid_grant or invalid_client) returns no
+// token and no error: the request goes out without a token, the server
+// answers HTTP 401, and the server waits in NeedsAuth for a new sign-in.
 func (p *persistingSource) Token() (*oauth2.Token, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// tok holds the current token from the wrapped source.
 	tok, err := p.base.Token()
+	// rerr holds the OAuth error response of a rejected refresh.
+	var rerr *oauth2.RetrieveError
+	if errors.As(err, &rerr) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -126,11 +136,27 @@ func (h *storedTokenHandler) TokenSource(context.Context) (oauth2.TokenSource, e
 	return h.ts, nil
 }
 
-// Authorize closes the rejected response and refuses: only an admin sign-in gets a new token.
+// Authorize closes the rejected response and refuses. An HTTP 401 returns
+// errSignInRequired: only an admin sign-in gets a new token. The SDK calls it
+// for HTTP 403 too; a 403 returns the status text with the JSON-RPC error of
+// the body, if any, so the caller sees the upstream refusal. Returning nil
+// would make the SDK send the request again.
 func (h *storedTokenHandler) Authorize(_ context.Context, _ *http.Request, resp *http.Response) error {
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
-	return errSignInRequired
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return errSignInRequired
+	}
+	// body holds the start of the refusal, enough for a JSON-RPC error.
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// status holds the upstream status text, such as Forbidden.
+	status := http.StatusText(resp.StatusCode)
+	if msg, err := jsonrpc.DecodeMessage(body); err == nil {
+		if r, ok := msg.(*jsonrpc.Response); ok && r.Error != nil {
+			return fmt.Errorf("%s: %w", status, r.Error)
+		}
+	}
+	return errors.New(status)
 }
 
 // signInFlow is one started sign-in that waits for its authorization code.
@@ -147,16 +173,28 @@ type signInFlow struct {
 
 // oauthClient returns the HTTP client for metadata, registration, and token
 // requests. It sends the fixed server headers to the server origin only and
-// never a bearer token.
+// never a bearer token. It follows a redirect only within the origin of the
+// redirected request and with the original method, so a token endpoint
+// cannot send a refresh token or client secret to another origin.
 func oauthClient(header http.Header, remoteURL *url.URL) *http.Client {
 	return &http.Client{
 		Transport: &headerTransport{header: header, origin: originKey(remoteURL)},
 		Timeout:   oauthHTTPTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("upstream: oauth: stopped after 10 redirects")
+			}
+			if originKey(req.URL) != originKey(via[len(via)-1].URL) || req.Method != via[0].Method {
+				return errors.New("upstream: oauth: redirect to another origin or method not followed")
+			}
+			return nil
+		},
 	}
 }
 
-// oauthGeneration returns the sign-out generation of one server. A token
-// source saves only while the generation it started with is current.
+// oauthGeneration returns the OAuth generation of one server, which each
+// sign-out and sign-in increments. A token source saves only while the
+// generation it started with is current.
 func (m *Manager) oauthGeneration(serverID string) uint64 {
 	m.oauthMu.Lock()
 	defer m.oauthMu.Unlock()
@@ -164,22 +202,31 @@ func (m *Manager) oauthGeneration(serverID string) uint64 {
 }
 
 // saveOAuthState encrypts and stores one state unless the server signed out
-// after gen was read.
-func (m *Manager) saveOAuthState(serverID string, gen uint64, st oauthState) error {
+// or signed in again after gen was read. A sign-in save (signIn true) also
+// starts a new generation, so the token sources of older sessions cannot
+// store their registration and token over the new state. It returns the
+// generation under which the state is stored.
+func (m *Manager) saveOAuthState(serverID string, gen uint64, st oauthState, signIn bool) (uint64, error) {
 	// raw holds the plaintext state JSON.
 	raw, err := json.Marshal(st)
 	if err != nil {
-		return errors.New("upstream: encode oauth state")
+		return 0, errors.New("upstream: encode oauth state")
 	}
 	m.oauthMu.Lock()
 	defer m.oauthMu.Unlock()
 	if m.oauthGen[serverID] != gen {
-		return errSignedOut
+		return 0, errSignedOut
 	}
 	// ctx bounds the store write; saves run outside any request.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return m.store.SaveOAuthState(ctx, serverID, raw)
+	if err := m.store.SaveOAuthState(ctx, serverID, raw); err != nil {
+		return 0, err
+	}
+	if signIn {
+		m.oauthGen[serverID]++
+	}
+	return m.oauthGen[serverID], nil
 }
 
 // tokenSource returns a persisting token source over st. A token without a
@@ -197,7 +244,8 @@ func (m *Manager) tokenSource(serverID string, gen uint64, st oauthState, client
 		base: base, last: st.Token.AccessToken,
 		save: func(tok *oauth2.Token) error {
 			st.Token = tok
-			return m.saveOAuthState(serverID, gen, st)
+			_, err := m.saveOAuthState(serverID, gen, st, false)
+			return err
 		},
 	}
 }
@@ -228,9 +276,9 @@ func (m *Manager) storedTokenSource(ctx context.Context, serverID string, client
 // redirect URL is publicURL + "/oauth/callback". A configured client ID
 // selects the pre-registered client only; else the handler uses the client
 // ID metadata document when publicURL is HTTPS, and dynamic client
-// registration. NewTokenSource stores the state and returns a persisting
-// token source.
-func (m *Manager) oauthHandler(ctx context.Context, row serverRow, publicURL string, fetcher auth.AuthorizationCodeFetcher) (*auth.AuthorizationCodeHandler, error) {
+// registration. NewTokenSource stores the state when gen, read before row
+// was loaded, is still current, and returns a persisting token source.
+func (m *Manager) oauthHandler(ctx context.Context, row serverRow, gen uint64, publicURL string, fetcher auth.AuthorizationCodeFetcher) (*auth.AuthorizationCodeHandler, error) {
 	// header holds the fixed server headers without the bearer token.
 	header, _, err := resolveHeaders(ctx, row.spec.Remote, m.resolve)
 	if err != nil {
@@ -245,8 +293,6 @@ func (m *Manager) oauthHandler(ctx context.Context, row serverRow, publicURL str
 	client := oauthClient(header, remoteURL)
 	// base holds the public URL without a trailing slash.
 	base := strings.TrimSuffix(publicURL, "/")
-	// gen is read before the exchange, so a sign-out during the flow stops the save.
-	gen := m.oauthGeneration(row.id)
 	// cfg holds the handler configuration.
 	cfg := &auth.AuthorizationCodeHandlerConfig{
 		RedirectURL:              base + "/oauth/callback",
@@ -260,10 +306,12 @@ func (m *Manager) oauthHandler(ctx context.Context, row serverRow, publicURL str
 				AuthURL: c.Endpoint.AuthURL, TokenURL: c.Endpoint.TokenURL, AuthStyle: int(c.Endpoint.AuthStyle),
 				Scopes: c.Scopes, Token: tok,
 			}
-			if err := m.saveOAuthState(row.id, gen, st); err != nil {
+			// next is the generation of the new sign-in.
+			next, err := m.saveOAuthState(row.id, gen, st, true)
+			if err != nil {
 				return nil, err
 			}
-			return m.tokenSource(row.id, gen, st, client), nil
+			return m.tokenSource(row.id, next, st, client), nil
 		},
 	}
 	// auth holds the remote auth block for the registration choice.
@@ -302,8 +350,11 @@ func (m *Manager) oauthHandler(ctx context.Context, row serverRow, publicURL str
 // request to the server; a response other than HTTP 401 returns
 // ErrNoChallenge. The flow runs in the background for at most 10 minutes and
 // ends when CompleteSignIn delivers the code. A successful sign-in stores the
-// token, records the server.signed_in activity, and retries the server.
+// token, records the server.signed_in activity, and restarts the server.
 func (m *Manager) BeginSignIn(ctx context.Context, serverID, publicURL string) (string, error) {
+	// gen is read before the row load, so a sign-out that runs before a
+	// spec change (another URL or client) stops the save of this flow.
+	gen := m.oauthGeneration(serverID)
 	m.mu.Lock()
 	// runCtx ends the flow on manager shutdown.
 	runCtx := m.runCtx
@@ -364,7 +415,7 @@ func (m *Manager) BeginSignIn(ctx context.Context, serverID, publicURL string) (
 		}
 	}
 	// handler runs discovery, registration, and the token exchange.
-	handler, err := m.oauthHandler(ctx, row, publicURL, fetcher)
+	handler, err := m.oauthHandler(ctx, row, gen, publicURL, fetcher)
 	if err != nil {
 		_ = resp.Body.Close()
 		return "", err
@@ -439,8 +490,8 @@ func (m *Manager) challenge(ctx context.Context, row serverRow) (*http.Request, 
 	return req, resp, nil
 }
 
-// signedIn records the server.signed_in activity and retries the server, so
-// it leaves NeedsAuth with the new token.
+// signedIn records the server.signed_in activity and restarts the server, so
+// it leaves NeedsAuth, or replaces a Ready session, with the new token.
 func (m *Manager) signedIn(serverID, slug string) {
 	if m.activityFn != nil {
 		// ctx bounds the activity write.
@@ -453,7 +504,7 @@ func (m *Manager) signedIn(serverID, slug string) {
 			slog.Warn("write activity event", "type", "server.signed_in", "error", err)
 		}
 	}
-	m.Retry(serverID)
+	m.Restart(serverID)
 }
 
 // CompleteSignIn delivers the authorization response of one sign-in and

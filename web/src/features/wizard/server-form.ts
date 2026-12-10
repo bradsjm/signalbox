@@ -3,6 +3,7 @@ import type {
   EnvVar,
   HeaderVar,
   Mount,
+  RemoteAuth,
   Server,
   ServerSpec,
   TestServerRequest,
@@ -100,8 +101,17 @@ export type SpecValues = {
     url: string;
     /** Transport choice. */
     transport: "auto" | "streamable-http" | "sse";
-    /** Authentication type and, for bearer, the secret ID. */
-    auth: { type: "none" | "bearer" | "oauth"; secretId: string };
+    /**
+     * Authentication type; for bearer, the secret ID; for OAuth, the
+     * pre-registered client ID and the secret ID of its client secret
+     * (blank without a pre-registered client).
+     */
+    auth: {
+      type: "none" | "bearer" | "oauth";
+      secretId: string;
+      clientId: string;
+      clientSecretId: string;
+    };
     /** Custom header rows. */
     headers: VarRow[];
   };
@@ -157,7 +167,12 @@ export function defaultFormValues(kind: ServerKind = "container-stdio"): ServerF
       kind,
       container: { image: "", command: [], args: [], port: "", path: "/mcp" },
       package: { ecosystem: "npm", name: "", version: "latest", args: [] },
-      remote: { url: "", transport: "auto", auth: { type: "none", secretId: "" }, headers: [] },
+      remote: {
+        url: "",
+        transport: "auto",
+        auth: { type: "none", secretId: "", clientId: "", clientSecretId: "" },
+        headers: [],
+      },
       env: [],
       runtime: {
         cpus: "1",
@@ -184,6 +199,24 @@ function varRows(rows: VarRow[]): (EnvVar & HeaderVar)[] {
       ? { name: row.name.trim(), ...(row.secretId ? { secretId: row.secretId } : {}) }
       : { name: row.name.trim(), ...(row.literal ? { literal: row.literal } : {}) },
   );
+}
+
+/**
+ * Converts the remote auth form values to the API shape. Bearer sends its secret ID, OAuth its
+ * pre-registered client ID and client secret ID; blank values are left out.
+ */
+function remoteAuth(auth: SpecValues["remote"]["auth"]): RemoteAuth {
+  if (auth.type === "bearer") {
+    return { type: "bearer", ...(auth.secretId ? { secretId: auth.secretId } : {}) };
+  }
+  if (auth.type === "oauth") {
+    return {
+      type: "oauth",
+      ...(auth.clientId.trim() ? { clientId: auth.clientId.trim() } : {}),
+      ...(auth.clientSecretId ? { clientSecretId: auth.clientSecretId } : {}),
+    };
+  }
+  return { type: auth.type };
 }
 
 /** Converts a required number field to a number; a blank or non-numeric field becomes NaN, never 0. */
@@ -237,10 +270,7 @@ export function buildSpec(values: SpecValues): ServerSpec {
       url: r.url.trim(),
       transport: r.transport,
       headers: varRows(r.headers),
-      auth:
-        r.auth.type === "bearer"
-          ? { type: "bearer", ...(r.auth.secretId ? { secretId: r.auth.secretId } : {}) }
-          : { type: r.auth.type },
+      auth: remoteAuth(r.auth),
     };
   }
   if (isContainer) {
@@ -351,7 +381,12 @@ export function formFromServer(server: Server): ServerFormValues {
     values.spec.remote = {
       url: spec.remote.url,
       transport: spec.remote.transport,
-      auth: { type: spec.remote.auth.type, secretId: spec.remote.auth.secretId ?? "" },
+      auth: {
+        type: spec.remote.auth.type,
+        secretId: spec.remote.auth.secretId ?? "",
+        clientId: spec.remote.auth.clientId ?? "",
+        clientSecretId: spec.remote.auth.clientSecretId ?? "",
+      },
       headers: rowsFromApi(spec.remote.headers),
     };
   }

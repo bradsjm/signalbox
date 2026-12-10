@@ -286,8 +286,8 @@ type Manager struct {
 	activityFn func(ctx context.Context, ev store.ActivityEvent) error
 	// oauthMu serializes OAuth state saves and sign-outs and guards oauthGen.
 	oauthMu sync.Mutex
-	// oauthGen counts the sign-outs of each server; a token source saves only
-	// while the count it started with is current.
+	// oauthGen counts the sign-outs and sign-ins of each server; a token
+	// source saves only while the count it started with is current.
 	oauthGen map[string]uint64
 	// flowsMu guards flows.
 	flowsMu sync.Mutex
@@ -334,7 +334,7 @@ func New(st *store.Store, rt *docker.Runtime, resolve SecretResolver, onCaps fun
 		emitCh:  make(chan stateUpdate, 256),
 		now:     time.Now,
 		after:   time.After,
-		// oauthGen and flows hold the OAuth sign-out counts and sign-ins.
+		// oauthGen and flows hold the OAuth generations and started sign-ins.
 		oauthGen: map[string]uint64{},
 		flows:    map[string]*signInFlow{},
 	}

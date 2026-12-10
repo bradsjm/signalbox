@@ -45,6 +45,10 @@ type Server struct {
 	cimd bool
 	// expiresIn is the lifetime of issued access tokens in seconds.
 	expiresIn int
+	// refreshError is the OAuth error code that refresh requests get, empty to accept them.
+	refreshError string
+	// onChallenge runs before the MCP endpoint answers HTTP 401; nil runs nothing.
+	onChallenge func()
 	// registrations counts dynamic client registrations.
 	registrations int
 	// tokens holds every token request in order.
@@ -69,8 +73,13 @@ func New(marker string) *Server {
 		s.mu.Lock()
 		// ok reports a request with the current access token.
 		ok := s.access != "" && r.Header.Get("Authorization") == "Bearer "+s.access
+		// hook holds the challenge hook, called without the lock.
+		hook := s.onChallenge
 		s.mu.Unlock()
 		if !ok {
+			if hook != nil {
+				hook()
+			}
 			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource/mcp"`, s.URL))
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -128,6 +137,10 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 		return
 	}
+	if req.GrantType == "refresh_token" && s.refreshError != "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": s.refreshError})
+		return
+	}
 	s.issued++
 	s.access = fmt.Sprintf("at-%d-%s", s.issued, s.marker)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -154,6 +167,22 @@ func (s *Server) SetExpiresIn(seconds int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expiresIn = seconds
+}
+
+// SetRefreshError makes the token endpoint reject refresh requests with the
+// OAuth error code, such as invalid_client; an empty code accepts them again.
+func (s *Server) SetRefreshError(code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshError = code
+}
+
+// SetChallengeHook sets a function that runs before each HTTP 401 of the MCP
+// endpoint, so a test can hold a challenge; nil removes it.
+func (s *Server) SetChallengeHook(hook func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onChallenge = hook
 }
 
 // Registrations returns the number of dynamic client registrations.
