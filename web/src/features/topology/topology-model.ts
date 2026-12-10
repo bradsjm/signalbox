@@ -135,7 +135,7 @@ export type RouteEdgeData = {
   pulses: number[];
   /** Window of the counters. */
   window: TopologyWindow;
-  /** Place of the label on the line, from 0 (source) to 1 (target); it differs between neighbor clients and between neighbor servers so the labels of crossing edges do not overlap. */
+  /** Place of the label on the line, from 0 (source) to 1 (target); `buildTopology` picks it so that no two labels of client-to-server edges overlap. */
   labelAt: number;
 };
 
@@ -319,12 +319,7 @@ export function buildTopology(input: TopologyInput): Topology {
         inFlight,
         pulses: input.live.pulses[edgeKey(clientId, serverId)] ?? NO_PULSES,
         window: input.window,
-        labelAt:
-          0.2 +
-          0.15 *
-            ((clients.findIndex((client) => client.id === clientId) * 2 +
-              servers.findIndex((server) => server.id === serverId)) %
-              5),
+        labelAt: 0.5,
       },
     });
   };
@@ -346,6 +341,11 @@ export function buildTopology(input: TopologyInput): Topology {
       addRoute(live.clientId, live.serverId);
     }
   }
+  placeLabels(
+    [...routes.values()],
+    (id) => clients.findIndex((client) => client.id === id),
+    (id) => servers.findIndex((server) => server.id === id),
+  );
 
   /** Tool nodes and their edges for the server in `toolsOf`. */
   const tools = buildTools(input, servers, clientIds);
@@ -365,6 +365,57 @@ export function buildTopology(input: TopologyInput): Topology {
     nodes: [gateway, ...clientNodes, ...serverNodes, ...tools.nodes],
     edges: [...routes.values(), ...tools.edges],
   };
+}
+
+/** Smallest distance between the centers of two edge labels in each axis, so that they do not overlap: a label of up to five digits plus " calls" and the 24 px label height, with a margin. */
+const LABEL_GAP = { x: 88, y: 28 } as const;
+
+/** Places on the line that a label can take, from 0.15 to 0.85 in steps of 0.05, the middle first. */
+const LABEL_SPOTS = Array.from({ length: 15 }, (_, index) => 0.15 + 0.05 * index).sort(
+  (a, b) => Math.abs(a - 0.5) - Math.abs(b - 0.5),
+);
+
+/**
+ * Sets the label place of each client-to-server edge that shows a label (an edge with calls). Each
+ * label takes the place nearest the middle of its line that overlaps no label placed before it.
+ * When every place overlaps, it takes the place with the fewest overlaps.
+ */
+function placeLabels(
+  routes: TopologyEdge[],
+  clientRow: (id: string) => number,
+  serverRow: (id: string) => number,
+): void {
+  /** Centers of the labels placed so far. */
+  const placed: { x: number; y: number }[] = [];
+  for (const route of routes) {
+    /** Data of the edge, where the place goes. */
+    const data = route.data;
+    if (!data || data.calls === 0) {
+      continue;
+    }
+    /** Vertical center of the source and the target node. */
+    const fromY = rowY(clientRow(data.clientId)) + NODE_HEIGHT / 2;
+    const toY = rowY(serverRow(data.serverId)) + NODE_HEIGHT / 2;
+    /** Best place so far and its overlap count. */
+    let best = { at: 0.5, overlaps: Number.POSITIVE_INFINITY, x: 0, y: 0 };
+    for (const at of LABEL_SPOTS) {
+      /** Label center at this place; the line runs from the client's right side to the server's left side. */
+      const x = NODE_WIDTH + (COLUMN_X.server - NODE_WIDTH) * at;
+      const y = fromY + (toY - fromY) * at;
+      /** Labels that a label at this place would overlap. */
+      const overlaps = placed.filter(
+        (other) => Math.abs(other.x - x) < LABEL_GAP.x && Math.abs(other.y - y) < LABEL_GAP.y,
+      ).length;
+      if (overlaps < best.overlaps) {
+        best = { at, overlaps, x, y };
+      }
+      if (overlaps === 0) {
+        break;
+      }
+    }
+    data.labelAt = best.at;
+    placed.push({ x: best.x, y: best.y });
+  }
 }
 
 /**

@@ -4,7 +4,8 @@
  * live edge with calls, window counters, `activeOnly`, tool nodes, and stroke width by call rate.
  * Defect: a wrong route from a profile rule, a counter of the wrong window, a dropped or invented
  * edge, a live ID that is not in the lists reaching the graph, or a wrong stroke width shows the
- * user a topology that does not match the gateway.
+ * user a topology that does not match the gateway. Two edge labels on one spot hide each other, so
+ * the user cannot read or click the lower one.
  * No stronger test exists: the model is pure logic; no Go or browser test checks these rules.
  */
 import { describe, expect, it } from "vitest";
@@ -283,5 +284,26 @@ describe("buildTopology", () => {
       buildTopology(input({ live, window: "5m" })).edges.find((e) => e.id === "route:c-all|s1")
         ?.style?.strokeWidth,
     ).toBe(2);
+  });
+
+  it("places the call labels of a dense graph so that no two labels overlap", () => {
+    const clients = Array.from({ length: 4 }, (_, i) => client(`c${i}`, `Client ${i}`, "p-all"));
+    const servers = Array.from({ length: 4 }, (_, i) => server(`s${i}`, `Server ${i}`));
+    const live = liveOf(
+      clients.flatMap((c) => servers.map((srv) => edge(c.id, srv.id, { calls5m: 3 }))),
+    );
+    const { nodes, edges } = buildTopology(input({ clients, servers, live }));
+    const y = (id: string) => (nodes.find((n) => n.id === id)?.position.y ?? 0) + 28;
+    // centers holds the label center of each route, on the line from x 240 to x 640.
+    const centers = edges.map((e) => {
+      const at = e.data?.labelAt ?? 0.5;
+      return { x: 240 + 400 * at, y: y(e.source) + (y(e.target) - y(e.source)) * at };
+    });
+    expect(centers).toHaveLength(16);
+    for (const [i, a] of centers.entries()) {
+      for (const b of centers.slice(i + 1)) {
+        expect(Math.abs(a.x - b.x) >= 88 || Math.abs(a.y - b.y) >= 28).toBe(true);
+      }
+    }
   });
 });
