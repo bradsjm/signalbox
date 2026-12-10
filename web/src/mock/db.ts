@@ -648,8 +648,8 @@ export class MockDb {
     }
     /** ID of the new call. */
     const id = this.newId();
-    /** True when payload capture is on and the call reached the upstream. */
-    const hasPayload = this.settings.payloadCapture && outcome !== "not_ready";
+    /** True when payload capture is on; like the gateway, a not_ready call stores its arguments with a null result. */
+    const hasPayload = this.settings.payloadCapture;
     /** True for an ok call whose result was larger than 64 KiB, so the gateway cut it. */
     const cut = hasPayload && outcome === "ok" && fate > 0.97;
     if (hasPayload) {
@@ -664,7 +664,9 @@ export class MockDb {
             }).slice(0, 65_536)
           : outcome === "ok"
             ? { content: [{ type: "text", text: "hello" }] }
-            : { error: { code: -32603, message: error } },
+            : outcome === "not_ready"
+              ? null
+              : { error: { code: -32603, message: error } },
         truncated: cut,
       });
     }
