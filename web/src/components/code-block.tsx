@@ -47,6 +47,13 @@ type CodeBlockProps = {
   copyLabel?: string;
   /** Optional extra classes on the outer code surface. */
   className?: string;
+  /**
+   * Optional extra classes on the scroll region, for example a maximum height. The region is the
+   * focusable element, so the keyboard scrolls it while the header with Copy stays in view.
+   */
+  scrollClassName?: string;
+  /** Wraps long lines of plain text instead of scrolling them; JSON highlighting ignores it. */
+  wrap?: boolean;
 };
 
 /**
@@ -60,6 +67,8 @@ export function CodeBlock({
   titleId,
   copyLabel,
   className,
+  scrollClassName,
+  wrap = false,
 }: CodeBlockProps) {
   /** Highlighted HTML produced by Shiki, or undefined before the highlighter resolves. */
   const [html, setHtml] = useState<string>();
@@ -120,7 +129,12 @@ export function CodeBlock({
       <div
         // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code block must be keyboard reachable
         tabIndex={0}
-        className="sb-scroll overflow-x-auto p-3.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset"
+        // The slot lets a parent with its own arrow-key shortcuts leave the keys to this region.
+        data-slot="code-scroll"
+        className={cn(
+          "sb-scroll overflow-x-auto p-3.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset",
+          scrollClassName,
+        )}
       >
         {html ? (
           <div
@@ -130,7 +144,12 @@ export function CodeBlock({
             dangerouslySetInnerHTML={{ __html: html }}
           />
         ) : (
-          <pre className="m-0 font-mono text-xs leading-relaxed text-foreground">
+          <pre
+            className={cn(
+              "m-0 font-mono text-xs leading-relaxed text-foreground",
+              wrap && "whitespace-pre-wrap break-all",
+            )}
+          >
             <code>{code}</code>
           </pre>
         )}

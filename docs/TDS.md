@@ -1109,7 +1109,7 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 - Streaming table (Dockhand pattern): time (monospace), type icon, actor, subject, summary, outcome.
 - Filters: client, server, outcome, and time range on "Tool calls"; type and time range on "System events". The type "Configuration" lists actor `admin`, and "Lifecycle" lists actor `system` (server state events).
 - "Stream" toggle. When the user scrolls away from the top, the table pauses and shows "N new events".
-- The details drawer for a call shows client, agent, server, tool, start time, duration, outcome, and error. When the call has a stored payload (`hasPayload`), the drawer fetches the record by ID (`GET /calls/{id}`) and shows two read-only JSON views, "Arguments" and "Result", each with a copy button, and the note "Truncated at 64 KiB." when `truncated` is true. List requests return `hasPayload` but never the payload.
+- The details drawer for a call shows client, agent, server, tool, start time, duration, outcome, and error. When the call has a stored payload (`hasPayload`), the drawer fetches the record by ID (`GET /calls/{id}`) and shows two read-only JSON views, "Arguments" and "Result", each with a copy button. A part that the recorder cut shows as its raw JSON text with wrapped lines and the note "Truncated at 64 KiB." under it. A call without a payload shows "Payload capture was off for this call." only when payload capture is on now and the call is not denied, unknown, or a call to the built-in Signalbox tools (these never store a payload). List requests return `hasPayload` but never the payload.
 
 #### 6.4.9 Settings
 
@@ -1119,7 +1119,7 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 | Security | Admin password, client auth mode (`token` or `none`) |
 | Docker | Mode, engine version, and status (read-only), "Remove orphaned containers", "Registry credentials" (registry, user name, password secret) |
 | Secrets | Name, used by, updated time. Create, update value, rename, delete. |
-| Data | Payload capture (with the hint "Stores tool arguments and results in the database."), Prometheus metrics switch (the `metricsEnabled` setting; the endpoint URL shows when on; no UI in this step). Backup note: copy the `/data` volume, and keep `SIGNALBOX_MASTER_KEY` separate. |
+| Data | Payload capture (with the hint "Stores tool arguments and results in the database. Profiles with Signalbox tools can read them."), Prometheus metrics switch (the `metricsEnabled` setting, hint "Serves metrics at /metrics without authentication."; the endpoint URL with a copy button shows while the saved setting is on). Backup note: copy the `/data` volume, and keep `SIGNALBOX_MASTER_KEY` separate. |
 | About | Version, build, SDK versions, license notices |
 
 Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min, 20 sessions for each client, list `ttlMs` 60 000, stdio line limit 16 MiB, retention (calls 14 d, events 90 d), runner images (pinned by digest in the build). Configuration export and import is M2.
@@ -1539,9 +1539,9 @@ M1 build order. Each slice ends in a working, tested state.
 - Configuration export and import (JSON, with a diff preview and prompts for missing secret values).
 - Completions (`completion/complete`) routing.
 - `⌘K` command palette (`cmdk`).
-- (done, backend) Prometheus `/metrics` endpoint (mcpx parity): `GET /metrics` behind the `metricsEnabled` setting. The Settings switch is open.
-- (done, backend) Payload capture storage: a payload column on `call_records` written when `payloadCapture` is on. The arguments and result view in the call details drawer is open.
-- (done, backend) Client source IP and protocol version: recorded in the `clients` table and the live state. The client Overview tab shows them in a later UI step.
+- (done) Prometheus `/metrics` endpoint (mcpx parity): `GET /metrics` behind the `metricsEnabled` setting, with the switch in Settings, Data.
+- (done) Payload capture: a payload column on `call_records` written when `payloadCapture` is on, and the arguments and result view in the call details drawer (section 6.4.8).
+- (done) Client source IP and protocol version: recorded in the `clients` table and the live state, and shown on the client Overview tab.
 
 ### M3: Reach
 

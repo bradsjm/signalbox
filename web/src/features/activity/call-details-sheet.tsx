@@ -1,8 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, ListFilter } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useRef } from "react";
-import type { CallRecord } from "@/api/gen/signalbox";
+import { type KeyboardEvent, type ReactNode, useId, useRef } from "react";
+import { ApiError } from "@/api/errors";
+import { type CallRecord, useGetCall, useGetSettings } from "@/api/gen/signalbox";
+import { CodeBlock } from "@/components/code-block";
 import { EraBadge } from "@/components/era-badge";
+import { LoadError } from "@/components/load-error";
 import { Outcome } from "@/components/outcome";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,9 +16,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agentLabel } from "@/lib/agent";
 import { formatDateTime, formatLatency } from "@/lib/format";
+import { payloadPartView, showsCaptureOffNotice } from "./call-payload";
 
 /** Props of `CallDetailsSheet`. */
 type CallDetailsSheetProps = {
@@ -78,10 +83,124 @@ function StepButton({ label, shortcut, onClick, children }: StepButtonProps) {
 /** Outcomes that the upstream server causes, so its logs can explain them. */
 const SERVER_FAULTS = new Set(["tool_error", "protocol_error", "not_ready", "timeout"]);
 
+/** Props of `PayloadPart`. */
+type PayloadPartProps = {
+  /** Heading of the code view: "Arguments" or "Result". */
+  title: string;
+  /** Captured part as the API returns it. */
+  part: unknown;
+  /** `truncated` flag of the payload. */
+  truncated: boolean;
+  /** Test ID of the part. */
+  testId: string;
+};
+
+/**
+ * One captured payload part as a read-only JSON view with a Copy button, as the Tools tab "View
+ * JSON" dialog shows schemas. A part that the gateway cut at 64 KiB shows as wrapped raw text with
+ * a note under it.
+ */
+function PayloadPart({ title, part, truncated, testId }: PayloadPartProps) {
+  /** Element ID of the heading. */
+  const titleId = useId();
+  /** Text, language, and cut flag of the part. */
+  const view = payloadPartView(part, truncated);
+  return (
+    <div data-testid={testId} className="grid gap-1.5">
+      <CodeBlock
+        code={view.code}
+        language={view.language}
+        title={title}
+        titleId={titleId}
+        copyLabel={`Copy ${title.toLowerCase()}`}
+        scrollClassName="max-h-96"
+        wrap={view.cut}
+      />
+      {view.cut ? <p className="text-xs text-muted-foreground">Truncated at 64 KiB.</p> : null}
+    </div>
+  );
+}
+
+/** Props of `CallPayload`. */
+type CallPayloadProps = {
+  /** ID of a call whose record has a payload. */
+  callId: string;
+};
+
+/**
+ * Arguments and result of a call with a stored payload. The list rows carry only `hasPayload`, so
+ * this fetches the record by ID.
+ */
+function CallPayload({ callId }: CallPayloadProps) {
+  /** Stored record of the call with its payload. */
+  const detail = useGetCall(callId, {
+    query: {
+      // A stored record never changes. The key does not start with `/calls`, so the live stream
+      // does not refetch up to 128 KiB of payload every few seconds while the drawer is open.
+      queryKey: ["call-detail", callId],
+      staleTime: Number.POSITIVE_INFINITY,
+      // A live call reaches the feed up to 1 s before the gateway stores it, so a 404 retries too.
+      retry: (failureCount, error) =>
+        failureCount < 3 &&
+        !(error instanceof ApiError && error.status < 500 && error.status !== 404),
+    },
+  });
+  if (detail.isError) {
+    return <LoadError queries={[detail]} />;
+  }
+  if (!detail.data) {
+    // The placeholders use the code surface, because the muted skeleton color matches the dark
+    // sheet background.
+    return (
+      <div className="grid gap-4">
+        <Skeleton className="h-28 rounded-lg border border-border bg-code-bg" />
+        <Skeleton className="h-28 rounded-lg border border-border bg-code-bg" />
+      </div>
+    );
+  }
+  /** Payload of the record; the API omits a stored payload that it cannot decode. */
+  const payload = detail.data.payload;
+  if (!payload) {
+    return null;
+  }
+  return (
+    <div className="grid gap-4">
+      <PayloadPart
+        title="Arguments"
+        part={payload.arguments}
+        truncated={payload.truncated}
+        testId="call-payload-arguments"
+      />
+      <PayloadPart
+        title="Result"
+        part={payload.result}
+        truncated={payload.truncated}
+        testId="call-payload-result"
+      />
+    </div>
+  );
+}
+
+/** Props of `CaptureOffNotice`. */
+type CaptureOffNoticeProps = {
+  /** Call without a stored payload. */
+  call: CallRecord;
+};
+
+/** Notice for a call without a payload while payload capture is on now; nothing otherwise. */
+function CaptureOffNotice({ call }: CaptureOffNoticeProps) {
+  /** Current settings; the notice waits for them and stays hidden when they fail to load. */
+  const settings = useGetSettings();
+  return showsCaptureOffNotice(call, settings.data?.payloadCapture === true) ? (
+    <p className="text-xs text-muted-foreground">Payload capture was off for this call.</p>
+  ) : null;
+}
+
 /**
  * Side sheet with inset grouped facts of one call: outcome, client, agent, era, server, tool,
- * timing, and error. Client and server link to their pages; Arrow Up and Arrow Down move to the
- * newer and older call of the feed while the sheet is open.
+ * timing, and error, then the captured arguments and result when the call has a payload. Client
+ * and server link to their pages; Arrow Up and Arrow Down move to the newer and older call of the
+ * feed while the sheet is open.
  */
 export function CallDetailsSheet({
   call,
@@ -166,13 +285,18 @@ export function CallDetailsSheet({
   /** Title of the sheet; it takes the focus when the sheet opens. */
   const titleRef = useRef<HTMLHeadingElement>(null);
 
-  /** Moves to the newer or older call on Arrow Up or Arrow Down, outside text fields. */
+  /**
+   * Moves to the newer or older call on Arrow Up or Arrow Down, outside text fields and outside a
+   * focused code view, which the arrows scroll.
+   */
   const onKeyDown = (event: KeyboardEvent) => {
     if (
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
-      (event.target as HTMLElement).closest("input,textarea,[role=menu],[role=listbox]")
+      (event.target as HTMLElement).closest(
+        "input,textarea,[role=menu],[role=listbox],[data-slot=code-scroll]",
+      )
     ) {
       return;
     }
@@ -231,6 +355,7 @@ export function CallDetailsSheet({
             ) : (
               logsLink
             )}
+            {call.hasPayload ? <CallPayload callId={call.id} /> : <CaptureOffNotice call={call} />}
           </div>
         ) : null}
         {call ? (

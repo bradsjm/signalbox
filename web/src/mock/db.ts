@@ -618,14 +618,22 @@ export class MockDb {
     const id = this.newId();
     /** True when payload capture is on and the call reached the upstream. */
     const hasPayload = this.settings.payloadCapture && outcome !== "not_ready";
+    /** True for an ok call whose result was larger than 64 KiB, so the gateway cut it. */
+    const cut = hasPayload && outcome === "ok" && fate > 0.97;
     if (hasPayload) {
       this.payloads.set(id, {
         arguments: kind === "resource" ? { uri: name } : { text: "hello" },
-        result:
-          outcome === "ok"
+        result: cut
+          ? // The gateway stores the first 65 536 bytes of the result JSON as a JSON string.
+            JSON.stringify({
+              content: [
+                { type: "text", text: "2026-12-01 10:00:00 INFO request served\n".repeat(1700) },
+              ],
+            }).slice(0, 65_536)
+          : outcome === "ok"
             ? { content: [{ type: "text", text: "hello" }] }
             : { error: { code: -32603, message: error } },
-        truncated: false,
+        truncated: cut,
       });
     }
     return {

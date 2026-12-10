@@ -39,11 +39,12 @@ function DataForm({ settings }: SettingsFormProps) {
             <InsetField
               id="data-payload-capture"
               label="Payload capture"
-              hint="Stores tool arguments and results in the database."
+              hint="Stores tool arguments and results in the database. Profiles with Signalbox tools can read them."
             >
               {(props) => (
                 <Switch
                   {...props}
+                  data-testid="payload-capture"
                   name="payloadCapture"
                   checked={field.state.value}
                   onCheckedChange={field.handleChange}
