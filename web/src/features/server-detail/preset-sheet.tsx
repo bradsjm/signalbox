@@ -1,4 +1,4 @@
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ import {
 } from "@/api/gen/signalbox";
 import { CreateToolPresetBody } from "@/api/gen/signalbox.zod";
 import { applyFieldErrors, reportFailure, reportSubmitError } from "@/api/submit-error";
+import { useDiscardGuard } from "@/components/confirm-dialog";
 import { TextareaField, TextField } from "@/components/form-fields";
 import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
@@ -24,11 +25,11 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
-import { buildArguments, type FieldError, type FormValues } from "@/features/try/schema-form";
+import { buildArguments, type FormValues } from "@/features/try/schema-form";
 import { SchemaFormFields } from "@/features/try/schema-form-fields";
 import { zodCheck } from "@/lib/zod-check";
 import { ExposedNameHint, isNameConflict, NAME_TAKEN, nameError } from "./exposed-name";
-import { presetFields, presetValues } from "./preset-form";
+import { presetFields, presetValues, useTakenNames } from "./preset-form";
 
 /** Prefix of the API field names of the fixed arguments, after `fieldErrors` removed `body.`. */
 const ARGUMENTS_PREFIX = "arguments.";
@@ -63,22 +64,20 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
   const baseId = useId();
   /** Optional fields of the base input schema, or undefined when it declares no properties. */
   const fields = useMemo(() => presetFields(tool.inputSchema), [tool.inputSchema]);
-  /** Values of the fixed-value fields; a new preset starts empty, without schema defaults. */
-  const [values, setValues] = useState<FormValues>(() =>
-    presetValues(fields ?? [], preset?.arguments ?? {}),
-  );
-  /** Errors of the fixed values from the last submit, by field path. */
-  const [valueErrors, setValueErrors] = useState<Record<string, FieldError>>({});
+  /** Fixed values that the sheet starts with; a new preset starts empty, without schema defaults. */
+  const [initial] = useState(() => presetValues(fields ?? [], preset?.arguments ?? {}));
+  /** Values of the fixed-value fields. */
+  const [values, setValues] = useState<FormValues>(initial);
   /** API errors without a field, by API name: fixed arguments, such as a removed parameter. */
   const [argumentErrors, setArgumentErrors] = useState<Record<string, string>>({});
-  /** Builds the fixed arguments from the field values and the errors of invalid values. */
-  const build = () => (fields ? buildArguments(fields, values) : { args: {}, errors: {} });
+  /** Names of the tools, aliases, and other presets of the server, which the name must not take. */
+  const taken = useTakenNames(server.id, "", preset?.id);
+  /** Fixed arguments and the errors of invalid values. */
+  const built = fields ? buildArguments(fields, values) : { args: {}, errors: {} };
   /** Form state with the name and the description. */
   const form = useForm({
     defaultValues: { name: preset?.name ?? "", description: preset?.description ?? "" },
     onSubmit: async ({ value }) => {
-      /** Fixed arguments and the errors of invalid values. */
-      const built = build();
       if (Object.keys(built.errors).length > 0) {
         return;
       }
@@ -124,8 +123,18 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
       onClose();
     },
   });
+  /** True after the first save attempt; from then on the fixed value errors show. */
+  const submitted = useStore(form.store, (state) => state.submissionAttempts > 0);
+  /** True while the name and the description have their start values. */
+  const pristine = useStore(form.store, (state) => state.isDefaultValue);
+  /** Asks before a close drops a changed name, description, or fixed value. */
+  const guard = useDiscardGuard({
+    dirty: !pristine || JSON.stringify(values) !== JSON.stringify(initial),
+    onDiscard: onClose,
+  });
   return (
-    <Sheet open onOpenChange={(open) => !open && onClose()}>
+    <Sheet open {...guard.rootProps}>
+      {guard.confirm}
       <SheetContent className="data-[side=right]:sm:max-w-xl">
         <SheetHeader className="pr-14">
           <SheetTitle>{preset ? "Edit preset" : "Add preset"}</SheetTitle>
@@ -137,14 +146,13 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
           form={form}
           aria-label={preset ? `Preset ${preset.name}` : `New preset of ${tool.name}`}
           className="flex flex-1 flex-col"
-          // The fixed values are checked first, so their errors show together with the name errors.
-          onSubmitCapture={() => setValueErrors(build().errors)}
         >
           <div className="grid gap-5 px-5 pb-5">
             <form.Field
               name="name"
               validators={{
-                onChange: ({ value }) => nameError(value, false),
+                onChange: ({ value }) =>
+                  nameError(value, false) ?? (taken.has(value) ? NAME_TAKEN : undefined),
               }}
             >
               {(field) => (
@@ -212,7 +220,7 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
                 <SchemaFormFields
                   fields={fields}
                   values={values}
-                  errors={valueErrors}
+                  errors={submitted ? built.errors : {}}
                   onChange={(next) => {
                     setValues(next);
                     setArgumentErrors({});
@@ -225,7 +233,7 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
             </fieldset>
           </div>
           <SheetFooter className="sticky bottom-0 flex-row justify-end bg-popover">
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={guard.requestClose}>
               Cancel
             </Button>
             <SubmitButton form={form} data-testid="preset-save">

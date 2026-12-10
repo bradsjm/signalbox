@@ -5,18 +5,8 @@ import {
   type ToolPreset,
   useDeleteToolPreset,
 } from "@/api/gen/signalbox";
-import { reportFailure } from "@/api/submit-error";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RowActionsMenu } from "@/components/row-actions-menu";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import {
@@ -88,7 +78,22 @@ export function ToolPresets({ toolName, presets, onEdit, onDelete }: ToolPresets
               <TableRow key={preset.id} data-testid={`preset-${preset.name}`}>
                 <TableCell className="align-top font-mono">{preset.name}</TableCell>
                 <TableCell className="align-top">
-                  <FixedValues args={preset.arguments} />
+                  {/* One `name: JSON value` line per fixed argument; hover shows a cut value. */}
+                  {Object.keys(preset.arguments).length === 0 ? (
+                    <span className="text-muted-foreground">None</span>
+                  ) : (
+                    <ul className="m-0 grid list-none gap-0.5 p-0 font-mono text-xs">
+                      {Object.entries(preset.arguments).map(([name, value]) => (
+                        <li
+                          key={name}
+                          className="max-w-72 truncate"
+                          title={`${name}: ${JSON.stringify(value)}`}
+                        >
+                          {name}: {JSON.stringify(value)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </TableCell>
                 <TableCell className="align-top whitespace-normal text-muted-foreground">
                   {preset.description || "Base tool description"}
@@ -115,34 +120,6 @@ export function ToolPresets({ toolName, presets, onEdit, onDelete }: ToolPresets
   );
 }
 
-/** Props of `FixedValues`. */
-type FixedValuesProps = {
-  /** Fixed arguments of a preset. */
-  args: Record<string, unknown>;
-};
-
-/** Fixed arguments as `name: JSON value` lines; a long value is cut and shows in full on hover. */
-function FixedValues({ args }: FixedValuesProps) {
-  /** Name and value of each fixed argument. */
-  const entries = Object.entries(args);
-  if (entries.length === 0) {
-    return <span className="text-muted-foreground">None</span>;
-  }
-  return (
-    <ul className="m-0 grid list-none gap-0.5 p-0 font-mono text-xs">
-      {entries.map(([name, value]) => {
-        /** Value as JSON text. */
-        const json = JSON.stringify(value);
-        return (
-          <li key={name} className="max-w-72 truncate" title={`${name}: ${json}`}>
-            {name}: {json}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 /** Props of `DeletePresetDialog`. */
 type DeletePresetDialogProps = {
   /** ID of the server that owns the preset. */
@@ -155,7 +132,10 @@ type DeletePresetDialogProps = {
   onClose: () => void;
 };
 
-/** Delete confirmation of a preset; the preset tool leaves every profile. */
+/**
+ * Delete confirmation of a preset; the preset tool leaves every profile. A failed delete shows in
+ * the dialog, and the preset list reloads either way.
+ */
 export function DeletePresetDialog({
   serverId,
   preset,
@@ -167,37 +147,27 @@ export function DeletePresetDialog({
   /** Mutation that deletes a preset. */
   const remove = useDeleteToolPreset();
   return (
-    <AlertDialog open={preset !== undefined} onOpenChange={(open) => !open && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete preset {preset?.name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Profiles that include it lose the tool{" "}
-            <span className="font-mono wrap-anywhere">{exposedName}</span>.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={async () => {
-              if (!preset) {
-                return;
-              }
-              try {
-                await remove.mutateAsync({ id: serverId, presetId: preset.id });
-              } catch (error) {
-                reportFailure(error, `Deleting ${preset.name}`);
-              }
-              await Promise.all([
-                queryClient.invalidateQueries({ queryKey: getListToolPresetsQueryKey(serverId) }),
-                queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] }),
-              ]);
-            }}
-          >
-            Delete preset
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDialog
+      open={preset !== undefined}
+      onOpenChange={(open) => !open && onClose()}
+      title={<>Delete preset {preset?.name}?</>}
+      description={
+        <>
+          Profiles that include it lose the tool{" "}
+          <span className="font-mono wrap-anywhere">{exposedName}</span>.
+        </>
+      }
+      confirmLabel="Delete preset"
+      onConfirm={async () => {
+        try {
+          await remove.mutateAsync({ id: serverId, presetId: preset?.id ?? "" });
+        } finally {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: getListToolPresetsQueryKey(serverId) }),
+            queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] }),
+          ]);
+        }
+      }}
+    />
   );
 }

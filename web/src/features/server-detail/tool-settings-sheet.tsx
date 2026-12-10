@@ -1,4 +1,4 @@
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
 import { useId } from "react";
 import { toast } from "sonner";
@@ -12,10 +12,12 @@ import {
 } from "@/api/gen/signalbox";
 import { UpdateToolSettingsBody } from "@/api/gen/signalbox.zod";
 import { applyFieldErrors, reportSubmitError } from "@/api/submit-error";
-import { SwitchField, TextareaField, TextField } from "@/components/form-fields";
+import { useDiscardGuard } from "@/components/confirm-dialog";
+import { FieldShell } from "@/components/field-shell";
+import { SegmentedField, SwitchField, TextareaField, TextField } from "@/components/form-fields";
 import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import type { SegmentedOption } from "@/components/ui/segmented-control";
 import {
   Sheet,
   SheetContent,
@@ -24,9 +26,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
 import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
 import { zodCheck } from "@/lib/zod-check";
 import { ExposedNameHint, isNameConflict, NAME_TAKEN, nameError } from "./exposed-name";
+import { useTakenNames } from "./preset-form";
 
 /** Options of the description source control, in the order of the API modes. */
 const DESCRIPTION_MODES: SegmentedOption<ToolInfoDescriptionMode>[] = [
@@ -58,6 +62,8 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
   const update = useUpdateToolSettings();
   /** Base ID for the element IDs of the sheet. */
   const baseId = useId();
+  /** Names of the other tools, aliases, and presets of the server, which the alias must not take. */
+  const taken = useTakenNames(server.id, tool.name);
   /** Form state that starts from the stored settings. */
   const form = useForm({
     defaultValues: {
@@ -99,8 +105,13 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
       onClose();
     },
   });
+  /** True while every setting has its stored value. */
+  const pristine = useStore(form.store, (state) => state.isDefaultValue);
+  /** Asks before a close drops changed settings. */
+  const guard = useDiscardGuard({ dirty: !pristine, onDiscard: onClose });
   return (
-    <Sheet open onOpenChange={(open) => !open && onClose()}>
+    <Sheet open {...guard.rootProps}>
+      {guard.confirm}
       <SheetContent>
         <SheetHeader className="pr-14">
           <SheetTitle>Tool settings</SheetTitle>
@@ -117,7 +128,8 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
             <form.Field
               name="alias"
               validators={{
-                onChange: ({ value }) => nameError(value, true),
+                onChange: ({ value }) =>
+                  nameError(value, true) ?? (taken.has(value) ? NAME_TAKEN : undefined),
               }}
             >
               {(field) => (
@@ -141,23 +153,38 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
                 />
               )}
             </form.Field>
-            <fieldset className="grid gap-3">
-              <legend className="mb-1.5 text-sm font-medium">Description</legend>
-              <form.Field name="descriptionMode">
+            <div className="grid gap-3">
+              <form.Field
+                name="descriptionMode"
+                listeners={{
+                  // Replace starts from the upstream text, so a small change needs no retyping.
+                  onChange: ({ value }) => {
+                    if (value === "replace" && form.getFieldValue("description") === "") {
+                      form.setFieldValue("description", tool.description ?? "");
+                    }
+                  },
+                }}
+              >
                 {(field) => (
-                  <SegmentedControl
-                    aria-label="Description source"
-                    options={DESCRIPTION_MODES}
-                    value={field.state.value}
-                    onValueChange={field.handleChange}
-                  />
+                  <SegmentedField field={field} label="Description" options={DESCRIPTION_MODES} />
                 )}
               </form.Field>
               <form.Subscribe selector={(state) => state.values.descriptionMode}>
                 {(mode) => (
                   <>
                     {mode === "replace" ? null : (
-                      <UpstreamDescription id={`${baseId}-upstream`} text={tool.description} />
+                      // A read-only text area keeps a long description in its own scroll box.
+                      <FieldShell id={`${baseId}-upstream`} label="Upstream description">
+                        {(control) => (
+                          <Textarea
+                            {...control}
+                            readOnly
+                            value={tool.description ?? ""}
+                            placeholder="None"
+                            className="max-h-40"
+                          />
+                        )}
+                      </FieldShell>
                     )}
                     {mode === "none" ? null : (
                       <form.Field
@@ -186,7 +213,7 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
                   </>
                 )}
               </form.Subscribe>
-            </fieldset>
+            </div>
             <form.Field name="enabled">
               {(field) => (
                 <SwitchField
@@ -199,50 +226,15 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
             </form.Field>
           </div>
           <SheetFooter className="sticky bottom-0 flex-row justify-end bg-popover">
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={guard.requestClose}>
               Cancel
             </Button>
-            <form.Subscribe selector={(state) => state.isDefaultValue}>
-              {(pristine) => (
-                <SubmitButton form={form} aria-disabled={pristine}>
-                  Save
-                </SubmitButton>
-              )}
-            </form.Subscribe>
+            <SubmitButton form={form} aria-disabled={pristine}>
+              Save
+            </SubmitButton>
           </SheetFooter>
         </FormRoot>
       </SheetContent>
     </Sheet>
-  );
-}
-
-/** Props of `UpstreamDescription`. */
-type UpstreamDescriptionProps = {
-  /** Element ID of the region; its label derives from it. */
-  id: string;
-  /** Description that the server sends, if any. */
-  text: string | undefined;
-};
-
-/**
- * Read-only upstream description in a scroll box, so a long description does not push the text
- * field out of view. The box is a focusable region, so keyboard users can scroll it.
- */
-function UpstreamDescription({ id, text }: UpstreamDescriptionProps) {
-  return (
-    <div className="grid gap-1.5">
-      <p id={`${id}-label`} className="text-xs font-medium text-muted-foreground">
-        Upstream description
-      </p>
-      <section
-        id={id}
-        aria-labelledby={`${id}-label`}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region needs focus for keyboard scrolling
-        tabIndex={0}
-        className="sb-scroll max-h-40 overflow-auto rounded-sm border border-border bg-muted px-2.5 py-2 text-sm whitespace-pre-wrap break-words outline-none focus-visible:ring-3 focus-visible:ring-ring"
-      >
-        {text ? text : <span className="text-muted-foreground">None</span>}
-      </section>
-    </div>
   );
 }

@@ -20,15 +20,26 @@ type PromptRow = PromptInfo & {
   calls: number | undefined;
 };
 
+/** Returns a sortable grid column whose value is machine text in the mono face; "-" when empty. */
+function monoColumn<T extends object>(
+  id: string,
+  header: string,
+  value: (row: T) => string,
+  hideBelow?: "md",
+): DataColumn<T> {
+  return {
+    id,
+    header,
+    accessorFn: value,
+    sortFn: "text",
+    meta: { hideBelow },
+    cell: ({ row }) => <span className="font-mono">{value(row.original) || "-"}</span>,
+  };
+}
+
 /** Columns of the prompt grid: name, arguments with required arguments marked, and calls in the last 24 hours. */
 const PROMPT_COLUMNS: DataColumn<PromptRow>[] = [
-  {
-    id: "name",
-    header: "Name",
-    accessorFn: (row) => row.name,
-    sortFn: "text",
-    cell: ({ row }) => <span className="font-mono">{row.original.name}</span>,
-  },
+  monoColumn("name", "Name", (row) => row.name),
   {
     id: "arguments",
     header: "Arguments",
@@ -56,41 +67,22 @@ const PROMPT_COLUMNS: DataColumn<PromptRow>[] = [
 
 /** Columns of the resource grid: URI, name, and media type. */
 const RESOURCE_COLUMNS: DataColumn<ResourceInfo>[] = [
-  {
-    id: "uri",
-    header: "URI",
-    accessorFn: (row) => row.uri,
-    sortFn: "text",
-    cell: ({ row }) => <span className="font-mono">{row.original.uri}</span>,
-  },
+  monoColumn("uri", "URI", (row) => row.uri),
   { id: "name", header: "Name", accessorFn: (row) => row.name, sortFn: "text" },
-  {
-    id: "mimeType",
-    meta: { hideBelow: "md" },
-    header: "MIME type",
-    accessorFn: (row) => row.mimeType ?? "",
-    sortFn: "text",
-    cell: ({ row }) => <span className="font-mono">{row.original.mimeType ?? "-"}</span>,
-  },
+  monoColumn("mimeType", "MIME type", (row) => row.mimeType ?? "", "md"),
 ];
 
 /** Columns of the resource template grid: URI template and name. */
 const TEMPLATE_COLUMNS: DataColumn<TemplateInfo>[] = [
-  {
-    id: "uriTemplate",
-    header: "URI template",
-    accessorFn: (row) => row.uriTemplate,
-    sortFn: "text",
-    cell: ({ row }) => <span className="font-mono">{row.original.uriTemplate}</span>,
-  },
+  monoColumn("uriTemplate", "URI template", (row) => row.uriTemplate),
   { id: "name", header: "Name", accessorFn: (row) => row.name, sortFn: "text" },
 ];
 
-/** Returns the last grid column with one action button per row. */
+/** Returns the last grid column with one action button per row; its test ID is `<testId>-<name>`. */
 function actionColumn<T extends object>(
   label: string,
   name: (row: T) => string,
-  testId: (row: T) => string,
+  testId: string,
   onClick: (row: T) => void,
 ): DataColumn<T> {
   return {
@@ -103,13 +95,18 @@ function actionColumn<T extends object>(
         variant="ghost"
         size="sm"
         aria-label={`${label} ${name(row.original)}`}
-        data-testid={testId(row.original)}
+        data-testid={`${testId}-${name(row.original)}`}
         onClick={() => onClick(row.original)}
       >
         {label}
       </Button>
     ),
   };
+}
+
+/** Loading or error view of the capabilities query while it has no data. */
+function Pending({ query }: { query: ReturnType<typeof useGetServerCapabilities> }) {
+  return query.isError ? <LoadError queries={[query]} /> : <Skeleton className="h-40" />;
 }
 
 /** Prompts tab: the grid of cached prompts with their arguments and a Preview action. */
@@ -133,21 +130,12 @@ export function PromptsTab({ server }: ServerTabProps) {
   const columns = useMemo(
     () => [
       ...PROMPT_COLUMNS,
-      actionColumn<PromptRow>(
-        "Preview",
-        (row) => row.name,
-        (row) => `preview-prompt-${row.name}`,
-        setPreviewing,
-      ),
+      actionColumn<PromptRow>("Preview", (row) => row.name, "preview-prompt", setPreviewing),
     ],
     [],
   );
   if (!capabilities.data) {
-    return capabilities.isError ? (
-      <LoadError queries={[capabilities]} />
-    ) : (
-      <Skeleton className="h-40" />
-    );
+    return <Pending query={capabilities} />;
   }
   return (
     <section className="grid gap-3" aria-labelledby="prompts-heading">
@@ -186,7 +174,7 @@ export function ResourcesTab({ server }: ServerTabProps) {
       actionColumn<ResourceInfo>(
         "Read",
         (row) => row.uri,
-        (row) => `read-resource-${row.uri}`,
+        "read-resource",
         (row) => setReading({ uri: row.uri }),
       ),
     ],
@@ -199,18 +187,14 @@ export function ResourcesTab({ server }: ServerTabProps) {
       actionColumn<TemplateInfo>(
         "Read",
         (row) => row.uriTemplate,
-        (row) => `read-template-${row.uriTemplate}`,
+        "read-template",
         (row) => setReading({ template: row }),
       ),
     ],
     [],
   );
   if (!capabilities.data) {
-    return capabilities.isError ? (
-      <LoadError queries={[capabilities]} />
-    ) : (
-      <Skeleton className="h-40" />
-    );
+    return <Pending query={capabilities} />;
   }
   return (
     <section className="grid gap-6" aria-labelledby="resources-heading">
