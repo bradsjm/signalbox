@@ -113,14 +113,10 @@ function itemName(document: unknown, key: ImportGroupKey, index: number): string
  */
 export function importErrorRows(document: unknown, errors: ConfigImportError[]): ImportErrorRow[] {
   return errors.map(({ location, message }) => {
+    /** Row of an error about the whole document; the branches below replace its parts. */
+    const row: ImportErrorRow = { kind: "document", name: "", index: -1, field: "", message };
     if (location.startsWith(SECRET_VALUE_PREFIX)) {
-      return {
-        kind: "secrets",
-        name: location.slice(SECRET_VALUE_PREFIX.length),
-        index: -1,
-        field: "",
-        message,
-      };
+      return { ...row, kind: "secrets", name: location.slice(SECRET_VALUE_PREFIX.length) };
     }
     if (location === DOCUMENT_PREFIX || location.startsWith(`${DOCUMENT_PREFIX}.`)) {
       /** Path after `body.document`, starting with a dot, or empty for the whole document. */
@@ -133,30 +129,18 @@ export function importErrorRows(document: unknown, errors: ConfigImportError[]):
         /** Position of the item in its list. */
         const index = Number(match[2]);
         return {
+          ...row,
           kind: key,
           name: itemName(document, key, index),
           index,
           field: trimDot(match[3] ?? ""),
-          message,
         };
       }
       if (path === ".settings" || path.startsWith(".settings.")) {
-        return {
-          kind: "settings",
-          name: "",
-          index: -1,
-          field: path.slice(".settings.".length),
-          message,
-        };
+        return { ...row, kind: "settings", field: path.slice(".settings.".length) };
       }
-      return { kind: "document", name: "", index: -1, field: trimDot(path), message };
+      return { ...row, field: trimDot(path) };
     }
-    return {
-      kind: "document",
-      name: "",
-      index: -1,
-      field: location === "body" ? "" : location.replace(/^body\./, ""),
-      message,
-    };
+    return { ...row, field: location === "body" ? "" : location.replace(/^body\./, "") };
   });
 }

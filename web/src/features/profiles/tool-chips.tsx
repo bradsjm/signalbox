@@ -20,19 +20,16 @@ export function ToolChips({ tool }: ToolChipsProps) {
   ));
 }
 
-/** Returns the number of destructive tools in a list. */
-export function destructiveCount(tools: ToolInfo[]): number {
-  return tools.filter((tool) => tool.destructive).length;
-}
-
 /** Props of `DestructiveCount`. */
 type DestructiveCountProps = {
-  /** Number of destructive tools; nothing renders at zero. */
-  count: number;
+  /** Tools to count; nothing renders without a destructive tool. */
+  tools: ToolInfo[];
 };
 
 /** Warning-toned count of the destructive tools of a server, for example "2 destructive". */
-export function DestructiveCount({ count }: DestructiveCountProps) {
+export function DestructiveCount({ tools }: DestructiveCountProps) {
+  /** Number of destructive tools. */
+  const count = tools.filter((tool) => tool.destructive).length;
   if (count === 0) {
     return null;
   }

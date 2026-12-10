@@ -38,20 +38,16 @@ export function AdminUsername() {
 /** Client authentication form: one segmented control in an inset row, then the save bar. */
 function AuthModeForm({ settings }: SettingsFormProps) {
   /** Save function of the settings update. */
-  const { save } = useSaveSettings();
+  const save = useSaveSettings();
   /** Form state; the value starts from the saved mode. */
   const form = useForm({
     defaultValues: { clientAuthMode: settings.clientAuthMode as string },
-    onSubmit: async ({ value }) => {
-      /** Settings after the save, or undefined when it failed. */
-      const saved = await save(
+    onSubmit: ({ value }) =>
+      save(
         { clientAuthMode: value.clientAuthMode as SettingsPatchClientAuthMode },
         form,
-      );
-      if (saved) {
-        form.reset({ clientAuthMode: saved.clientAuthMode });
-      }
-    },
+        (saved) => ({ clientAuthMode: saved.clientAuthMode }),
+      ),
   });
   return (
     <FormRoot form={form} className="grid max-w-2xl gap-4">

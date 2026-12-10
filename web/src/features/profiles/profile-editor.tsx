@@ -1,4 +1,4 @@
-import { type AnyFormApi, useForm, useStore } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
@@ -100,55 +100,29 @@ export function useServerTools(servers: Server[] | null | undefined) {
   /** Capabilities of every server. */
   const capabilities = useQueries({
     queries: (servers ?? []).map((server) => getGetServerCapabilitiesQueryOptions(server.id)),
-    combine: (results) => ({
-      pending: results.some((result) => result.isPending),
-      failed: results.filter((result) => result.isError && !result.data),
-      tools: results.map((result) => result.data?.tools ?? []),
-    }),
   });
   /** Parameter presets of every server. */
   const presets = useQueries({
     queries: (servers ?? []).map((server) => getListToolPresetsQueryOptions(server.id)),
-    combine: (results) => ({
-      pending: results.some((result) => result.isPending),
-      failed: results.filter((result) => result.isError && !result.data),
-      presets: results.map((result) => result.data ?? []),
-    }),
   });
+  /** Queries of both lists. */
+  const queries = [...capabilities, ...presets];
   return {
-    pending: capabilities.pending || presets.pending,
-    failed: [...capabilities.failed, ...presets.failed],
-    tools: capabilities.tools,
-    presets: presets.presets,
+    pending: queries.some((query) => query.isPending),
+    failed: queries.filter((query) => query.isError && !query.data),
+    tools: capabilities.map((query) => query.data?.tools ?? []),
+    presets: presets.map((query) => query.data ?? []),
   };
 }
 
-/** Props of the summary of the profile form. */
-type SummaryProps = {
-  /** Profile form; the summary previews its tree and Signalbox tools level. */
-  form: AnyFormApi;
-  /** ID of an existing profile, or the Default profile for a new one; the preview saves nothing. */
-  profileId: string;
-  /** Servers with their tools, to drop selections of removed servers. */
-  nodes: TreeNode[];
-};
-
 /**
- * Returns the preview of the tree and level in the profile form, with its tool count and token
- * estimate. The preview waits until the form rests for the debounce time. The card and the save
- * bar status ask with the same values, so they share one request.
+ * Returns the preview of edited rules and a Signalbox tools level of an existing profile (or the
+ * Default profile for a new one), with its tool count and token estimate; the preview saves
+ * nothing. It asks the API once the values rest for the debounce time.
  */
-function useSummary({ form, profileId, nodes }: SummaryProps) {
-  /** Tree and Signalbox tools level of the form. */
-  const [tree, signalboxTools] = useStore(
-    form.store,
-    (state) => [state.values.tree as ProfileTree, state.values.signalboxTools] as const,
-  );
+function useSummary(profileId: string, rules: Rule[], signalboxTools: ProfileSignalboxTools) {
   /** Rules and level as a string, so the debounce compares by value. */
-  const key = useDebounced(
-    JSON.stringify({ rules: treeToRules(pruneTree(tree, nodes)), signalboxTools }),
-    PREVIEW_DEBOUNCE_MS,
-  );
+  const key = useDebounced(JSON.stringify({ rules, signalboxTools }), PREVIEW_DEBOUNCE_MS);
   /** Settled rules and level parsed back from the key. */
   const settled = useMemo(
     () => JSON.parse(key) as { rules: Rule[]; signalboxTools: ProfileSignalboxTools },
@@ -161,17 +135,6 @@ function useSummary({ form, profileId, nodes }: SummaryProps) {
     tokens: preview.data?.tokenEstimate ?? 0,
     toolCount: preview.data?.tools?.length ?? 0,
   };
-}
-
-/** Tool count and token estimate for the save bar below 1024px, where the card is out of view. */
-function SummaryStatus(props: SummaryProps) {
-  /** Summary of the form. */
-  const { preview, tokens, toolCount } = useSummary(props);
-  return preview.data ? (
-    <span className="tabular-nums lg:hidden">
-      {toolCount} {toolCount === 1 ? "tool" : "tools"} · ≈ {compactCount(tokens)} tokens
-    </span>
-  ) : null;
 }
 
 /** Soft context-window token reference ceiling for the profile budget meter. */
@@ -209,14 +172,14 @@ function InstructionsDialog({ instructions, onClose }: InstructionsDialogProps) 
  * assigned clients.
  */
 function SummaryCard({
+  summary: { preview, tokens, toolCount },
   clients,
-  ...props
-}: SummaryProps & {
+}: {
+  /** Preview of the edited rules and level. */
+  summary: ReturnType<typeof useSummary>;
   /** Clients that use the profile. */
   clients: Client[];
 }) {
-  /** Preview of the form with its token estimate and tool count. */
-  const { preview, tokens, toolCount } = useSummary(props);
   /** Instructions that clients of the previewed rules receive; empty when no server is included. */
   const instructions = preview.data?.instructions ?? "";
   /** Whether the instructions dialog is open. */
@@ -325,8 +288,6 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
   const update = useUpdateProfile();
   /** API messages for the rules, which no field shows; a tree change or Cancel clears them. */
   const [ruleErrors, setRuleErrors] = useState<string[]>([]);
-  /** Profile whose stored settings the summary previews with the edits; Default for a new one. */
-  const previewId = profile?.id ?? DEFAULT_PROFILE_ID;
   /** Form state with the name, description, tree, and Signalbox tools level. */
   const form = useForm({
     defaultValues: {
@@ -380,6 +341,17 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
       }
     },
   });
+  /** Tree and Signalbox tools level of the form. */
+  const [tree, signalboxTools] = useStore(
+    form.store,
+    (state) => [state.values.tree, state.values.signalboxTools] as const,
+  );
+  /** Preview of the edits for the summary card and, below 1024px, the save bar. */
+  const summary = useSummary(
+    profile?.id ?? DEFAULT_PROFILE_ID,
+    treeToRules(pruneTree(tree, nodes)),
+    signalboxTools,
+  );
   return (
     <FormRoot form={form} className="grid gap-6">
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
@@ -408,7 +380,7 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
         </div>
         {/* The summary follows the fields on a narrow screen and sits beside the tree on a wide one. */}
         <div className="lg:sticky lg:top-16 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <SummaryCard form={form} profileId={previewId} nodes={nodes} clients={clients} />
+          <SummaryCard summary={summary} clients={clients} />
         </div>
         <section className="grid min-w-0 gap-3" aria-labelledby="profile-tree-heading">
           <h2 id="profile-tree-heading" className="sb-heading">
@@ -424,9 +396,9 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
               <ProfileTreeEditor
                 tree={field.state.value}
                 nodes={nodes}
-                onChange={(tree) => {
+                onChange={(next) => {
                   setRuleErrors([]);
-                  field.handleChange(tree);
+                  field.handleChange(next);
                 }}
               />
             )}
@@ -457,7 +429,14 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
       </div>
       <FormActionBar
         form={form}
-        status={<SummaryStatus form={form} profileId={previewId} nodes={nodes} />}
+        status={
+          summary.preview.data ? (
+            <span className="tabular-nums lg:hidden">
+              {summary.toolCount} {summary.toolCount === 1 ? "tool" : "tools"} · ≈{" "}
+              {compactCount(summary.tokens)} tokens
+            </span>
+          ) : null
+        }
         submitLabel="Save profile"
         // A new profile saves from its empty state too, so a missing name shows its error.
         allowPristineSubmit={profile === undefined}
@@ -500,36 +479,32 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
    * Servers with their tools for the tree: the listed tools, then each preset whose base tool the
    * server lists, with the annotations of the base tool, as the gateway orders them.
    */
-  const nodes = useMemo<TreeNode[]>(
-    () =>
-      (servers.data ?? []).map((server: Server, index) => {
-        /** Listed tools of the server. */
-        const tools = (serverTools.tools[index] ?? []) as ToolInfo[];
-        /** Presets as tool rows; a preset of a tool that the server no longer lists is left out. */
-        const presetTools = (serverTools.presets[index] ?? []).flatMap((preset): TreeTool[] => {
-          /** Base tool of the preset. */
-          const base = tools.find((tool) => tool.name === preset.toolName);
-          return base
-            ? [
-                {
-                  ...base,
-                  name: preset.name,
-                  description: preset.description || base.description,
-                  presetOf: base.name,
-                },
-              ]
-            : [];
-        });
-        return {
-          id: server.id,
-          displayName: server.displayName,
-          icon: server.icon,
-          resources: server.capabilities.resources,
-          tools: [...tools, ...presetTools],
-        };
-      }),
-    [servers.data, serverTools.tools, serverTools.presets],
-  );
+  const nodes = (servers.data ?? []).map((server, index): TreeNode => {
+    /** Listed tools of the server. */
+    const tools = (serverTools.tools[index] ?? []) as ToolInfo[];
+    /** Presets as tool rows; a preset of a tool that the server no longer lists is left out. */
+    const presetTools = (serverTools.presets[index] ?? []).flatMap((preset): TreeTool[] => {
+      /** Base tool of the preset. */
+      const base = tools.find((tool) => tool.name === preset.toolName);
+      return base
+        ? [
+            {
+              ...base,
+              name: preset.name,
+              description: preset.description || base.description,
+              presetOf: base.name,
+            },
+          ]
+        : [];
+    });
+    return {
+      id: server.id,
+      displayName: server.displayName,
+      icon: server.icon,
+      resources: server.capabilities.resources,
+      tools: [...tools, ...presetTools],
+    };
+  });
   /** True while the delete confirmation is open. */
   const [deleteOpen, setDeleteOpen] = useState(false);
   /** Navigation function that leaves the editor after a delete. */

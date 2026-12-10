@@ -9,13 +9,7 @@ import { ControlField, TextareaField, TextField } from "@/components/form-fields
 import { LoadError } from "@/components/load-error";
 import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Combobox } from "@/components/ui/combobox";
 import { InsetBlock } from "@/features/settings/inset-rows";
 import { zodCheck } from "@/lib/zod-check";
 
@@ -48,8 +42,8 @@ type ClientFormProps = {
 };
 
 /**
- * Form with the Name, Description, and Profile fields of a client, for creating and editing. Each
- * profile option shows the profile description on a second line.
+ * Form with the Name, Description, and Profile fields of a client, for creating and editing. The
+ * Profile picker filters as the admin types and shows each profile description on a second line.
  */
 export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientFormProps) {
   /** Profiles for the Profile select. */
@@ -104,33 +98,20 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
               <ControlField field={field} id="client-profile" label="Profile">
                 {(control) => (
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                    <Select
-                      name={field.name}
+                    <Combobox
+                      {...control}
+                      className="w-64"
+                      items={(profiles.data ?? []).map((profile) => ({
+                        value: profile.id,
+                        label: profile.name,
+                        hint: profile.description,
+                      }))}
                       value={field.state.value}
                       onValueChange={field.handleChange}
-                      items={Object.fromEntries(profiles.data?.map((p) => [p.id, p.name]) ?? [])}
-                    >
-                      <SelectTrigger
-                        {...control}
-                        aria-required
-                        className="w-64"
-                        onBlur={field.handleBlur}
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {profiles.data?.map((profile) => (
-                          <SelectItem key={profile.id} value={profile.id}>
-                            <span className="grid">
-                              {profile.name}
-                              <span className="text-xs text-muted-foreground empty:hidden">
-                                {profile.description}
-                              </span>
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      placeholder="Select a profile"
+                      searchLabel="Search profiles"
+                      emptyText="No profiles match."
+                    />
                     {onCancel ? null : (
                       <Link
                         to="/profiles/$profileId"

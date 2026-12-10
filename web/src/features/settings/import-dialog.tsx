@@ -136,19 +136,28 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
         ? `Check failed. ${errorMessage(preview.error)}`
         : undefined;
 
-  // While the dialog is open, a file dragged anywhere may drop: on the popup it is chosen, and
-  // elsewhere nothing happens, so the browser does not open the file in place of the app.
+  // While the dialog is open, a file dropped anywhere on the page is chosen, so the browser never
+  // opens it in place of the app. The listener follows each render, so it sees the current state.
   useEffect(() => {
-    /** Cancels the browser default of a file drag; other drags keep their default. */
-    const keep = (event: DragEvent) =>
-      event.dataTransfer?.types.includes("Files") && event.preventDefault();
-    window.addEventListener("dragover", keep);
-    window.addEventListener("drop", keep);
-    return () => {
-      window.removeEventListener("dragover", keep);
-      window.removeEventListener("drop", keep);
+    /** Takes a file drag over or onto the page; other drags keep their default. */
+    const take = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) {
+        event.preventDefault();
+        /** Dropped file, on a drop. */
+        const dropped = event.type === "drop" ? event.dataTransfer.files[0] : undefined;
+        // A new file during the apply would show a file that the gateway does not import.
+        if (dropped && !apply.isPending) {
+          void chooseFile(dropped);
+        }
+      }
     };
-  }, []);
+    window.addEventListener("dragover", take);
+    window.addEventListener("drop", take);
+    return () => {
+      window.removeEventListener("dragover", take);
+      window.removeEventListener("drop", take);
+    };
+  });
 
   /** Asks the gateway for the preview of a document; a new check replaces a running one. */
   const check = (document: unknown) => {
@@ -245,20 +254,7 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        className="sm:max-w-xl"
-        onDrop={(event) => {
-          /** Dropped file; a drop without a file keeps its default. */
-          const dropped = event.dataTransfer.files[0];
-          if (dropped) {
-            event.preventDefault();
-            // A new file during the apply would show a file that the gateway does not import.
-            if (!apply.isPending) {
-              void chooseFile(dropped);
-            }
-          }
-        }}
-      >
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Import configuration</DialogTitle>
           <DialogDescription>

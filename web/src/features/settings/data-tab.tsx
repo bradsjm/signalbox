@@ -1,5 +1,5 @@
 import { useForm } from "@tanstack/react-form";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { getExportConfigQueryOptions } from "@/api/gen/signalbox";
 import { reportFailure } from "@/api/submit-error";
@@ -20,14 +20,11 @@ import { type SettingsFormProps, SettingsGate, useSaveSettings } from "./use-sav
 function ConfigSection() {
   /** Query client that runs the export request, so a lost session leads to the login page. */
   const queryClient = useQueryClient();
-  /** True while the export request runs. */
-  const [exporting, setExporting] = useState(false);
   /** True while the import dialog is open. */
   const [importing, setImporting] = useState(false);
-  /** Fetches the configuration document and saves it as a file with the gateway file name. */
-  const download = async () => {
-    setExporting(true);
-    try {
+  /** Export that fetches the configuration document and saves it with the gateway file name. */
+  const download = useMutation({
+    mutationFn: async () => {
       /** Configuration document without secret values and client tokens. */
       const document = await queryClient.fetchQuery({
         ...getExportConfigQueryOptions(),
@@ -45,12 +42,9 @@ function ConfigSection() {
       link.download = `signalbox-config-${document.exportedAt.slice(0, 10)}.json`;
       link.click();
       URL.revokeObjectURL(link.href);
-    } catch (error) {
-      reportFailure(error, "Export");
-    } finally {
-      setExporting(false);
-    }
-  };
+    },
+    onError: (error) => reportFailure(error, "Export"),
+  });
   return (
     <section aria-labelledby="data-config-heading" className="grid max-w-2xl gap-2">
       <h2 id="data-config-heading" className="sb-heading px-1">
@@ -69,8 +63,8 @@ function ConfigSection() {
               type="button"
               variant="outline"
               data-testid="export-config"
-              busy={exporting}
-              onClick={() => void download()}
+              busy={download.isPending}
+              onClick={() => download.mutate()}
             >
               Export
             </Button>
@@ -107,20 +101,18 @@ function ConfigSection() {
  */
 function DataForm({ settings }: SettingsFormProps) {
   /** Save function of the settings update. */
-  const { save } = useSaveSettings();
+  const save = useSaveSettings();
   /** Form state; the values start from the saved flags. */
   const form = useForm({
     defaultValues: {
       payloadCapture: settings.payloadCapture,
       metricsEnabled: settings.metricsEnabled,
     },
-    onSubmit: async ({ value }) => {
-      /** Settings after the save, or undefined when it failed. */
-      const saved = await save(value, form);
-      if (saved) {
-        form.reset({ payloadCapture: saved.payloadCapture, metricsEnabled: saved.metricsEnabled });
-      }
-    },
+    onSubmit: ({ value }) =>
+      save(value, form, (saved) => ({
+        payloadCapture: saved.payloadCapture,
+        metricsEnabled: saved.metricsEnabled,
+      })),
   });
   /** Metrics endpoint URL; the gateway serves it while the saved setting is on. */
   const metricsURL = `${settings.publicURL.replace(/\/+$/, "")}/metrics`;

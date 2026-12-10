@@ -44,14 +44,6 @@ function checkSeconds({ value }: { value: string }): string | undefined {
     : `Enter a whole number from ${MIN_SECONDS} to ${MAX_SECONDS}.`;
 }
 
-/** Splits the hosts text into trimmed, non-empty lines. */
-function parseHosts(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-}
-
 /**
  * Returns the lower-case host name of a URL or host text without scheme, port, path, and IPv6
  * brackets, as the Host check compares it; text that gives no plain host name comes back unchanged.
@@ -67,17 +59,18 @@ function hostOf(text: string): string {
 }
 
 /**
- * Normalizes the hosts text: each line becomes its host name (`hostOf`), and blank and repeated
- * lines go. A line that does not parse stays as typed, so the save reports its line.
+ * Returns the hosts of the Extra allowed hosts text: each non-blank line as its host name
+ * (`hostOf`), without repeats. A line that gives no host name stays as typed, so the save reports
+ * its line. The field shows, and the save sends, this list.
  */
-export function normalizeHosts(text: string): string {
-  return [...new Set(parseHosts(text).map(hostOf))].join("\n");
+export function hostList(text: string): string[] {
+  return [...new Set(text.split("\n").map((line) => hostOf(line.trim())))].filter(Boolean);
 }
 
 /**
  * Maps an API error location to its form field: the call timeout to the seconds field, and a host
- * (`extraAllowedHosts[2]`) to the hosts field with its line number. The field normalizes on blur,
- * which removes blank lines before any save, so the API index is the line index.
+ * (`extraAllowedHosts[2]`) to the hosts field with its line number. The field shows the list that
+ * the save sends (`hostList`), so the API index is the line index.
  */
 function errorField(key: string, message: string): [string, string] {
   if (key === "defaultCallTimeoutMs") {
@@ -102,35 +95,31 @@ function generalValues(settings: Settings) {
 /** General settings form: public URL, tool name separator, extra allowed hosts, call timeout. */
 function GeneralForm({ settings }: SettingsFormProps) {
   /** Save function of the settings update. */
-  const { save } = useSaveSettings();
+  const save = useSaveSettings();
   /** Host name of the address that the admin uses now, as the Host check compares it. */
   const currentHost = hostOf(window.location.host);
   /** Form state; the values start from the saved settings. */
   const form = useForm({
     defaultValues: generalValues(settings),
-    onSubmit: async ({ value }) => {
-      /** Settings after the save, or undefined when it failed. */
-      const saved = await save(
+    onSubmit: ({ value }) =>
+      save(
         {
           publicURL: value.publicURL,
           toolSeparator: value.toolSeparator as SettingsPatchToolSeparator,
-          extraAllowedHosts: parseHosts(value.extraAllowedHosts),
+          extraAllowedHosts: hostList(value.extraAllowedHosts),
           defaultCallTimeoutMs: Number(value.timeoutSeconds) * 1000,
         },
         form,
+        generalValues,
         { rename: errorField },
-      );
-      if (saved) {
-        form.reset(generalValues(saved));
-      }
-    },
+      ),
   });
   /** True when the public URL or the extra hosts keep the address that the admin uses now. */
   const keepsHost = useStore(
     form.store,
     ({ values }) =>
       hostOf(values.publicURL) === currentHost ||
-      normalizeHosts(values.extraAllowedHosts).split("\n").includes(currentHost),
+      hostList(values.extraAllowedHosts).includes(currentHost),
   );
 
   return (
@@ -173,7 +162,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
             name="extraAllowedHosts"
             listeners={{
               onBlur: ({ value, fieldApi }) =>
-                fieldApi.setValue(normalizeHosts(value), { dontRunListeners: true }),
+                fieldApi.setValue(hostList(value).join("\n"), { dontRunListeners: true }),
             }}
           >
             {(field) => (
@@ -192,11 +181,11 @@ function GeneralForm({ settings }: SettingsFormProps) {
                   const { value, selectionStart, selectionEnd } = event.currentTarget;
                   event.preventDefault();
                   field.handleChange(
-                    normalizeHosts(
+                    hostList(
                       value.slice(0, selectionStart) +
                         event.clipboardData.getData("text") +
                         value.slice(selectionEnd),
-                    ),
+                    ).join("\n"),
                   );
                 }}
               />
@@ -212,7 +201,9 @@ function GeneralForm({ settings }: SettingsFormProps) {
                   variant="outline"
                   size="xs"
                   onClick={() => {
-                    form.setFieldValue("extraAllowedHosts", (hosts) => `${hosts}\n${currentHost}`);
+                    form.setFieldValue("extraAllowedHosts", (hosts) =>
+                      hostList(`${hosts}\n${currentHost}`).join("\n"),
+                    );
                     // The caution and its button go, so the focus moves to the changed list.
                     document.getElementById("general-hosts")?.focus();
                   }}

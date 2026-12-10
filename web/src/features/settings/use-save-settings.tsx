@@ -43,38 +43,34 @@ export function SettingsGate({ skeletonClassName, children }: SettingsGateProps)
 }
 
 /**
- * Returns a function that saves a settings patch. On success it stores the returned settings in
- * the query cache, shows a toast, and resolves to them; on failure it shows the field errors in
- * `form` or an error toast, and resolves to undefined.
+ * Returns a function that saves a settings patch of `form`. On success it stores the returned
+ * settings in the query cache, resets `form` to `valuesOf` them, so the saved values are the new
+ * baseline, and shows a toast; on failure it shows the field errors in `form` or an error toast.
+ * `options` maps API locations to the fields of `form`.
  */
-export function useSaveSettings(): {
-  /** Saves the patch; `options` maps API locations to the fields of `form`. */
-  save: (
-    patch: SettingsPatch,
-    form: AnyFormApi,
-    options?: SubmitErrorOptions,
-  ) => Promise<Settings | undefined>;
-} {
+export function useSaveSettings() {
   /** Query client that holds the settings cache. */
   const queryClient = useQueryClient();
   /** Mutation that sends the patch. */
   const update = useUpdateSettings();
-  return {
-    save: async (patch, form, options) => {
-      try {
-        /** Settings that the API returned after the change. */
-        const saved = await update.mutateAsync({ data: patch });
-        queryClient.setQueryData(getGetSettingsQueryKey(), saved);
-        // The tool separator is part of every exposed tool name in the profile previews.
-        if (patch.toolSeparator !== undefined) {
-          void queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] });
-        }
-        toast.success("Settings saved.");
-        return saved;
-      } catch (error) {
-        reportSubmitError(error, "Save", form, options);
-        return undefined;
+  return async (
+    patch: SettingsPatch,
+    form: AnyFormApi,
+    valuesOf: (saved: Settings) => unknown,
+    options?: SubmitErrorOptions,
+  ) => {
+    try {
+      /** Settings that the API returned after the change. */
+      const saved = await update.mutateAsync({ data: patch });
+      queryClient.setQueryData(getGetSettingsQueryKey(), saved);
+      // The tool separator is part of every exposed tool name in the profile previews.
+      if (patch.toolSeparator !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] });
       }
-    },
+      form.reset(valuesOf(saved));
+      toast.success("Settings saved.");
+    } catch (error) {
+      reportSubmitError(error, "Save", form, options);
+    }
   };
 }

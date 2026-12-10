@@ -20,7 +20,6 @@ import { describe, expect, it } from "vitest";
 import type { Profile, Rule } from "@/api/gen/signalbox";
 import {
   checkedTools,
-  checkTools,
   orphanTools,
   type ProfileTree,
   profilesIncluding,
@@ -28,7 +27,6 @@ import {
   rulesToTree,
   serverScope,
   setServerScope,
-  setToolChecked,
   setToolsChecked,
   treeToRules,
 } from "./profile-rules";
@@ -139,7 +137,7 @@ describe("tree operations", () => {
   });
 
   it("turns a server rule into tool rules when one tool is unchecked", () => {
-    expect(treeToRules(setToolChecked(base, gh, "create", false))).toEqual([
+    expect(treeToRules(setToolsChecked(base, gh, ["create"], false))).toEqual([
       { kind: "tool", serverId: "gh", toolName: "search" },
       { kind: "tool", serverId: "gh", toolName: "delete" },
       { kind: "tool", serverId: "pg", toolName: "query" },
@@ -147,12 +145,12 @@ describe("tree operations", () => {
   });
 
   it("keeps every hand-checked tool as a tool rule and never writes a server rule", () => {
-    expect(treeToRules(setToolChecked(base, pg, "execute", true))).toEqual([
+    expect(treeToRules(setToolsChecked(base, pg, ["execute"], true))).toEqual([
       { kind: "server", serverId: "gh" },
       { kind: "tool", serverId: "pg", toolName: "query" },
       { kind: "tool", serverId: "pg", toolName: "execute" },
     ]);
-    expect(treeToRules(checkTools(base, pg, ["query", "execute"]))).toEqual([
+    expect(treeToRules(setToolsChecked(base, pg, ["query", "execute"], true))).toEqual([
       { kind: "server", serverId: "gh" },
       { kind: "tool", serverId: "pg", toolName: "query" },
       { kind: "tool", serverId: "pg", toolName: "execute" },
@@ -161,13 +159,13 @@ describe("tree operations", () => {
 
   it("keeps the selected scope with no rule when the last tool is unchecked", () => {
     /** Tree after unchecking the only selected tool of `pg`. */
-    const after = setToolChecked(base, pg, "query", false);
+    const after = setToolsChecked(base, pg, ["query"], false);
     expect(serverScope(after, "pg")).toBe("selected");
     expect(treeToRules(after)).toEqual([{ kind: "server", serverId: "gh" }]);
   });
 
   it("ignores a check of a tool that a server rule already includes", () => {
-    expect(setToolChecked(base, gh, "search", true)).toBe(base);
+    expect(setToolsChecked(base, gh, ["search"], true)).toBe(base);
   });
 
   it("sets each scope, and selected keeps the access of a server rule as tool rules", () => {
@@ -207,7 +205,9 @@ describe("tree operations", () => {
   });
 
   it("adds no rule for an empty list of tools", () => {
-    expect(treeToRules(checkTools(base, servers[2] as (typeof servers)[number], []))).toEqual([
+    expect(
+      treeToRules(setToolsChecked(base, servers[2] as (typeof servers)[number], [], true)),
+    ).toEqual([
       { kind: "server", serverId: "gh" },
       { kind: "tool", serverId: "pg", toolName: "query" },
     ]);
@@ -223,10 +223,11 @@ describe("select all read-only on servers that need no change", () => {
       unknown: [],
     };
     /** Tree after adding no read-only tool to `empty`, and one tool that `gh` already includes. */
-    const after = checkTools(
-      checkTools(tree, servers[2] as (typeof servers)[number], []),
+    const after = setToolsChecked(
+      setToolsChecked(tree, servers[2] as (typeof servers)[number], [], true),
       servers[0] as (typeof servers)[number],
       ["search"],
+      true,
     );
     expect(treeToRules(after)).toEqual([
       { kind: "server", serverId: "empty" },
@@ -251,13 +252,13 @@ describe("orphan tool rules", () => {
 
   it("keeps the orphan rule when a listed tool is checked and drops it when it is unchecked", () => {
     expect(
-      treeToRules(setToolChecked(tree, servers[0] as (typeof servers)[number], "search", true)),
+      treeToRules(setToolsChecked(tree, servers[0] as (typeof servers)[number], ["search"], true)),
     ).toEqual([
       { kind: "tool", serverId: "gh", toolName: "gone" },
       { kind: "tool", serverId: "gh", toolName: "search" },
     ]);
     expect(
-      treeToRules(setToolChecked(tree, servers[0] as (typeof servers)[number], "gone", false)),
+      treeToRules(setToolsChecked(tree, servers[0] as (typeof servers)[number], ["gone"], false)),
     ).toEqual([]);
   });
 

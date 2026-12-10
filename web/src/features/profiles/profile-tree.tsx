@@ -13,7 +13,6 @@ import { ServerIcon } from "@/features/servers/server-icon";
 import { cn } from "@/lib/utils";
 import {
   checkedTools,
-  checkTools,
   orphanTools,
   type ProfileTree,
   type ServerScope,
@@ -40,10 +39,7 @@ const SCOPES: SegmentedOption<ServerScope>[] = [
 ];
 
 /** Scope options of a server without tools; with no tool to select, only off and all apply. */
-const SCOPES_WITHOUT_TOOLS: SegmentedOption<ServerScope>[] = [
-  { value: "off", label: "Off" },
-  { value: "all", label: "All" },
-];
+const SCOPES_WITHOUT_TOOLS = SCOPES.filter((option) => option.value !== "selected");
 
 /** Returns "1 tool" or "<n> tools". */
 function toolCount(count: number): string {
@@ -220,10 +216,11 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
               onChange(
                 nodes.reduce(
                   (current, node) =>
-                    checkTools(
+                    setToolsChecked(
                       current,
                       treeServer(node),
                       node.tools.filter((tool) => tool.readOnly).map((tool) => tool.name),
+                      true,
                     ),
                   tree,
                 ),

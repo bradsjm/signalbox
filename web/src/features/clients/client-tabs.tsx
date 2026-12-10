@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useMemo } from "react";
+import type { ReactNode } from "react";
 import { toast } from "sonner";
 import {
   type Client,
@@ -17,7 +17,7 @@ import { RelativeTime } from "@/components/relative-time";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConnectPanel } from "@/features/connect/connect-panel";
 import { useServerTools } from "@/features/profiles/profile-editor";
-import { DestructiveCount, destructiveCount, ToolChips } from "@/features/profiles/tool-chips";
+import { DestructiveCount, ToolChips } from "@/features/profiles/tool-chips";
 import { useProfilePreview } from "@/features/profiles/use-profile-preview";
 import { InsetFacts } from "@/features/settings/inset-rows";
 import { agentLabel } from "@/lib/agent";
@@ -114,26 +114,16 @@ export function ClientAccessTab({ client }: ClientTabProps) {
   /** Tools of every server for the annotations, and presets for the preset names. */
   const serverTools = useServerTools(servers.data);
   /** Exposed tools grouped by server; undefined while a query loads. */
-  const grouped = useMemo(
-    () =>
-      preview.data && servers.data && settings.data && !serverTools.pending
-        ? groupTools(
-            preview.data.tools ?? [],
-            servers.data,
-            serverTools.tools,
-            serverTools.presets,
-            settings.data.toolSeparator,
-          )
-        : undefined,
-    [
-      preview.data,
-      servers.data,
-      settings.data,
-      serverTools.pending,
-      serverTools.tools,
-      serverTools.presets,
-    ],
-  );
+  const grouped =
+    preview.data && servers.data && settings.data && !serverTools.pending
+      ? groupTools(
+          preview.data.tools ?? [],
+          servers.data,
+          serverTools.tools,
+          serverTools.presets,
+          settings.data.toolSeparator,
+        )
+      : undefined;
   /** Queries that the tab needs. */
   const required = [profile, preview, servers, settings, ...serverTools.failed];
   /** Number of exposed tools. */
@@ -192,7 +182,7 @@ export function ClientAccessTab({ client }: ClientTabProps) {
                   {tools.length} {tools.length === 1 ? "tool" : "tools"}
                 </span>
                 <span className="ml-auto">
-                  <DestructiveCount count={destructiveCount(tools.map((entry) => entry.tool))} />
+                  <DestructiveCount tools={tools.map((entry) => entry.tool)} />
                 </span>
               </div>
               <ul className="sb-inset-group m-0">
