@@ -12,7 +12,9 @@
 // subscriber that blocks the producer, a subscriber that misses a delta but
 // stays open (its state goes stale), a hung channel operation (every one is
 // guarded by a deadline), a deleted server or client that stays in /live
-// snapshots until restart.
+// snapshots until restart. Container statistics belong to a Ready server
+// only: they reach the snapshot and the next delta, and any other state clears
+// them; a sample that arrives late does not bring them back.
 //
 // No stronger test covers this: the recorder tests only check call_records,
 // and no other package computes live state.
@@ -199,6 +201,61 @@ func TestLive_ServerStateInSnapshot(t *testing.T) {
 	if len(snap.Servers) != 2 || snap.Servers[0] != (ServerLive{ID: "s1", State: "Ready", Healthy: true}) ||
 		snap.Servers[1] != (ServerLive{ID: "s2", State: "Ready", Healthy: true}) {
 		t.Fatalf("servers = %+v", snap.Servers)
+	}
+}
+
+func TestLive_ServerStatsFollowReadyState(t *testing.T) {
+	l := newLive(time.Now)
+	// stats returns the statistics fields of server s1 in the snapshot.
+	stats := func() (cpu *float64, mem, limit *uint64) {
+		s := l.Snapshot().Servers
+		if len(s) != 1 {
+			t.Fatalf("servers = %+v, want one", s)
+		}
+		return s[0].CPUPercent, s[0].MemoryBytes, s[0].MemoryLimitBytes
+	}
+	// A sample of an unknown server creates nothing.
+	l.ServerStats("s1", 5, 1, 2)
+	if got := l.Snapshot().Servers; len(got) != 0 {
+		t.Fatalf("servers after an unknown sample = %+v, want none", got)
+	}
+	l.ServerState("s1", "Connecting", false)
+	l.ServerStats("s1", 5, 1, 2)
+	if cpu, _, _ := stats(); cpu != nil {
+		t.Fatalf("cpu while Connecting = %v, want none", *cpu)
+	}
+	l.ServerState("s1", "Ready", true)
+	deltas, cancel := l.Subscribe()
+	defer cancel()
+	l.ServerStats("s1", 12.5, 300, 1000)
+	cpu, mem, limit := stats()
+	if cpu == nil || *cpu != 12.5 || mem == nil || *mem != 300 || limit == nil || *limit != 1000 {
+		t.Fatalf("stats = %v %v %v, want 12.5 300 1000", cpu, mem, limit)
+	}
+	// The sample marks the server changed, so the next delta carries it.
+	l.emitDelta()
+	select {
+	case d := <-deltas:
+		if len(d.Servers) != 1 || d.Servers[0].CPUPercent == nil || *d.Servers[0].CPUPercent != 12.5 {
+			t.Fatalf("delta servers = %+v, want s1 with cpu 12.5", d.Servers)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no delta after a statistics sample")
+	}
+	// Leaving Ready clears the values and a late sample does not restore them.
+	l.ServerState("s1", "Failed", false)
+	l.ServerStats("s1", 99, 9, 9)
+	if cpu, mem, limit := stats(); cpu != nil || mem != nil || limit != nil {
+		t.Fatalf("stats after Failed = %v %v %v, want none", cpu, mem, limit)
+	}
+	l.emitDelta()
+	select {
+	case d := <-deltas:
+		if len(d.Servers) != 1 || d.Servers[0].State != "Failed" || d.Servers[0].CPUPercent != nil {
+			t.Fatalf("delta servers = %+v, want s1 Failed without stats", d.Servers)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no delta after leaving Ready")
 	}
 }
 

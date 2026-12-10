@@ -66,6 +66,13 @@ type ServerLive struct {
 	State string `json:"state"`
 	// Healthy is the health flag, meaningful in the Ready state.
 	Healthy bool `json:"healthy"`
+	// CPUPercent is the container CPU use in percent of one CPU, absent for
+	// remote servers, outside the Ready state, and before the second sample.
+	CPUPercent *float64 `json:"cpuPercent,omitempty"`
+	// MemoryBytes is the container memory use without reclaimable page cache, absent like CPUPercent.
+	MemoryBytes *uint64 `json:"memoryBytes,omitempty"`
+	// MemoryLimitBytes is the container memory limit, absent like CPUPercent.
+	MemoryLimitBytes *uint64 `json:"memoryLimitBytes,omitempty"`
 }
 
 // EdgeStats holds the counters shared by edges and tool edges.
@@ -616,6 +623,31 @@ func (l *live) ServerState(serverID, state string, healthy bool) {
 	}
 	ss.info.State = state
 	ss.info.Healthy = healthy
+	// Container statistics only describe a Ready container, so any other state clears them.
+	if state != "Ready" && ss.info.CPUPercent != nil {
+		ss.info.CPUPercent, ss.info.MemoryBytes, ss.info.MemoryLimitBytes = nil, nil, nil
+		ss.dirty = true
+	}
+}
+
+// ServerStats records one container statistics sample of a Ready server and
+// marks the server changed. Samples of unknown, deleted, or not Ready
+// servers are ignored, so a late sample cannot outlive the state change that
+// cleared the values.
+func (l *live) ServerStats(serverID string, cpuPercent float64, memoryBytes, memoryLimitBytes uint64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.goneLocked(serverID) {
+		return
+	}
+	// ss holds the server state; statistics never create one.
+	ss := l.servers[serverID]
+	if ss == nil || ss.info.State != "Ready" {
+		return
+	}
+	// Fresh pointers keep snapshots that copied the previous values unchanged.
+	ss.info.CPUPercent, ss.info.MemoryBytes, ss.info.MemoryLimitBytes = &cpuPercent, &memoryBytes, &memoryLimitBytes
+	ss.dirty = true
 }
 
 // ForgetServer drops a deleted server and every edge and tool edge that

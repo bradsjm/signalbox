@@ -547,7 +547,8 @@ M0 spike 1 ran this flow through a direct socket, the Tecnativa proxy (HAProxy i
 
 - The gateway pulls an image when it is missing, or when the user selects "Pull latest". It streams `POST /images/create` progress to the UI.
 - After a pull, the gateway records the image digest in the server status.
-- Private registry credentials (`X-Registry-Auth`) are in M2.
+- Private registry credentials: a credential stores a registry host, a user name, and a secret that holds the password (`registry_credentials`, migration 8). Before a pull, the gateway takes the registry host of the image reference: the part before the first `/` when it contains `.` or `:` or equals `localhost`, otherwise `docker.io`. When a credential names that host, the gateway decrypts the password and sends `X-Registry-Auth` (base64url JSON with user name, password, and server address) with `POST /images/create`. A password that cannot be decrypted puts the server in `NeedsConfig`. A secret that a credential uses cannot be deleted. The API never returns the password.
+- Container statistics: every 10 s the gateway samples each `Ready` container once (`GET /containers/{id}/stats?stream=false`). Memory in use is `memory_stats.usage` minus `memory_stats.stats.inactive_file`, not below 0. CPU percent is `(Δcontainer CPU / Δhost CPU) × online CPUs × 100` between two consecutive samples of the same container (100 is one full CPU), so a server reports it from its second sample on. The previous sample is dropped when the server leaves `Ready` or its container changes.
 
 #### 5.4.7 Reconciliation
 
@@ -638,7 +639,7 @@ The recorder inserts rows in batches every 1 s or every 200 rows. List requests 
 Memory model:
 
 - Clients: last seen time, agent label (`clientInfo` name and version), era, and open legacy sessions. The gateway marks a client as seen on every MCP request and notification, including `initialize` and list requests, not only on finished calls. A request without `clientInfo` keeps the stored label. The flush loop writes changed last seen time, agent label, and era to the `clients` table every 1 s (migration 3), and the gateway loads them at startup, so presence survives a restart.
-- Servers: state and health flag.
+- Servers: state, health flag, and, for a `Ready` container server, `cpuPercent`, `memoryBytes`, and `memoryLimitBytes` from the container statistics sample (section 5.4.6). The values are absent for remote servers, before the second sample, and in every other state; a state change clears them.
 - Edges (client to server): in-flight count (the forwarding handlers add 1 at start and subtract 1 on return), calls and errors in a ring buffer of 60 one-second slots and 60 one-minute slots, with sums for 60 s, 5 min, and 60 min, the last 64 durations (for the p95 on hover), last tool, last call time.
 - Tool edges (client, server, tool): the same counters. The snapshot holds the top 50 with calls in the last 60 min; deltas hold the changed ones.
 - Each call gets its ULID when it is recorded, so a streamed call has the same `id` as its stored record.
@@ -681,6 +682,7 @@ SSE protocol (`GET /api/v1/live`):
 | `profiles`, `profile_rules` | Profile metadata and rules (section 5.5.2) |
 | `clients` | `id`, `name`, `description`, `profile_id`, `token_hash`, `token_prefix`, `last_seen_at`, `revoked_at` |
 | `secrets` | `id`, `name` (unique), `ciphertext`, `nonce`, timestamps |
+| `registry_credentials` | `id`, `registry` (unique host), `username`, `secret_id` (references `secrets`, delete restricted), timestamps |
 | `settings` | Key-value settings |
 | `admin_users`, `admin_sessions` | One admin user in M1. Session records allow logout and revocation. |
 | `activity_events` | `ts`, `actor` (`admin`, `system`, `client`), `type`, `subject_type`, `subject_id`, `summary`, `details` |
@@ -839,7 +841,8 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | `/servers/test` | `POST` with `{slug, callTimeoutMs, spec}`. The response is an SSE stream with typed events: `step`, `pull_progress`, `result`, `error`. The wizard and the server Settings tab use it. The browser reads it with `fetch` (`EventSource` cannot send `POST`). |
 | `/profiles` | list, create, get, update, delete. `preview` returns the exposed tool set, the client instructions, and a token estimate. |
 | `/clients` | list, create (returns the token once), get, update, delete, `rotate` |
-| `/secrets` | list (metadata only), create, update value, rename, delete |
+| `/secrets` | list (metadata only), create, update value, rename, delete (409 while a server spec or a registry credential uses the secret) |
+| `/registries` | list, create, update, delete registry credentials (`registry`, `username`, `secretId`; the response adds `secretName` and never the password). 409 for a second credential of one registry, 422 for an unknown secret. |
 | `/activity` | System events. Query with filters (`type`, `actor`, `subjectId`, time range) and cursor paging. Admin actions have actor `admin`. Server state changes (`server.ready`, `server.unhealthy`, `server.failed`, `server.needs_config`, `server.needs_auth`) have actor `system`, one event for each change of type. |
 | `/calls` | Tool calls. Query with filters and cursor paging, get one record, statistics (`/calls/stats`: 60 buckets with calls, errors, and p95), and totals (`/calls/summary`: calls, errors, p95, and distinct clients for 1 h, 24 h, or 7 d, grouped by `none`, `server`, `client`, or `name`, with server, client, kind, and name filters; `from` and `to` replace the window and the response window is `custom`). The calls list also filters by exact `name`. `GET /calls/{id}` returns the stored `payload` (`arguments`, `result`, `truncated`); lists return only `hasPayload`. |
 | `/live` | SSE (section 5.6.3) |
@@ -959,7 +962,7 @@ Purpose: show health and current usage on one page.
 │ └─────────────────────────────────────┘ └─────────────────────────────────┘      │
 │ ┌ Server health ──────────────────────────────────────────────────────────┐      │
 │ │ card per server: icon, name, kind, state pill, tools, calls 1h sparkline,│      │
-│ │ errors, p95, container CPU and memory bars (M2)                         │      │
+│ │ errors, p95, container CPU and memory bars                               │      │
 │ └─────────────────────────────────────────────────────────────────────────┘      │
 └──────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -1085,7 +1088,7 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 | --- | --- |
 | General | Public base URL, tool name separator (`__` or `-`), extra allowed hostnames, default call timeout |
 | Security | Admin password, client auth mode (`token` or `none`) |
-| Docker | Mode, engine version, and status (read-only), "Remove orphaned containers", registry credentials (M2) |
+| Docker | Mode, engine version, and status (read-only), "Remove orphaned containers", "Registry credentials" (registry, user name, password secret) |
 | Secrets | Name, used by, updated time. Create, update value, rename, delete. |
 | Data | Payload capture (with the hint "Stores tool arguments and results in the database."). Backup note: copy the `/data` volume, and keep `SIGNALBOX_MASTER_KEY` separate. |
 | About | Version, build, SDK versions, license notices |
@@ -1502,7 +1505,7 @@ M1 build order. Each slice ends in a working, tested state.
 - Tool alias, description override, and parameter presets.
 - (done) "Try tool" runner with a form generated from `inputSchema`, resource reading, and prompt preview.
 - Snippet prefill in the wizard.
-- Private registry credentials. Container CPU and memory statistics on server cards.
+- (done) Private registry credentials. Container CPU and memory statistics on server cards (backend and API; the UI follows).
 - Master key rotation.
 - Configuration export and import (JSON, with a diff preview and prompts for missing secret values).
 - Completions (`completion/complete`) routing.

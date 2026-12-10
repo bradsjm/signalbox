@@ -315,6 +315,7 @@ func runServe() error {
 				gw.OnUpstreamProgress(pctx, serverID, req)
 			}
 		}),
+		upstream.WithStatsHandler(tel.ServerStats),
 	)
 	// teardownDocker stops the manager and containers on every exit path.
 	// The defer registers before Start so it also runs when Start fails,
@@ -359,6 +360,7 @@ func runServe() error {
 		}
 		bootCancel()
 		go runDocker(dockerCtx, dockerRT, upstreamMgr.OwnsContainer, st.ServerSlugs)
+		go upstreamMgr.RunStats(dockerCtx)
 	}
 	// gw terminates the downstream endpoint: one profile server per profile,
 	// era routing, and bearer auth over the policy cache.

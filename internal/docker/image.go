@@ -68,7 +68,9 @@ func parsePullLine(line []byte) (PullProgress, bool, error) {
 }
 
 // EnsureImage pulls ref only when it is missing locally, reporting progress.
-func (r *Runtime) EnsureImage(ctx context.Context, ref string, progress func(PullProgress)) error {
+// registryAuth is the base64url X-Registry-Auth value for the pull, empty for
+// an anonymous pull.
+func (r *Runtime) EnsureImage(ctx context.Context, ref, registryAuth string, progress func(PullProgress)) error {
 	// cli holds the connected engine client.
 	cli, ok := r.client()
 	if !ok {
@@ -78,7 +80,7 @@ func (r *Runtime) EnsureImage(ctx context.Context, ref string, progress func(Pul
 		return nil
 	}
 	// body carries the NDJSON pull progress stream.
-	body, err := cli.ImagePull(ctx, ref, client.ImagePullOptions{})
+	body, err := cli.ImagePull(ctx, ref, client.ImagePullOptions{RegistryAuth: registryAuth})
 	if err != nil {
 		return fmt.Errorf("docker: pull %q: %w", ref, err)
 	}

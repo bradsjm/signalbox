@@ -445,8 +445,13 @@ export interface ErrorModel {
 }
 
 export interface ServerLive {
+  cpuPercent?: number;
   healthy: boolean;
   id: string;
+  /** @minimum 0 */
+  memoryBytes?: number;
+  /** @minimum 0 */
+  memoryLimitBytes?: number;
   state: string;
 }
 
@@ -594,6 +599,30 @@ export interface PruneResult {
   containers: number;
   networks: number;
   volumes: number;
+}
+
+export interface RegistryCredential {
+  id: string;
+  registry: string;
+  secretId: string;
+  secretName: string;
+  updatedAt: string;
+  username: string;
+}
+
+export interface RegistryCredentialBody {
+  /**
+     * @maxLength 255
+     * @pattern ^[a-z0-9.-]+(:[0-9]+)?$
+     */
+  registry: string;
+  /** @minLength 1 */
+  secretId: string;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  username: string;
 }
 
 export interface ResourceInfo {
@@ -3232,6 +3261,324 @@ export const usePreviewProfile = <TError = ErrorType<ErrorModel>,
       return useMutation(getPreviewProfileMutationOptions(options), queryClient);
     }
 
+export const getListRegistryCredentialsUrl = () => {
+
+
+
+
+  return `/registries`
+}
+
+/**
+ * @summary List registry credentials
+ */
+export const listRegistryCredentials = async ( options?: Parameters<typeof apiFetch>[1]): Promise<RegistryCredential[] | null> => {
+
+  return apiFetch<RegistryCredential[] | null>(getListRegistryCredentialsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListRegistryCredentialsQueryKey = () => {
+    return [
+    `/registries`
+    ] as const;
+    }
+
+
+export const getListRegistryCredentialsQueryOptions = <TData = Awaited<ReturnType<typeof listRegistryCredentials>>, TError = ErrorType<ErrorModel>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRegistryCredentials>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListRegistryCredentialsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listRegistryCredentials>>> = ({ signal }) => listRegistryCredentials({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRegistryCredentials>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListRegistryCredentialsQueryResult = NonNullable<Awaited<ReturnType<typeof listRegistryCredentials>>>
+export type ListRegistryCredentialsQueryError = ErrorType<ErrorModel>
+
+
+/** @summary List registry credentials */
+export function useListRegistryCredentials<TData = Awaited<ReturnType<typeof listRegistryCredentials>>, TError = ErrorType<ErrorModel>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRegistryCredentials>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listRegistryCredentials>>,
+          TError,
+          Awaited<ReturnType<typeof listRegistryCredentials>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List registry credentials */
+export function useListRegistryCredentials<TData = Awaited<ReturnType<typeof listRegistryCredentials>>, TError = ErrorType<ErrorModel>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRegistryCredentials>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listRegistryCredentials>>,
+          TError,
+          Awaited<ReturnType<typeof listRegistryCredentials>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List registry credentials */
+export function useListRegistryCredentials<TData = Awaited<ReturnType<typeof listRegistryCredentials>>, TError = ErrorType<ErrorModel>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRegistryCredentials>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List registry credentials */
+export function useListRegistryCredentials<TData = Awaited<ReturnType<typeof listRegistryCredentials>>, TError = ErrorType<ErrorModel>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRegistryCredentials>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListRegistryCredentialsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateRegistryCredentialUrl = () => {
+
+
+
+
+  return `/registries`
+}
+
+/**
+ * @summary Create a registry credential
+ */
+export const createRegistryCredential = async (registryCredentialBody: RegistryCredentialBody, options?: Parameters<typeof apiFetch>[1]): Promise<RegistryCredential> => {
+
+  return apiFetch<RegistryCredential>(getCreateRegistryCredentialUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(registryCredentialBody)
+  }
+);}
+
+
+
+
+
+export const getCreateRegistryCredentialMutationKey = () => ['createRegistryCredential'] as const;
+
+export const getCreateRegistryCredentialMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRegistryCredential>>, TError,CreateRegistryCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createRegistryCredential>>, TError,CreateRegistryCredentialMutationVariables, TContext> => {
+
+const mutationKey = getCreateRegistryCredentialMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createRegistryCredential>>, CreateRegistryCredentialMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createRegistryCredential(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateRegistryCredentialMutationResult = NonNullable<Awaited<ReturnType<typeof createRegistryCredential>>>
+    export type CreateRegistryCredentialMutationBody = RegistryCredentialBody
+    export type CreateRegistryCredentialMutationError = ErrorType<ErrorModel>
+    export type CreateRegistryCredentialMutationVariables = {data: RegistryCredentialBody}
+
+    /** @summary Create a registry credential */
+export const useCreateRegistryCredential = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createRegistryCredential>>, TError,CreateRegistryCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createRegistryCredential>>,
+        TError,
+        CreateRegistryCredentialMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateRegistryCredentialMutationOptions(options), queryClient);
+    }
+
+export const getDeleteRegistryCredentialUrl = (id: string,) => {
+
+
+
+
+  return `/registries/${id}`
+}
+
+/**
+ * @summary Delete a registry credential
+ */
+export const deleteRegistryCredential = async (id: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDeleteRegistryCredentialUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteRegistryCredentialMutationKey = () => ['deleteRegistryCredential'] as const;
+
+export const getDeleteRegistryCredentialMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteRegistryCredential>>, TError,DeleteRegistryCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteRegistryCredential>>, TError,DeleteRegistryCredentialMutationVariables, TContext> => {
+
+const mutationKey = getDeleteRegistryCredentialMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteRegistryCredential>>, DeleteRegistryCredentialMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  deleteRegistryCredential(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteRegistryCredentialMutationResult = NonNullable<Awaited<ReturnType<typeof deleteRegistryCredential>>>
+
+    export type DeleteRegistryCredentialMutationError = ErrorType<ErrorModel>
+    export type DeleteRegistryCredentialMutationVariables = {id: string}
+
+    /** @summary Delete a registry credential */
+export const useDeleteRegistryCredential = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteRegistryCredential>>, TError,DeleteRegistryCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteRegistryCredential>>,
+        TError,
+        DeleteRegistryCredentialMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteRegistryCredentialMutationOptions(options), queryClient);
+    }
+
+export const getUpdateRegistryCredentialUrl = (id: string,) => {
+
+
+
+
+  return `/registries/${id}`
+}
+
+/**
+ * @summary Replace a registry credential
+ */
+export const updateRegistryCredential = async (id: string,
+    registryCredentialBody: RegistryCredentialBody, options?: Parameters<typeof apiFetch>[1]): Promise<RegistryCredential> => {
+
+  return apiFetch<RegistryCredential>(getUpdateRegistryCredentialUrl(id),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(registryCredentialBody)
+  }
+);}
+
+
+
+
+
+export const getUpdateRegistryCredentialMutationKey = () => ['updateRegistryCredential'] as const;
+
+export const getUpdateRegistryCredentialMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateRegistryCredential>>, TError,UpdateRegistryCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateRegistryCredential>>, TError,UpdateRegistryCredentialMutationVariables, TContext> => {
+
+const mutationKey = getUpdateRegistryCredentialMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateRegistryCredential>>, UpdateRegistryCredentialMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateRegistryCredential(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateRegistryCredentialMutationResult = NonNullable<Awaited<ReturnType<typeof updateRegistryCredential>>>
+    export type UpdateRegistryCredentialMutationBody = RegistryCredentialBody
+    export type UpdateRegistryCredentialMutationError = ErrorType<ErrorModel>
+    export type UpdateRegistryCredentialMutationVariables = {id: string;data: RegistryCredentialBody}
+
+    /** @summary Replace a registry credential */
+export const useUpdateRegistryCredential = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateRegistryCredential>>, TError,UpdateRegistryCredentialMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateRegistryCredential>>,
+        TError,
+        UpdateRegistryCredentialMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateRegistryCredentialMutationOptions(options), queryClient);
+    }
+
 export const getListSecretsUrl = () => {
 
 
@@ -3414,7 +3761,7 @@ export const getDeleteSecretUrl = (id: string,) => {
 }
 
 /**
- * @summary Delete a secret that no server references
+ * @summary Delete a secret that no server or registry credential references
  */
 export const deleteSecret = async (id: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
 
@@ -3465,7 +3812,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeleteSecretMutationError = ErrorType<ErrorModel>
     export type DeleteSecretMutationVariables = {id: string}
 
-    /** @summary Delete a secret that no server references */
+    /** @summary Delete a secret that no server or registry credential references */
 export const useDeleteSecret = <TError = ErrorType<ErrorModel>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteSecret>>, TError,DeleteSecretMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<

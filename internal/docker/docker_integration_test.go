@@ -11,9 +11,13 @@
 // container behind. A package cache volume must carry the install and
 // server labels, and removing the volumes of one server must leave the
 // same-named server of another installation alone; an unlabeled volume
-// would leak on every server delete. No stronger test covers this: unit
-// tests never touch the daemon, so the cancelled-context removal and the
-// volume labels are unreachable there.
+// would leak on every server delete. A statistics sample of a running
+// container must carry the CPU counters, the CPU count, and the configured
+// memory limit; a daemon response shape that the decoder misreads would show
+// empty or wrong server meters while the fake-daemon unit tests still pass.
+// No stronger test covers this: unit tests never touch the daemon, so the
+// cancelled-context removal, the volume labels, and the real statistics
+// record are unreachable there.
 // Requires SIGNALBOX_IT=1 with DOCKER_HOST pointed at a daemon or proxy.
 package docker
 
@@ -511,5 +515,39 @@ func TestIntegrationCacheVolumeLifecycle(t *testing.T) {
 	}
 	if _, err := cli.VolumeInspect(ctx, foreign, client.VolumeInspectOptions{}); err != nil {
 		t.Fatalf("volume of the other installation was removed: %v", err)
+	}
+}
+
+// TestIntegrationContainerStats samples a running echo-mcp container and
+// requires the CPU counters, the CPU count, and the configured memory limit.
+func TestIntegrationContainerStats(t *testing.T) {
+	if os.Getenv("SIGNALBOX_IT") != "1" {
+		t.Skip("set SIGNALBOX_IT=1 to run daemon integration tests")
+	}
+	ctx := context.Background()
+	r := itRuntime(t, ctx, "it-stats")
+	r.preStartHook = itHook(t, itBinary(t))
+	c, err := r.StartStdio(ctx, itSpec("stats", []string{"/echo-mcp"}, 0))
+	if err != nil {
+		t.Fatalf("StartStdio() = %v", err)
+	}
+	// readyCtx bounds the ready marker wait.
+	readyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	waitReadyLine(t, readyCtx, c.Logs)
+	// sample holds one statistics sample of the running container.
+	sample, err := r.ContainerStats(ctx, c.Name)
+	if err != nil {
+		t.Fatalf("ContainerStats() = %v", err)
+	}
+	if sample.CPUTotal == 0 || sample.SystemTotal == 0 || sample.OnlineCPUs == 0 {
+		t.Fatalf("CPU counters = %+v, want all above 0", sample)
+	}
+	// itSpec sets a 128 MiB memory limit.
+	if want := uint64(128 << 20); sample.MemoryLimit != want {
+		t.Fatalf("MemoryLimit = %d, want %d", sample.MemoryLimit, want)
+	}
+	if err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop() = %v", err)
 	}
 }

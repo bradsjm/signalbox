@@ -103,7 +103,7 @@ func (s *service) registerSecrets(api huma.API) {
 	}, s.renameSecret)
 	huma.Register(api, huma.Operation{
 		OperationID: "delete-secret", Method: http.MethodDelete, Path: "/secrets/{id}",
-		Summary: "Delete a secret that no server references", Tags: []string{"secrets"}, Security: authed,
+		Summary: "Delete a secret that no server or registry credential references", Tags: []string{"secrets"}, Security: authed,
 		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusNotFound, http.StatusConflict},
 	}, s.deleteSecret)
 }
@@ -201,6 +201,8 @@ func vaultError(err error) error {
 		return huma.Error404NotFound("secret not found")
 	case errors.Is(err, store.ErrSecretInUse):
 		return huma.Error409Conflict("secret is used by a server")
+	case errors.Is(err, store.ErrSecretInRegistry):
+		return huma.Error409Conflict("secret is used by a registry credential")
 	case errors.Is(err, store.ErrSecretNameTaken):
 		return huma.Error409Conflict("secret name already taken")
 	case errors.Is(err, store.ErrKeyMismatch):

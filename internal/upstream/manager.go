@@ -273,6 +273,14 @@ type Manager struct {
 	// progressFn relays upstream progress notifications to the gateway,
 	// which maps the gateway-unique token back to the downstream request.
 	progressFn func(serverID string, ctx context.Context, req *mcp.ProgressNotificationClientRequest)
+	// statsFn takes one container statistics sample; tests script samples
+	// with it. Nil selects the Docker runtime.
+	statsFn func(ctx context.Context, containerName string) (docker.Stats, error)
+	// statsHandler receives the CPU and memory use of one Ready container.
+	statsHandler func(serverID string, cpuPercent float64, memBytes, memLimit uint64)
+	// statsPrev holds the previous sample per server for the CPU delta. Only
+	// RunStats and sampleStats touch it, from one goroutine.
+	statsPrev map[string]statsBaseline
 }
 
 // Option configures a Manager. Slice 4 uses only WithProgressHandler.
@@ -284,6 +292,13 @@ type Option func(*Manager)
 func WithProgressHandler(fn func(serverID string, ctx context.Context, req *mcp.ProgressNotificationClientRequest)) Option {
 	// opt applies the progress callback to the manager.
 	return func(m *Manager) { m.progressFn = fn }
+}
+
+// WithStatsHandler receives the CPU percent and memory use of each Ready
+// container once per sampling round of RunStats.
+func WithStatsHandler(fn func(serverID string, cpuPercent float64, memBytes, memLimit uint64)) Option {
+	// opt applies the statistics callback to the manager.
+	return func(m *Manager) { m.statsHandler = fn }
 }
 
 // New creates an upstream manager. rt may be nil when Docker mode is none;

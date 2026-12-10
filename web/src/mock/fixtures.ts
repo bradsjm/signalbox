@@ -55,6 +55,20 @@ export type MockSecret = {
   updatedAt: string;
 };
 
+/** Registry credential record; the password lives in the referenced secret. */
+export type MockRegistry = {
+  /** Credential ID. */
+  id: string;
+  /** Registry host. */
+  registry: string;
+  /** Registry user name. */
+  username: string;
+  /** Secret that holds the password. */
+  secretId: string;
+  /** Last change time. */
+  updatedAt: string;
+};
+
 /** Complete seed of the mock database. */
 export type MockSeed = {
   /** Servers, ordered by slug. */
@@ -67,6 +81,8 @@ export type MockSeed = {
   agents: MockAgent[];
   /** Stored secrets. */
   secrets: MockSecret[];
+  /** Registry credentials, ordered by registry. */
+  registries: MockRegistry[];
   /** Gateway settings. */
   settings: Settings;
   /** Docker engine status. */
@@ -1073,6 +1089,15 @@ export function typicalInstall(now: number): MockSeed {
     clients,
     agents,
     secrets,
+    registries: [
+      {
+        id: "01JQ8M3S0GREGISTRYGHCR0000",
+        registry: "ghcr.io",
+        username: "octocat",
+        secretId: "01JQ8M3S0GSECRETGITHUB0000",
+        updatedAt: ago(12 * DAY),
+      },
+    ],
     settings: {
       clientAuthMode: "token",
       toolSeparator: "__",

@@ -1488,6 +1488,64 @@
         ],
         "type": "object"
       },
+      "RegistryCredential": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "registry": {
+            "type": "string"
+          },
+          "secretId": {
+            "type": "string"
+          },
+          "secretName": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "registry",
+          "username",
+          "secretId",
+          "secretName",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "RegistryCredentialBody": {
+        "additionalProperties": false,
+        "properties": {
+          "registry": {
+            "maxLength": 255,
+            "pattern": "^[a-z0-9.-]+(:[0-9]+)?$",
+            "type": "string"
+          },
+          "secretId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "registry",
+          "username",
+          "secretId"
+        ],
+        "type": "object"
+      },
       "RemoteAuth": {
         "additionalProperties": false,
         "properties": {
@@ -1798,11 +1856,25 @@
       "ServerLive": {
         "additionalProperties": false,
         "properties": {
+          "cpuPercent": {
+            "format": "double",
+            "type": "number"
+          },
           "healthy": {
             "type": "boolean"
           },
           "id": {
             "type": "string"
+          },
+          "memoryBytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memoryLimitBytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           },
           "state": {
             "type": "string"
@@ -4280,6 +4352,255 @@
         ]
       }
     },
+    "/registries": {
+      "get": {
+        "operationId": "list-registry-credentials",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RegistryCredential"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List registry credentials",
+        "tags": [
+          "registries"
+        ]
+      },
+      "post": {
+        "operationId": "create-registry-credential",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistryCredentialBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryCredential"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Create a registry credential",
+        "tags": [
+          "registries"
+        ]
+      }
+    },
+    "/registries/{id}": {
+      "delete": {
+        "operationId": "delete-registry-credential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Delete a registry credential",
+        "tags": [
+          "registries"
+        ]
+      },
+      "put": {
+        "operationId": "update-registry-credential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistryCredentialBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryCredential"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Replace a registry credential",
+        "tags": [
+          "registries"
+        ]
+      }
+    },
     "/secrets": {
       "get": {
         "operationId": "list-secrets",
@@ -4449,7 +4770,7 @@
             "session": []
           }
         ],
-        "summary": "Delete a secret that no server references",
+        "summary": "Delete a secret that no server or registry credential references",
         "tags": [
           "secrets"
         ]

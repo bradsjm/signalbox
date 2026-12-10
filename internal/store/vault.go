@@ -318,7 +318,8 @@ func (s *Store) RenameSecret(ctx context.Context, id, name string) error {
 	return nil
 }
 
-// DeleteSecretUnused removes the secret unless a server spec references it.
+// DeleteSecretUnused removes the secret unless a server spec or a registry
+// credential references it.
 // The reference scan and the delete run in one write transaction, so a
 // concurrent server write cannot slip a reference in between. referenced
 // reports whether one server spec JSON references the secret ID.
@@ -347,6 +348,14 @@ func (s *Store) DeleteSecretUnused(ctx context.Context, id string, referenced fu
 		if referenced(server.Spec) {
 			return ErrSecretInUse
 		}
+	}
+	// registryUses counts the registry credentials that name the secret.
+	registryUses, err := q.CountRegistryCredentialsBySecret(ctx, id)
+	if err != nil {
+		return fmt.Errorf("count registry credentials: %w", err)
+	}
+	if registryUses > 0 {
+		return ErrSecretInRegistry
 	}
 	// rows holds the number of deleted secret rows.
 	rows, err := q.DeleteSecret(ctx, id)

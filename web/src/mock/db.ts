@@ -20,6 +20,8 @@ import type {
   ProfileBody,
   PromptPreviewBody,
   PruneResult,
+  RegistryCredential,
+  RegistryCredentialBody,
   ResourceReadBody,
   Rule,
   Secret,
@@ -40,6 +42,7 @@ import {
   MINUTE,
   MODERN_VERSION,
   type MockAgent,
+  type MockRegistry,
   type MockSecret,
   type MockSeed,
   type MockServer,
@@ -137,6 +140,8 @@ export class MockDb {
   readonly agents: MockAgent[];
   /** Stored secrets. */
   secrets: MockSecret[];
+  /** Registry credentials. */
+  registries: MockRegistry[];
   /** Gateway settings. */
   settings: MockSeed["settings"];
   /** Docker engine status. */
@@ -163,6 +168,8 @@ export class MockDb {
   private readonly sentToolEdges = new Map<string, ToolEdgeLive>();
   /** Start or stop generation of each server; a newer start or stop cancels pending steps. */
   private readonly generations = new Map<string, number>();
+  /** Number of ticks so far, to publish container statistics every tenth tick. */
+  private tickCount = 0;
   /** Number of orphaned objects that the next prune removes. */
   private orphans: PruneResult = { containers: 1, networks: 1, volumes: 0 };
 
@@ -177,6 +184,7 @@ export class MockDb {
     this.clients = seed.clients;
     this.agents = seed.agents;
     this.secrets = seed.secrets;
+    this.registries = seed.registries;
     this.settings = seed.settings;
     this.docker = seed.docker;
     this.activity = seed.activity;
@@ -323,11 +331,34 @@ export class MockDb {
 
   /** Returns the live state of one server. */
   private serverLive(entry: MockServer): ServerLive {
-    return {
+    /** Live state without statistics. */
+    const live: ServerLive = {
       id: entry.server.id,
       state: entry.server.status.state,
       healthy: entry.server.status.healthy,
     };
+    // Only a Ready container reports statistics, as in the gateway.
+    if (live.state === "Ready" && entry.server.spec.kind !== "remote") {
+      /** Resource limits of the container. */
+      const runtime = entry.server.spec.runtime;
+      /** Memory limit in bytes. */
+      const limit = (runtime?.memoryMiB ?? 512) * 1024 * 1024;
+      live.cpuPercent = (runtime?.cpus ?? 1) * 100 * (0.02 + 0.3 * this.random());
+      live.memoryBytes = Math.round(limit * (0.1 + 0.4 * this.random()));
+      live.memoryLimitBytes = limit;
+    }
+    return live;
+  }
+
+  /** Publishes new statistics of every Ready container server, as the gateway does every 10 s. */
+  private publishServerStats(): void {
+    /** Ready container servers. */
+    const ready = [...this.servers.values()].filter(
+      (e) => e.server.status.state === "Ready" && e.server.spec.kind !== "remote",
+    );
+    if (ready.length > 0) {
+      this.publish({ servers: ready.map((e) => this.serverLive(e)) });
+    }
   }
 
   /** Returns the full live state, as the first event of `GET /live` carries it. */
@@ -633,6 +664,10 @@ export class MockDb {
 
   /** Simulates one second of live traffic and publishes the changes. */
   tick(now: number): void {
+    this.tickCount += 1;
+    if (this.tickCount % 10 === 0) {
+      this.publishServerStats();
+    }
     /** Agents that still run. */
     const running = this.agents.filter((a) => a.quietForMs === 0);
     /** Number of new calls in this tick: about six per minute, sometimes in a burst. */
@@ -1433,8 +1468,96 @@ export class MockDb {
     if (this.secretUsers(id).length > 0) {
       throw new HttpError(409, "secret is used by a server");
     }
+    if (this.registries.some((r) => r.secretId === id)) {
+      throw new HttpError(409, "secret is used by a registry credential");
+    }
     this.secrets = this.secrets.filter((s) => s.id !== id);
     this.audit("secret.deleted", "secret", id, `Secret ${target.name} deleted`);
+  }
+
+  // ---- Registry credentials ----
+
+  /** Returns the API view of a credential; the password stays in its secret. */
+  private registryView(entry: MockRegistry): RegistryCredential {
+    return { ...entry, secretName: this.secretEntry(entry.secretId).name };
+  }
+
+  /** Throws 409 for a second credential of one registry and 422 for an unknown secret. */
+  private checkRegistry(body: RegistryCredentialBody, exceptId?: string): void {
+    if (!this.secrets.some((s) => s.id === body.secretId)) {
+      throw new HttpError(422, "validation failed", [
+        { location: "body.secretId", message: "secret not found" },
+      ]);
+    }
+    if (this.registries.some((r) => r.registry === body.registry && r.id !== exceptId)) {
+      throw new HttpError(409, "registry credential already exists", [
+        { location: "body.registry", message: "already has a credential" },
+      ]);
+    }
+  }
+
+  /** Returns one credential or throws 404. */
+  private registryEntry(id: string): MockRegistry {
+    /** Stored credential. */
+    const found = this.registries.find((r) => r.id === id);
+    if (!found) {
+      throw new HttpError(404, "registry credential not found");
+    }
+    return found;
+  }
+
+  /** Lists credentials ordered by registry. */
+  listRegistries(): RegistryCredential[] {
+    return this.registries
+      .toSorted((a, b) => a.registry.localeCompare(b.registry))
+      .map((r) => this.registryView(r));
+  }
+
+  /** Creates a credential. */
+  createRegistry(body: RegistryCredentialBody): RegistryCredential {
+    this.checkRegistry(body);
+    /** New credential. */
+    const created: MockRegistry = {
+      id: this.newId(),
+      ...body,
+      updatedAt: new Date().toISOString(),
+    };
+    this.registries.push(created);
+    this.audit(
+      "registry.created",
+      "registry",
+      created.id,
+      `Registry credential for ${body.registry} created`,
+    );
+    return this.registryView(created);
+  }
+
+  /** Replaces the fields of a credential. */
+  updateRegistry(id: string, body: RegistryCredentialBody): RegistryCredential {
+    /** Stored credential. */
+    const target = this.registryEntry(id);
+    this.checkRegistry(body, id);
+    Object.assign(target, body, { updatedAt: new Date().toISOString() });
+    this.audit(
+      "registry.updated",
+      "registry",
+      id,
+      `Registry credential for ${body.registry} updated`,
+    );
+    return this.registryView(target);
+  }
+
+  /** Deletes a credential. */
+  deleteRegistry(id: string): void {
+    /** Stored credential. */
+    const target = this.registryEntry(id);
+    this.registries = this.registries.filter((r) => r.id !== id);
+    this.audit(
+      "registry.deleted",
+      "registry",
+      id,
+      `Registry credential for ${target.registry} deleted`,
+    );
   }
 
   // ---- Settings and Docker ----

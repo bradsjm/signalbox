@@ -529,6 +529,94 @@ export const PreviewProfileResponse = zod.object({
 
 
 /**
+ * @summary List registry credentials
+ */
+export const ListRegistryCredentialsResponseItem = zod.object({
+  "id": zod.string(),
+  "registry": zod.string(),
+  "secretId": zod.string(),
+  "secretName": zod.string(),
+  "updatedAt": zod.iso.datetime({"offset":true}),
+  "username": zod.string()
+})
+export const ListRegistryCredentialsResponse = zod.array(ListRegistryCredentialsResponseItem)
+
+
+/**
+ * @summary Create a registry credential
+ */
+export const createRegistryCredentialBodyRegistryMax = 255;
+
+
+export const createRegistryCredentialBodyRegistryRegExp = new RegExp('^[a-z0-9.-]+(:[0-9]+)?$');
+export const createRegistryCredentialBodySecretIdMin = 1;
+
+export const createRegistryCredentialBodyUsernameMin = 1;
+export const createRegistryCredentialBodyUsernameMax = 255;
+
+
+
+export const CreateRegistryCredentialBody = zod.object({
+  "registry": zod.string().max(createRegistryCredentialBodyRegistryMax).regex(createRegistryCredentialBodyRegistryRegExp),
+  "secretId": zod.string().min(createRegistryCredentialBodySecretIdMin),
+  "username": zod.string().min(createRegistryCredentialBodyUsernameMin).max(createRegistryCredentialBodyUsernameMax)
+})
+
+export const CreateRegistryCredentialResponse = zod.object({
+  "id": zod.string(),
+  "registry": zod.string(),
+  "secretId": zod.string(),
+  "secretName": zod.string(),
+  "updatedAt": zod.iso.datetime({"offset":true}),
+  "username": zod.string()
+})
+
+
+/**
+ * @summary Delete a registry credential
+ */
+export const DeleteRegistryCredentialParams = zod.object({
+  "id": zod.string()
+})
+
+export const DeleteRegistryCredentialResponse = zod.void()
+
+
+/**
+ * @summary Replace a registry credential
+ */
+export const UpdateRegistryCredentialParams = zod.object({
+  "id": zod.string()
+})
+
+export const updateRegistryCredentialBodyRegistryMax = 255;
+
+
+export const updateRegistryCredentialBodyRegistryRegExp = new RegExp('^[a-z0-9.-]+(:[0-9]+)?$');
+export const updateRegistryCredentialBodySecretIdMin = 1;
+
+export const updateRegistryCredentialBodyUsernameMin = 1;
+export const updateRegistryCredentialBodyUsernameMax = 255;
+
+
+
+export const UpdateRegistryCredentialBody = zod.object({
+  "registry": zod.string().max(updateRegistryCredentialBodyRegistryMax).regex(updateRegistryCredentialBodyRegistryRegExp),
+  "secretId": zod.string().min(updateRegistryCredentialBodySecretIdMin),
+  "username": zod.string().min(updateRegistryCredentialBodyUsernameMin).max(updateRegistryCredentialBodyUsernameMax)
+})
+
+export const UpdateRegistryCredentialResponse = zod.object({
+  "id": zod.string(),
+  "registry": zod.string(),
+  "secretId": zod.string(),
+  "secretName": zod.string(),
+  "updatedAt": zod.iso.datetime({"offset":true}),
+  "username": zod.string()
+})
+
+
+/**
  * @summary List secret metadata
  */
 export const ListSecretsResponseItem = zod.object({
@@ -566,7 +654,7 @@ export const CreateSecretResponse = zod.object({
 
 
 /**
- * @summary Delete a secret that no server references
+ * @summary Delete a secret that no server or registry credential references
  */
 export const DeleteSecretParams = zod.object({
   "id": zod.string()

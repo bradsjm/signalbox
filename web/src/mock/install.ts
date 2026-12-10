@@ -146,6 +146,16 @@ function routes(db: MockDb): Route[] {
     ],
     ["DELETE", path("/secrets/{id}"), ({ params: [id = ""] }) => db.deleteSecret(id)],
 
+    // Registry credentials.
+    ["GET", path("/registries"), () => db.listRegistries()],
+    ["POST", path("/registries"), ({ body }) => new Created(db.createRegistry(body as never))],
+    [
+      "PUT",
+      path("/registries/{id}"),
+      ({ params: [id = ""], body }) => db.updateRegistry(id, body as never),
+    ],
+    ["DELETE", path("/registries/{id}"), ({ params: [id = ""] }) => db.deleteRegistry(id)],
+
     // Servers.
     ["GET", path("/servers"), () => db.listServers()],
     ["POST", path("/servers"), ({ body }) => new Created(db.createServer(body as never))],

@@ -83,6 +83,15 @@ type ProfileRule struct {
 	ToolName  sql.NullString
 }
 
+type RegistryCredential struct {
+	ID        string
+	Registry  string
+	Username  string
+	SecretID  string
+	CreatedAt int64
+	UpdatedAt int64
+}
+
 type Secret struct {
 	ID         string
 	Name       string
