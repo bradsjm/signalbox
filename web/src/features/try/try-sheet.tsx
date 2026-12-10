@@ -62,11 +62,13 @@ type ConsoleState<TBody> = {
 };
 
 /**
- * Runs console requests one at a time with an abort controller. An aborted request keeps the
- * previous response; an API error (404, 409, 422) shows a toast.
+ * Runs console requests of one server one at a time with an abort controller. `send` is the
+ * generated API call. An aborted request keeps the previous response; an API error (404, 409, 422)
+ * shows a toast.
  */
 export function useConsoleRequest<TBody>(
-  send: (body: TBody, signal: AbortSignal) => Promise<ConsoleResult>,
+  send: (serverId: string, body: TBody, options: { signal: AbortSignal }) => Promise<ConsoleResult>,
+  serverId: string,
 ) {
   /** Last request and response. */
   const [state, setState] = useState<ConsoleState<TBody>>({});
@@ -86,7 +88,7 @@ export function useConsoleRequest<TBody>(
       setRunning(true);
       try {
         /** Response of the request. */
-        const response = await send(body, current.signal);
+        const response = await send(serverId, body, { signal: current.signal });
         setState({ request: body, response });
         return response;
       } catch (error) {
@@ -101,7 +103,7 @@ export function useConsoleRequest<TBody>(
         }
       }
     },
-    [send],
+    [send, serverId],
   );
   /** Aborts the running request. */
   const cancel = useCallback(() => controller.current?.abort(), []);

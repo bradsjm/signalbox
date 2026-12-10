@@ -51,13 +51,10 @@ const MIME_PATTERN = /^[\w.+-]+\/[\w.+-]+$/;
 
 /** Returns the text as formatted JSON when it is a JSON object or array, else undefined. */
 function prettyJson(text: string): string | undefined {
-  /** Text without surrounding spaces. */
-  const trimmed = text.trim();
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
-    return undefined;
-  }
   try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2);
+    /** Parsed text. */
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" && value !== null ? JSON.stringify(value, null, 2) : undefined;
   } catch {
     return undefined;
   }
@@ -74,7 +71,7 @@ type TextViewProps = {
 };
 
 /** Text result: formatted and highlighted when it is JSON, plain monospace otherwise. */
-export function TextView({ text, copyLabel = "Copy text", json }: TextViewProps) {
+function TextView({ text, copyLabel = "Copy text", json }: TextViewProps) {
   /** Formatted JSON, when the text parses as an object or array. */
   const pretty = prettyJson(text) ?? (json ? text : undefined);
   /** True when the text is short enough to highlight. */
@@ -100,7 +97,7 @@ type BinaryViewProps = {
 };
 
 /** Binary result: an image, an audio player, or a download link. */
-export function BinaryView({ data, mimeType, name }: BinaryViewProps) {
+function BinaryView({ data, mimeType, name }: BinaryViewProps) {
   /** Media type that is safe to put into a data URL. */
   const mime = mimeType && MIME_PATTERN.test(mimeType) ? mimeType : "application/octet-stream";
   /** Data URL of the bytes. */
@@ -125,11 +122,6 @@ export function BinaryView({ data, mimeType, name }: BinaryViewProps) {
   );
 }
 
-/** Returns true for a JSON media type. */
-function isJsonMime(mimeType: string | undefined): boolean {
-  return mimeType === "application/json" || Boolean(mimeType?.endsWith("+json"));
-}
-
 /** Props of `ResourceContentsView`. */
 type ResourceContentsViewProps = {
   /** Contents of one resource read. */
@@ -151,7 +143,12 @@ export function ResourceContentsView({ contents }: ResourceContentsViewProps) {
             <p className="font-mono text-xs break-all text-muted-foreground">{item.uri}</p>
           ) : null}
           {typeof item.text === "string" ? (
-            <TextView text={item.text} json={isJsonMime(item.mimeType)} copyLabel="Copy contents" />
+            // A JSON media type ends with `/json` or `+json`.
+            <TextView
+              text={item.text}
+              json={/[/+]json$/.test(item.mimeType ?? "")}
+              copyLabel="Copy contents"
+            />
           ) : typeof item.blob === "string" ? (
             <BinaryView data={item.blob} mimeType={item.mimeType} name={item.uri} />
           ) : (

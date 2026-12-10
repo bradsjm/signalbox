@@ -1,8 +1,7 @@
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   callServerTool,
   type Server,
-  type ToolCallBody,
   type ToolInfo,
   useListToolPresets,
 } from "@/api/gen/signalbox";
@@ -68,13 +67,8 @@ export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolS
   const [confirming, setConfirming] = useState<Record<string, unknown>>();
   /** Answers to the input requests of the current result by request ID. */
   const [answers, setAnswers] = useState<Record<string, InputAnswer>>({});
-  /** Sends one tool call. */
-  const send = useCallback(
-    (body: ToolCallBody, signal: AbortSignal) => callServerTool(server.id, body, { signal }),
-    [server.id],
-  );
   /** Runner of the tool calls. */
-  const runner = useConsoleRequest(send);
+  const runner = useConsoleRequest(callServerTool, server.id);
   /** Last request and response. */
   const { request, response } = runner;
 
@@ -85,9 +79,9 @@ export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolS
   };
 
   /** Records one input answer and retries when every request has an answer. */
-  const answer = (id: string, value: InputAnswer) => {
+  const answer = (id: string, action: InputAnswer["action"], content?: InputAnswer["content"]) => {
     /** Answers including this one. */
-    const next = { ...answers, [id]: value };
+    const next = { ...answers, [id]: { action, content } };
     setAnswers(next);
     /** Input requests of the current result. */
     const pending = Object.keys(
@@ -158,21 +152,15 @@ export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolS
                       server={server}
                       runner={runner}
                       runLabel="Send"
-                      onRun={(content) => answer(id, { action: "accept", content })}
+                      onRun={(content) => answer(id, "accept", content)}
                       // While the retry runs, Cancel of the Run bar stops it instead.
                       actions={
                         runner.running ? null : (
                           <>
-                            <Button
-                              variant="outline"
-                              onClick={() => answer(id, { action: "decline" })}
-                            >
+                            <Button variant="outline" onClick={() => answer(id, "decline")}>
                               Decline
                             </Button>
-                            <Button
-                              variant="ghost"
-                              onClick={() => answer(id, { action: "cancel" })}
-                            >
+                            <Button variant="ghost" onClick={() => answer(id, "cancel")}>
                               Cancel
                             </Button>
                           </>

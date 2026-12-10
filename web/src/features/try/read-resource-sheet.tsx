@@ -1,10 +1,5 @@
-import { useCallback, useEffect, useMemo } from "react";
-import {
-  type ResourceReadBody,
-  readServerResource,
-  type Server,
-  type TemplateInfo,
-} from "@/api/gen/signalbox";
+import { useEffect, useMemo } from "react";
+import { readServerResource, type Server, type TemplateInfo } from "@/api/gen/signalbox";
 import { type McpResourceContents, ResourceContentsView } from "./mcp-content";
 import { stringFields } from "./schema-form";
 import { TryForm } from "./try-form";
@@ -41,23 +36,16 @@ export function ReadResourceSheet({ server, target, onClose }: ReadResourceSheet
   /** Returns the URI that Read sends: the target URI, or the template expanded with the values. */
   const uriOf = (values: Record<string, unknown>) =>
     template ? expandTemplate(template.uriTemplate, values as Record<string, string>) : plainUri;
-  /** Sends one read. */
-  const send = useCallback(
-    (body: ResourceReadBody, signal: AbortSignal) =>
-      readServerResource(server.id, body, { signal }),
-    [server.id],
-  );
   /** Runner of the reads. */
-  const runner = useConsoleRequest(send);
+  const runner = useConsoleRequest(readServerResource, server.id);
   /** Reason why reads cannot run. */
   const blocked = disabledReason(server);
-  /** First read of a plain URI, once per opened sheet. */
-  const { run } = runner;
+  // The sheet reads a plain URI once when it opens.
   useEffect(() => {
     if (plainUri !== undefined && !blocked) {
-      void run({ uri: plainUri });
+      void runner.run({ uri: plainUri });
     }
-  }, [plainUri, blocked, run]);
+  }, [plainUri, blocked, runner.run]);
   /** Contents of the result. */
   const contents = (runner.response?.result?.contents as McpResourceContents[] | undefined) ?? [];
 

@@ -1,10 +1,5 @@
-import { useCallback, useMemo } from "react";
-import {
-  type PromptInfo,
-  type PromptPreviewBody,
-  previewServerPrompt,
-  type Server,
-} from "@/api/gen/signalbox";
+import { useMemo } from "react";
+import { type PromptInfo, previewServerPrompt, type Server } from "@/api/gen/signalbox";
 import { Chip } from "@/components/ui/badge";
 import { ContentView, type McpPromptMessage } from "./mcp-content";
 import { stringFields } from "./schema-form";
@@ -25,14 +20,8 @@ type PromptPreviewSheetProps = {
 export function PromptPreviewSheet({ server, prompt, onClose }: PromptPreviewSheetProps) {
   /** Fields of the prompt arguments; empty without arguments. */
   const fields = useMemo(() => stringFields(prompt.arguments ?? []), [prompt.arguments]);
-  /** Sends one prompt request. */
-  const send = useCallback(
-    (body: PromptPreviewBody, signal: AbortSignal) =>
-      previewServerPrompt(server.id, body, { signal }),
-    [server.id],
-  );
   /** Runner of the prompt requests. */
-  const runner = useConsoleRequest(send);
+  const runner = useConsoleRequest(previewServerPrompt, server.id);
   /** Result of the last request. */
   const result = runner.response?.result;
   /** Messages of the result. */

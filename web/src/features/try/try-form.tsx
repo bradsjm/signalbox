@@ -89,9 +89,7 @@ export function TryForm(props: TryFormProps) {
   const built = buildArguments(model, values);
   /** Why requests cannot run. */
   const blocked = disabledReason(server);
-  /** Id of the disabled reason, which describes Run. */
-  const reasonId = useId();
-  /** Prefix of the field ids. */
+  /** Prefix of the field ids and of the id of the disabled reason. */
   const idPrefix = useId();
   /** Result panel, the target of the outcome button. */
   const resultRef = useRef<HTMLElement>(null);
@@ -174,7 +172,7 @@ export function TryForm(props: TryFormProps) {
               data-testid="try-run"
               busy={runner.running}
               disabled={blocked !== undefined}
-              aria-describedby={blocked ? reasonId : undefined}
+              aria-describedby={blocked ? `${idPrefix}-reason` : undefined}
               aria-keyshortcuts={APPLE_PLATFORM ? "Meta+Enter" : "Control+Enter"}
             >
               {props.runLabel ?? "Run"}
@@ -206,7 +204,7 @@ export function TryForm(props: TryFormProps) {
             </div>
           </div>
           {blocked ? (
-            <p id={reasonId} className="text-xs text-muted-foreground">
+            <p id={`${idPrefix}-reason`} className="text-xs text-muted-foreground">
               {blocked}
             </p>
           ) : null}
