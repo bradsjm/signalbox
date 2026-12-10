@@ -23,8 +23,9 @@ type FormActionBarProps = {
 /**
  * The one save bar of every edit form (Settings tabs, server settings, profile editor). It sticks
  * to the bottom of the viewport, so Save stays in reach on a long form, and it states when the
- * form has unsaved changes. Place it as the last child of the `<form>`, outside any inset group,
- * so its top hairline is the only rule above the buttons.
+ * form has unsaved changes. On a narrow screen the buttons wrap, so the bar never widens the form.
+ * Place it as the last child of the `<form>`, outside any inset group, so its top hairline is the
+ * only rule above the buttons.
  */
 export function FormActionBar({
   dirty,
@@ -38,7 +39,7 @@ export function FormActionBar({
   return (
     <div
       className={cn(
-        "sticky bottom-0 z-10 flex min-h-14 items-center justify-end gap-2 border-t border-border bg-background/85 py-3 backdrop-blur-md",
+        "sticky bottom-0 z-10 flex min-h-14 flex-wrap items-center justify-end gap-2 border-t border-border bg-background/85 py-3 backdrop-blur-md",
         className,
       )}
     >

@@ -64,7 +64,9 @@ export function SecretSelect({
           aria-label={id ? undefined : label}
           aria-invalid={invalid}
           aria-describedby={describedBy}
-          className="min-w-40 flex-1"
+          // w-0 keeps a long secret name from widening the row; the name truncates with an
+          // ellipsis, which the flex display of the shared select value would prevent.
+          className="w-0 min-w-40 flex-1 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate"
         >
           <SelectValue placeholder="Select a secret" />
         </SelectTrigger>
