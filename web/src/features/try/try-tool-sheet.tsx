@@ -58,14 +58,9 @@ type TryToolSheetProps = {
  * Try tool sheet: a form generated from the input schema, a confirmation for destructive tools,
  * the formatted result, and forms for elicitation requests that retry the call.
  */
-export function TryToolSheet({
-  server,
-  tool,
-  draft,
-  onDraft,
-  onReadResource,
-  onClose,
-}: TryToolSheetProps) {
+export function TryToolSheet(props: TryToolSheetProps) {
+  /** Props that the sheet reads more than once. */
+  const { server, tool, onDraft } = props;
   /** Fields of the input schema, or undefined for one root JSON field. */
   const fields = useMemo(() => fieldsOf(tool.inputSchema), [tool.inputSchema]);
   /** Presets of the server; the form can fill in the fixed values of this tool's presets. */
@@ -75,7 +70,7 @@ export function TryToolSheet({
   /** Answers to the input requests of the current result by request ID. */
   const [answers, setAnswers] = useState<Record<string, InputAnswer>>({});
   /** Runner of the tool calls. */
-  const runner = useConsoleRequest(callServerTool, server.id, draft);
+  const runner = useConsoleRequest(callServerTool, server.id, props.draft);
   /** Last request and response. */
   const { request, response } = runner;
   // Each response goes back to the Tools tab, so a reopened sheet shows the last result.
@@ -123,18 +118,16 @@ export function TryToolSheet({
     <TrySheet
       title={tool.name}
       description={tool.description}
-      onClose={onClose}
+      onClose={props.onClose}
       chips={
-        chips.length > 0 || !tool.enabled ? (
-          <>
-            {chips.map((chip) => (
-              <Chip key={chip} tone={chip === "Destructive" ? "caution" : "neutral"}>
-                {chip}
-              </Chip>
-            ))}
-            {tool.enabled ? null : <Pill>Disabled</Pill>}
-          </>
-        ) : undefined
+        <>
+          {chips.map((chip) => (
+            <Chip key={chip} tone={chip === "Destructive" ? "caution" : "neutral"}>
+              {chip}
+            </Chip>
+          ))}
+          {tool.enabled ? null : <Pill>Disabled</Pill>}
+        </>
       }
     >
       <TryForm
@@ -190,7 +183,7 @@ export function TryToolSheet({
             content.map((block, index) => (
               // Content blocks have no identity; their order is the result order.
               // biome-ignore lint/suspicious/noArrayIndexKey: result blocks are positional
-              <ContentView key={index} block={block} onReadResource={onReadResource} />
+              <ContentView key={index} block={block} onReadResource={props.onReadResource} />
             ))
           )
         }
@@ -203,11 +196,7 @@ export function TryToolSheet({
         confirmLabel="Run"
         // Running a tool is not a delete or a rotate, so it uses the primary look.
         variant="default"
-        onConfirm={() => {
-          if (confirming) {
-            start(confirming);
-          }
-        }}
+        onConfirm={() => confirming && start(confirming)}
       />
     </TrySheet>
   );

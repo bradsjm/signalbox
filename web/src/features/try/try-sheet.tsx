@@ -31,7 +31,7 @@ export function TrySheet({ title, description, chips, children, onClose }: TrySh
       <SheetContent className="data-[side=right]:sm:max-w-2xl">
         <SheetHeader className="pr-14">
           <SheetTitle className="font-mono break-all">{title}</SheetTitle>
-          {chips ? <div className="flex flex-wrap gap-1">{chips}</div> : null}
+          <div className="flex flex-wrap gap-1 empty:hidden">{chips}</div>
           <SheetDescription className={description ? "max-w-prose text-sm" : "sr-only"}>
             {description || `Run ${title} against the upstream server.`}
           </SheetDescription>
