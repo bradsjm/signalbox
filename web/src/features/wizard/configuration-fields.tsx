@@ -25,6 +25,10 @@ type SelectOption = {
   value: string;
   /** Visible option text. */
   label: string;
+  /** True when the user cannot choose the option. */
+  disabled?: boolean;
+  /** Short text under the label in the list, for example why the option is disabled. */
+  hint?: string;
 };
 
 /** Props of `SelectField`. */
@@ -45,19 +49,39 @@ type SelectFieldProps = {
   onChange: (value: string) => void;
 };
 
-/** Labeled select with a hint and an error message. */
+/**
+ * Labeled select with a hint and an error message. An option hint shows under the option label in
+ * the list only; the trigger shows the label alone.
+ */
 function SelectField({ name, label, hint, error, value, options, onChange }: SelectFieldProps) {
+  /** Label of each option by value, so the trigger does not show the option hints. */
+  const labels = Object.fromEntries(options.map((option) => [option.value, option.label]));
   return (
     <FieldShell id={fieldId(name)} label={label} hint={hint} error={error}>
       {(props) => (
-        <Select value={value} onValueChange={onChange}>
+        <Select items={labels} value={value} onValueChange={onChange}>
           <SelectTrigger {...props} className="w-full max-w-sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {options.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
+              <SelectItem
+                key={option.value}
+                value={option.value}
+                disabled={option.disabled}
+                // The hint explains the disabled state, so it keeps full opacity to stay readable.
+                className={option.hint ? "data-disabled:opacity-100" : undefined}
+              >
+                {option.hint ? (
+                  <span className="grid">
+                    <span className={option.disabled ? "text-muted-foreground" : undefined}>
+                      {option.label}
+                    </span>
+                    <span className="text-xs text-muted-foreground">{option.hint}</span>
+                  </span>
+                ) : (
+                  option.label
+                )}
               </SelectItem>
             ))}
           </SelectContent>
@@ -396,14 +420,78 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                     options={[
                       { value: "none", label: "None" },
                       { value: "bearer", label: "Bearer token from a secret" },
+                      // The legacy SSE client cannot send an OAuth token (TDS 5.3.6).
+                      spec.remote.transport === "sse"
+                        ? {
+                            value: "oauth",
+                            label: "OAuth",
+                            disabled: true,
+                            hint: "Requires Streamable HTTP.",
+                          }
+                        : { value: "oauth", label: "OAuth" },
                     ]}
                     onChange={(next) => {
                       clear("spec.remote.auth");
-                      field.handleChange(next as "none" | "bearer");
+                      // The transport error reports OAuth on Legacy SSE, so another type ends it.
+                      clear("spec.remote.transport");
+                      field.handleChange(next as "none" | "bearer" | "oauth");
                     }}
                   />
                 )}
               </form.Field>
+              {spec.remote.auth.type === "oauth" ? (
+                <fieldset
+                  className="grid gap-4"
+                  aria-describedby={fieldId("spec.remote.auth.client-hint")}
+                >
+                  <legend className="mb-1 text-sm font-medium">Pre-registered client</legend>
+                  <p
+                    id={fieldId("spec.remote.auth.client-hint")}
+                    className="text-xs text-muted-foreground"
+                  >
+                    Leave empty to register Signalbox with the authorization server.
+                  </p>
+                  <TextField
+                    {...group}
+                    name="spec.remote.auth.clientId"
+                    label="Client ID"
+                    inputProps={{
+                      autoCapitalize: "none",
+                      autoComplete: "off",
+                      spellCheck: false,
+                      className: "font-mono",
+                    }}
+                  />
+                  <form.Field name="spec.remote.auth.clientSecretId">
+                    {(field) => (
+                      <FieldShell
+                        id={fieldId("spec.remote.auth.clientSecretId")}
+                        label="Client secret"
+                        error={errors["spec.remote.auth.clientSecretId"]}
+                      >
+                        {(props) => (
+                          <SecretSelect
+                            label="client secret"
+                            id={props.id}
+                            invalid={props["aria-invalid"]}
+                            describedBy={props["aria-describedby"]}
+                            value={field.state.value}
+                            onChange={(secretId) => {
+                              // The client ID error reports a secret without a client ID.
+                              clear("spec.remote.auth");
+                              field.handleChange(secretId);
+                            }}
+                            onClear={() => {
+                              clear("spec.remote.auth");
+                              field.handleChange("");
+                            }}
+                          />
+                        )}
+                      </FieldShell>
+                    )}
+                  </form.Field>
+                </fieldset>
+              ) : null}
               {spec.remote.auth.type === "bearer" ? (
                 <form.Field name="spec.remote.auth.secretId">
                   {(field) => (

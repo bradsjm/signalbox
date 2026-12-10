@@ -32,11 +32,13 @@ import {
 } from "@/features/wizard/use-server-form";
 import { useServerTest } from "@/features/wizard/use-server-test";
 import type { ServerTabProps } from "./server-tab-props";
+import { SignInSection, usesOAuth } from "./sign-in";
 
 /**
  * Settings tab: the wizard configuration and identity fields as one form, with the shared save
  * bar that adds Test connection and Save and restart (TDS 6). The test runs the current field
- * values, saved or not, and shows its steps and result below the fields.
+ * values, saved or not, and shows its steps and result below the fields. A stored OAuth server
+ * also gets the Sign-in section.
  */
 export function SettingsTab({ server }: ServerTabProps) {
   /** Query client that refreshes the server after a save. */
@@ -191,6 +193,7 @@ export function SettingsTab({ server }: ServerTabProps) {
           dockerMode={docker.data?.mode ?? ""}
         />
       </section>
+      {usesOAuth(server) ? <SignInSection server={server} /> : null}
       <section className="grid gap-4" aria-labelledby="settings-identity-heading">
         <h2 id="settings-identity-heading" className="sb-heading">
           Identity

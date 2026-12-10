@@ -7,6 +7,7 @@ import { kindLabel } from "@/features/wizard/server-form";
 import { stateDisplay } from "@/lib/state-display";
 import { cn } from "@/lib/utils";
 import type { ServerTabProps } from "./server-tab-props";
+import { SignInAction, usesOAuth } from "./sign-in";
 
 /** Returns the image reference or the URL of a server, or "-" when the spec has none. */
 function sourceOf(server: Server): string {
@@ -37,8 +38,8 @@ function CallsSection({ server }: ServerTabProps) {
 }
 
 /**
- * Overview tab: the reason of a server that is not ready, the connection facts, the container
- * limits of a local server, and the call charts.
+ * Overview tab: the reason of a server that is not ready, "Sign in" for an OAuth server that
+ * needs it, the connection facts, the container limits of a local server, and the call charts.
  */
 export function OverviewTab({ server }: ServerTabProps) {
   /** Server status. */
@@ -116,6 +117,8 @@ export function OverviewTab({ server }: ServerTabProps) {
             </pre>
           </div>
         ) : null}
+        {/* Outside the reason block, so the sign-in dialog stays open while the server restarts. */}
+        {usesOAuth(server) ? <SignInAction server={server} /> : null}
         <dl className="sb-inset-group m-0">
           {rows.map(([label, value]) => (
             <div

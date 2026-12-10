@@ -16,6 +16,7 @@ export type TextFieldName =
   | "spec.package.name"
   | "spec.package.version"
   | "spec.remote.url"
+  | "spec.remote.auth.clientId"
   | "spec.runtime.user";
 
 /** Names of the number fields that `StepperField` edits; the form keeps them as text. */

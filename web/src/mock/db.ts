@@ -196,14 +196,6 @@ export class MockDb {
     this.docker = seed.docker;
     this.activity = seed.activity;
     this.startedAt = isoAgo(now, 3 * DAY + 5 * HOUR);
-    /** The Linear server fails with NeedsAuth until its token changes. */
-    const linear = [...this.servers.values()].find((e) => e.server.status.state === "NeedsAuth");
-    if (linear) {
-      this.failures.set(linear.server.id, {
-        state: linear.server.status.state,
-        reason: linear.server.status.reason,
-      });
-    }
     this.generateHistory(now);
   }
 
@@ -1345,7 +1337,11 @@ export class MockDb {
     server.status.oauth ??= { signedIn: false };
   }
 
-  /** Starts an OAuth sign-in and returns an authorization URL on the server origin. */
+  /**
+   * Starts an OAuth sign-in. The mock has no authorization server, so the authorization URL is the
+   * callback address that an approval reaches. Its tab shows the not-found page of the app, like
+   * a gateway that the browser cannot reach, and its address completes the paste fallback.
+   */
   startSignIn(id: string): { authorizationUrl: string } {
     /** Stored server. */
     const entry = this.serverEntry(id);
@@ -1357,9 +1353,7 @@ export class MockDb {
     /** State parameter of the sign-in. */
     const state = this.newId();
     this.signIns.set(state, id);
-    return {
-      authorizationUrl: `${new URL(remote.url).origin}/authorize?response_type=code&client_id=signalbox&state=${state}`,
-    };
+    return { authorizationUrl: `/oauth/callback?code=mock-code&state=${state}` };
   }
 
   /** Completes a sign-in from the pasted redirect URL and starts the server with its token. */

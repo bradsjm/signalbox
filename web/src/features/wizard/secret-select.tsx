@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { useState } from "react";
 import { getListSecretsQueryKey, useCreateSecret, useListSecrets } from "@/api/gen/signalbox";
 import { CreateSecretBody } from "@/api/gen/signalbox.zod";
@@ -28,6 +28,11 @@ type SecretSelectProps = {
   invalid?: boolean;
   /** Describes the select with the hint and error elements. */
   describedBy?: string;
+  /**
+   * Removes the selection; set it for an optional secret. A Clear button then shows while a
+   * secret is selected.
+   */
+  onClear?: () => void;
 };
 
 /** Picker for a stored secret with an inline "Create secret" dialog, so the user stays in the wizard. */
@@ -38,6 +43,7 @@ export function SecretSelect({
   id,
   invalid,
   describedBy,
+  onClear,
 }: SecretSelectProps) {
   /** Query client that refreshes the secret list after an inline create. */
   const queryClient = useQueryClient();
@@ -70,6 +76,17 @@ export function SecretSelect({
           ))}
         </SelectContent>
       </Select>
+      {onClear && value ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={`Clear ${label}`}
+          onClick={onClear}
+        >
+          <X />
+        </Button>
+      ) : null}
       <Button
         type="button"
         variant="outline"

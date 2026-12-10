@@ -29,6 +29,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
 import { annotationChips } from "@/features/server-detail/annotation-chips";
 import { LogsTab } from "@/features/server-detail/logs-tab";
+import { SignInAction, usesOAuth } from "@/features/server-detail/sign-in";
 import { kindLabel } from "@/features/wizard/server-form";
 import { needsAttention, stateDisplay } from "@/lib/state-display";
 import { cn } from "@/lib/utils";
@@ -241,6 +242,7 @@ export function ServerInspector({ server, actions, onClose, className }: ServerI
 
       <div className="sb-scroll min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+          {usesOAuth(server) ? <SignInAction server={server} size="sm" /> : null}
           {server.enabled ? (
             <Button variant="outline" size="sm" onClick={() => void actions.stop(server)}>
               <Square />

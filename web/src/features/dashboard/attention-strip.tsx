@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronRight, CircleX, ShieldAlert } from "lucide-react"
 import type { ReactNode } from "react";
 import type { DockerStatus, Server, Settings } from "@/api/gen/signalbox";
 import { Button } from "@/components/ui/button";
+import { usesOAuth } from "@/features/server-detail/sign-in";
 import { needsAttention } from "@/lib/state-display";
 import { cn } from "@/lib/utils";
 
@@ -147,9 +148,12 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
         ) : null}
 
         {shown.map((server) => {
+          /** True when the fix is an OAuth sign-in, which the server Overview starts. */
+          const needsSignIn = server.status.state === "NeedsAuth" && usesOAuth(server);
           /** True when the fix is a secret or a configuration value. */
           const needsSecret =
-            server.status.state === "NeedsAuth" || server.status.state === "NeedsConfig";
+            !needsSignIn &&
+            (server.status.state === "NeedsAuth" || server.status.state === "NeedsConfig");
           /** True when the server is a remote server, which has no logs. */
           const remote = server.spec.kind === "remote";
           return (
@@ -162,6 +166,21 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
               detail={server.status.reason || undefined}
               actions={
                 <>
+                  {needsSignIn ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      render={
+                        <Link
+                          to="/servers/$serverId"
+                          params={{ serverId: server.id }}
+                          search={{ tab: "overview" }}
+                        />
+                      }
+                    >
+                      Sign in
+                    </Button>
+                  ) : null}
                   {needsSecret ? (
                     <Button
                       variant="outline"

@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Play, RotateCw, Square, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { ApiError } from "@/api/errors";
 import {
   getGetServerQueryOptions,
@@ -28,10 +28,11 @@ import { LogsTab } from "@/features/server-detail/logs-tab";
 import { OverviewTab } from "@/features/server-detail/overview-tab";
 import { PromptsTab, ResourcesTab } from "@/features/server-detail/prompts-resources-tabs";
 import { SettingsTab } from "@/features/server-detail/settings-tab";
+import { useSignInResult } from "@/features/server-detail/sign-in";
 import { ToolsTab } from "@/features/server-detail/tools-tab";
 import { ServerIcon } from "@/features/servers/server-icon";
 import { useServerActions } from "@/features/servers/use-server-actions";
-import { oneOf } from "@/routes/-search";
+import { oneOf, optional, text } from "@/routes/-search";
 
 /** Tabs of the server page in display order. */
 const TABS = [
@@ -44,9 +45,12 @@ const TABS = [
   { id: "settings", label: "Settings" },
 ] as const;
 
-/** Server detail route; the search parameter `tab` selects the open tab. */
+/**
+ * Server detail route; the search parameter `tab` selects the open tab. The sign-in callback adds
+ * `signin` and `message`, which the page shows once and removes.
+ */
 export const Route = createFileRoute("/_app/servers/$serverId")({
-  /** Search parameter `tab` defaults to Overview. */
+  /** Search parameter `tab` defaults to Overview; `signin` and `message` are optional. */
   validateSearch: (search: Record<string, unknown>) => ({
     tab:
       oneOf(search.tab, [
@@ -58,6 +62,10 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
         "activity",
         "settings",
       ]) ?? "overview",
+    ...optional({
+      signin: oneOf(search.signin, ["ok", "error"]),
+      message: text(search.message),
+    }),
   }),
   /**
    * Starts the server and the settings that the Overview tab reads.
@@ -80,10 +88,20 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
 function ServerPage() {
   /** Server ID from the path. */
   const { serverId } = Route.useParams();
-  /** Open tab from the search parameter. */
-  const { tab } = Route.useSearch();
+  /** Open tab and the sign-in outcome from the search parameters. */
+  const { tab, signin, message } = Route.useSearch();
   /** Navigation function for tab changes and the redirect after delete. */
   const navigate = useNavigate({ from: Route.fullPath });
+  /** Removes the sign-in outcome from the URL in place. */
+  const clearSignIn = useCallback(
+    () =>
+      void navigate({
+        search: (prev) => ({ ...prev, signin: undefined, message: undefined }),
+        replace: true,
+      }),
+    [navigate],
+  );
+  useSignInResult({ signin, message }, clearSignIn);
   /** Server with status; the live stream invalidates it when the server changes. */
   const server = useGetServer(serverId);
   /** Lifecycle actions shared with the Servers grid. */

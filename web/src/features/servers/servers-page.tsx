@@ -48,6 +48,7 @@ import {
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useSignInResult } from "@/features/server-detail/sign-in";
 import { AddServerWizard } from "@/features/wizard/add-server-wizard";
 import { KIND_FILTERS, kindLabel } from "@/features/wizard/server-form";
 import { formatLatency } from "@/lib/format";
@@ -252,6 +253,17 @@ export function ServersPage() {
       void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
     [navigate],
   );
+
+  /** Removes the sign-in outcome of an unknown or expired sign-in from the URL in place. */
+  const clearSignIn = useCallback(
+    () =>
+      void navigate({
+        search: (prev) => ({ ...prev, signin: undefined, message: undefined }),
+        replace: true,
+      }),
+    [navigate],
+  );
+  useSignInResult(search, clearSignIn);
 
   /**
    * Opens the inspector for a server, or closes it when it already shows that server. It reads the

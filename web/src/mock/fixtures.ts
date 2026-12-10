@@ -732,18 +732,24 @@ export function typicalInstall(now: number): MockSeed {
           kind: "remote",
           env: [],
           remote: {
-            url: "https://mcp.linear.app/sse",
-            transport: "sse",
+            url: "https://mcp.linear.app/mcp",
+            transport: "streamable-http",
             headers: [],
-            auth: { type: "bearer", secretId: "01JQ8M3S0GSECRETLINEAR0000" },
+            // A pre-registered OAuth client; the server waits for an admin sign-in.
+            auth: {
+              type: "oauth",
+              clientId: "signalbox-linear",
+              clientSecretId: "01JQ8M3S0GSECRETLINEAR0000",
+            },
           },
         },
         status: {
           state: "NeedsAuth",
-          reason: "upstream returned 401 Unauthorized; check the bearer token secret",
-          era: "legacy",
-          protocolVersion: LEGACY_VERSION,
+          reason: "Sign in required.",
+          era: "modern",
+          protocolVersion: MODERN_VERSION,
           changedAt: ago(42 * MINUTE),
+          oauth: { signedIn: false },
         },
         info: ["linear-mcp", "2.1.0", "Linear"],
         createdDaysAgo: 20,
@@ -1020,7 +1026,7 @@ export function typicalInstall(now: number): MockSeed {
   const secrets: MockSecret[] = [
     ["01JQ8M3S0GSECRETGITHUB0000", "GITHUB_TOKEN", 41],
     ["01JQ8M3S0GSECRETDBURL00000", "ANALYTICS_DATABASE_URL", 30],
-    ["01JQ8M3S0GSECRETLINEAR0000", "LINEAR_API_KEY", 20],
+    ["01JQ8M3S0GSECRETLINEAR0000", "LINEAR_CLIENT_SECRET", 20],
     ["01JQ8M3S0GSECRETSENTRY0000", "SENTRY_TOKEN", 9],
     ["01JQ8M3S0GSECRETOPENAI0000", "OPENAI_API_KEY", 3],
   ].map(([id, name, days]) => ({

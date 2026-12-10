@@ -611,6 +611,28 @@ function runtimeErrors(values: ServerFormValues): Record<string, string> {
   return errors;
 }
 
+/**
+ * Checks the OAuth rules of a remote server that the generated schema cannot express, at the
+ * field locations of the API: OAuth needs Auto or Streamable HTTP, and a client secret needs a
+ * client ID.
+ */
+function oauthErrors(values: ServerFormValues): Record<string, string> {
+  /** Messages under construction. */
+  const errors: Record<string, string> = {};
+  /** Remote source fields of the form. */
+  const remote = values.spec.remote;
+  if (values.spec.kind !== "remote" || remote.auth.type !== "oauth") {
+    return errors;
+  }
+  if (remote.transport === "sse") {
+    errors["spec.remote.transport"] = "OAuth requires Auto or Streamable HTTP.";
+  }
+  if (remote.auth.clientSecretId && remote.auth.clientId.trim() === "") {
+    errors["spec.remote.auth.clientId"] = "Enter the client ID of the client secret.";
+  }
+  return errors;
+}
+
 /** Required text fields of the selected kind that the generated schema leaves optional. */
 function requiredFields(values: ServerFormValues): [string, string][] {
   /** Spec fields of the form. */
@@ -659,7 +681,7 @@ export function validateStep(
     }
   }
   if (step === 2) {
-    Object.assign(errors, runtimeErrors(values));
+    Object.assign(errors, runtimeErrors(values), oauthErrors(values));
     /** Required field and its text. */
     for (const [field, text] of requiredFields(values)) {
       if (text.trim() === "" && !(field in errors)) {
