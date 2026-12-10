@@ -8,15 +8,14 @@ import {
 } from "@/api/gen/signalbox";
 import { ChangePasswordBody } from "@/api/gen/signalbox.zod";
 import { applyFieldErrors, reportSubmitError } from "@/api/submit-error";
-import { errorText, FieldShell } from "@/components/field-shell";
 import { FormActionBar } from "@/components/form-action-bar";
+import { PasswordField, SegmentedField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
-import { PasswordInput } from "@/components/password-input";
 import { FormRoot } from "@/components/submit-form";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import type { SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { zodCheck } from "@/lib/zod-check";
-import { InsetBlock, InsetField } from "./inset-rows";
+import { InsetBlock } from "./inset-rows";
 import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
 
 /** Client authentication mode options for the segmented control. */
@@ -48,7 +47,8 @@ function AuthModeForm({ settings }: SettingsFormProps) {
       <div className="sb-inset-group">
         <form.Field name="clientAuthMode">
           {(field) => (
-            <InsetField
+            <SegmentedField
+              field={field}
               id="security-auth-mode"
               label="Client authentication"
               hint={
@@ -56,19 +56,9 @@ function AuthModeForm({ settings }: SettingsFormProps) {
                   ? "Any client that reaches /mcp gets the Default profile."
                   : "Every request to /mcp requires a valid client bearer token."
               }
-            >
-              {(props) => (
-                <SegmentedControl
-                  id={props.id}
-                  aria-label="Client authentication"
-                  aria-describedby={props["aria-describedby"]}
-                  aria-invalid={props["aria-invalid"]}
-                  options={AUTH_MODES}
-                  value={field.state.value as "token" | "none"}
-                  onValueChange={field.handleChange}
-                />
-              )}
-            </InsetField>
+              inset
+              options={AUTH_MODES}
+            />
           )}
         </form.Field>
       </div>
@@ -120,22 +110,12 @@ function PasswordForm() {
             }}
           >
             {(field) => (
-              <FieldShell
+              <PasswordField
+                field={field}
                 id="password-current"
                 label="Current password"
-                error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
-              >
-                {(props) => (
-                  <PasswordInput
-                    {...props}
-                    name="currentPassword"
-                    autoComplete="current-password"
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.target.value)}
-                  />
-                )}
-              </FieldShell>
+                autoComplete="current-password"
+              />
             )}
           </form.Field>
         </InsetBlock>
@@ -147,23 +127,13 @@ function PasswordForm() {
             }}
           >
             {(field) => (
-              <FieldShell
+              <PasswordField
+                field={field}
                 id="password-new"
                 label="New password"
                 hint="Minimum 12 characters."
-                error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
-              >
-                {(props) => (
-                  <PasswordInput
-                    {...props}
-                    name="newPassword"
-                    autoComplete="new-password"
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.target.value)}
-                  />
-                )}
-              </FieldShell>
+                autoComplete="new-password"
+              />
             )}
           </form.Field>
         </InsetBlock>
@@ -179,22 +149,12 @@ function PasswordForm() {
             }}
           >
             {(field) => (
-              <FieldShell
+              <PasswordField
+                field={field}
                 id="password-confirm"
                 label="Confirm new password"
-                error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
-              >
-                {(props) => (
-                  <PasswordInput
-                    {...props}
-                    name="confirm"
-                    autoComplete="new-password"
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.target.value)}
-                  />
-                )}
-              </FieldShell>
+                autoComplete="new-password"
+              />
             )}
           </form.Field>
         </InsetBlock>

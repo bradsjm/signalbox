@@ -121,17 +121,9 @@ function SegmentedField<T extends string>({
   onChange,
 }: SegmentedFieldProps<T>) {
   return (
-    <FieldShell id={fieldId(name)} label={label} hint={hint} error={error}>
+    <FieldShell id={fieldId(name)} label={label} hint={hint} error={error} group>
       {(props) => (
-        <SegmentedControl
-          id={props.id}
-          aria-label={label}
-          aria-describedby={props["aria-describedby"]}
-          aria-invalid={props["aria-invalid"]}
-          options={options}
-          value={value}
-          onValueChange={onChange}
-        />
+        <SegmentedControl {...props} options={options} value={value} onValueChange={onChange} />
       )}
     </FieldShell>
   );

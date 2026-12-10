@@ -5,13 +5,12 @@ import { getExportConfigQueryOptions, useGetSettings } from "@/api/gen/signalbox
 import { reportFailure } from "@/api/submit-error";
 import { CopyButton } from "@/components/copy-button";
 import { FormActionBar } from "@/components/form-action-bar";
+import { SwitchField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
 import { FormRoot } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { ImportDialog } from "./import-dialog";
-import { InsetField } from "./inset-rows";
 import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
 
 /** Props of `ActionRow`. */
@@ -137,39 +136,23 @@ function DataForm({ settings }: SettingsFormProps) {
       <div className="sb-inset-group">
         <form.Field name="payloadCapture">
           {(field) => (
-            <InsetField
+            <SwitchField
+              field={field}
               id="data-payload-capture"
               label="Payload capture"
               hint="Stores tool arguments and results in the database. Profiles with Signalbox tools can read them."
-            >
-              {(props) => (
-                <Switch
-                  {...props}
-                  data-testid="payload-capture"
-                  name="payloadCapture"
-                  checked={field.state.value}
-                  onCheckedChange={field.handleChange}
-                />
-              )}
-            </InsetField>
+              data-testid="payload-capture"
+            />
           )}
         </form.Field>
         <form.Field name="metricsEnabled">
           {(field) => (
-            <InsetField
+            <SwitchField
+              field={field}
               id="data-metrics-enabled"
               label="Prometheus metrics"
               hint="Serves metrics at /metrics without authentication."
-            >
-              {(props) => (
-                <Switch
-                  {...props}
-                  name="metricsEnabled"
-                  checked={field.state.value}
-                  onCheckedChange={field.handleChange}
-                />
-              )}
-            </InsetField>
+            />
           )}
         </form.Field>
         {settings.metricsEnabled && (

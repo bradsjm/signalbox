@@ -9,17 +9,14 @@ import {
   updateSettingsBodyDefaultCallTimeoutMsMax,
   updateSettingsBodyDefaultCallTimeoutMsMin,
 } from "@/api/gen/signalbox.zod";
-import { errorText, FieldShell } from "@/components/field-shell";
 import { FormActionBar } from "@/components/form-action-bar";
+import { SegmentedField, StepperField, TextareaField, TextField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
 import { FormRoot } from "@/components/submit-form";
-import { Input } from "@/components/ui/input";
-import { NumberStepper } from "@/components/ui/number-field";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import type { SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { zodCheck } from "@/lib/zod-check";
-import { InsetBlock, InsetField } from "./inset-rows";
+import { InsetBlock } from "./inset-rows";
 import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
 
 /** Segmented options for the exposed tool-name separator. */
@@ -135,105 +132,61 @@ function GeneralForm({ settings }: SettingsFormProps) {
             }}
           >
             {(field) => (
-              <FieldShell
+              <TextField
+                field={field}
                 id="general-public-url"
                 label="Public URL"
-                error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
-              >
-                {(props) => (
-                  <Input
-                    {...props}
-                    name="publicURL"
-                    type="url"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.target.value)}
-                  />
-                )}
-              </FieldShell>
+                type="url"
+                autoCapitalize="none"
+                spellCheck={false}
+              />
             )}
           </form.Field>
         </InsetBlock>
         <form.Field name="toolSeparator">
           {(field) => (
-            <InsetField
+            <SegmentedField
+              field={field}
               id="general-separator"
               label="Tool name separator"
               hint="Changes every exposed tool name. Connected clients get the new names after they reconnect."
-              error={errorText(field.state.meta.errors)}
-            >
-              {(props) => (
-                <SegmentedControl
-                  id={props.id}
-                  aria-label="Tool name separator"
-                  aria-describedby={props["aria-describedby"]}
-                  aria-invalid={props["aria-invalid"]}
-                  options={SEPARATOR_OPTIONS}
-                  value={field.state.value as "__" | "-"}
-                  onValueChange={field.handleChange}
-                />
-              )}
-            </InsetField>
+              inset
+              options={SEPARATOR_OPTIONS}
+            />
           )}
         </form.Field>
         <InsetBlock>
           <form.Field name="extraAllowedHosts">
             {(field) => (
-              <FieldShell
+              <TextareaField
+                field={field}
                 id="general-hosts"
                 label="Extra allowed hosts"
                 hint="Host names or IP addresses that may serve the UI and the API, without scheme or port."
-                error={errorText(field.state.meta.errors)}
-              >
-                {(props) => (
-                  <Textarea
-                    {...props}
-                    name="extraAllowedHosts"
-                    rows={4}
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    className="font-mono"
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.target.value)}
-                  />
-                )}
-              </FieldShell>
+                optional
+                rows={4}
+                autoCapitalize="none"
+                spellCheck={false}
+                className="font-mono"
+              />
             )}
           </form.Field>
         </InsetBlock>
         <form.Field name="timeoutSeconds" validators={{ onChange: checkSeconds }}>
           {(field) => (
-            <InsetField
+            <StepperField
+              field={field}
               id="general-timeout"
               label="Default call timeout"
               hint="Applies to servers without their own call timeout."
-              error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
-            >
-              {(props) => (
-                <NumberStepper
-                  id={props.id}
-                  aria-invalid={props["aria-invalid"]}
-                  aria-describedby={props["aria-describedby"]}
-                  min={MIN_SECONDS}
-                  max={MAX_SECONDS}
-                  step={1}
-                  largeStep={10}
-                  format={SECONDS_FORMAT}
-                  unit="s"
-                  value={
-                    field.state.value.trim() === ""
-                      ? null
-                      : Number.isFinite(Number(field.state.value))
-                        ? Number(field.state.value)
-                        : null
-                  }
-                  onValueChange={(next) => field.handleChange(next === null ? "" : String(next))}
-                />
-              )}
-            </InsetField>
+              inset
+              min={MIN_SECONDS}
+              max={MAX_SECONDS}
+              step={1}
+              largeStep={10}
+              format={SECONDS_FORMAT}
+              unit="s"
+            />
           )}
         </form.Field>
       </div>
