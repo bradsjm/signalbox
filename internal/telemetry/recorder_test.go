@@ -22,6 +22,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -281,6 +282,16 @@ func TestRecorder_PayloadStoredCappedOrEmpty(t *testing.T) {
 	svc.Record(Call{Started: started, ID: "argsonly", Name: "t", Arguments: json.RawMessage(`{"a":1}`)})
 	svc.Record(Call{Started: started, ID: "big", Name: "t",
 		Arguments: json.RawMessage(`{"a":1}`), Result: json.RawMessage(big)})
+	// flags holds the live hasPayload flag of each recorded call by ID.
+	flags := map[string]bool{}
+	svc.live.mu.Lock()
+	for _, c := range svc.live.pending {
+		flags[c.ID] = c.HasPayload
+	}
+	svc.live.mu.Unlock()
+	if want := map[string]bool{"off": false, "small": true, "argsonly": true, "big": true}; !reflect.DeepEqual(flags, want) {
+		t.Errorf("live hasPayload = %v, want %v", flags, want)
+	}
 	if err := svc.Close(ctx); err != nil {
 		t.Fatal(err)
 	}

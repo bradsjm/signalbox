@@ -71,6 +71,9 @@ type Call struct {
 	Arguments json.RawMessage
 	// Result is the raw JSON result or error object; nil when capture is off.
 	Result json.RawMessage
+	// payload is the capped stored payload text that Record builds before the
+	// call enters the queue, so the queue never holds a full upstream result.
+	payload string
 }
 
 // Tickers holds the time sources of Run; a nil channel gets a real ticker.
@@ -163,6 +166,9 @@ func (s *Service) Record(c Call) {
 	if c.ID == "" {
 		c.ID = ulid.Make().String()
 	}
+	// The cap applies here, before the queue, so queued calls stay small.
+	c.payload = payloadText(c.Arguments, c.Result)
+	c.Arguments, c.Result = nil, nil
 	s.live.recordCall(c)
 	select {
 	case s.queue <- c:
@@ -344,7 +350,7 @@ func (s *Service) flushLocked(ctx context.Context) {
 			DurationMs: c.Duration.Milliseconds(), ClientID: c.ClientID,
 			AgentName: c.AgentName, AgentVersion: c.AgentVersion, Era: c.Era,
 			ServerID: c.ServerID, Kind: c.Kind, Name: c.Name,
-			Outcome: c.Outcome, Error: c.Error, Payload: payloadText(c.Arguments, c.Result),
+			Outcome: c.Outcome, Error: c.Error, Payload: c.payload,
 		}
 	}
 	// n is the batch size for the hook and the drop count.

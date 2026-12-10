@@ -510,7 +510,7 @@ func (l *live) recordCall(c Call) {
 			ClientID: c.ClientID, AgentName: c.AgentName, AgentVersion: c.AgentVersion,
 			Era: c.Era, ServerID: c.ServerID, Kind: c.Kind,
 			Name: c.Name, Outcome: c.Outcome, Error: c.Error,
-			HasPayload: len(c.Arguments) > 0 || len(c.Result) > 0,
+			HasPayload: c.payload != "",
 		})
 	} else {
 		l.truncated = true
