@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Equal, FileUp, Loader, Pencil, Plus } from "lucide-react";
-import { type FormEvent, type ReactNode, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, errorMessage } from "@/api/errors";
 import {
@@ -80,11 +80,6 @@ function problemErrors(error: unknown): ConfigImportError[] | undefined {
   }));
 }
 
-/** Returns "1 error" or "N errors". */
-function errorCount(count: number): string {
-  return count === 1 ? "1 error" : `${count} errors`;
-}
-
 /** File that the user chose, with its parsed content. */
 type ChosenFile = {
   /** File name, shown next to the Choose file button. */
@@ -140,6 +135,20 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
       : preview.error && !schemaErrors
         ? `Check failed. ${errorMessage(preview.error)}`
         : undefined;
+
+  // While the dialog is open, a file dragged anywhere may drop: on the popup it is chosen, and
+  // elsewhere nothing happens, so the browser does not open the file in place of the app.
+  useEffect(() => {
+    /** Cancels the browser default of a file drag; other drags keep their default. */
+    const keep = (event: DragEvent) =>
+      event.dataTransfer?.types.includes("Files") && event.preventDefault();
+    window.addEventListener("dragover", keep);
+    window.addEventListener("drop", keep);
+    return () => {
+      window.removeEventListener("dragover", keep);
+      window.removeEventListener("drop", keep);
+    };
+  }, []);
 
   /** Asks the gateway for the preview of a document; a new check replaces a running one. */
   const check = (document: unknown) => {
@@ -223,7 +232,9 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
   const createsClient = (result?.clients ?? []).some((item) => item.action === "create");
   /** Status line after a check: the error count, the item counts, and the values still needed. */
   const status = [
-    errorRows.length > 0 ? `${errorCount(errorRows.length)}.` : "",
+    errorRows.length > 0
+      ? `${errorRows.length} ${errorRows.length === 1 ? "error" : "errors"}.`
+      : "",
     counts
       ? `${counts.create} to create, ${counts.update} to update, ${counts.unchanged} unchanged.`
       : "",
@@ -236,12 +247,6 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         className="sm:max-w-xl"
-        onDragOver={(event) => {
-          // A file dragged over the dialog may drop; other drags keep their default.
-          if (event.dataTransfer.types.includes("Files")) {
-            event.preventDefault();
-          }
-        }}
         onDrop={(event) => {
           /** Dropped file; a drop without a file keeps its default. */
           const dropped = event.dataTransfer.files[0];

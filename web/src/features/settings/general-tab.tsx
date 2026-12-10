@@ -84,7 +84,7 @@ function errorField(key: string, message: string): [string, string] {
     return ["timeoutSeconds", message];
   }
   if (key.startsWith("extraAllowedHosts[")) {
-    return ["extraAllowedHosts", `Line ${Number(key.slice(18, -1)) + 1}: ${message}`];
+    return ["extraAllowedHosts", `Line ${Number(key.replace(/\D/g, "")) + 1}: ${message}`];
   }
   return [key, message];
 }

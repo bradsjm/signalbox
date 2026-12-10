@@ -132,8 +132,12 @@ export function RegistryDialog({
                 spellCheck={false}
                 className="font-mono"
                 onPaste={(event) => {
-                  event.preventDefault();
-                  field.handleChange(registryHost(event.clipboardData.getData("text")));
+                  /** Pasted text; only an image reference or a URL replaces the field. */
+                  const text = event.clipboardData.getData("text");
+                  if (text.includes("/")) {
+                    event.preventDefault();
+                    field.handleChange(registryHost(text));
+                  }
                 }}
               />
             )}

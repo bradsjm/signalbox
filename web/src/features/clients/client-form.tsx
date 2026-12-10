@@ -101,50 +101,46 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
         <Row>
           <form.Field name="profileId">
             {(field) => (
-              <ControlField
-                field={field}
-                id="client-profile"
-                label="Profile"
-                hint={
-                  onCancel ? undefined : (
-                    <Link
-                      to="/profiles/$profileId"
-                      params={{ profileId: field.state.value }}
-                      className="text-link hover:underline"
-                    >
-                      Edit profile
-                    </Link>
-                  )
-                }
-              >
+              <ControlField field={field} id="client-profile" label="Profile">
                 {(control) => (
-                  <Select
-                    name={field.name}
-                    value={field.state.value}
-                    onValueChange={field.handleChange}
-                    items={Object.fromEntries(profiles.data?.map((p) => [p.id, p.name]) ?? [])}
-                  >
-                    <SelectTrigger
-                      {...control}
-                      aria-required
-                      className="w-64"
-                      onBlur={field.handleBlur}
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <Select
+                      name={field.name}
+                      value={field.state.value}
+                      onValueChange={field.handleChange}
+                      items={Object.fromEntries(profiles.data?.map((p) => [p.id, p.name]) ?? [])}
                     >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {profiles.data?.map((profile) => (
-                        <SelectItem key={profile.id} value={profile.id}>
-                          <span className="grid">
-                            {profile.name}
-                            <span className="text-xs text-muted-foreground empty:hidden">
-                              {profile.description}
+                      <SelectTrigger
+                        {...control}
+                        aria-required
+                        className="w-64"
+                        onBlur={field.handleBlur}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {profiles.data?.map((profile) => (
+                          <SelectItem key={profile.id} value={profile.id}>
+                            <span className="grid">
+                              {profile.name}
+                              <span className="text-xs text-muted-foreground empty:hidden">
+                                {profile.description}
+                              </span>
                             </span>
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {onCancel ? null : (
+                      <Link
+                        to="/profiles/$profileId"
+                        params={{ profileId: field.state.value }}
+                        className="text-sm text-link hover:underline"
+                      >
+                        Edit profile
+                      </Link>
+                    )}
+                  </span>
                 )}
               </ControlField>
             )}

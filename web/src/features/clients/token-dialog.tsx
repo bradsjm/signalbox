@@ -34,8 +34,8 @@ type TokenDialogProps = {
  * Connect panel with the token written into the snippets. The token lives only in the props of
  * this dialog, never in the query cache. A status line changes from waiting to connected when the
  * live stream shows a request from the client that is newer than the one known at open time.
- * An outside click does nothing, and a close before any copy in the dialog (the token field, the
- * Copy button, or a snippet) asks first, because a lost token means a rotation.
+ * An outside click does nothing, and a close before a copy from the token field or its Copy button
+ * asks first, because a lost token means a rotation.
  */
 export function TokenDialog({ clientId, token, onClose, finalFocus }: TokenDialogProps) {
   /** Live facts of the client. */
@@ -57,7 +57,7 @@ export function TokenDialog({ clientId, token, onClose, finalFocus }: TokenDialo
   }, [baselineMs, status, lastSeenMs]);
   /** True once a request arrived after the baseline. */
   const connected = live !== undefined && baselineMs !== null && lastSeenMs > baselineMs;
-  /** True after the first copy inside the dialog. */
+  /** True after the first copy from the token field or its Copy button. */
   const [copied, setCopied] = useState(false);
   /** Close guard that asks before the admin leaves without a copy of the token. */
   const guard = useDiscardGuard({
@@ -69,18 +69,14 @@ export function TokenDialog({ clientId, token, onClose, finalFocus }: TokenDialo
   });
   return (
     <Dialog open {...guard.rootProps}>
-      <DialogContent
-        className="max-h-[90svh] overflow-y-auto sm:max-w-2xl"
-        finalFocus={finalFocus}
-        onCopy={() => setCopied(true)}
-      >
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>Client token</DialogTitle>
           <DialogDescription>Copy the token now. It is not shown again.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-1.5">
           <Label htmlFor="client-token">Token</Label>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" onCopy={() => setCopied(true)}>
             <Input
               id="client-token"
               readOnly
