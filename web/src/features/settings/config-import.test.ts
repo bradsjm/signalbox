@@ -1,11 +1,11 @@
 /**
  * Contract: the import dialog shows each API validation error with the document item that it is
  * about (kind, name from the document, field path), and shows the preview lists in the order
- * Servers, Profiles, Clients, Registry credentials, Secrets without empty lists, with action
- * counts over all lists for the success toast.
+ * Servers, Profiles, Clients, Registry credentials, Secrets without empty lists, each with its
+ * created, then updated, then unchanged items, with action counts over all lists for the toast.
  * Defect: an error names the wrong item (index off by one, wrong name field, a secret name with a
  * dot or space cut short), a settings or file error looks like an item error, a list is shown in
- * the wrong order or empty, or the counts skip a list.
+ * the wrong order or empty, unchanged items come before changes, or the counts skip a list.
  * No stronger test covers this: the Go tests check the locations that the API returns, not how
  * the UI maps them to items; the e2e import step has no validation errors.
  */
@@ -101,11 +101,13 @@ describe("previewGroups and actionCounts", () => {
     errors: null,
   };
 
-  it("lists the non-empty lists in display order", () => {
-    expect(previewGroups(preview).map((group) => [group.key, group.items.length])).toEqual([
-      ["servers", 3],
-      ["clients", 1],
-      ["secrets", 2],
+  it("lists the non-empty lists in display order, each with its changes first", () => {
+    expect(
+      previewGroups(preview).map((group) => [group.key, group.items.map((item) => item.name)]),
+    ).toEqual([
+      ["servers", ["gamma", "alpha", "beta"]],
+      ["clients", ["ci"]],
+      ["secrets", ["new", "api token"]],
     ]);
   });
 

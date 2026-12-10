@@ -15,15 +15,19 @@ export type ImportGroupKey = (typeof IMPORT_GROUPS)[number];
 export type ImportGroup = {
   /** Key of the list in the preview and in the configuration document. */
   key: ImportGroupKey;
-  /** Items of the list in the order of the preview. */
+  /** Items of the list: the created items, then the updated, then the unchanged ones. */
   items: ConfigImportItem[];
 };
 
-/** Returns the non-empty item lists of a preview in display order. */
+/** Display rank of each import action: the changes first. */
+const ACTION_RANK: Record<ConfigImportItemAction, number> = { create: 0, update: 1, unchanged: 2 };
+
+/** Returns the non-empty item lists of a preview in display order, each with its changes first. */
 export function previewGroups(preview: ConfigImportPreview): ImportGroup[] {
-  return IMPORT_GROUPS.map((key) => ({ key, items: preview[key] ?? [] })).filter(
-    (group) => group.items.length > 0,
-  );
+  return IMPORT_GROUPS.map((key) => ({
+    key,
+    items: (preview[key] ?? []).toSorted((a, b) => ACTION_RANK[a.action] - ACTION_RANK[b.action]),
+  })).filter((group) => group.items.length > 0);
 }
 
 /** Returns the number of items for each action over all item lists of a preview. */

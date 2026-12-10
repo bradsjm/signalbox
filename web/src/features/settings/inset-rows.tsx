@@ -1,4 +1,18 @@
-import type { ReactNode } from "react";
+import { TriangleAlert } from "lucide-react";
+import type { PropsWithChildren, ReactNode } from "react";
+
+/**
+ * Caution line of the Advice Is Amber Rule: a 14px warning triangle and the text in the warning
+ * tone. It is a span, so it also fits in the hint paragraph of a field.
+ */
+export function CautionLine({ children }: PropsWithChildren) {
+  return (
+    <span className="flex items-start gap-1.5 text-xs text-warning">
+      <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+      <span>{children}</span>
+    </span>
+  );
+}
 
 /** Props of `InsetBlock`. */
 type InsetBlockProps = {

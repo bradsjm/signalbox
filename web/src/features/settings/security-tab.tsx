@@ -1,28 +1,39 @@
 import { useForm } from "@tanstack/react-form";
 import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
-import {
-  type SettingsPatchClientAuthMode,
-  useChangePassword,
-  useGetSettings,
-} from "@/api/gen/signalbox";
-import { ChangePasswordBody } from "@/api/gen/signalbox.zod";
+import { type SettingsPatchClientAuthMode, useChangePassword } from "@/api/gen/signalbox";
+import { ChangePasswordBody, changePasswordBodyNewPasswordMin } from "@/api/gen/signalbox.zod";
 import { applyFieldErrors, reportSubmitError } from "@/api/submit-error";
 import { FormActionBar } from "@/components/form-action-bar";
 import { PasswordField, SegmentedField } from "@/components/form-fields";
-import { LoadError } from "@/components/load-error";
 import { FormRoot } from "@/components/submit-form";
 import type { SegmentedOption } from "@/components/ui/segmented-control";
-import { Skeleton } from "@/components/ui/skeleton";
 import { zodCheck } from "@/lib/zod-check";
-import { InsetBlock } from "./inset-rows";
-import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
+import { CautionLine, InsetBlock } from "./inset-rows";
+import { type SettingsFormProps, SettingsGate, useSaveSettings } from "./use-save-settings";
 
 /** Client authentication mode options for the segmented control. */
 const AUTH_MODES: SegmentedOption<"token" | "none">[] = [
   { value: "token", label: "Bearer token" },
   { value: "none", label: "None" },
 ];
+
+/**
+ * Returns the hint of a new password field: the minimum length, or the typed count while the
+ * password is shorter. The hint is no live region, so the count is not announced while typing.
+ */
+export function passwordHint(password: string, min: number): string {
+  return password.length > 0 && password.length < min
+    ? `${password.length} of ${min} characters.`
+    : `Minimum ${min} characters.`;
+}
+
+/** Hidden user name of the admin account, so password managers store the password under it. */
+export function AdminUsername() {
+  return (
+    <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
+  );
+}
 
 /** Client authentication form: one segmented control in an inset row, then the save bar. */
 function AuthModeForm({ settings }: SettingsFormProps) {
@@ -52,9 +63,11 @@ function AuthModeForm({ settings }: SettingsFormProps) {
               id="security-auth-mode"
               label="Client authentication"
               hint={
-                field.state.value === "none"
-                  ? "Any client that reaches /mcp gets the Default profile."
-                  : "Every request to /mcp requires a valid client bearer token."
+                field.state.value === "none" ? (
+                  <CautionLine>Any client that reaches /mcp gets the Default profile.</CautionLine>
+                ) : (
+                  "Every request to /mcp requires a valid client bearer token."
+                )
               }
               inset
               options={AUTH_MODES}
@@ -101,6 +114,7 @@ function PasswordForm() {
       <h2 id="change-password-heading" className="sb-heading px-1">
         Change password
       </h2>
+      <AdminUsername />
       <div className="sb-inset-group">
         <InsetBlock>
           <form.Field
@@ -115,6 +129,7 @@ function PasswordForm() {
                 id="password-current"
                 label="Current password"
                 autoComplete="current-password"
+                required
               />
             )}
           </form.Field>
@@ -131,8 +146,9 @@ function PasswordForm() {
                 field={field}
                 id="password-new"
                 label="New password"
-                hint="Minimum 12 characters."
+                hint={passwordHint(field.state.value, changePasswordBodyNewPasswordMin)}
                 autoComplete="new-password"
+                required
               />
             )}
           </form.Field>
@@ -154,6 +170,7 @@ function PasswordForm() {
                 id="password-confirm"
                 label="Confirm new password"
                 autoComplete="new-password"
+                required
               />
             )}
           </form.Field>
@@ -166,17 +183,11 @@ function PasswordForm() {
 
 /** Security tab: client authentication mode and the admin password form. */
 export function SecurityTab() {
-  /** Current settings. */
-  const settings = useGetSettings();
   return (
     <div className="grid gap-8">
-      {settings.data ? (
-        <AuthModeForm settings={settings.data} />
-      ) : settings.isError ? (
-        <LoadError queries={[settings]} className="max-w-2xl" />
-      ) : (
-        <Skeleton className="h-32 max-w-2xl" />
-      )}
+      <SettingsGate skeletonClassName="h-32">
+        {(settings) => <AuthModeForm settings={settings} />}
+      </SettingsGate>
       <PasswordForm />
     </div>
   );

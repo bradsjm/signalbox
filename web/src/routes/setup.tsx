@@ -2,11 +2,12 @@ import { useForm } from "@tanstack/react-form";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { ApiError } from "@/api/errors";
 import { getSetupStatus, useLogin, useSetup } from "@/api/gen/signalbox";
-import { SetupBody } from "@/api/gen/signalbox.zod";
+import { SetupBody, setupBodyPasswordMin } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { AuthCard } from "@/components/auth-card";
 import { PasswordField, TextField } from "@/components/form-fields";
 import { FormRoot, SubmitButton } from "@/components/submit-form";
+import { AdminUsername, passwordHint } from "@/features/settings/security-tab";
 import { zodCheck } from "@/lib/zod-check";
 
 /** Message that a public URL with the wrong format shows. */
@@ -55,6 +56,7 @@ function SetupPage() {
   return (
     <AuthCard title="Set up">
       <FormRoot form={form} className="grid gap-4">
+        <AdminUsername />
         <form.Field
           name="password"
           validators={{
@@ -66,8 +68,9 @@ function SetupPage() {
               field={field}
               id="setup-password"
               label="Admin password"
-              hint="Minimum 12 characters."
+              hint={passwordHint(field.state.value, setupBodyPasswordMin)}
               autoComplete="new-password"
+              required
             />
           )}
         </form.Field>
@@ -87,6 +90,7 @@ function SetupPage() {
               id="setup-confirm"
               label="Confirm password"
               autoComplete="new-password"
+              required
             />
           )}
         </form.Field>
@@ -103,7 +107,7 @@ function SetupPage() {
               label="Public URL"
               hint="Clients connect to this address. Changing it later updates the setup snippets."
               type="url"
-              autoComplete="url"
+              autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
             />

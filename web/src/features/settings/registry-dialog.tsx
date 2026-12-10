@@ -1,5 +1,9 @@
 import { useForm } from "@tanstack/react-form";
-import type { RegistryCredentialBody } from "@/api/gen/signalbox";
+import {
+  type RegistryCredentialBody,
+  useListRegistryCredentials,
+  useListServers,
+} from "@/api/gen/signalbox";
 import { CreateRegistryCredentialBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { ControlField, TextField } from "@/components/form-fields";
@@ -14,6 +18,23 @@ import {
 } from "@/components/ui/dialog";
 import { SecretSelect } from "@/features/wizard/secret-select";
 import { zodCheck } from "@/lib/zod-check";
+
+/** Registries that many images come from; the Registry field suggests them. */
+const KNOWN_REGISTRIES = "docker.io ghcr.io quay.io registry.gitlab.com public.ecr.aws".split(" ");
+
+/**
+ * Returns the lower-case registry host of an image reference, a URL, or a host:
+ * "https://ghcr.io/org/img:tag" and "ghcr.io/org/img" give "ghcr.io". A first path part without a
+ * dot, a port, or "localhost" is a Docker Hub namespace, so "library/node" gives "docker.io".
+ */
+function registryHost(text: string): string {
+  /** First path part and the parts after it, without the scheme. */
+  const [first = "", ...path] = text
+    .trim()
+    .replace(/^\w+:\/\//, "")
+    .split("/");
+  return path.length === 0 || /[.:]|^localhost$/i.test(first) ? first.toLowerCase() : "docker.io";
+}
 
 /** Message for a registry host that does not match the API pattern. */
 const REGISTRY_FORMAT = "Use lowercase letters, digits, dots, and hyphens, then an optional port.";
@@ -47,8 +68,10 @@ type RegistryDialogProps = {
 
 /**
  * Dialog with the registry host, the user name, and the secret that holds the password, for adding
- * and editing a registry credential. The password is picked from the stored secrets, so the dialog
- * never shows or sends a password; "Create secret" adds one without leaving the dialog.
+ * and editing a registry credential. The Registry field suggests the known registries and the
+ * registries of container server images that have no credential yet; it lowercases what the admin
+ * types and turns a pasted image reference or URL into its host. The password is picked from the
+ * stored secrets, so the dialog never shows or sends a password.
  */
 export function RegistryDialog({
   title,
@@ -57,6 +80,19 @@ export function RegistryDialog({
   onSubmit,
   onClose,
 }: RegistryDialogProps) {
+  /** Servers, for the registries of their container images. */
+  const servers = useListServers();
+  /** Stored credentials, whose registries the suggestions leave out. */
+  const credentials = useListRegistryCredentials();
+  /** Suggested registries: the known ones and those of container images, less the credentials. */
+  const suggestions = [
+    ...new Set([
+      ...KNOWN_REGISTRIES,
+      ...(servers.data ?? []).flatMap(({ spec }) =>
+        spec.container?.image.includes("/") ? [registryHost(spec.container.image)] : [],
+      ),
+    ]),
+  ].filter((host) => !credentials.data?.some((credential) => credential.registry === host));
   /** Form state with the three credential fields. */
   const form = useForm({
     defaultValues: initial,
@@ -76,19 +112,37 @@ export function RegistryDialog({
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <FormRoot form={form} className="grid gap-4">
-          <form.Field name="registry" validators={{ onChange: checkRegistry }}>
+          <form.Field
+            name="registry"
+            validators={{ onChange: checkRegistry }}
+            listeners={{
+              onChange: ({ value, fieldApi }) =>
+                fieldApi.setValue(value.toLowerCase(), { dontRunListeners: true }),
+            }}
+          >
             {(field) => (
               <TextField
                 field={field}
                 id="registry-host"
                 label="Registry"
                 hint="Host name with an optional port, for example ghcr.io. Docker Hub images use docker.io."
+                list="registry-suggestions"
                 autoCapitalize="none"
                 autoComplete="off"
                 spellCheck={false}
+                className="font-mono"
+                onPaste={(event) => {
+                  event.preventDefault();
+                  field.handleChange(registryHost(event.clipboardData.getData("text")));
+                }}
               />
             )}
           </form.Field>
+          <datalist id="registry-suggestions">
+            {suggestions.map((host) => (
+              <option key={host} value={host} />
+            ))}
+          </datalist>
           <form.Field name="username" validators={{ onChange: checkUsername }}>
             {(field) => (
               <TextField

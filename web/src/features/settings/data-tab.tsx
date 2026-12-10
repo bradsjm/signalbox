@@ -1,46 +1,23 @@
 import { useForm } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
-import { getExportConfigQueryOptions, useGetSettings } from "@/api/gen/signalbox";
+import { useState } from "react";
+import { getExportConfigQueryOptions } from "@/api/gen/signalbox";
 import { reportFailure } from "@/api/submit-error";
 import { CopyButton } from "@/components/copy-button";
+import { InsetField } from "@/components/field-shell";
 import { FormActionBar } from "@/components/form-action-bar";
 import { SwitchField } from "@/components/form-fields";
-import { LoadError } from "@/components/load-error";
 import { FormRoot } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { ImportDialog } from "./import-dialog";
-import { type SettingsFormProps, useSaveSettings } from "./use-save-settings";
-
-/** Props of `ActionRow`. */
-type ActionRowProps = {
-  /** Row label. */
-  label: string;
-  /** Help text under the label. */
-  hint?: string;
-  /** Button or other control on the right. */
-  children: ReactNode;
-};
-
-/** Settings row with a label, an optional hint, and an action button on the right. */
-function ActionRow({ label, hint, children }: ActionRowProps) {
-  return (
-    <div className="sb-inset-row flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
-      <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
-        <p className="text-sm font-medium">{label}</p>
-        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
+import { type SettingsFormProps, SettingsGate, useSaveSettings } from "./use-save-settings";
 
 /**
- * Export and import rows: Export downloads the configuration document as a JSON file, and Import
- * opens the import dialog.
+ * Configuration group, outside the save form because its buttons act at once: Export downloads
+ * the configuration document as a JSON file, Import opens the import dialog, and the backup note.
+ * Each row label names its button.
  */
-function ConfigRows() {
+function ConfigSection() {
   /** Query client that runs the export request, so a lost session leads to the login page. */
   const queryClient = useQueryClient();
   /** True while the export request runs. */
@@ -75,42 +52,58 @@ function ConfigRows() {
     }
   };
   return (
-    <>
-      <ActionRow
-        label="Export configuration"
-        hint="Secret values and client tokens are not included."
-      >
-        <Button
-          type="button"
-          variant="outline"
-          aria-label="Export configuration"
-          data-testid="export-config"
-          disabled={exporting}
-          onClick={() => void download()}
+    <section aria-labelledby="data-config-heading" className="grid max-w-2xl gap-2">
+      <h2 id="data-config-heading" className="sb-heading px-1">
+        Configuration
+      </h2>
+      <div className="sb-inset-group">
+        <InsetField
+          id="data-export"
+          label="Export configuration"
+          hint="Secret values and client tokens are not included."
+          group
         >
-          Export
-        </Button>
-      </ActionRow>
-      <ActionRow label="Import configuration">
-        <Button
-          type="button"
-          variant="outline"
-          aria-label="Import configuration"
-          data-testid="import-config"
-          onClick={() => setImporting(true)}
-        >
-          Import
-        </Button>
-      </ActionRow>
+          {(link) => (
+            <Button
+              {...link}
+              type="button"
+              variant="outline"
+              data-testid="export-config"
+              busy={exporting}
+              onClick={() => void download()}
+            >
+              Export
+            </Button>
+          )}
+        </InsetField>
+        <InsetField id="data-import" label="Import configuration" group>
+          {(link) => (
+            <Button
+              {...link}
+              type="button"
+              variant="outline"
+              data-testid="import-config"
+              onClick={() => setImporting(true)}
+            >
+              Import
+            </Button>
+          )}
+        </InsetField>
+        <div className="sb-inset-row grid gap-0.5 px-4 py-3">
+          <p className="text-sm font-medium">Backup</p>
+          <p className="text-xs text-muted-foreground">
+            Copy the /data volume. Keep SIGNALBOX_MASTER_KEY in a separate place.
+          </p>
+        </div>
+      </div>
       {importing ? <ImportDialog onClose={() => setImporting(false)} /> : null}
-    </>
+    </section>
   );
 }
 
 /**
- * Data form: the payload capture and Prometheus metrics switches, the metrics endpoint while
- * metrics are on, the configuration export and import rows, and the backup row in one inset
- * group, then the save bar. Export and Import act at once; the save bar saves only the switches.
+ * Data form: the payload capture and Prometheus metrics switches and the metrics endpoint while
+ * metrics are on, then the save bar.
  */
 function DataForm({ settings }: SettingsFormProps) {
   /** Save function of the settings update. */
@@ -164,29 +157,20 @@ function DataForm({ settings }: SettingsFormProps) {
             </span>
           </div>
         )}
-        <ConfigRows />
-        <div className="sb-inset-row grid gap-0.5 px-4 py-3">
-          <p className="text-sm font-medium">Backup</p>
-          <p className="text-xs text-muted-foreground">
-            Copy the /data volume. Keep SIGNALBOX_MASTER_KEY in a separate place.
-          </p>
-        </div>
       </div>
       <FormActionBar form={form} />
     </FormRoot>
   );
 }
 
-/** Data tab: loads the settings and renders the data form. */
+/** Data tab: the data form once the settings load, then the configuration group. */
 export function DataTab() {
-  /** Current settings. */
-  const settings = useGetSettings();
-  if (!settings.data) {
-    return settings.isError ? (
-      <LoadError queries={[settings]} className="max-w-2xl" />
-    ) : (
-      <Skeleton className="h-32 max-w-2xl" />
-    );
-  }
-  return <DataForm settings={settings.data} />;
+  return (
+    <div className="grid gap-8">
+      <SettingsGate skeletonClassName="h-32">
+        {(settings) => <DataForm settings={settings} />}
+      </SettingsGate>
+      <ConfigSection />
+    </div>
+  );
 }

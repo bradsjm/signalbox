@@ -7,6 +7,7 @@ import { applyFieldErrors, reportSubmitError } from "@/api/submit-error";
 import { AuthCard } from "@/components/auth-card";
 import { PasswordField } from "@/components/form-fields";
 import { FormRoot, SubmitButton } from "@/components/submit-form";
+import { AdminUsername } from "@/features/settings/security-tab";
 import { safeRedirect } from "@/lib/redirect";
 import { zodCheck } from "@/lib/zod-check";
 import { optional, text } from "@/routes/-search";
@@ -56,6 +57,7 @@ function LoginPage() {
   return (
     <AuthCard title="Log in">
       <FormRoot form={form} className="grid gap-4">
+        <AdminUsername />
         <form.Field
           name="password"
           validators={{
@@ -68,6 +70,7 @@ function LoginPage() {
               id="login-password"
               label="Password"
               autoComplete="current-password"
+              required
             />
           )}
         </form.Field>
