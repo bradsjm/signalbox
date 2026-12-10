@@ -898,6 +898,7 @@ export function typicalInstall(now: number): MockSeed {
       description: "",
       builtIn: true,
       rules: [{ kind: "all" }],
+      signalboxTools: "off",
       createdAt: ago(45 * DAY),
       updatedAt: ago(45 * DAY),
     },
@@ -912,6 +913,7 @@ export function typicalInstall(now: number): MockSeed {
         { kind: "server", serverId: "01JQ8M3S0GFETCH00000000000" },
         { kind: "server", serverId: "01JQ8M3S0GLINEAR000000000F" },
       ],
+      signalboxTools: "read",
       createdAt: ago(37 * DAY),
       updatedAt: ago(6 * DAY),
     },
@@ -924,6 +926,7 @@ export function typicalInstall(now: number): MockSeed {
         { kind: "server", serverId: "01JQ8M3S0GPOSTGRES0000000C" },
         { kind: "tool", serverId: "01JQ8M3S0GFETCH00000000000", toolName: "fetch" },
       ],
+      signalboxTools: "off",
       createdAt: ago(29 * DAY),
       updatedAt: ago(29 * DAY),
     },
@@ -937,12 +940,16 @@ export function typicalInstall(now: number): MockSeed {
         { kind: "tool", serverId: "01JQ8M3S0GGITHUB000000000A", toolName: "get_pull_request" },
         { kind: "tool", serverId: "01JQ8M3S0GGITHUB000000000A", toolName: "add_issue_comment" },
       ],
+      signalboxTools: "off",
       createdAt: ago(11 * DAY),
       updatedAt: ago(11 * DAY),
     },
   ];
 
-  /** Clients: the built-in anonymous client and four agents. */
+  /**
+   * Clients: the built-in anonymous client, four agents, and one client that a Signalbox tool
+   * created without a token.
+   */
   const clients: Client[] = [
     {
       id: "anonymous",
@@ -983,6 +990,14 @@ export function typicalInstall(now: number): MockSeed {
       profileId: "01JQ8M3S0GPROFILEBROWSER00",
       tokenPrefix: "sb_Zt4wE",
       createdAt: ago(11 * DAY),
+    },
+    {
+      id: "01JQ8M3S0GCLIENTRELEASE00",
+      name: "Release bot",
+      description: "Created by Claude Code through the Signalbox tools; waits for a token.",
+      profileId: "01JQ8M3S0GPROFILEBROWSER00",
+      tokenPrefix: "",
+      createdAt: ago(2 * DAY),
     },
   ];
 

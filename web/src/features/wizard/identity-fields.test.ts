@@ -25,6 +25,7 @@ function profile(id: string, name: string): Profile {
     builtIn: false,
     description: "",
     rules: [],
+    signalboxTools: "off",
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
   };

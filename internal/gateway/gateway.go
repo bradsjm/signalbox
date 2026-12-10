@@ -165,7 +165,20 @@ func (g *Gateway) callTimeout(ctx context.Context, sm serverMeta) time.Duration 
 
 // signalboxServerID is the server ID of the built-in Signalbox tools. Calls
 // to them never store a payload.
-const signalboxServerID = "signalbox"
+const signalboxServerID = policy.SystemServerID
+
+// SystemTool is one built-in Signalbox tool that the gateway serves in the
+// profiles whose Signalbox tools level includes it (TDS section 5.11). The
+// admin API builds the tools, because only it may call the admin handlers.
+type SystemTool struct {
+	// Name is the tool name without the prefix, for example list_servers.
+	Name string
+	// Level is the lowest level that exposes the tool: read, operate, or manage.
+	Level string
+	// Install adds the tool with its handler to one profile server under
+	// the exposed name, for example signalbox__list_servers.
+	Install func(srv *mcp.Server, exposedName string)
+}
 
 // capturesPayloads reports whether a call to the server stores its arguments
 // and result: payload capture is on and the server is an upstream server. It
@@ -230,6 +243,12 @@ type Gateway struct {
 	revisions map[string]string
 	// meta maps server IDs to routing data.
 	meta map[string]serverMeta
+	// separator is the tool separator of the last sync, which forms the
+	// exposed Signalbox tool names.
+	separator string
+	// systemTools maps Signalbox tool names without the prefix to their
+	// definitions; nil until SetSystemTools runs.
+	systemTools map[string]SystemTool
 	// sessionClient maps legacy session IDs to client IDs.
 	sessionClient sync.Map
 	// modernMu guards modern.
@@ -360,6 +379,57 @@ func (g *Gateway) SyncServer(ctx context.Context, serverID string) error {
 	g.mu.Unlock()
 	g.closeSessions(dropped)
 	return err
+}
+
+// SetSystemTools stores the Signalbox tools and installs them in every
+// profile server whose synced level includes them. serve runs the first
+// SyncAll before the admin API exists, so the views of that sync already list
+// the Signalbox tool names, but no tool was installed; later syncs install
+// and remove the tools as levels change.
+func (g *Gateway) SetSystemTools(tools []SystemTool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.systemTools = make(map[string]SystemTool, len(tools))
+	// t holds one Signalbox tool for the map.
+	for _, t := range tools {
+		g.systemTools[t.Name] = t
+	}
+	// id holds one synced profile ID; view holds its exposed set.
+	for id, view := range g.views {
+		// srv holds the profile server of the view.
+		if srv := g.servers[id]; srv != nil {
+			g.installSystemTools(srv, view.SystemTools)
+		}
+	}
+}
+
+// installSystemTools adds the Signalbox tools with the exposed names to one
+// profile server. The caller holds the write lock. A name without a stored
+// tool is skipped: SetSystemTools installs it later.
+func (g *Gateway) installSystemTools(srv *mcp.Server, names []string) {
+	// name holds one exposed Signalbox tool name.
+	for _, name := range names {
+		// tool holds the Signalbox tool of the name; ok is false before SetSystemTools.
+		tool, ok := g.systemTools[strings.TrimPrefix(name, policy.SystemServerID+g.separator)]
+		if !ok {
+			continue
+		}
+		// exposed holds the name for the install closure.
+		exposed := name
+		guardSync("add system tool "+name, func() { tool.Install(srv, exposed) })
+	}
+}
+
+// isSystemToolName reports whether name is the exposed name of any Signalbox
+// tool under the separator of the last sync, at any level.
+func (g *Gateway) isSystemToolName(name string) bool {
+	// base holds the name without the Signalbox prefix; ok is false without the prefix.
+	base, ok := strings.CutPrefix(name, policy.SystemServerID+g.separator)
+	if !ok {
+		return false
+	}
+	_, known := policy.SystemToolLevel(base)
+	return known
 }
 
 // ProfileView returns the last synced exposed set of one profile for later
@@ -833,6 +903,7 @@ func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) 
 		inputs = append(inputs, input)
 	}
 	g.meta = meta
+	g.separator = separator
 	// seen marks the profiles that still exist for server dropping.
 	seen := map[string]bool{}
 	// profile holds one profile row for the view rebuild.
@@ -852,7 +923,9 @@ func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) 
 			})
 		}
 		// view holds the rebuilt exposed set of the profile.
-		view := policy.BuildProfileView(policy.Profile{ID: profile.ID, Name: profile.Name, Rules: in}, inputs, separator)
+		view := policy.BuildProfileView(policy.Profile{
+			ID: profile.ID, Name: profile.Name, Rules: in, SignalboxTools: profile.SignalboxTools,
+		}, inputs, separator)
 		if g.revisions[profile.ID] == view.Revision {
 			continue
 		}
@@ -915,7 +988,8 @@ func (g *Gateway) newProfileServer(profileID string) *mcp.Server {
 
 // syncProfileServer diffs one profile server from the previous view to the
 // next view, adding new or changed items and removing dropped ones. Each
-// mutating call is guarded by recover so one bad definition cannot stop the gateway.
+// mutating call is guarded by recover so one bad definition cannot stop the
+// gateway. The caller holds the write lock.
 func (g *Gateway) syncProfileServer(srv *mcp.Server, prev, next policy.ProfileView) {
 	// prevTools maps exposed names to the previous exposed tools.
 	prevTools := map[string]policy.ExposedTool{}
@@ -929,11 +1003,19 @@ func (g *Gateway) syncProfileServer(srv *mcp.Server, prev, next policy.ProfileVi
 	for _, t := range next.Tools {
 		nextTools[t.Name] = t
 	}
+	// nextSystem marks the next Signalbox tool names. A name that moves
+	// from an upstream tool to a Signalbox tool stays registered, because
+	// syncSystemTools replaces it below.
+	nextSystem := map[string]bool{}
+	// name holds one next Signalbox tool name.
+	for _, name := range next.SystemTools {
+		nextSystem[name] = true
+	}
 	// removedTools holds exposed names that left the view.
 	var removedTools []string
 	// name holds one previous tool name for the removal scan.
 	for name := range prevTools {
-		if _, ok := nextTools[name]; !ok {
+		if _, ok := nextTools[name]; !ok && !nextSystem[name] {
 			removedTools = append(removedTools, name)
 		}
 	}
@@ -961,9 +1043,45 @@ func (g *Gateway) syncProfileServer(srv *mcp.Server, prev, next policy.ProfileVi
 			srv.AddTool(&tool, g.makeToolHandler(exposed.ServerID, exposed.UpstreamName, exposed.Name, exposed.Preset))
 		})
 	}
+	g.syncSystemTools(srv, prev, next, nextTools)
 	g.syncPrompts(srv, prev, next)
 	g.syncResources(srv, prev, next)
 	g.syncTemplates(srv, prev, next)
+}
+
+// syncSystemTools removes the Signalbox tools that left the view and
+// installs the ones that joined it, for example after a level change. It runs
+// after the upstream tool sync: a removed name that an upstream tool of
+// nextTools took over stays registered with the upstream handler. The caller
+// holds the write lock.
+func (g *Gateway) syncSystemTools(srv *mcp.Server, prev, next policy.ProfileView, nextTools map[string]policy.ExposedTool) {
+	// keep marks the next Signalbox tool names.
+	keep := map[string]bool{}
+	// name holds one next Signalbox tool name.
+	for _, name := range next.SystemTools {
+		keep[name] = true
+	}
+	// had marks the previous Signalbox tool names; removed holds the dropped ones.
+	had, removed := map[string]bool{}, []string{}
+	// name holds one previous Signalbox tool name.
+	for _, name := range prev.SystemTools {
+		had[name] = true
+		if _, upstream := nextTools[name]; !keep[name] && !upstream {
+			removed = append(removed, name)
+		}
+	}
+	if len(removed) > 0 {
+		guardSync("remove system tools "+strings.Join(removed, ","), func() { srv.RemoveTools(removed...) })
+	}
+	// added holds the Signalbox tool names that joined the view.
+	var added []string
+	// name holds one next Signalbox tool name.
+	for _, name := range next.SystemTools {
+		if !had[name] {
+			added = append(added, name)
+		}
+	}
+	g.installSystemTools(srv, added)
 }
 
 // syncPrompts diffs one profile server prompts from the previous view to the next view.

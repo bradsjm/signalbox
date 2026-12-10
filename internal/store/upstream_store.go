@@ -322,12 +322,13 @@ func (s *Store) GetProfile(ctx context.Context, id string) (db.Profile, error) {
 	return s.reads.GetProfileByID(ctx, id)
 }
 
-// CreateProfile inserts one user profile with the given ID.
+// CreateProfile inserts one user profile with the given ID and the Signalbox
+// tools level off.
 func (s *Store) CreateProfile(ctx context.Context, id, name string) error {
 	// now holds the creation time in Unix milliseconds.
 	now := nowMillis()
 	return s.writes.CreateProfile(ctx, db.CreateProfileParams{
-		ID: id, Name: name, CreatedAt: now, UpdatedAt: now,
+		ID: id, Name: name, SignalboxTools: "off", CreatedAt: now, UpdatedAt: now,
 	})
 }
 
@@ -450,6 +451,14 @@ func (s *Store) CreateClient(ctx context.Context, p CreateClientParams) error {
 		ID: p.ID, Name: p.Name, Description: p.Description, ProfileID: p.ProfileID,
 		TokenHash: p.TokenHash, TokenPrefix: p.TokenPrefix, CreatedAt: now, UpdatedAt: now,
 	})
+}
+
+// CreateClientWithoutToken inserts one client row without a token: the token
+// hash is NULL and the prefix is empty, so the client cannot authenticate
+// until the admin creates a token with rotate-client-token. The Signalbox
+// tools create clients this way, so no token reaches a model.
+func (s *Store) CreateClientWithoutToken(ctx context.Context, id, name, description, profileID string) error {
+	return s.CreateClient(ctx, CreateClientParams{ID: id, Name: name, Description: description, ProfileID: profileID})
 }
 
 // ListClients returns all clients ordered by name.

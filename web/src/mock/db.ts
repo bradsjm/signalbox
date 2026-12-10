@@ -18,6 +18,7 @@ import type {
   PreviewOutputBody,
   Profile,
   ProfileBody,
+  ProfileSignalboxTools,
   PromptPreviewBody,
   PruneResult,
   RegistryCredential,
@@ -108,6 +109,33 @@ function p95(durations: number[]): number {
   /** Durations in ascending order. */
   const sorted = durations.toSorted((a, b) => a - b);
   return sorted[Math.ceil(sorted.length * 0.95) - 1] ?? 0;
+}
+
+/** Signalbox tools level of a profile: off, read, operate, or manage. */
+export type SignalboxLevel = ProfileSignalboxTools;
+
+/** Signalbox tool names by the lowest level that exposes them, as `policy.SystemToolNames` lists them. */
+const SIGNALBOX_TOOLS: Record<Exclude<SignalboxLevel, "off">, string[]> = {
+  read: [
+    "status",
+    "list_servers",
+    "read_server_logs",
+    "search_calls",
+    "list_activity",
+    "list_clients",
+    "list_profiles",
+  ],
+  operate: ["control_server"],
+  manage: ["save_server", "save_client", "save_profile", "delete"],
+};
+
+/** Returns the Signalbox tool names that a level exposes, without the prefix. */
+function signalboxToolNames(level: SignalboxLevel): string[] {
+  /** Levels from lowest to highest. */
+  const order: Exclude<SignalboxLevel, "off">[] = ["read", "operate", "manage"];
+  /** Rank of the level; off is -1 and exposes nothing. */
+  const rank = order.indexOf(level as Exclude<SignalboxLevel, "off">);
+  return order.slice(0, rank + 1).flatMap((l) => SIGNALBOX_TOOLS[l]);
 }
 
 /** Tool that a profile exposes, with its exposed name and its server. */
@@ -1503,6 +1531,7 @@ export class MockDb {
       description: body.description ?? "",
       builtIn: false,
       rules: body.rules ?? [],
+      signalboxTools: body.signalboxTools ?? "off",
       createdAt: now,
       updatedAt: now,
     };
@@ -1519,6 +1548,7 @@ export class MockDb {
     target.name = body.name;
     target.description = body.description ?? "";
     target.rules = body.rules ?? [];
+    target.signalboxTools = body.signalboxTools ?? "off";
     target.updatedAt = new Date().toISOString();
     this.audit("profile.updated", "profile", id, `Profile ${body.name} updated`);
     return target;
@@ -1538,11 +1568,18 @@ export class MockDb {
     this.audit("profile.deleted", "profile", id, `Profile ${target.name} deleted`);
   }
 
-  /** Returns the exposed tool names and the token estimate of candidate rules. */
-  preview(rules: Rule[] | null): PreviewOutputBody {
+  /**
+   * Returns the exposed tool names and the token estimate of candidate rules with the Signalbox
+   * tools of a level. The mock counts only the names of the Signalbox tools, not their definitions.
+   */
+  preview(rules: Rule[] | null, level: SignalboxLevel = "off"): PreviewOutputBody {
     this.checkRules(rules);
     /** Exposed tools. */
     const tools = this.exposedTools(rules);
+    /** Exposed Signalbox tool names of the level. */
+    const system = signalboxToolNames(level).map(
+      (name) => `signalbox${this.settings.toolSeparator}${name}`,
+    );
     /** JSON size of the tool definitions that a client receives. */
     const size = tools.reduce(
       (sum, t) =>
@@ -1573,7 +1610,7 @@ export class MockDb {
             })
             .join("");
     return {
-      tools: tools.map((t) => t.name),
+      tools: [...tools.map((t) => t.name), ...system].toSorted(),
       instructions,
       tokenEstimate: Math.ceil((size + instructions.length) / 4),
     };

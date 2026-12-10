@@ -43,6 +43,7 @@ const profile = (id: string, rules: Rule[]): Profile => ({
   createdAt: "",
   updatedAt: "",
   rules,
+  signalboxTools: "off",
 });
 
 /** Builds a live edge; the counters default to zero. */

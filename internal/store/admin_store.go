@@ -264,10 +264,10 @@ func (s *Store) DeleteClient(ctx context.Context, id string) error {
 	return nil
 }
 
-// SaveProfile creates or updates one profile and replaces its rules in one
-// transaction, so a failed rule insert leaves no half-written profile. An
-// update of an unknown ID reports sql.ErrNoRows.
-func (s *Store) SaveProfile(ctx context.Context, id, name, description string, create bool, rules []ProfileRuleInput) error {
+// SaveProfile creates or updates one profile with its Signalbox tools level
+// and replaces its rules in one transaction, so a failed rule insert leaves no
+// half-written profile. An update of an unknown ID reports sql.ErrNoRows.
+func (s *Store) SaveProfile(ctx context.Context, id, name, description, signalboxTools string, create bool, rules []ProfileRuleInput) error {
 	// tx holds the write transaction for the profile row and its rules.
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -286,14 +286,14 @@ func (s *Store) SaveProfile(ctx context.Context, id, name, description string, c
 	now := nowMillis()
 	if create {
 		if err := q.CreateProfile(ctx, db.CreateProfileParams{
-			ID: id, Name: name, Description: description, CreatedAt: now, UpdatedAt: now,
+			ID: id, Name: name, Description: description, SignalboxTools: signalboxTools, CreatedAt: now, UpdatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("create profile: %w", err)
 		}
 	} else {
 		// affected holds the updated row count; zero means the profile is missing.
 		affected, err := q.UpdateProfile(ctx, db.UpdateProfileParams{
-			Name: name, Description: description, UpdatedAt: now, ID: id,
+			Name: name, Description: description, SignalboxTools: signalboxTools, UpdatedAt: now, ID: id,
 		})
 		if err != nil {
 			return fmt.Errorf("update profile: %w", err)

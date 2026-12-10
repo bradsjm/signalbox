@@ -1,0 +1,2265 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Start, stop, or restart one server, or turn some of its tools on or off for all profiles. Use when the user asks to restart a failing server, take a server offline, or block or allow specific tools. Stop disables the server until it is started again: its tools leave every profile. Waits up to wait_seconds for the server to settle. Returns the new state and the changed tools.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "Change to make.",
+          "enum": [
+            "start",
+            "stop",
+            "restart",
+            "enable_tools",
+            "disable_tools"
+          ],
+          "type": "string"
+        },
+        "server": {
+          "description": "Server slug, name, or ID.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "tools": {
+          "description": "Tool names for enable_tools and disable_tools: upstream, alias, or exposed names.",
+          "items": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "wait_seconds": {
+          "default": 15,
+          "description": "Seconds to wait for start and restart to settle.",
+          "maximum": 60,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "server",
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "signalbox__control_server",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "failure_reason": {
+          "type": "string"
+        },
+        "health": {
+          "type": "string"
+        },
+        "log_tail": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "profiles_affected": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "server": {
+          "type": "string"
+        },
+        "settled": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "tools_changed": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "server",
+        "action",
+        "state",
+        "health",
+        "settled",
+        "failure_reason",
+        "log_tail",
+        "tools_changed",
+        "profiles_affected"
+      ],
+      "type": "object"
+    },
+    "title": "Control a server"
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Delete a server, client, or profile. Use when the user asks to remove one. Without confirm: true, changes nothing and returns what the deletion removes and which clients it affects. Call again with confirm: true to delete. A profile that clients use cannot be deleted; move the clients first.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "description": "Set true to delete after you saw the impact.",
+          "type": "boolean"
+        },
+        "kind": {
+          "description": "What to delete.",
+          "enum": [
+            "server",
+            "client",
+            "profile"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Server slug, name, or ID; client or profile name or ID.",
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "signalbox__delete",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm_hint": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "impact": {
+          "additionalProperties": false,
+          "properties": {
+            "cache_volume": {
+              "type": "boolean"
+            },
+            "clients": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "open_sessions": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "presence": {
+              "type": "string"
+            },
+            "profiles": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "rules": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            },
+            "tools": {
+              "type": [
+                "null",
+                "integer"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "would_delete": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "deleted",
+        "impact"
+      ],
+      "type": "object"
+    },
+    "title": "Delete a server, client, or profile"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List configuration changes and server state changes, newest first. Use when the user asks what changed, who changed it, or when a server went down. Filter by subject, event type, or actor. Returns one row per event.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "actor": {
+          "default": "any",
+          "description": "Who made the change.",
+          "enum": [
+            "any",
+            "admin",
+            "system",
+            "client"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Rows per page.",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page_token": {
+          "description": "Token of the next page from an earlier call.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "since": {
+          "default": "24h",
+          "description": "Start: a duration back from now (15m, 6h, 7d) or an RFC 3339 time.",
+          "maxLength": 40,
+          "pattern": "^([0-9]{1,4}[mhd]|[0-9]{4}-[0-9]{2}-[0-9]{2}T.+)$",
+          "type": "string"
+        },
+        "subject": {
+          "description": "Server, client, or profile name or ID.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "type": {
+          "description": "Event type or prefix, for example server. or client.created.",
+          "maxLength": 64,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "signalbox__list_activity",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "events": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "actor": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              },
+              "subject_type": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "time",
+              "actor",
+              "type",
+              "subject_type",
+              "subject",
+              "summary"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "next_page_token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "events"
+      ],
+      "type": "object"
+    },
+    "title": "List activity"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the MCP clients that connect to this gateway, with profile, presence, agent, and call counts. Use when the user asks which agents connect, which profile a client has, or why a client cannot see or call a tool. Set detail to \"full\" for denied calls and most-used tools. Returns one row per client.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "detail": {
+            "const": "full"
+          }
+        },
+        "required": [
+          "detail"
+        ]
+      },
+      "properties": {
+        "detail": {
+          "default": "summary",
+          "description": "full adds denied calls, most-used tools, and connection details; it lowers the maximum limit to 5.",
+          "enum": [
+            "summary",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Rows per page: 20 when omitted, 5 with detail full. At most 5 with detail full.",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page_token": {
+          "description": "Token of the next page from an earlier call.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "presence": {
+          "default": "any",
+          "description": "Presence filter: active (recent request or open session), idle (seen in the last hour), or offline.",
+          "enum": [
+            "any",
+            "active",
+            "idle",
+            "offline"
+          ],
+          "type": "string"
+        },
+        "profile": {
+          "description": "Profile name or ID.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "query": {
+          "description": "Text that the client name, description, or agent name contains.",
+          "maxLength": 100,
+          "type": "string"
+        }
+      },
+      "then": {
+        "properties": {
+          "limit": {
+            "maximum": 5
+          }
+        }
+      },
+      "type": "object"
+    },
+    "name": "signalbox__list_clients",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "clients": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "calls_24h": {
+                "type": "integer"
+              },
+              "client": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "denied_24h": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "calls": {
+                      "type": "integer"
+                    },
+                    "tool": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "calls"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "era": {
+                "type": "string"
+              },
+              "errors_24h": {
+                "type": "integer"
+              },
+              "is_you": {
+                "type": "boolean"
+              },
+              "last_seen": {
+                "type": "string"
+              },
+              "open_sessions": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "presence": {
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              },
+              "protocol_version": {
+                "type": "string"
+              },
+              "source_ip": {
+                "type": "string"
+              },
+              "token": {
+                "type": "string"
+              },
+              "top_tools_24h": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "calls": {
+                      "type": "integer"
+                    },
+                    "tool": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "calls"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              }
+            },
+            "required": [
+              "client",
+              "profile",
+              "presence",
+              "agent",
+              "era",
+              "last_seen",
+              "token",
+              "calls_24h",
+              "errors_24h",
+              "is_you"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "next_page_token": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "clients"
+      ],
+      "type": "object"
+    },
+    "title": "List clients"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List access profiles with the servers and tools each one exposes. Use when the user asks what a client can see, which profile exposes a tool, or before changing a profile. Set detail to \"full\" for the exposed tool names and the instructions text. Returns one row per profile.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "detail": {
+            "const": "full"
+          }
+        },
+        "required": [
+          "detail"
+        ]
+      },
+      "properties": {
+        "detail": {
+          "default": "summary",
+          "description": "full adds the exposed tool names, client names, skipped tools, and the instructions text; it lowers the maximum limit to 5.",
+          "enum": [
+            "summary",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Rows per page: 20 when omitted, 5 with detail full. At most 5 with detail full.",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page_token": {
+          "description": "Token of the next page from an earlier call.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "query": {
+          "description": "Text that the profile name or description contains.",
+          "maxLength": 100,
+          "type": "string"
+        }
+      },
+      "then": {
+        "properties": {
+          "limit": {
+            "maximum": 5
+          }
+        }
+      },
+      "type": "object"
+    },
+    "name": "signalbox__list_profiles",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "next_page_token": {
+          "type": "string"
+        },
+        "profiles": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "type": "string"
+                    },
+                    "tools": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": [
+                        "null",
+                        "array"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "server",
+                    "access"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "built_in": {
+                "type": "boolean"
+              },
+              "client_names": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "clients": {
+                "type": "integer"
+              },
+              "conflicts": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "exposed_tools": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "is_yours": {
+                "type": "boolean"
+              },
+              "profile": {
+                "type": "string"
+              },
+              "signalbox_tools": {
+                "type": "string"
+              },
+              "skipped": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "token_estimate": {
+                "type": "integer"
+              },
+              "tools_exposed": {
+                "type": "integer"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "profile",
+              "description",
+              "built_in",
+              "signalbox_tools",
+              "access",
+              "tools_exposed",
+              "clients",
+              "token_estimate",
+              "is_yours"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "profiles"
+      ],
+      "type": "object"
+    },
+    "title": "List profiles"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the upstream MCP servers of this gateway with state, health, and call counts. Use when the user asks about servers, their tools, their configuration, or why one does not work. Filter by text or state; set detail to \"full\" for configuration, tools, and profiles of each server. Returns one row per server.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "detail": {
+            "const": "full"
+          }
+        },
+        "required": [
+          "detail"
+        ]
+      },
+      "properties": {
+        "detail": {
+          "default": "summary",
+          "description": "full adds configuration, tools, and profiles; it lowers the maximum limit to 5.",
+          "enum": [
+            "summary",
+            "full"
+          ],
+          "type": "string"
+        },
+        "limit": {
+          "description": "Rows per page: 20 when omitted, 5 with detail full. At most 5 with detail full.",
+          "maximum": 50,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page_token": {
+          "description": "Token of the next page from an earlier call.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "query": {
+          "description": "Text that the slug, name, description, image, package, or URL contains.",
+          "maxLength": 100,
+          "type": "string"
+        },
+        "state": {
+          "default": "any",
+          "description": "State filter. problem means enabled and not ready, or unhealthy.",
+          "enum": [
+            "any",
+            "problem",
+            "ready",
+            "starting",
+            "failed",
+            "needs_config",
+            "needs_auth",
+            "disabled"
+          ],
+          "type": "string"
+        }
+      },
+      "then": {
+        "properties": {
+          "limit": {
+            "maximum": 5
+          }
+        }
+      },
+      "type": "object"
+    },
+    "name": "signalbox__list_servers",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "next_page_token": {
+          "type": "string"
+        },
+        "servers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "auth_type": {
+                "type": "string"
+              },
+              "call_timeout_ms": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "calls_1h": {
+                "type": "integer"
+              },
+              "cpu_percent": {
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "env": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "era": {
+                "type": "string"
+              },
+              "errors_1h": {
+                "type": "integer"
+              },
+              "failure_reason": {
+                "type": "string"
+              },
+              "headers": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "health": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "memory_mib": {
+                "type": [
+                  "null",
+                  "number"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "presets": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "tool"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "profiles": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": {
+                      "type": "string"
+                    },
+                    "profile": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "profile",
+                    "access"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "prompts_total": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "protocol_version": {
+                "type": "string"
+              },
+              "resources_total": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "runtime": {
+                "additionalProperties": false,
+                "properties": {
+                  "cpus": {
+                    "type": "number"
+                  },
+                  "memory_mib": {
+                    "type": "integer"
+                  },
+                  "mounts": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "null",
+                      "array"
+                    ]
+                  },
+                  "network": {
+                    "type": "boolean"
+                  },
+                  "read_only_root_fs": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "cpus",
+                  "memory_mib",
+                  "network",
+                  "read_only_root_fs",
+                  "mounts"
+                ],
+                "type": [
+                  "null",
+                  "object"
+                ]
+              },
+              "server": {
+                "type": "string"
+              },
+              "signed_in": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "skipped": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "reason"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "source": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "templates_total": {
+                "type": [
+                  "null",
+                  "integer"
+                ]
+              },
+              "tools": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "alias": {
+                      "type": "string"
+                    },
+                    "calls_24h": {
+                      "type": "integer"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "errors_24h": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "enabled",
+                    "calls_24h",
+                    "errors_24h"
+                  ],
+                  "type": "object"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              },
+              "tools_exposed": {
+                "type": "integer"
+              },
+              "tools_total": {
+                "type": "integer"
+              },
+              "tools_truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "server",
+              "name",
+              "kind",
+              "source",
+              "enabled",
+              "state",
+              "health",
+              "tools_exposed",
+              "tools_total",
+              "calls_1h",
+              "errors_1h"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "servers"
+      ],
+      "type": "object"
+    },
+    "title": "List servers"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Read the recent log lines of one container or package server. Use when a server fails, restarts, or returns errors and the user wants the cause. Returns the newest lines last, optionally only lines that contain a text. Remote servers have no logs; use search_calls for their errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "contains": {
+          "description": "Return only lines that contain this text, case-insensitive.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "lines": {
+          "default": 100,
+          "description": "Number of newest lines to return.",
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "server": {
+          "description": "Server slug, name, or ID.",
+          "maxLength": 128,
+          "type": "string"
+        }
+      },
+      "required": [
+        "server"
+      ],
+      "type": "object"
+    },
+    "name": "signalbox__read_server_logs",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "buffered": {
+          "type": "integer"
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "matched": {
+          "type": "integer"
+        },
+        "returned": {
+          "type": "integer"
+        },
+        "server": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "server",
+        "state",
+        "buffered",
+        "matched",
+        "returned",
+        "lines",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "title": "Read server logs"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create a client, or change its name, description, or profile, or revoke its token. Use when the user asks to add an agent, move an agent to another profile, or cut off an agent. Tokens are never returned: the user creates the token in the Signalbox UI. Returns the client and the URL where the user creates the token.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create a new client or update an existing one.",
+          "enum": [
+            "create",
+            "update"
+          ],
+          "type": "string"
+        },
+        "client": {
+          "description": "Create: new client name. Update: client name or ID.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "confirm": {
+          "description": "Set true to revoke the token after you saw its impact.",
+          "type": "boolean"
+        },
+        "description": {
+          "description": "Client description.",
+          "maxLength": 500,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "name": {
+          "description": "Update only: new client name.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "profile": {
+          "description": "Profile name or ID; Default on create when omitted.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "revoke_token": {
+          "description": "Update only: revoke the token, which disconnects the client. Needs confirm true.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "client"
+      ],
+      "type": "object"
+    },
+    "name": "signalbox__save_client",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "client": {
+          "type": "string"
+        },
+        "disconnected": {
+          "type": "boolean"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "token_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "client",
+        "profile",
+        "token",
+        "token_url",
+        "disconnected",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "title": "Save a client"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create a profile, rename it, or set which tools of one server it exposes. Use when the user asks to give or remove access to a server or to specific tools. Access \"all\" includes tools that the server adds later; \"selected\" includes only the listed tools; \"off\" removes the server. Set server to \"*\" to include or remove every server. Returns the profile with its access list and exposed tool count.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "access": {
+          "description": "off removes the server, selected includes only tools, all includes every tool, also tools that the server adds later. * takes off or all.",
+          "enum": [
+            "off",
+            "selected",
+            "all"
+          ],
+          "type": "string"
+        },
+        "action": {
+          "description": "create a new profile or update an existing one.",
+          "enum": [
+            "create",
+            "update"
+          ],
+          "type": "string"
+        },
+        "copy_from": {
+          "description": "Create only: profile whose server access to copy. The Signalbox tools level is not copied.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "description": {
+          "description": "Profile description.",
+          "maxLength": 500,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "name": {
+          "description": "Update only: new profile name.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "profile": {
+          "description": "Create: new profile name. Update: profile name or ID.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "server": {
+          "description": "Server slug, name, or ID, or * for every server. Required with access.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "tools": {
+          "description": "Tool or preset names for selected: upstream, alias, or exposed names. Replaces the selection.",
+          "items": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "maxItems": 500,
+          "minItems": 1,
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "profile"
+      ],
+      "type": "object"
+    },
+    "name": "signalbox__save_profile",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "access": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "tools": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "null",
+                  "array"
+                ]
+              }
+            },
+            "required": [
+              "server",
+              "access"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "action": {
+          "type": "string"
+        },
+        "clients_disconnected": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "profile": {
+          "type": "string"
+        },
+        "tools_exposed": {
+          "type": "integer"
+        },
+        "tools_exposed_before": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "profile",
+        "action",
+        "access",
+        "tools_exposed_before",
+        "tools_exposed",
+        "clients_disconnected"
+      ],
+      "type": "object"
+    },
+    "title": "Save a profile"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Create a server, or change the settings of an existing server. Use when the user asks to add an MCP server (Docker image, npm or PyPI package, or remote URL) or to change one. Set only the fields for the server kind; on update, omitted fields keep their values and a given list replaces the whole list. Secrets are referenced by name and must exist. Waits up to wait_seconds for the server to become ready. Returns the state, tool count, and failure reason.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create a new server or update an existing one.",
+          "enum": [
+            "create",
+            "update"
+          ],
+          "type": "string"
+        },
+        "args": {
+          "description": "Container and package kinds: arguments.",
+          "items": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "auth_type": {
+          "description": "remote: none, bearer (needs bearer_secret), or oauth (the user signs in in the Signalbox UI).",
+          "enum": [
+            "none",
+            "bearer",
+            "oauth"
+          ],
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "bearer_secret": {
+          "description": "remote: secret name of the bearer token; sets auth_type bearer. An empty string sets none.",
+          "maxLength": 128,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "call_timeout_ms": {
+          "description": "Call timeout in ms: 0 uses the default setting, else 1000 to 600000.",
+          "maximum": 600000,
+          "minimum": 0,
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "command": {
+          "description": "Container kinds: executable and arguments that replace the entrypoint; [] keeps the image entrypoint.",
+          "items": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "cpus": {
+          "description": "Container and package kinds: CPU limit.",
+          "maximum": 8,
+          "minimum": 0.25,
+          "type": [
+            "null",
+            "number"
+          ]
+        },
+        "description": {
+          "description": "Description that the profile instructions show to models.",
+          "maxLength": 500,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "display_name": {
+          "description": "Display name; the slug on create when omitted.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "ecosystem": {
+          "description": "package: npm (default) or pypi.",
+          "enum": [
+            "npm",
+            "pypi"
+          ],
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "enabled": {
+          "description": "Run the server; true on create when omitted.",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "env": {
+          "description": "Container and package kinds: NAME=value, NAME=secret:\u003csecret name\u003e, or NAME=literal:\u003cvalue\u003e. Replaces the list.",
+          "items": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "maxItems": 100,
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "headers": {
+          "description": "remote: headers as 'Name: value' or 'Name: secret:\u003csecret name\u003e'. Replaces the list.",
+          "items": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "image": {
+          "description": "Container kinds: image reference.",
+          "maxLength": 300,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "kind": {
+          "description": "Server kind; required on create.",
+          "enum": [
+            "container-stdio",
+            "container-http",
+            "package",
+            "remote"
+          ],
+          "type": "string"
+        },
+        "memory_mib": {
+          "description": "Container and package kinds: memory limit in MiB.",
+          "maximum": 16384,
+          "minimum": 128,
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "network": {
+          "description": "Container and package kinds: network access; true by default.",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "package": {
+          "description": "package: name, name@version (npm), or name==version (PyPI).",
+          "maxLength": 214,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "path": {
+          "description": "container-http: MCP endpoint path; /mcp when omitted.",
+          "maxLength": 200,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "port": {
+          "description": "container-http: HTTP port in the container.",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": [
+            "null",
+            "integer"
+          ]
+        },
+        "profiles": {
+          "description": "Create only: profiles that get All access to the new server.",
+          "items": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "read_only_root_fs": {
+          "description": "Container and package kinds: read-only root filesystem; false by default.",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
+        "server": {
+          "description": "Create: new slug (lower-case letters, digits, and hyphens; not signalbox). Update: slug, name, or ID.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "transport": {
+          "description": "remote: transport; auto when omitted.",
+          "enum": [
+            "auto",
+            "streamable-http",
+            "sse"
+          ],
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "url": {
+          "description": "remote: MCP endpoint URL.",
+          "format": "uri",
+          "maxLength": 2000,
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "volumes": {
+          "description": "Container and package kinds: named volumes as volume-name:/target, read-only, or volume-name:/target:rw. Replaces the volume list; bind mounts stay.",
+          "items": {
+            "maxLength": 300,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "wait_seconds": {
+          "default": 30,
+          "description": "Seconds to wait for the server to settle.",
+          "maximum": 120,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "action",
+        "server"
+      ],
+      "type": "object"
+    },
+    "name": "signalbox__save_server",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "failure_reason": {
+          "type": "string"
+        },
+        "log_tail": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "profiles": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "access": {
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "profile",
+              "access"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "server": {
+          "type": "string"
+        },
+        "settled": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "tools_total": {
+          "type": "integer"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        }
+      },
+      "required": [
+        "server",
+        "action",
+        "revision",
+        "state",
+        "settled",
+        "tools_total",
+        "failure_reason",
+        "log_tail",
+        "profiles",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "title": "Save a server"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Search the recorded tool, prompt, and resource calls of all clients, or total them by server, client, or tool. Use when the user asks what agents did, which calls failed or were slow, or which tools are used most. Returns call rows, or totals with errors and p95 latency when group_by is set. Set include_payloads, or give one call_id, to get the arguments and result of calls when payload capture is on.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "include_payloads": {
+            "const": true
+          }
+        },
+        "required": [
+          "include_payloads"
+        ]
+      },
+      "properties": {
+        "call_id": {
+          "description": "ID of one call to return with its full payload; the other filters do not apply.",
+          "maxLength": 40,
+          "type": "string"
+        },
+        "client": {
+          "description": "Client name or ID.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "group_by": {
+          "default": "none",
+          "description": "Total the calls per server, client, or tool instead of listing them.",
+          "enum": [
+            "none",
+            "server",
+            "client",
+            "tool"
+          ],
+          "type": "string"
+        },
+        "include_payloads": {
+          "description": "Add the arguments and result of each call when payload capture is on; group_by none only.",
+          "type": "boolean"
+        },
+        "limit": {
+          "description": "Rows per page: 20 when omitted. At most 10 with include_payloads.",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "outcome": {
+          "default": "any",
+          "description": "Outcome filter; error means every outcome except ok. group_by none only.",
+          "enum": [
+            "any",
+            "error",
+            "ok",
+            "tool_error",
+            "protocol_error",
+            "denied",
+            "unknown",
+            "not_ready",
+            "timeout",
+            "cancelled",
+            "input_required"
+          ],
+          "type": "string"
+        },
+        "page_token": {
+          "description": "Token of the next page from an earlier call; group_by none only.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "server": {
+          "description": "Server slug, name, or ID; signalbox for Signalbox tool calls.",
+          "maxLength": 128,
+          "type": "string"
+        },
+        "since": {
+          "default": "1h",
+          "description": "Start: a duration back from now (15m, 6h, 7d) or an RFC 3339 time.",
+          "maxLength": 40,
+          "pattern": "^([0-9]{1,4}[mhd]|[0-9]{4}-[0-9]{2}-[0-9]{2}T.+)$",
+          "type": "string"
+        },
+        "tool": {
+          "description": "Exposed name (github__create_issue), or the upstream name or alias together with server.",
+          "maxLength": 200,
+          "type": "string"
+        },
+        "until": {
+          "description": "End: a duration back from now or an RFC 3339 time; now when omitted.",
+          "maxLength": 40,
+          "pattern": "^([0-9]{1,4}[mhd]|[0-9]{4}-[0-9]{2}-[0-9]{2}T.+)$",
+          "type": "string"
+        }
+      },
+      "then": {
+        "properties": {
+          "limit": {
+            "maximum": 10
+          }
+        }
+      },
+      "type": "object"
+    },
+    "name": "signalbox__search_calls",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "arguments": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "client": {
+                "type": "string"
+              },
+              "duration_ms": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string"
+              },
+              "payload": {
+                "type": "string"
+              },
+              "payload_truncated": {
+                "type": "boolean"
+              },
+              "result": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              },
+              "server": {
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "time",
+              "client",
+              "agent",
+              "server",
+              "kind",
+              "name",
+              "outcome",
+              "duration_ms",
+              "error"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "group_by": {
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "calls": {
+                "type": "integer"
+              },
+              "error_rate": {
+                "type": "number"
+              },
+              "errors": {
+                "type": "integer"
+              },
+              "group": {
+                "type": "string"
+              },
+              "p95_ms": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "group",
+              "calls",
+              "errors",
+              "error_rate",
+              "p95_ms"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "next_page_token": {
+          "type": "string"
+        },
+        "payload_capture": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "payload_capture",
+        "group_by",
+        "calls",
+        "groups"
+      ],
+      "type": "object"
+    },
+    "title": "Search calls"
+  },
+  {
+    "annotations": {
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Summarize the health of this Signalbox gateway. Use first when the user asks how Signalbox is doing, what is broken, or where to start. Returns version, uptime, Docker status, server counts by state, servers with problems and their failure reasons, client presence, and call totals for the window.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "window": {
+          "default": "1h",
+          "description": "Time window of the call totals.",
+          "enum": [
+            "1h",
+            "24h",
+            "7d"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "signalbox__status",
+    "outputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "additionalProperties": false,
+          "properties": {
+            "error_rate": {
+              "type": "number"
+            },
+            "errors": {
+              "type": "integer"
+            },
+            "p95_ms": {
+              "type": "number"
+            },
+            "top_failing": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "errors": {
+                    "type": "integer"
+                  },
+                  "server": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "server",
+                  "tool",
+                  "errors"
+                ],
+                "type": "object"
+              },
+              "type": [
+                "null",
+                "array"
+              ]
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "total",
+            "errors",
+            "error_rate",
+            "p95_ms",
+            "top_failing"
+          ],
+          "type": "object"
+        },
+        "clients": {
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "type": "integer"
+            },
+            "idle": {
+              "type": "integer"
+            },
+            "offline": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "active",
+            "idle",
+            "offline"
+          ],
+          "type": "object"
+        },
+        "docker": {
+          "additionalProperties": false,
+          "properties": {
+            "engine_version": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string"
+            },
+            "reachable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "mode",
+            "engine_version",
+            "reachable"
+          ],
+          "type": "object"
+        },
+        "next_steps": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "problems": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "health": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "since": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "server",
+              "state",
+              "health",
+              "reason",
+              "since"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
+        "servers": {
+          "additionalProperties": false,
+          "properties": {
+            "connecting": {
+              "type": "integer"
+            },
+            "disabled": {
+              "type": "integer"
+            },
+            "failed": {
+              "type": "integer"
+            },
+            "needs_auth": {
+              "type": "integer"
+            },
+            "needs_config": {
+              "type": "integer"
+            },
+            "ready": {
+              "type": "integer"
+            },
+            "starting": {
+              "type": "integer"
+            },
+            "unhealthy": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ready",
+            "starting",
+            "connecting",
+            "failed",
+            "needs_config",
+            "needs_auth",
+            "disabled",
+            "unhealthy"
+          ],
+          "type": "object"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "uptime": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "started_at",
+        "uptime",
+        "docker",
+        "servers",
+        "problems",
+        "clients",
+        "window",
+        "calls",
+        "next_steps"
+      ],
+      "type": "object"
+    },
+    "title": "Signalbox status"
+  }
+]

@@ -1330,6 +1330,15 @@
               "array",
               "null"
             ]
+          },
+          "signalboxTools": {
+            "enum": [
+              "off",
+              "read",
+              "operate",
+              "manage"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -1408,6 +1417,15 @@
               "null"
             ]
           },
+          "signalboxTools": {
+            "enum": [
+              "off",
+              "read",
+              "operate",
+              "manage"
+            ],
+            "type": "string"
+          },
           "updatedAt": {
             "format": "date-time",
             "type": "string"
@@ -1419,6 +1437,7 @@
           "description",
           "builtIn",
           "rules",
+          "signalboxTools",
           "createdAt",
           "updatedAt"
         ],
@@ -1443,6 +1462,16 @@
               "array",
               "null"
             ]
+          },
+          "signalboxTools": {
+            "default": "off",
+            "enum": [
+              "off",
+              "read",
+              "operate",
+              "manage"
+            ],
+            "type": "string"
           }
         },
         "required": [

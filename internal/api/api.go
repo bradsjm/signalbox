@@ -174,12 +174,31 @@ func sessionOf(ctx context.Context) string {
 	return hash
 }
 
-// audit records one admin activity event through the live source, which
-// stores it and streams it. A failed write is logged and does not fail the
-// request, because the change itself already succeeded.
+// actorKey is the request context key of the client that runs a handler
+// through a Signalbox tool.
+type actorKey struct{}
+
+// withClientActor returns ctx marked with the calling client name, so audit
+// records the event with the actor client.
+func withClientActor(ctx context.Context, clientName string) context.Context {
+	return context.WithValue(ctx, actorKey{}, clientName)
+}
+
+// audit records one activity event through the live source, which stores it
+// and streams it. The actor is admin, or client when a Signalbox tool runs
+// the handler; then the summary ends with "(by <client name>)". A failed
+// write is logged and does not fail the request, because the change itself
+// already succeeded.
 func (s *service) audit(ctx context.Context, typ, subjectType, subjectID, summary string) {
+	// actor holds the event actor.
+	actor := "admin"
+	// client holds the calling client name of a Signalbox tool call.
+	if client, ok := ctx.Value(actorKey{}).(string); ok {
+		actor = "client"
+		summary += " (by " + client + ")"
+	}
 	if err := s.Live.RecordActivity(context.WithoutCancel(ctx), store.ActivityEvent{
-		Actor: "admin", Type: typ, SubjectType: subjectType, SubjectID: subjectID, Summary: summary,
+		Actor: actor, Type: typ, SubjectType: subjectType, SubjectID: subjectID, Summary: summary,
 	}); err != nil {
 		slog.Warn("write activity event", "type", typ, "error", err)
 	}

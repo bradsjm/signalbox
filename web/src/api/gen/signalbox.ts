@@ -545,6 +545,16 @@ export interface ParseSnippetBody {
   text: string;
 }
 
+export type PreviewInputBodySignalboxTools = typeof PreviewInputBodySignalboxTools[keyof typeof PreviewInputBodySignalboxTools];
+
+
+export const PreviewInputBodySignalboxTools = {
+  off: 'off',
+  read: 'read',
+  operate: 'operate',
+  manage: 'manage',
+} as const;
+
 export type RuleKind = typeof RuleKind[keyof typeof RuleKind];
 
 
@@ -563,6 +573,7 @@ export interface Rule {
 export interface PreviewInputBody {
   /** @nullable */
   rules: Rule[] | null;
+  signalboxTools?: PreviewInputBodySignalboxTools;
 }
 
 export interface PreviewOutputBody {
@@ -577,6 +588,16 @@ export interface ProbeTool {
   name: string;
 }
 
+export type ProfileSignalboxTools = typeof ProfileSignalboxTools[keyof typeof ProfileSignalboxTools];
+
+
+export const ProfileSignalboxTools = {
+  off: 'off',
+  read: 'read',
+  operate: 'operate',
+  manage: 'manage',
+} as const;
+
 export interface Profile {
   builtIn: boolean;
   createdAt: string;
@@ -585,8 +606,19 @@ export interface Profile {
   name: string;
   /** @nullable */
   rules: Rule[] | null;
+  signalboxTools: ProfileSignalboxTools;
   updatedAt: string;
 }
+
+export type ProfileBodySignalboxTools = typeof ProfileBodySignalboxTools[keyof typeof ProfileBodySignalboxTools];
+
+
+export const ProfileBodySignalboxTools = {
+  off: 'off',
+  read: 'read',
+  operate: 'operate',
+  manage: 'manage',
+} as const;
 
 export interface ProfileBody {
   description?: string;
@@ -597,6 +629,7 @@ export interface ProfileBody {
   name: string;
   /** @nullable */
   rules: Rule[] | null;
+  signalboxTools?: ProfileBodySignalboxTools;
 }
 
 export interface PromptArgumentInfo {

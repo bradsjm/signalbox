@@ -179,11 +179,13 @@ func newEnvOpts(t *testing.T, opts envOpts) *env {
 	handler := httpserver.New(httpserver.Config{PublicURL: "http://127.0.0.1:8080"}, httpserver.Deps{
 		Mount: func(mux *http.ServeMux) {
 			mux.Handle("/mcp", e.gw.Handler())
-			Mount(mux, Deps{
+			// deps holds the admin API dependencies, shared with the Signalbox tools as in cmd/signalbox.
+			deps := Deps{
 				Store: st, Policy: cache, Gateway: e.gw, Upstream: e.mgr,
 				PublicURL: "http://127.0.0.1:8080", Version: "test-1.2.3", StartedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 				OnSetup: func() { e.setupDone.Store(true) }, Live: live, Docker: opts.rt, KeepAlive: e.keepAlive, Done: e.shutdown,
-			})
+			}
+			e.gw.SetSystemTools(NewSystemTools(Mount(mux, deps), deps))
 		},
 		SetupDone: e.setupDone.Load,
 		Ping:      st.Ping,

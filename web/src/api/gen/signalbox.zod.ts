@@ -399,6 +399,7 @@ export const ListProfilesResponseItem = zod.object({
   "serverId": zod.string().optional(),
   "toolName": zod.string().optional()
 })).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage']),
   "updatedAt": zod.iso.datetime({"offset":true})
 })
 export const ListProfilesResponse = zod.array(ListProfilesResponseItem)
@@ -410,7 +411,7 @@ export const ListProfilesResponse = zod.array(ListProfilesResponseItem)
 export const createProfileBodyNameMin = 1;
 export const createProfileBodyNameMax = 128;
 
-
+export const createProfileBodySignalboxToolsDefault = `off`;
 
 export const CreateProfileBody = zod.object({
   "description": zod.string().optional(),
@@ -419,7 +420,8 @@ export const CreateProfileBody = zod.object({
   "kind": zod.enum(['all', 'server', 'tool']),
   "serverId": zod.string().optional(),
   "toolName": zod.string().optional()
-})).nullable()
+})).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage']).default(createProfileBodySignalboxToolsDefault)
 })
 
 export const CreateProfileResponse = zod.object({
@@ -433,6 +435,7 @@ export const CreateProfileResponse = zod.object({
   "serverId": zod.string().optional(),
   "toolName": zod.string().optional()
 })).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage']),
   "updatedAt": zod.iso.datetime({"offset":true})
 })
 
@@ -465,6 +468,7 @@ export const GetProfileResponse = zod.object({
   "serverId": zod.string().optional(),
   "toolName": zod.string().optional()
 })).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage']),
   "updatedAt": zod.iso.datetime({"offset":true})
 })
 
@@ -479,7 +483,7 @@ export const UpdateProfileParams = zod.object({
 export const updateProfileBodyNameMin = 1;
 export const updateProfileBodyNameMax = 128;
 
-
+export const updateProfileBodySignalboxToolsDefault = `off`;
 
 export const UpdateProfileBody = zod.object({
   "description": zod.string().optional(),
@@ -488,7 +492,8 @@ export const UpdateProfileBody = zod.object({
   "kind": zod.enum(['all', 'server', 'tool']),
   "serverId": zod.string().optional(),
   "toolName": zod.string().optional()
-})).nullable()
+})).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage']).default(updateProfileBodySignalboxToolsDefault)
 })
 
 export const UpdateProfileResponse = zod.object({
@@ -502,6 +507,7 @@ export const UpdateProfileResponse = zod.object({
   "serverId": zod.string().optional(),
   "toolName": zod.string().optional()
 })).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage']),
   "updatedAt": zod.iso.datetime({"offset":true})
 })
 
@@ -518,7 +524,8 @@ export const PreviewProfileBody = zod.object({
   "kind": zod.enum(['all', 'server', 'tool']),
   "serverId": zod.string().optional(),
   "toolName": zod.string().optional()
-})).nullable()
+})).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage']).optional()
 })
 
 export const PreviewProfileResponse = zod.object({

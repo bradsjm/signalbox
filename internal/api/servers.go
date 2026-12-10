@@ -14,6 +14,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"signalbox/internal/docker"
+	"signalbox/internal/policy"
 	"signalbox/internal/store"
 	"signalbox/internal/store/db"
 	"signalbox/internal/upstream"
@@ -575,6 +576,10 @@ func callTimeout(ms int) int64 {
 func (s *service) createServer(ctx context.Context, in *CreateServerInput) (*ServerOutput, error) {
 	// b holds the validated request.
 	b := in.Body
+	// The Signalbox tools use the slug signalbox as their name prefix.
+	if b.Slug == policy.SystemServerID {
+		return nil, huma.Error409Conflict("slug is reserved", &huma.ErrorDetail{Location: "body.slug", Message: "is reserved for the Signalbox tools"})
+	}
 	if _, err := s.Store.GetServerBySlug(ctx, b.Slug); err == nil {
 		return nil, huma.Error409Conflict("slug already in use", &huma.ErrorDetail{Location: "body.slug", Message: "already in use", Value: b.Slug})
 	} else if !errors.Is(err, sql.ErrNoRows) {

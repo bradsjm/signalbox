@@ -448,11 +448,17 @@ func runServe() error {
 			Mount: func(mux *http.ServeMux) {
 				mux.Handle("/mcp", gw.Handler())
 				mux.Handle("GET /metrics", tel.MetricsHandler())
-				api.Mount(mux, api.Deps{
+				// deps holds the collaborators of the admin API and the Signalbox tools.
+				deps := api.Deps{
 					Store: st, Policy: policyCache, Gateway: gw, Upstream: upstreamMgr,
 					PublicURL: cfg.publicURL, Version: version, StartedAt: startedAt, OnSetup: func() { setupDone.Store(true) },
 					Live: tel, Docker: dockerRT, Done: streamsDone,
-				})
+				}
+				// adminAPI holds the registered operations that the Signalbox tools validate against.
+				adminAPI := api.Mount(mux, deps)
+				// The first SyncAll ran before this point, so SetSystemTools also
+				// installs the tools in the profiles whose level is not off.
+				gw.SetSystemTools(api.NewSystemTools(adminAPI, deps))
 			},
 			SetupDone: setupDone.Load,
 			ExtraAllowedHosts: func(ctx context.Context) []string {

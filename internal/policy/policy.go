@@ -60,6 +60,78 @@ const (
 	ReasonNameConflict = "name-conflict"
 )
 
+// Signalbox tools levels from TDS section 5.11. The levels are cumulative.
+const (
+	// SystemOff exposes no Signalbox tool; it is the default of every profile.
+	SystemOff = "off"
+	// SystemRead exposes the tools that inspect the gateway and change nothing.
+	SystemRead = "read"
+	// SystemOperate adds the tool that starts, stops, and restarts servers and turns tools on or off.
+	SystemOperate = "operate"
+	// SystemManage adds the tools that create, change, and delete servers, clients, and profiles.
+	SystemManage = "manage"
+)
+
+// SystemServerID is the server ID and the name prefix of the built-in
+// Signalbox tools. Call records of these tools carry it as their server ID.
+const SystemServerID = "signalbox"
+
+// systemTools lists the Signalbox tool names with the lowest level that
+// exposes each one, in the order of TDS section 5.11.
+var systemTools = []struct {
+	// name is the tool name after the prefix.
+	name string
+	// level is the lowest level that exposes the tool.
+	level string
+}{
+	{"status", SystemRead}, {"list_servers", SystemRead}, {"read_server_logs", SystemRead},
+	{"search_calls", SystemRead}, {"list_activity", SystemRead}, {"list_clients", SystemRead},
+	{"list_profiles", SystemRead}, {"control_server", SystemOperate},
+	{"save_server", SystemManage}, {"save_client", SystemManage}, {"save_profile", SystemManage}, {"delete", SystemManage},
+}
+
+// SystemLevelRank orders the Signalbox tools levels: off and unknown values
+// are 0, read 1, operate 2, manage 3.
+func SystemLevelRank(level string) int {
+	switch level {
+	case SystemRead:
+		return 1
+	case SystemOperate:
+		return 2
+	case SystemManage:
+		return 3
+	}
+	return 0
+}
+
+// SystemToolNames returns the Signalbox tool names, without the prefix, that
+// one level exposes, in the order of TDS section 5.11.
+func SystemToolNames(level string) []string {
+	// rank holds the order of the requested level.
+	rank := SystemLevelRank(level)
+	// out holds the names that the level includes.
+	var out []string
+	// t holds one Signalbox tool with its level.
+	for _, t := range systemTools {
+		if SystemLevelRank(t.level) <= rank && rank > 0 {
+			out = append(out, t.name)
+		}
+	}
+	return out
+}
+
+// SystemToolLevel returns the lowest level that exposes one Signalbox tool
+// name without the prefix. It reports false for other names.
+func SystemToolLevel(name string) (string, bool) {
+	// t holds one Signalbox tool with its level.
+	for _, t := range systemTools {
+		if t.name == name {
+			return t.level, true
+		}
+	}
+	return "", false
+}
+
 // Profile is one access profile with its rules.
 type Profile struct {
 	// ID is the profile ID.
@@ -68,6 +140,8 @@ type Profile struct {
 	Name string
 	// Rules holds the allow rules; empty means deny by default.
 	Rules []ProfileRule
+	// SignalboxTools is the Signalbox tools level; empty means off.
+	SignalboxTools string
 }
 
 // ProfileRule is one allow rule from TDS section 5.5.2.
@@ -283,9 +357,16 @@ type ProfileView struct {
 	Conflicts []URIConflict
 	// Skipped holds invalid definitions sorted by server, then name.
 	Skipped []SkippedItem
+	// SystemLevel is the Signalbox tools level of the profile: off, read,
+	// operate, or manage.
+	SystemLevel string
+	// SystemTools holds the exposed names of the Signalbox tools of the
+	// level, sorted. The rules never add them: only the level does.
+	SystemTools []string
 	// Instructions is the MCP server instructions text for clients of the
-	// profile: a catalog of the included servers, then their upstream
-	// instructions. It is empty when the profile includes no server.
+	// profile: a catalog of the Signalbox tools and the included servers,
+	// then their upstream instructions. It is empty when the profile
+	// includes no server and no Signalbox tool.
 	Instructions string
 	// Revision is a hash that changes iff the exposed set or the instructions change.
 	Revision string
@@ -407,7 +488,10 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 		return ordered[i].ServerID < ordered[j].ServerID
 	})
 	// view accumulates the exposed sets.
-	view := ProfileView{}
+	view := ProfileView{SystemLevel: SystemOff}
+	if SystemLevelRank(profile.SignalboxTools) > 0 {
+		view.SystemLevel = profile.SignalboxTools
+	}
 	// route maps a resource URI to its winning server index in view.Resources.
 	route := map[string]struct{}{}
 	// conflictLosers maps a URI to losing server IDs.
@@ -418,6 +502,16 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 	// first server in slug order keeps a name, like a duplicate URI.
 	toolNames := map[string]struct{}{}
 	promptNames := map[string]struct{}{}
+	// name holds one Signalbox tool name. Its exposed name is reserved
+	// before any server, so an upstream server with the slug signalbox
+	// loses a colliding tool with reason name-conflict.
+	for _, name := range SystemToolNames(view.SystemLevel) {
+		// exposed holds the exposed Signalbox tool name.
+		exposed := SystemServerID + separator + name
+		view.SystemTools = append(view.SystemTools, exposed)
+		toolNames[exposed] = struct{}{}
+	}
+	sort.Strings(view.SystemTools)
 	// srv holds one server input for rule evaluation.
 	for _, srv := range ordered {
 		// all reports whether the rules include every tool of the server.
@@ -578,8 +672,20 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 	return view
 }
 
-// buildInstructions returns the profile instructions: a header, one catalog
-// line for each server with at least one exposed item in slug order, then the
+// systemCatalogLines holds the catalog text of the Signalbox tools for each
+// level after the name prefix, from TDS section 5.11.
+var systemCatalogLines = map[string]string{
+	SystemRead: "Inspect this gateway: server state and logs, calls, activity, clients, and profiles.",
+	SystemOperate: "Inspect this gateway: server state and logs, calls, activity, clients, and profiles. " +
+		"Start, stop, and restart servers; turn tools on or off.",
+	SystemManage: "Inspect this gateway: server state and logs, calls, activity, clients, and profiles. " +
+		"Start, stop, and restart servers; turn tools on or off. " +
+		"Create, change, and delete servers, clients, and profiles.",
+}
+
+// buildInstructions returns the profile instructions: a header, the catalog
+// line of the Signalbox tools when the level is not off, one catalog line for
+// each server with at least one exposed item in slug order, then the
 // upstream instructions of those servers, each capped at
 // maxUpstreamInstructions runes. The catalog comes first because clients
 // that truncate the text keep its start. It returns "" for an empty view.
@@ -602,13 +708,17 @@ func buildInstructions(ordered []ServerCaps, view ProfileView, separator string)
 	for _, t := range view.Templates {
 		included[t.ServerID] = true
 	}
-	if len(included) == 0 {
+	if len(included) == 0 && len(view.SystemTools) == 0 {
 		return ""
 	}
 	// catalog accumulates the header and the server lines.
 	var catalog strings.Builder
 	catalog.WriteString("Signalbox gateway: tools, prompts, and resources from several MCP servers. ")
 	catalog.WriteString("Each tool and prompt name starts with the prefix of its server.\n\nServers:\n")
+	// line holds the Signalbox catalog text of the level; empty for off.
+	if line := systemCatalogLines[view.SystemLevel]; line != "" {
+		fmt.Fprintf(&catalog, "- %s (Signalbox): %s\n", SystemServerID+separator, line)
+	}
 	// details accumulates the upstream instructions sections.
 	var details strings.Builder
 	// srv holds one server in slug order.
@@ -871,6 +981,10 @@ func hashExposedSet(view ProfileView) string {
 	// t holds one routed template for the hash.
 	for _, t := range view.Templates {
 		fmt.Fprintf(&b, "tpl:%s:%s:%s\n", t.URITemplate, t.ServerID, marshal(t.Template))
+	}
+	// name holds one exposed Signalbox tool name for the hash.
+	for _, name := range view.SystemTools {
+		fmt.Fprintf(&b, "sys:%s:%s\n", view.SystemLevel, name)
 	}
 	fmt.Fprintf(&b, "i:%s\n", view.Instructions)
 	// sum holds the SHA-256 digest of the canonical encoding.

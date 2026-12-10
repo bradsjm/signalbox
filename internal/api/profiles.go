@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -72,6 +74,8 @@ type Profile struct {
 	BuiltIn bool `json:"builtIn"`
 	// Rules holds the allow rules; no rules means no access.
 	Rules []Rule `json:"rules"`
+	// SignalboxTools is the Signalbox tools level of the profile's clients.
+	SignalboxTools string `json:"signalboxTools" enum:"off,read,operate,manage"`
 	// CreatedAt is the creation time.
 	CreatedAt time.Time `json:"createdAt"`
 	// UpdatedAt is the last change time.
@@ -86,6 +90,8 @@ type ProfileBody struct {
 	Description string `json:"description,omitempty"`
 	// Rules replaces the rule set.
 	Rules []Rule `json:"rules"`
+	// SignalboxTools sets the Signalbox tools level: off (default), read, operate, or manage.
+	SignalboxTools string `json:"signalboxTools,omitempty" enum:"off,read,operate,manage" default:"off"`
 }
 
 // ProfileOutput wraps one profile.
@@ -122,6 +128,8 @@ type PreviewInput struct {
 	Body struct {
 		// Rules holds the candidate rule set.
 		Rules []Rule `json:"rules"`
+		// SignalboxTools is the candidate Signalbox tools level; empty keeps the stored level.
+		SignalboxTools string `json:"signalboxTools,omitempty" enum:"off,read,operate,manage"`
 	}
 }
 
@@ -129,7 +137,7 @@ type PreviewInput struct {
 type PreviewOutput struct {
 	// Body holds the exposed tool names.
 	Body struct {
-		// Tools holds the exposed tool names sorted by name.
+		// Tools holds the exposed tool names, including the Signalbox tools of the level, sorted by name.
 		Tools []string `json:"tools"`
 		// Instructions is the MCP server instructions text that clients of
 		// the profile receive; empty when the rules include no server.
@@ -189,7 +197,7 @@ func (s *service) profileOf(ctx context.Context, row db.Profile) (Profile, error
 	}
 	return Profile{
 		ID: row.ID, Name: row.Name, Description: row.Description, BuiltIn: row.BuiltIn != 0, Rules: rules,
-		CreatedAt: unixTime(row.CreatedAt), UpdatedAt: unixTime(row.UpdatedAt),
+		SignalboxTools: row.SignalboxTools, CreatedAt: unixTime(row.CreatedAt), UpdatedAt: unixTime(row.UpdatedAt),
 	}, nil
 }
 
@@ -269,7 +277,7 @@ func (s *service) createProfile(ctx context.Context, in *CreateProfileInput) (*P
 	}
 	// id holds the new profile ID.
 	id := ulid.Make().String()
-	if err := s.Store.SaveProfile(ctx, id, in.Body.Name, in.Body.Description, true, ruleInputs(in.Body.Rules)); err != nil {
+	if err := s.Store.SaveProfile(ctx, id, in.Body.Name, in.Body.Description, levelOrOff(in.Body.SignalboxTools), true, ruleInputs(in.Body.Rules)); err != nil {
 		return nil, err
 	}
 	s.syncAll(ctx)
@@ -286,7 +294,7 @@ func (s *service) updateProfile(ctx context.Context, in *UpdateProfileInput) (*P
 	if err := s.checkRules(ctx, in.Body.Rules); err != nil {
 		return nil, err
 	}
-	if err := s.Store.SaveProfile(ctx, in.ID, in.Body.Name, in.Body.Description, false, ruleInputs(in.Body.Rules)); err != nil {
+	if err := s.Store.SaveProfile(ctx, in.ID, in.Body.Name, in.Body.Description, levelOrOff(in.Body.SignalboxTools), false, ruleInputs(in.Body.Rules)); err != nil {
 		return nil, notFound(err, "profile")
 	}
 	s.syncAll(ctx)
@@ -295,6 +303,14 @@ func (s *service) updateProfile(ctx context.Context, in *UpdateProfileInput) (*P
 	}
 	s.audit(ctx, "profile.updated", "profile", in.ID, "Profile "+in.Body.Name+" updated")
 	return s.getProfile(ctx, &IDInput{ID: in.ID})
+}
+
+// levelOrOff returns the Signalbox tools level, or off when it is empty.
+func levelOrOff(level string) string {
+	if level == "" {
+		return policy.SystemOff
+	}
+	return level
 }
 
 // disconnectProfileClients ends the sessions of every client on a profile. It
@@ -376,11 +392,16 @@ func (s *service) previewProfile(ctx context.Context, in *PreviewInput) (*Previe
 	if err != nil {
 		return nil, err
 	}
+	// level holds the candidate Signalbox tools level, or the stored one.
+	level := in.Body.SignalboxTools
+	if level == "" {
+		level = row.SignalboxTools
+	}
 	// view holds the exposed set of the candidate rules.
-	view := policy.BuildProfileView(policy.Profile{ID: row.ID, Name: row.Name, Rules: rules}, inputs, separator)
+	view := policy.BuildProfileView(policy.Profile{ID: row.ID, Name: row.Name, Rules: rules, SignalboxTools: level}, inputs, separator)
 	// out holds the response.
 	out := &PreviewOutput{}
-	out.Body.Tools = make([]string, 0, len(view.Tools))
+	out.Body.Tools = make([]string, 0, len(view.Tools)+len(view.SystemTools))
 	out.Body.Instructions = view.Instructions
 	// size sums the bytes of the instructions and the JSON definitions that the client receives.
 	size := len(view.Instructions)
@@ -394,6 +415,22 @@ func (s *service) previewProfile(ctx context.Context, in *PreviewInput) (*Previe
 		}
 		size += len(raw)
 	}
+	// name holds one exposed Signalbox tool name.
+	for _, name := range view.SystemTools {
+		out.Body.Tools = append(out.Body.Tools, name)
+		// def holds the definition of the Signalbox tool.
+		def := systemToolDef(strings.TrimPrefix(name, policy.SystemServerID+separator))
+		if def == nil {
+			continue
+		}
+		// raw holds the JSON of the name, description, and input schema of the tool.
+		raw, err := json.Marshal(toolDefinition{Name: name, Description: def.Description, InputSchema: def.InputSchema})
+		if err != nil {
+			return nil, err
+		}
+		size += len(raw)
+	}
+	sort.Strings(out.Body.Tools)
 	out.Body.TokenEstimate = (size + 3) / 4
 	return out, nil
 }

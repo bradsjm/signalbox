@@ -5,7 +5,7 @@
  * builds do not contain it.
  */
 import type { ToolPresetBody, ToolSettingsInputBody } from "@/api/gen/signalbox";
-import { HttpError, MockDb } from "./db";
+import { HttpError, MockDb, type SignalboxLevel } from "./db";
 import { typicalInstall } from "./fixtures";
 import { parseSnippet } from "./snippet";
 import { liveStream, logStream, testStream } from "./streams";
@@ -120,8 +120,12 @@ function routes(db: MockDb): Route[] {
       "POST",
       path("/profiles/{id}/preview"),
       ({ params: [id = ""], body }) => {
-        db.profile(id);
-        return db.preview((body as { rules: never }).rules);
+        /** Candidate rules and Signalbox tools level; an empty level keeps the stored one. */
+        const candidate = body as { rules: never; signalboxTools?: SignalboxLevel };
+        return db.preview(
+          candidate.rules,
+          candidate.signalboxTools || db.profile(id).signalboxTools,
+        );
       },
     ],
 
