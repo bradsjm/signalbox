@@ -19,7 +19,7 @@ import {
   type ServerScope,
   serverScope,
   setServerScope,
-  setToolChecked,
+  setToolsChecked,
 } from "./profile-rules";
 
 /** Annotation filter of the tool rows: every tool, only read-only tools, or only destructive tools. */
@@ -44,17 +44,6 @@ const SCOPES_WITHOUT_TOOLS: SegmentedOption<ServerScope>[] = [
   { value: "off", label: "Off" },
   { value: "all", label: "All" },
 ];
-
-/** Returns true when a tool passes the annotation filter. */
-function passesAnnotation(tool: ToolInfo, filter: AnnotationFilter): boolean {
-  if (filter === "readOnly") {
-    return tool.readOnly;
-  }
-  if (filter === "destructive") {
-    return tool.destructive;
-  }
-  return true;
-}
 
 /** Returns "1 tool" or "<n> tools". */
 function toolCount(count: number): string {
@@ -110,10 +99,11 @@ type ToolItem = {
 
 /**
  * Editor for the rules of a profile: one row per server with an Off / Selected / All scope
- * control, and a disclosure with one switch per tool. Servers start collapsed; choosing Selected
- * opens the tool list, and a filter opens every server with a match. All is the only scope that
- * includes the tools that a server adds later; its summary says so. The all-servers box puts
- * every server in All and locks the controls.
+ * control, and a disclosure with one switch per tool, after a "Select all" box for the visible
+ * tools. Servers start collapsed; choosing Selected opens the tool list, and a filter (tool name,
+ * description, and annotations, or the server name) opens every server with a match. All is the
+ * only scope that includes the tools that a server adds later; its summary says so. The
+ * all-servers box puts every server in All and locks the controls.
  */
 export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorProps) {
   /** Base ID for the element IDs of the editor. */
@@ -140,16 +130,20 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
       .map((node) => {
         /** True when the server name matches the filter text. */
         const nameMatches = needle !== "" && node.displayName.toLowerCase().includes(needle);
-        /** True when a tool name passes the filter text. */
-        const textMatches = (name: string) =>
-          needle === "" || nameMatches || name.toLowerCase().includes(needle);
+        /** True when a tool name, description, or annotation word passes the filter text. */
+        const textMatches = (...texts: string[]) =>
+          needle === "" || nameMatches || texts.some((text) => text.toLowerCase().includes(needle));
         /** Tool rows: the listed tools, then the orphan tool rules (hidden under an annotation filter, which they have no data for). */
         const items: ToolItem[] = [
           ...node.tools
-            .filter((tool) => passesAnnotation(tool, annotation) && textMatches(tool.name))
+            .filter(
+              (tool) =>
+                (annotation === "all" || tool[annotation]) &&
+                textMatches(tool.name, tool.description ?? "", ...annotationChips(tool)),
+            )
             .map((tool) => ({ name: tool.name, tool })),
           ...(annotating ? [] : orphanTools(tree, treeServer(node)))
-            .filter(textMatches)
+            .filter((name) => textMatches(name))
             .map((name) => ({ name, tool: undefined })),
         ];
         return { node, items, nameMatches };
@@ -259,8 +253,8 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
               }
               onToggleOpen={() => toggleExpanded(node.id)}
               onScope={(scope) => changeScope(node, scope)}
-              onTool={(name, checked) =>
-                onChange(setToolChecked(tree, treeServer(node), name, checked))
+              onTools={(names, checked) =>
+                onChange(setToolsChecked(tree, treeServer(node), names, checked))
               }
             />
           ))}
@@ -286,14 +280,15 @@ type ServerRowProps = {
   onToggleOpen: () => void;
   /** Sets the scope of the server. */
   onScope: (scope: ServerScope) => void;
-  /** Checks or unchecks one tool. */
-  onTool: (name: string, checked: boolean) => void;
+  /** Checks or unchecks tools. */
+  onTools: (names: string[], checked: boolean) => void;
 };
 
 /**
  * One server: a disclosure button with the icon, name, and access summary, the scope control, and
  * the tool list. The disclosure is a plain button with `aria-expanded`, so Tab reaches the
- * button, the scope radios (arrow keys), and each tool switch in reading order.
+ * button, the scope radios (arrow keys), the "Select all" box, and each tool switch in reading
+ * order. The box is on when every visible listed tool is on, and mixed when only some are.
  */
 function ServerRow({
   baseId,
@@ -303,7 +298,7 @@ function ServerRow({
   open,
   onToggleOpen,
   onScope,
-  onTool,
+  onTools,
 }: ServerRowProps) {
   /** Scope of the server. */
   const scope = serverScope(tree, node.id);
@@ -332,6 +327,10 @@ function ServerRow({
   const listId = `${baseId}-${node.id}-tools`;
   /** True when the server has tool rows to show. */
   const expandable = items.length > 0;
+  /** Names of the visible tools that the server lists; orphan rules have no "Select all". */
+  const listed = items.flatMap((item) => (item.tool ? [item.name] : []));
+  /** Number of the visible listed tools that the profile includes. */
+  const on = listed.filter((name) => included.includes(name)).length;
 
   return (
     <li className="sb-inset-row">
@@ -383,6 +382,19 @@ function ServerRow({
           aria-label={`Tools of ${node.displayName}`}
           className="m-0 list-none border-t bg-muted p-0"
         >
+          {listed.length > 1 ? (
+            <li className="flex min-h-10 items-center py-1.5 pr-3 pl-20">
+              <Label className="text-xs">
+                <Checkbox
+                  checked={on === listed.length}
+                  indeterminate={on > 0 && on < listed.length}
+                  disabled={tree.all}
+                  onCheckedChange={(checked) => onTools(listed, checked)}
+                />
+                Select all {toolCount(listed.length)}
+              </Label>
+            </li>
+          ) : null}
           {items.map((item) => (
             <ToolRow
               key={item.name}
@@ -392,7 +404,7 @@ function ServerRow({
               disabled={tree.all}
               onChange={(checked) =>
                 // An orphan tool rule is always on, so its switch only removes the rule.
-                onTool(item.name, item.tool !== undefined && checked)
+                onTools([item.name], item.tool !== undefined && checked)
               }
             />
           ))}

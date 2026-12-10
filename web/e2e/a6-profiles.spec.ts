@@ -90,6 +90,9 @@ test("a client sees only its profile tools and a denied call is recorded", async
   const token = await tokenDialog.getByLabel("Token", { exact: true }).inputValue();
   expect(token).toMatch(/^sb_/);
   await tokenDialog.getByRole("button", { name: "Done" }).click();
+  // The test read the token without a copy, so the dialog asks before it closes.
+  await page.getByRole("alertdialog").locator('[data-variant="destroy"]').click();
+  await expect(tokenDialog).toBeHidden();
 
   const clients = (await (await page.request.get("/api/v1/clients")).json()) as ApiClient[];
   const client = clients.find((candidate) => candidate.name === LIMITED.client);

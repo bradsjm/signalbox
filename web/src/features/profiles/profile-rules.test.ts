@@ -10,6 +10,10 @@
  * never removes a server rule of a server without tools, and an orphan tool rule (a name that the
  * server no longer lists) keeps the server in the `selected` scope until the user unchecks it. Defect: a save then
  * silently removes access, or keeps an access that the tree shows as off.
+ * The "Select all" box of a tool list (`setToolsChecked`) changes only the visible tools that it
+ * names: unchecking them under a server rule keeps the other tools as tool rules, and checking
+ * them never writes a server rule. Defect: a filtered "Select all" also removes or adds hidden
+ * tools, or turns a hand selection into access to tools that the server adds later.
  * No stronger test exists: the Go tests cover rule evaluation, not the editor conversion.
  */
 import { describe, expect, it } from "vitest";
@@ -25,6 +29,7 @@ import {
   serverScope,
   setServerScope,
   setToolChecked,
+  setToolsChecked,
   treeToRules,
 } from "./profile-rules";
 
@@ -187,6 +192,18 @@ describe("tree operations", () => {
     const fromOff = setServerScope(base, servers[2] as (typeof servers)[number], "selected");
     expect(serverScope(fromOff, "empty")).toBe("selected");
     expect(treeToRules(fromOff)).toEqual(treeToRules(base));
+  });
+
+  it("select all changes only the named tools and never writes a server rule", () => {
+    expect(treeToRules(setToolsChecked(base, gh, ["search", "delete"], false))).toEqual([
+      { kind: "tool", serverId: "gh", toolName: "create" },
+      { kind: "tool", serverId: "pg", toolName: "query" },
+    ]);
+    expect(treeToRules(setToolsChecked(base, pg, ["query", "execute"], true))).toEqual([
+      { kind: "server", serverId: "gh" },
+      { kind: "tool", serverId: "pg", toolName: "query" },
+      { kind: "tool", serverId: "pg", toolName: "execute" },
+    ]);
   });
 
   it("adds no rule for an empty list of tools", () => {

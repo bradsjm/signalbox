@@ -1,8 +1,8 @@
-import { useForm } from "@tanstack/react-form";
+import { type AnyFormApi, useForm, useStore } from "@tanstack/react-form";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
 import {
@@ -13,6 +13,7 @@ import {
   getListToolPresetsQueryOptions,
   type Profile,
   type ProfileSignalboxTools,
+  type Rule,
   type Server,
   type ToolInfo,
   useCreateProfile,
@@ -46,8 +47,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { compactCount } from "@/lib/format";
 import { useDebounced } from "@/lib/use-debounced";
 import { zodCheck } from "@/lib/zod-check";
+import { getLive } from "@/live/live-store";
 import { DEFAULT_PROFILE_ID } from "../clients/client-form";
 import { visibleClients } from "../clients/visible-clients";
+import { CautionLine } from "../settings/inset-rows";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
 import { type ProfileTree, pruneTree, rulesToTree, treeToRules } from "./profile-rules";
 import { ProfileTreeEditor, type TreeNode, type TreeTool } from "./profile-tree";
@@ -59,7 +62,7 @@ const PREVIEW_DEBOUNCE_MS = 300;
 /** Signalbox tools levels in the order of the level control, each with its hint (TDS 5.11.7). */
 const SIGNALBOX_LEVELS: (SegmentedOption<ProfileSignalboxTools> & {
   /** Hint under the label while the level is selected; empty for Off. */
-  hint: string;
+  hint: ReactNode;
 })[] = [
   { value: "off", label: "Off", hint: "" },
   {
@@ -75,21 +78,101 @@ const SIGNALBOX_LEVELS: (SegmentedOption<ProfileSignalboxTools> & {
   {
     value: "manage",
     label: "Manage",
-    hint: "Operate, and create, change, or delete servers, clients, and profiles. New servers run containers on the Docker host. A client can read stored secret values by pointing a server that uses them at its own image or URL.",
+    hint: (
+      <>
+        Operate, and create, change, or delete servers, clients, and profiles. New servers run
+        containers on the Docker host.
+        <CautionLine>
+          A client can read stored secret values by pointing a server that uses them at its own
+          image or URL.
+        </CautionLine>
+      </>
+    ),
   },
 ];
 
-/** Props of `SummaryCard`. */
-type SummaryCardProps = {
-  /** ID of an existing profile; the preview does not save the rules. */
+/**
+ * Returns the tools and the parameter presets of every server by server index, from the cached
+ * capabilities and preset lists. `pending` is true until all load; `failed` holds the queries
+ * that failed without data, because a failed background refetch keeps its earlier data.
+ */
+export function useServerTools(servers: Server[] | null | undefined) {
+  /** Capabilities of every server. */
+  const capabilities = useQueries({
+    queries: (servers ?? []).map((server) => getGetServerCapabilitiesQueryOptions(server.id)),
+    combine: (results) => ({
+      pending: results.some((result) => result.isPending),
+      failed: results.filter((result) => result.isError && !result.data),
+      tools: results.map((result) => result.data?.tools ?? []),
+    }),
+  });
+  /** Parameter presets of every server. */
+  const presets = useQueries({
+    queries: (servers ?? []).map((server) => getListToolPresetsQueryOptions(server.id)),
+    combine: (results) => ({
+      pending: results.some((result) => result.isPending),
+      failed: results.filter((result) => result.isError && !result.data),
+      presets: results.map((result) => result.data ?? []),
+    }),
+  });
+  return {
+    pending: capabilities.pending || presets.pending,
+    failed: [...capabilities.failed, ...presets.failed],
+    tools: capabilities.tools,
+    presets: presets.presets,
+  };
+}
+
+/** Props of the summary of the profile form. */
+type SummaryProps = {
+  /** Profile form; the summary previews its tree and Signalbox tools level. */
+  form: AnyFormApi;
+  /** ID of an existing profile, or the Default profile for a new one; the preview saves nothing. */
   profileId: string;
-  /** Rules to preview. */
-  rules: ReturnType<typeof treeToRules>;
-  /** Signalbox tools level to preview; the count and the token estimate include its tools. */
-  signalboxTools: ProfileSignalboxTools;
-  /** Clients that use the profile. */
-  clients: Client[];
+  /** Servers with their tools, to drop selections of removed servers. */
+  nodes: TreeNode[];
 };
+
+/**
+ * Returns the preview of the tree and level in the profile form, with its tool count and token
+ * estimate. The preview waits until the form rests for the debounce time. The card and the save
+ * bar status ask with the same values, so they share one request.
+ */
+function useSummary({ form, profileId, nodes }: SummaryProps) {
+  /** Tree and Signalbox tools level of the form. */
+  const [tree, signalboxTools] = useStore(
+    form.store,
+    (state) => [state.values.tree as ProfileTree, state.values.signalboxTools] as const,
+  );
+  /** Rules and level as a string, so the debounce compares by value. */
+  const key = useDebounced(
+    JSON.stringify({ rules: treeToRules(pruneTree(tree, nodes)), signalboxTools }),
+    PREVIEW_DEBOUNCE_MS,
+  );
+  /** Settled rules and level parsed back from the key. */
+  const settled = useMemo(
+    () => JSON.parse(key) as { rules: Rule[]; signalboxTools: ProfileSignalboxTools },
+    [key],
+  );
+  /** Preview of the settled rules and level. */
+  const preview = useProfilePreview(profileId, settled.rules, settled.signalboxTools);
+  return {
+    preview,
+    tokens: preview.data?.tokenEstimate ?? 0,
+    toolCount: preview.data?.tools?.length ?? 0,
+  };
+}
+
+/** Tool count and token estimate for the save bar below 1024px, where the card is out of view. */
+function SummaryStatus(props: SummaryProps) {
+  /** Summary of the form. */
+  const { preview, tokens, toolCount } = useSummary(props);
+  return preview.data ? (
+    <span className="tabular-nums lg:hidden">
+      {toolCount} {toolCount === 1 ? "tool" : "tools"} · ≈ {compactCount(tokens)} tokens
+    </span>
+  ) : null;
+}
 
 /** Soft context-window token reference ceiling for the profile budget meter. */
 const TOKEN_BUDGET_REF = 20_000;
@@ -125,24 +208,19 @@ function InstructionsDialog({ instructions, onClose }: InstructionsDialogProps) 
  * Summary card: tool count, context-token budget meter (debounced), the client instructions, and
  * assigned clients.
  */
-function SummaryCard({ profileId, rules, signalboxTools, clients }: SummaryCardProps) {
-  /** Rules and level as a string, so the debounce compares by value. */
-  const key = useDebounced(JSON.stringify({ rules, signalboxTools }), PREVIEW_DEBOUNCE_MS);
-  /** Settled rules and level parsed back from the key. */
-  const settled = useMemo(
-    () => JSON.parse(key) as { rules: typeof rules; signalboxTools: ProfileSignalboxTools },
-    [key],
-  );
-  /** Preview of the settled rules and level. */
-  const preview = useProfilePreview(profileId, settled.rules, settled.signalboxTools);
-  /** Estimated tokens of the exposed tool definitions and the instructions. */
-  const tokens = preview.data?.tokenEstimate ?? 0;
+function SummaryCard({
+  clients,
+  ...props
+}: SummaryProps & {
+  /** Clients that use the profile. */
+  clients: Client[];
+}) {
+  /** Preview of the form with its token estimate and tool count. */
+  const { preview, tokens, toolCount } = useSummary(props);
   /** Instructions that clients of the previewed rules receive; empty when no server is included. */
   const instructions = preview.data?.instructions ?? "";
   /** Whether the instructions dialog is open. */
   const [viewing, setViewing] = useState(false);
-  /** Number of tools that the rules expose. */
-  const toolCount = preview.data?.tools?.length ?? 0;
   /**
    * Budget status from the estimated token footprint. The budget is an estimate, so it is never
    * green or red: No tools and Optimal are neutral, Moderate and Heavy are amber.
@@ -247,6 +325,8 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
   const update = useUpdateProfile();
   /** API messages for the rules, which no field shows; a tree change or Cancel clears them. */
   const [ruleErrors, setRuleErrors] = useState<string[]>([]);
+  /** Profile whose stored settings the summary previews with the edits; Default for a new one. */
+  const previewId = profile?.id ?? DEFAULT_PROFILE_ID;
   /** Form state with the name, description, tree, and Signalbox tools level. */
   const form = useForm({
     defaultValues: {
@@ -287,9 +367,11 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
         ]);
         // The saved values are the new baseline, so the form is clean and Save keeps the focus.
         form.reset(value);
+        // Only open legacy sessions keep the tool list of their start; others get the new tools.
         toast.success("Profile saved.", {
-          description:
-            clients.length > 0 ? "Connected clients reconnect to get the new tools." : undefined,
+          description: clients.some((client) => getLive().clients[client.id]?.openSessions)
+            ? "Connected clients reconnect to get the new tools."
+            : undefined,
         });
       } catch (error) {
         reportSubmitError(error, "Saving the profile", form, {
@@ -326,18 +408,7 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
         </div>
         {/* The summary follows the fields on a narrow screen and sits beside the tree on a wide one. */}
         <div className="lg:sticky lg:top-16 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <form.Subscribe
-            selector={(state) => [state.values.tree, state.values.signalboxTools] as const}
-          >
-            {([tree, signalboxTools]) => (
-              <SummaryCard
-                profileId={profile?.id ?? DEFAULT_PROFILE_ID}
-                rules={treeToRules(pruneTree(tree, nodes))}
-                signalboxTools={signalboxTools}
-                clients={clients}
-              />
-            )}
-          </form.Subscribe>
+          <SummaryCard form={form} profileId={previewId} nodes={nodes} clients={clients} />
         </div>
         <section className="grid min-w-0 gap-3" aria-labelledby="profile-tree-heading">
           <h2 id="profile-tree-heading" className="sb-heading">
@@ -386,6 +457,7 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
       </div>
       <FormActionBar
         form={form}
+        status={<SummaryStatus form={form} profileId={previewId} nodes={nodes} />}
         submitLabel="Save profile"
         // A new profile saves from its empty state too, so a missing name shows its error.
         allowPristineSubmit={profile === undefined}
@@ -422,25 +494,8 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
   const clients = useListClients();
   /** Settings; the anonymous client counts only in client authentication mode `none`. */
   const settings = useGetSettings();
-  /** Tools of every server, loaded from its cached capabilities. */
-  const capabilities = useQueries({
-    queries: (servers.data ?? []).map((server) => getGetServerCapabilitiesQueryOptions(server.id)),
-    combine: (results) => ({
-      pending: results.some((result) => result.isPending),
-      // A failed background refetch keeps its earlier data, so only a failure without data blocks.
-      failed: results.filter((result) => result.isError && !result.data),
-      tools: results.map((result) => result.data?.tools ?? []),
-    }),
-  });
-  /** Parameter presets of every server; a tool rule includes a preset by its name. */
-  const presets = useQueries({
-    queries: (servers.data ?? []).map((server) => getListToolPresetsQueryOptions(server.id)),
-    combine: (results) => ({
-      pending: results.some((result) => result.isPending),
-      failed: results.filter((result) => result.isError && !result.data),
-      presets: results.map((result) => result.data ?? []),
-    }),
-  });
+  /** Tools and parameter presets of every server; a tool rule includes a preset by its name. */
+  const serverTools = useServerTools(servers.data);
   /**
    * Servers with their tools for the tree: the listed tools, then each preset whose base tool the
    * server lists, with the annotations of the base tool, as the gateway orders them.
@@ -449,9 +504,9 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
     () =>
       (servers.data ?? []).map((server: Server, index) => {
         /** Listed tools of the server. */
-        const tools = (capabilities.tools[index] ?? []) as ToolInfo[];
+        const tools = (serverTools.tools[index] ?? []) as ToolInfo[];
         /** Presets as tool rows; a preset of a tool that the server no longer lists is left out. */
-        const presetTools = (presets.presets[index] ?? []).flatMap((preset): TreeTool[] => {
+        const presetTools = (serverTools.presets[index] ?? []).flatMap((preset): TreeTool[] => {
           /** Base tool of the preset. */
           const base = tools.find((tool) => tool.name === preset.toolName);
           return base
@@ -473,7 +528,7 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
           tools: [...tools, ...presetTools],
         };
       }),
-    [servers.data, capabilities.tools, presets.presets],
+    [servers.data, serverTools.tools, serverTools.presets],
   );
   /** True while the delete confirmation is open. */
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -494,21 +549,12 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
     !servers.data ||
     !clients.data ||
     !settings.data ||
-    capabilities.pending ||
-    capabilities.failed.length > 0 ||
-    presets.pending ||
-    presets.failed.length > 0 ||
+    serverTools.pending ||
+    serverTools.failed.length > 0 ||
     (profileId !== undefined && !profile.data)
   ) {
     /** Queries that the editor needs; the profile query stays idle for a new profile. */
-    const required = [
-      servers,
-      clients,
-      settings,
-      profile,
-      ...capabilities.failed,
-      ...presets.failed,
-    ];
+    const required = [servers, clients, settings, profile, ...serverTools.failed];
     if (required.some((query) => query.isError)) {
       return <LoadError queries={required} />;
     }

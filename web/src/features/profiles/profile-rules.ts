@@ -228,6 +228,21 @@ export function checkTools(tree: ProfileTree, server: TreeServer, names: string[
   return withSelection(tree, server.id, { full: false, tools: [...current, ...added] });
 }
 
+/**
+ * Returns a tree with every tool in `names` checked, as `checkTools` does, or unchecked, as
+ * `setToolChecked` does; the tools of the server outside `names` keep their state.
+ */
+export function setToolsChecked(
+  tree: ProfileTree,
+  server: TreeServer,
+  names: string[],
+  checked: boolean,
+): ProfileTree {
+  return checked
+    ? checkTools(tree, server, names)
+    : names.reduce((current, name) => setToolChecked(current, server, name, false), tree);
+}
+
 /** Returns true when a rule list includes one tool of one server. */
 function rulesInclude(rules: Rule[], serverId: string, toolName: string): boolean {
   return rules.some(

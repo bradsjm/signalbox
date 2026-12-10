@@ -1,12 +1,22 @@
 import { useForm } from "@tanstack/react-form";
+import { Link } from "@tanstack/react-router";
+import { Fragment } from "react";
 import { useListProfiles } from "@/api/gen/signalbox";
 import { CreateClientBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { FormActionBar } from "@/components/form-action-bar";
-import { SelectField, TextareaField, TextField } from "@/components/form-fields";
+import { ControlField, TextareaField, TextField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
 import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { InsetBlock } from "@/features/settings/inset-rows";
 import { zodCheck } from "@/lib/zod-check";
 
 /** ID of the built-in Default profile that a new client starts with. */
@@ -31,13 +41,16 @@ type ClientFormProps = {
   /** Sends the values; it rejects with the API error when the request fails. */
   onSubmit: (values: ClientFormValues) => Promise<void>;
   /**
-   * Closes the dialog that holds the form. Omit it on a page: the form then ends with the sticky
-   * save bar, whose Cancel resets the fields.
+   * Closes the dialog that holds the form. Omit it on a page: the fields then sit in an inset
+   * group with an "Edit profile" link, and the form ends with the sticky save bar.
    */
   onCancel?: () => void;
 };
 
-/** Form with the Name, Description, and Profile fields of a client, for creating and editing. */
+/**
+ * Form with the Name, Description, and Profile fields of a client, for creating and editing. Each
+ * profile option shows the profile description on a second line.
+ */
 export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientFormProps) {
   /** Profiles for the Profile select. */
   const profiles = useListProfiles();
@@ -55,41 +68,89 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
       }
     },
   });
+  /** Wrapper of each field: an inset row on a page, none in a dialog. */
+  const Row = onCancel ? Fragment : InsetBlock;
   return (
     <FormRoot form={form} className="grid gap-4">
-      <form.Field
-        name="name"
-        validators={{
-          onChange: zodCheck(CreateClientBody.shape.name),
-        }}
-      >
-        {(field) => <TextField field={field} id="client-name" label="Name" autoComplete="off" />}
-      </form.Field>
-      <form.Field name="description">
-        {(field) => (
-          <TextareaField
-            field={field}
-            id="client-description"
-            label="Description"
-            optional
-            rows={2}
-          />
-        )}
-      </form.Field>
-      <form.Field name="profileId">
-        {(field) => (
-          <SelectField
-            field={field}
-            id="client-profile"
-            label="Profile"
-            className="w-64"
-            options={(profiles.data ?? []).map((profile) => ({
-              value: profile.id,
-              label: profile.name,
-            }))}
-          />
-        )}
-      </form.Field>
+      <div className={onCancel ? "contents" : "sb-inset-group"}>
+        <Row>
+          <form.Field
+            name="name"
+            validators={{
+              onChange: zodCheck(CreateClientBody.shape.name),
+            }}
+          >
+            {(field) => (
+              <TextField field={field} id="client-name" label="Name" autoComplete="off" />
+            )}
+          </form.Field>
+        </Row>
+        <Row>
+          <form.Field name="description">
+            {(field) => (
+              <TextareaField
+                field={field}
+                id="client-description"
+                label="Description"
+                optional
+                rows={2}
+              />
+            )}
+          </form.Field>
+        </Row>
+        <Row>
+          <form.Field name="profileId">
+            {(field) => (
+              <ControlField
+                field={field}
+                id="client-profile"
+                label="Profile"
+                hint={
+                  onCancel ? undefined : (
+                    <Link
+                      to="/profiles/$profileId"
+                      params={{ profileId: field.state.value }}
+                      className="text-link hover:underline"
+                    >
+                      Edit profile
+                    </Link>
+                  )
+                }
+              >
+                {(control) => (
+                  <Select
+                    name={field.name}
+                    value={field.state.value}
+                    onValueChange={field.handleChange}
+                    items={Object.fromEntries(profiles.data?.map((p) => [p.id, p.name]) ?? [])}
+                  >
+                    <SelectTrigger
+                      {...control}
+                      aria-required
+                      className="w-64"
+                      onBlur={field.handleBlur}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {profiles.data?.map((profile) => (
+                        <SelectItem key={profile.id} value={profile.id}>
+                          <span className="grid">
+                            {profile.name}
+                            <span className="text-xs text-muted-foreground empty:hidden">
+                              {profile.description}
+                            </span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </ControlField>
+            )}
+          </form.Field>
+        </Row>
+      </div>
       {profiles.isError ? <LoadError queries={[profiles]} /> : null}
       {onCancel ? (
         <div className="flex justify-end gap-2">

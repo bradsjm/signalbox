@@ -1,13 +1,11 @@
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useMemo } from "react";
 import { toast } from "sonner";
 import {
   type Client,
   getGetClientQueryKey,
-  getGetServerCapabilitiesQueryOptions,
   getListClientsQueryKey,
-  getListToolPresetsQueryOptions,
   useGetProfile,
   useGetSettings,
   useListServers,
@@ -18,8 +16,10 @@ import { LoadError } from "@/components/load-error";
 import { RelativeTime } from "@/components/relative-time";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConnectPanel } from "@/features/connect/connect-panel";
+import { useServerTools } from "@/features/profiles/profile-editor";
 import { DestructiveCount, destructiveCount, ToolChips } from "@/features/profiles/tool-chips";
 import { useProfilePreview } from "@/features/profiles/use-profile-preview";
+import { InsetFacts } from "@/features/settings/inset-rows";
 import { agentLabel } from "@/lib/agent";
 import { SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
@@ -65,17 +65,7 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
       <h2 id="client-overview-heading" className="sr-only">
         Overview
       </h2>
-      <dl className="sb-inset-group m-0">
-        {facts.map(([label, value]) => (
-          <div
-            key={label}
-            className="sb-inset-row flex min-h-10 items-center justify-between gap-4 px-4 py-2 text-sm"
-          >
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="text-right">{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <InsetFacts rows={facts} />
       <ClientForm
         initial={{
           name: client.name,
@@ -121,35 +111,17 @@ export function ClientAccessTab({ client }: ClientTabProps) {
   const servers = useListServers();
   /** Settings with the tool name separator of the exposed names. */
   const settings = useGetSettings();
-  /** Tools of every server from its cached capabilities, for the annotations. */
-  const capabilities = useQueries({
-    queries: (servers.data ?? []).map((server) => getGetServerCapabilitiesQueryOptions(server.id)),
-    combine: (results) => ({
-      pending: results.some((result) => result.isPending),
-      // A failed background refetch keeps its earlier data, so only a failure without data blocks.
-      failed: results.filter((result) => result.isError && !result.data),
-      tools: results.map((result) => result.data?.tools ?? []),
-    }),
-  });
-  /** Presets of every server, for the preset names in the exposed names. */
-  const presets = useQueries({
-    queries: (servers.data ?? []).map((server) => getListToolPresetsQueryOptions(server.id)),
-    combine: (results) => ({
-      pending: results.some((result) => result.isPending),
-      // A failed background refetch keeps its earlier data, so only a failure without data blocks.
-      failed: results.filter((result) => result.isError && !result.data),
-      presets: results.map((result) => result.data ?? []),
-    }),
-  });
+  /** Tools of every server for the annotations, and presets for the preset names. */
+  const serverTools = useServerTools(servers.data);
   /** Exposed tools grouped by server; undefined while a query loads. */
   const grouped = useMemo(
     () =>
-      preview.data && servers.data && settings.data && !capabilities.pending && !presets.pending
+      preview.data && servers.data && settings.data && !serverTools.pending
         ? groupTools(
             preview.data.tools ?? [],
             servers.data,
-            capabilities.tools,
-            presets.presets,
+            serverTools.tools,
+            serverTools.presets,
             settings.data.toolSeparator,
           )
         : undefined,
@@ -157,14 +129,13 @@ export function ClientAccessTab({ client }: ClientTabProps) {
       preview.data,
       servers.data,
       settings.data,
-      capabilities.pending,
-      capabilities.tools,
-      presets.pending,
-      presets.presets,
+      serverTools.pending,
+      serverTools.tools,
+      serverTools.presets,
     ],
   );
   /** Queries that the tab needs. */
-  const required = [profile, preview, servers, settings, ...capabilities.failed, ...presets.failed];
+  const required = [profile, preview, servers, settings, ...serverTools.failed];
   /** Number of exposed tools. */
   const total = preview.data?.tools?.length ?? 0;
   /** Number of servers with exposed tools; the built-in Signalbox tools count as one. */

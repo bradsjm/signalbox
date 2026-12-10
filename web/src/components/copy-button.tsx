@@ -18,8 +18,10 @@ type CopyButtonProps = {
 
 /**
  * Button with the visible text "Copy" that writes `text` to the clipboard. A live region next to
- * the button announces the outcome and clears itself. The button stays enabled, so
- * a failed copy can be retried and keyboard focus stays on it.
+ * the button announces the outcome and clears itself; a failure also shows. The button stays
+ * enabled, so a failed copy can be retried and keyboard focus stays on it. A successful copy
+ * dispatches a bubbling `copy` event, so an ancestor's `onCopy` sees copies by button and by
+ * keyboard alike.
  */
 export function CopyButton({ text, label, size = "sm" }: CopyButtonProps) {
   /** Outcome of the last copy: undefined before a copy and after the message clears. */
@@ -34,10 +36,15 @@ export function CopyButton({ text, label, size = "sm" }: CopyButtonProps) {
         variant="outline"
         size={size}
         aria-label={label}
-        onClick={() => {
+        onClick={(event) => {
+          /** Button that reports the copy to its ancestors. */
+          const button = event.currentTarget;
           clearTimeout(timer.current);
           copyText(text).then(
-            () => setResult("copied"),
+            () => {
+              setResult("copied");
+              button.dispatchEvent(new ClipboardEvent("copy", { bubbles: true }));
+            },
             () => setResult("failed"),
           );
           timer.current = setTimeout(() => setResult(undefined), FEEDBACK_MS);
@@ -46,18 +53,13 @@ export function CopyButton({ text, label, size = "sm" }: CopyButtonProps) {
         {result === "copied" ? <Check className="text-success" /> : <Copy />}
         {result === "copied" ? "Copied" : "Copy"}
       </Button>
-      <span role="status" className="sr-only">
+      <span role="status" className={result === "failed" ? "text-xs text-destructive" : "sr-only"}>
         {result === "copied"
           ? "Copied"
           : result === "failed"
             ? "Copy failed. Select the text and copy it by hand."
             : ""}
       </span>
-      {result === "failed" ? (
-        <span className="text-xs text-destructive">
-          Copy failed. Select the text and copy it by hand.
-        </span>
-      ) : null}
     </span>
   );
 }

@@ -1,5 +1,6 @@
 import { Check, Loader } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useDiscardGuard } from "@/components/confirm-dialog";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,6 +34,8 @@ type TokenDialogProps = {
  * Connect panel with the token written into the snippets. The token lives only in the props of
  * this dialog, never in the query cache. A status line changes from waiting to connected when the
  * live stream shows a request from the client that is newer than the one known at open time.
+ * An outside click does nothing, and a close before any copy in the dialog (the token field, the
+ * Copy button, or a snippet) asks first, because a lost token means a rotation.
  */
 export function TokenDialog({ clientId, token, onClose, finalFocus }: TokenDialogProps) {
   /** Live facts of the client. */
@@ -54,9 +57,23 @@ export function TokenDialog({ clientId, token, onClose, finalFocus }: TokenDialo
   }, [baselineMs, status, lastSeenMs]);
   /** True once a request arrived after the baseline. */
   const connected = live !== undefined && baselineMs !== null && lastSeenMs > baselineMs;
+  /** True after the first copy inside the dialog. */
+  const [copied, setCopied] = useState(false);
+  /** Close guard that asks before the admin leaves without a copy of the token. */
+  const guard = useDiscardGuard({
+    dirty: !copied,
+    onDiscard: onClose,
+    title: "Close without copying?",
+    description: "The token is not shown again.",
+    confirmLabel: "Close",
+  });
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl" finalFocus={finalFocus}>
+    <Dialog open {...guard.rootProps}>
+      <DialogContent
+        className="max-h-[90svh] overflow-y-auto sm:max-w-2xl"
+        finalFocus={finalFocus}
+        onCopy={() => setCopied(true)}
+      >
         <DialogHeader>
           <DialogTitle>Client token</DialogTitle>
           <DialogDescription>Copy the token now. It is not shown again.</DialogDescription>
@@ -92,10 +109,11 @@ export function TokenDialog({ clientId, token, onClose, finalFocus }: TokenDialo
           )}
         </p>
         <DialogFooter>
-          <Button type="button" onClick={onClose}>
+          <Button type="button" onClick={guard.requestClose}>
             Done
           </Button>
         </DialogFooter>
+        {guard.confirm}
       </DialogContent>
     </Dialog>
   );
