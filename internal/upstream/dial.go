@@ -210,11 +210,10 @@ func legacyRejected(err error) bool {
 // step and progress to a wizard test.
 func (m *Manager) pullImage(ctx context.Context, row serverRow, image string) error {
 	row.probe.begin(stepPull)
-	// auth holds the registry credential of the image, empty for an anonymous pull.
-	auth, err := m.registryAuth(ctx, image)
-	if err == nil {
-		err = m.rt.EnsureImage(ctx, image, auth, row.probe.pullFn())
-	}
+	// auth resolves the registry credential of the image only when a pull is needed.
+	auth := func(ctx context.Context) (string, error) { return m.registryAuth(ctx, image) }
+	// err reports the pull failure or the credential failure of a needed pull.
+	err := m.rt.EnsureImage(ctx, image, auth, row.probe.pullFn())
 	row.probe.end(stepPull, err)
 	if err != nil {
 		return fmt.Errorf("upstream: pull %q: %w", image, err)

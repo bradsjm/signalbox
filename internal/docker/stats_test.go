@@ -1,10 +1,13 @@
 // Contract: (1) EnsureImage sends the registry auth value to the daemon pull
-// request and sends none for an anonymous pull. (2) ContainerStats reports
+// request and sends none for an anonymous pull; it resolves the credential
+// only when the image is missing locally. (2) ContainerStats reports
 // memory without the inactive file cache, floored at 0. (3) CPUPercent
 // follows (container delta / host delta) x CPUs x 100 and reports no value
 // when the counters did not advance.
 // Defects: (1) a pull without the header fails for a private registry; a
-// header sent for an anonymous pull leaks credentials to the wrong flow;
+// header sent for an anonymous pull leaks credentials to the wrong flow; a
+// credential resolved for a local image blocks a server start on an
+// undecryptable password although no pull is needed;
 // (2) page cache inflates the memory bar, and an unsigned underflow shows an
 // absurd value; (3) a restarted container, whose counters restart at 0,
 // would show a huge or negative percentage.
@@ -14,6 +17,7 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -42,13 +46,32 @@ func TestEnsureImageSendsRegistryAuth(t *testing.T) {
 			})
 			r := New("auth-test")
 			r.cli, r.connected = cli, true
-			if err := r.EnsureImage(context.Background(), "registry.example.com/team/app:1", tc.auth, nil); err != nil {
+			// auth returns the case credential to the pull.
+			auth := func(context.Context) (string, error) { return tc.auth, nil }
+			if err := r.EnsureImage(context.Background(), "registry.example.com/team/app:1", auth, nil); err != nil {
 				t.Fatalf("EnsureImage() = %v", err)
 			}
 			if header := <-got; header != tc.auth {
 				t.Fatalf("X-Registry-Auth = %q, want %q", header, tc.auth)
 			}
 		})
+	}
+}
+
+func TestEnsureImageLocalImageSkipsCredential(t *testing.T) {
+	cli := newFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			t.Errorf("unexpected pull request %s", r.URL.Path)
+		}
+		// The image exists locally, so inspect succeeds.
+		_, _ = w.Write([]byte(`{"Id":"sha256:abc"}`))
+	})
+	r := New("auth-test")
+	r.cli, r.connected = cli, true
+	// auth fails like a credential whose password does not decrypt.
+	auth := func(context.Context) (string, error) { return "", errors.New("master key mismatch") }
+	if err := r.EnsureImage(context.Background(), "registry.example.com/team/app:1", auth, nil); err != nil {
+		t.Fatalf("EnsureImage() = %v, want nil for a local image", err)
 	}
 }
 
