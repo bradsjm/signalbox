@@ -1,4 +1,3 @@
-import { core } from "zod";
 import type {
   CreateServerRequest,
   EnvVar,
@@ -569,6 +568,13 @@ export function formFieldName(location: string): string {
   return location === "callTimeoutMs" ? "callTimeoutSec" : location;
 }
 
+/** Returns the form field name of a schema issue path, with array indexes in brackets. */
+function fieldName(path: readonly PropertyKey[]): string {
+  /** Path parts as `.key` and `[index]`; the path starts with a key. */
+  const parts = path.map((part) => (typeof part === "number" ? `[${part}]` : `.${String(part)}`));
+  return formFieldName(parts.join("").slice(1));
+}
+
 /** Returns the wizard step that owns a form field. */
 export function stepOfField(field: string): WizardStep {
   if (field === "spec.kind") {
@@ -720,7 +726,7 @@ export function validateStep(
     /** One schema issue. */
     for (const issue of parsed.error.issues) {
       /** Form field of the issue. */
-      const field = formFieldName(core.toDotPath(issue.path));
+      const field = fieldName(issue.path);
       if (stepOfField(field) === step && !(field in errors)) {
         // The schema bound is in milliseconds, so the seconds field names its own unit.
         errors[field] =
