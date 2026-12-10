@@ -328,64 +328,56 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
           value={level}
           onValueChange={setLevel}
         />
-        <span className="text-xs text-muted-foreground tabular-nums">
-          {clearFilters ? `${visible.length.toLocaleString()} of ` : ""}
-          {total.toLocaleString()} {total === 1 ? "line" : "lines"}
-        </span>
-        {clearFilters ? <ClearFilters onClick={clearFilters} /> : null}
+        {clearFilters ? (
+          <>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {visible.length.toLocaleString()} of {total.toLocaleString()} lines
+            </span>
+            <ClearFilters onClick={clearFilters} />
+          </>
+        ) : null}
         <div className="flex min-h-7.5 items-center gap-2 px-1">
           <Switch id={followId} size="sm" checked={follow} onCheckedChange={setFollow} />
           <Label htmlFor={followId} className="text-xs">
             Follow
           </Label>
         </div>
-        {compact ? (
-          // The inspector pane is narrow, so its tool buttons show only their icons.
-          <div className="ml-auto flex items-center gap-1">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size="icon-sm"
-                    aria-label={`${pauseLabel} logs`}
-                    onClick={togglePause}
-                  />
-                }
-              >
-                {frozen === undefined ? <Pause /> : <Play />}
-              </TooltipTrigger>
-              <TooltipContent>{pauseLabel}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size="icon-sm"
-                    aria-label="Download logs"
-                    disabled={lines.length === 0}
-                    onClick={download}
-                  />
-                }
-              >
-                <Download />
-              </TooltipTrigger>
-              <TooltipContent>Download</TooltipContent>
-            </Tooltip>
-          </div>
-        ) : (
-          <div className="ml-auto flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={togglePause}>
+        {/* The inspector pane is narrow, so there the tool buttons show only their icons. */}
+        <div className="ml-auto flex items-center gap-1.5">
+          <Tooltip disabled={!compact}>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size={compact ? "icon-sm" : "sm"}
+                  aria-label={compact ? `${pauseLabel} logs` : undefined}
+                  onClick={togglePause}
+                />
+              }
+            >
               {frozen === undefined ? <Pause /> : <Play />}
-              {pauseLabel}
-            </Button>
-            <Button variant="outline" size="sm" disabled={lines.length === 0} onClick={download}>
+              {compact ? null : pauseLabel}
+            </TooltipTrigger>
+            <TooltipContent>{pauseLabel}</TooltipContent>
+          </Tooltip>
+          <Tooltip disabled={!compact}>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size={compact ? "icon-sm" : "sm"}
+                  aria-label={compact ? "Download logs" : undefined}
+                  disabled={lines.length === 0}
+                  onClick={download}
+                />
+              }
+            >
               <Download />
-              Download
-            </Button>
-          </div>
-        )}
+              {compact ? null : "Download"}
+            </TooltipTrigger>
+            <TooltipContent>Download</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
       {message ? (
         <p className="text-muted-foreground">{message}</p>
