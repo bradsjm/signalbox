@@ -65,7 +65,7 @@ function AppLayout() {
 
   return (
     <div className="flex min-h-svh bg-background">
-      {/* Hidden until it gets the keyboard focus; then it floats over the header corner. */}
+      {/* Hidden until it gets the keyboard focus; then it floats over the top-left corner of the shell. */}
       <Button
         render={<a href="#main" />}
         variant="outline"
