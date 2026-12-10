@@ -125,7 +125,7 @@ export const listCallsQueryLimitMax = 200;
 export const ListCallsQueryParams = zod.object({
   "clientId": zod.string().optional(),
   "serverId": zod.string().optional(),
-  "outcome": zod.string().optional(),
+  "outcome": zod.string().optional().describe('One outcome code, or error for every outcome that counts as an error (not ok, cancelled, or input_required).'),
   "kind": zod.string().optional(),
   "name": zod.string().optional(),
   "from": zod.iso.datetime({"offset":true}).optional(),

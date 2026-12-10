@@ -560,14 +560,16 @@ func TestSystemTools_PageTokens(t *testing.T) {
 	s.fails(t, "list_clients", map[string]any{"limit": 1, "presence": "active", "page_token": first.NextPageToken})
 	s.fails(t, "list_servers", map[string]any{"page_token": first.NextPageToken})
 
-	// now and the rows test the error scan across API pages: ok rows sit between errors.
+	// now and the rows test the error filter across pages: ok, cancelled, and input_required rows sit between errors.
 	now := time.Now().Add(-time.Minute).UnixMilli()
 	s.e.insertCalls(
 		db.InsertCallRecordParams{ID: "e1", StartedAt: now - 1, Kind: "tool", Name: "x", Outcome: "tool_error"},
 		db.InsertCallRecordParams{ID: "o1", StartedAt: now - 2, Kind: "tool", Name: "x", Outcome: "ok"},
 		db.InsertCallRecordParams{ID: "e2", StartedAt: now - 3, Kind: "tool", Name: "x", Outcome: "timeout"},
 		db.InsertCallRecordParams{ID: "o2", StartedAt: now - 4, Kind: "tool", Name: "x", Outcome: "ok"},
-		db.InsertCallRecordParams{ID: "e3", StartedAt: now - 5, Kind: "tool", Name: "x", Outcome: "denied"},
+		db.InsertCallRecordParams{ID: "x1", StartedAt: now - 5, Kind: "tool", Name: "x", Outcome: "cancelled"},
+		db.InsertCallRecordParams{ID: "x2", StartedAt: now - 6, Kind: "tool", Name: "x", Outcome: "input_required"},
+		db.InsertCallRecordParams{ID: "e3", StartedAt: now - 7, Kind: "tool", Name: "x", Outcome: "denied"},
 	)
 	// ids collects the call IDs over all pages of the error filter.
 	ids, token := []string{}, ""

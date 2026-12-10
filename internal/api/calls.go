@@ -91,8 +91,8 @@ type ListCallsInput struct {
 	ClientID string `query:"clientId"`
 	// ServerID keeps the calls of one server.
 	ServerID string `query:"serverId"`
-	// Outcome keeps the calls with one outcome code.
-	Outcome string `query:"outcome"`
+	// Outcome keeps the calls with one outcome code, or with any error outcome for error.
+	Outcome string `query:"outcome" doc:"One outcome code, or error for every outcome that counts as an error (not ok, cancelled, or input_required)."`
 	// Kind keeps tool, prompt, or resource calls.
 	Kind string `query:"kind"`
 	// Name keeps the calls with this exact exposed tool, prompt, or resource name.

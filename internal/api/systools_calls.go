@@ -25,7 +25,7 @@ type searchCallsIn struct {
 	// Tool keeps the calls of one tool, prompt, or resource.
 	Tool string `json:"tool,omitempty" jsonschema:"Exposed name (github__create_issue), or the upstream name or alias together with server." maxLength:"200"`
 	// Outcome keeps the calls with one outcome.
-	Outcome string `json:"outcome,omitempty" jsonschema:"Outcome filter; error means every outcome except ok. group_by none only." enum:"any,error,ok,tool_error,protocol_error,denied,unknown,not_ready,timeout,cancelled,input_required" default:"any"`
+	Outcome string `json:"outcome,omitempty" jsonschema:"Outcome filter; error means every outcome that counts as an error (not ok, cancelled, or input_required). group_by none only." enum:"any,error,ok,tool_error,protocol_error,denied,unknown,not_ready,timeout,cancelled,input_required" default:"any"`
 	// Since starts the time range.
 	Since string `json:"since,omitempty" jsonschema:"Start: a duration back from now (15m, 6h, 7d) or an RFC 3339 time." pattern:"^([0-9]{1,4}[mhd]|[0-9]{4}-[0-9]{2}-[0-9]{2}T.+)$" maxLength:"40" default:"1h"`
 	// Until ends the time range.
@@ -191,16 +191,18 @@ func (t *sysTools) searchCalls(ctx context.Context, _ *caller, in searchCallsIn)
 	if err != nil {
 		return out, "", err
 	}
-	// query holds the list filters; error filters in Go.
-	query := &ListCallsInput{ClientID: clientID, ServerID: serverID, Name: name, From: from, To: to, Cursor: page.Cursor, Limit: maxPageSize}
-	if in.Outcome != "" && in.Outcome != "any" && in.Outcome != "error" {
-		query.Outcome = in.Outcome
+	// outcome holds the list filter; any means no filter.
+	outcome := in.Outcome
+	if outcome == "any" {
+		outcome = ""
 	}
-	// records holds the matching calls of the page.
-	records, next, err := t.scanCalls(ctx, query, in.Outcome == "error", limit)
+	// res holds the matching calls of the page.
+	res, err := t.s.listCalls(ctx, &ListCallsInput{ClientID: clientID, ServerID: serverID, Name: name, Outcome: outcome, From: from, To: to, Cursor: page.Cursor, Limit: limit})
 	if err != nil {
 		return out, "", err
 	}
+	// records holds the calls of the page and next the cursor after them.
+	records, next := res.Body.Items, res.Body.NextCursor
 	if next != "" {
 		out.NextPageToken = encodePage(pageToken{Cursor: next, Hash: page.Hash})
 	}
@@ -235,37 +237,6 @@ func (t *sysTools) searchCalls(ctx context.Context, _ *caller, in searchCallsIn)
 	}
 	b.WriteString(pageHint(out.NextPageToken))
 	return out, strings.TrimRight(b.String(), "\n"), nil
-}
-
-// scanCalls reads call pages until it has limit matching rows. With
-// errorsOnly, it skips ok calls. The returned API cursor continues after the
-// last returned row; it is empty when no more rows match.
-func (t *sysTools) scanCalls(ctx context.Context, query *ListCallsInput, errorsOnly bool, limit int) ([]CallRecord, string, error) {
-	// out holds the matching rows.
-	out := []CallRecord{}
-	for {
-		// res holds one API page.
-		res, err := t.s.listCalls(ctx, query)
-		if err != nil {
-			return nil, "", err
-		}
-		// r holds one call of the page.
-		for _, r := range res.Body.Items {
-			if errorsOnly && r.Outcome == "ok" {
-				continue
-			}
-			if len(out) == limit {
-				// last holds the last returned row.
-				last := out[len(out)-1]
-				return out, encodeCursor(last.StartedAt.UnixMilli(), last.ID), nil
-			}
-			out = append(out, r)
-		}
-		if res.Body.NextCursor == "" {
-			return out, "", nil
-		}
-		query.Cursor = res.Body.NextCursor
-	}
 }
 
 // exposedToolName returns the exposed name of the tool filter. With a server,

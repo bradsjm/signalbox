@@ -1388,6 +1388,7 @@ export type ListActivityParams = {
 export type ListCallsParams = {
   clientId?: string;
   serverId?: string;
+  /** One outcome code, or error for every outcome that counts as an error (not ok, cancelled, or input_required). */
   outcome?: string;
   kind?: string;
   name?: string;

@@ -858,7 +858,7 @@ export class MockDb {
         (c) =>
           (!clientId || c.clientId === clientId) &&
           (!serverId || c.serverId === serverId) &&
-          (!outcome || c.outcome === outcome) &&
+          (!outcome || (outcome === "error" ? isError(c.outcome) : c.outcome === outcome)) &&
           (!kind || c.kind === kind) &&
           (!name || c.name === name) &&
           (!from || c.startedAt >= new Date(from).toISOString()) &&

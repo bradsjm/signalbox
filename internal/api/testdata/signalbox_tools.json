@@ -1848,7 +1848,7 @@
         },
         "outcome": {
           "default": "any",
-          "description": "Outcome filter; error means every outcome except ok. group_by none only.",
+          "description": "Outcome filter; error means every outcome that counts as an error (not ok, cancelled, or input_required). group_by none only.",
           "enum": [
             "any",
             "error",

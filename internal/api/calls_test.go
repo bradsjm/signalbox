@@ -130,6 +130,43 @@ func TestCalls_FiltersEachField(t *testing.T) {
 	}
 }
 
+// TestCalls_OutcomeErrorKeepsErrorOutcomes protects the "Any error" filter:
+// outcome=error must return every outcome that counts as an error and nothing
+// else, and a single code must still match exactly.
+func TestCalls_OutcomeErrorKeepsErrorOutcomes(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	e.insertCalls(
+		db.InsertCallRecordParams{ID: "r1", StartedAt: sec(10), Kind: "tool", Outcome: "ok"},
+		db.InsertCallRecordParams{ID: "r2", StartedAt: sec(20), Kind: "tool", Outcome: "cancelled"},
+		db.InsertCallRecordParams{ID: "r3", StartedAt: sec(30), Kind: "tool", Outcome: "input_required"},
+		db.InsertCallRecordParams{ID: "r4", StartedAt: sec(40), Kind: "tool", Outcome: "tool_error"},
+		db.InsertCallRecordParams{ID: "r5", StartedAt: sec(50), Kind: "tool", Outcome: "timeout"},
+		db.InsertCallRecordParams{ID: "r6", StartedAt: sec(60), Kind: "tool", Outcome: "protocol_error"},
+		db.InsertCallRecordParams{ID: "r7", StartedAt: sec(70), Kind: "tool", Outcome: "denied"},
+	)
+	// cases holds each outcome value with the exact record IDs, newest first.
+	cases := []struct {
+		outcome string
+		want    []string
+	}{
+		{"error", []string{"r7", "r6", "r5", "r4"}},
+		{"", []string{"r7", "r6", "r5", "r4", "r3", "r2", "r1"}},
+		{"tool_error", []string{"r4"}},
+		{"cancelled", []string{"r2"}},
+	}
+	// c holds one case.
+	for _, c := range cases {
+		r := e.do(http.MethodGet, "/api/v1/calls?outcome="+c.outcome, nil, cookie)
+		if r.status != http.StatusOK {
+			t.Fatalf("GET /calls?outcome=%s = %d: %s", c.outcome, r.status, r.body)
+		}
+		if got := callIDs(t, r.body); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("GET /calls?outcome=%s = %v, want %v", c.outcome, got, c.want)
+		}
+	}
+}
+
 func TestCalls_PayloadOnGetOnlyAndNameFilter(t *testing.T) {
 	e := newEnv(t)
 	cookie := e.login()

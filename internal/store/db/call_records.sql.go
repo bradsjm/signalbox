@@ -108,7 +108,8 @@ SELECT id, started_at, duration_ms, client_id, agent_name, agent_version, era,
 FROM call_records
 WHERE (CAST(?1 AS TEXT) = '' OR client_id = ?1)
   AND (CAST(?2 AS TEXT) = '' OR server_id = ?2)
-  AND (CAST(?3 AS TEXT) = '' OR outcome = ?3)
+  AND (CAST(?3 AS TEXT) = '' OR outcome = ?3
+       OR (CAST(?3 AS TEXT) = 'error' AND outcome NOT IN ('ok', 'cancelled', 'input_required')))
   AND (CAST(?4 AS TEXT) = '' OR kind = ?4)
   AND (CAST(?5 AS TEXT) = '' OR name = ?5)
   AND started_at >= CAST(?6 AS INTEGER)
@@ -149,7 +150,8 @@ type ListCallRecordsRow struct {
 	HasPayload   bool
 }
 
-// Filters match when their argument is empty; from_ms and to_ms bound started_at;
+// Filters match when their argument is empty; the outcome argument error matches
+// every outcome that counts as an error (telemetry.IsErrorOutcome); from_ms and to_ms bound started_at;
 // a negative after_started disables the keyset cursor. The payload text stays
 // out of the list; has_payload reports whether the row has one.
 func (q *Queries) ListCallRecords(ctx context.Context, arg ListCallRecordsParams) ([]ListCallRecordsRow, error) {

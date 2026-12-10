@@ -13,7 +13,8 @@ DELETE FROM call_records WHERE started_at < ?;
 DELETE FROM activity_events WHERE ts < ?;
 
 -- name: ListCallRecords :many
--- Filters match when their argument is empty; from_ms and to_ms bound started_at;
+-- Filters match when their argument is empty; the outcome argument error matches
+-- every outcome that counts as an error (telemetry.IsErrorOutcome); from_ms and to_ms bound started_at;
 -- a negative after_started disables the keyset cursor. The payload text stays
 -- out of the list; has_payload reports whether the row has one.
 SELECT id, started_at, duration_ms, client_id, agent_name, agent_version, era,
@@ -21,7 +22,8 @@ SELECT id, started_at, duration_ms, client_id, agent_name, agent_version, era,
 FROM call_records
 WHERE (CAST(sqlc.arg(client_id) AS TEXT) = '' OR client_id = sqlc.arg(client_id))
   AND (CAST(sqlc.arg(server_id) AS TEXT) = '' OR server_id = sqlc.arg(server_id))
-  AND (CAST(sqlc.arg(outcome) AS TEXT) = '' OR outcome = sqlc.arg(outcome))
+  AND (CAST(sqlc.arg(outcome) AS TEXT) = '' OR outcome = sqlc.arg(outcome)
+       OR (CAST(sqlc.arg(outcome) AS TEXT) = 'error' AND outcome NOT IN ('ok', 'cancelled', 'input_required')))
   AND (CAST(sqlc.arg(kind) AS TEXT) = '' OR kind = sqlc.arg(kind))
   AND (CAST(sqlc.arg(name) AS TEXT) = '' OR name = sqlc.arg(name))
   AND started_at >= CAST(sqlc.arg(from_ms) AS INTEGER)

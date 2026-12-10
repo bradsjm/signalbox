@@ -3956,10 +3956,12 @@
             }
           },
           {
+            "description": "One outcome code, or error for every outcome that counts as an error (not ok, cancelled, or input_required).",
             "explode": false,
             "in": "query",
             "name": "outcome",
             "schema": {
+              "description": "One outcome code, or error for every outcome that counts as an error (not ok, cancelled, or input_required).",
               "type": "string"
             }
           },
