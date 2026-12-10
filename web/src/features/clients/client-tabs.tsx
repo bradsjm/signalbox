@@ -7,8 +7,7 @@ import {
   getGetClientQueryKey,
   getGetServerCapabilitiesQueryOptions,
   getListClientsQueryKey,
-  type Server,
-  type ToolInfo,
+  getListToolPresetsQueryOptions,
   useGetProfile,
   useGetSettings,
   useListServers,
@@ -22,8 +21,9 @@ import { ConnectPanel } from "@/features/connect/connect-panel";
 import { DestructiveCount, destructiveCount, ToolChips } from "@/features/profiles/tool-chips";
 import { useProfilePreview } from "@/features/profiles/use-profile-preview";
 import { agentLabel } from "@/lib/agent";
-import { SIGNALBOX_SERVER_ID, SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
+import { SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
+import { groupTools } from "./access-groups";
 import { ClientForm } from "./client-form";
 
 /** Props of every client detail tab. */
@@ -108,68 +108,6 @@ export function ClientConnectTab() {
   );
 }
 
-/** Tools of one server that a profile exposes. */
-type ServerGroup = {
-  /** Server of the tools. */
-  server: Server;
-  /** Exposed tools of the server, in the order of the preview. */
-  tools: ToolInfo[];
-};
-
-/**
- * Groups exposed tool names by server. The exposed name of a tool is the server slug, the tool
- * name separator, and the tool name, so each listed tool maps back to its server exactly. A name
- * with the prefix of the built-in Signalbox tools that no listed tool produces lands in
- * `signalbox` without its prefix; any other name lands in `unknown`.
- */
-function groupTools(
-  names: string[],
-  servers: Server[],
-  toolsByServer: ToolInfo[][],
-  separator: string,
-): { groups: ServerGroup[]; signalbox: string[]; unknown: string[] } {
-  /** Server and tool of every exposed name that a listed tool produces. */
-  const byName = new Map<string, { server: Server; tool: ToolInfo }>();
-  servers.forEach((server, index) => {
-    /** One tool of the server. */
-    for (const tool of toolsByServer[index] ?? []) {
-      byName.set(`${server.slug}${separator}${tool.name}`, { server, tool });
-    }
-  });
-  /** Groups by server ID, in the order of their first tool. */
-  const groups = new Map<string, ServerGroup>();
-  /** Names of the built-in Signalbox tools, without their prefix. */
-  const signalbox: string[] = [];
-  /** Names without a listed tool. */
-  const unknown: string[] = [];
-  /** Prefix of the exposed names of the built-in Signalbox tools. */
-  const signalboxPrefix = `${SIGNALBOX_SERVER_ID}${separator}`;
-  /** One exposed name. */
-  for (const name of names) {
-    /** Server and tool of the name, if a listed tool produces it. */
-    const match = byName.get(name);
-    if (!match) {
-      if (name.startsWith(signalboxPrefix)) {
-        signalbox.push(name.slice(signalboxPrefix.length));
-      } else {
-        unknown.push(name);
-      }
-      continue;
-    }
-    /** Group of the server so far. */
-    const group = groups.get(match.server.id) ?? { server: match.server, tools: [] };
-    group.tools.push(match.tool);
-    groups.set(match.server.id, group);
-  }
-  return {
-    groups: [...groups.values()].sort((a, b) =>
-      a.server.displayName.localeCompare(b.server.displayName),
-    ),
-    signalbox,
-    unknown,
-  };
-}
-
 /** Access tab: the tools that the client's profile exposes, grouped by server with their annotations. */
 export function ClientAccessTab({ client }: ClientTabProps) {
   /** Profile of the client, for its rules and name. */
@@ -193,21 +131,40 @@ export function ClientAccessTab({ client }: ClientTabProps) {
       tools: results.map((result) => result.data?.tools ?? []),
     }),
   });
+  /** Presets of every server, for the preset names in the exposed names. */
+  const presets = useQueries({
+    queries: (servers.data ?? []).map((server) => getListToolPresetsQueryOptions(server.id)),
+    combine: (results) => ({
+      pending: results.some((result) => result.isPending),
+      // A failed background refetch keeps its earlier data, so only a failure without data blocks.
+      failed: results.filter((result) => result.isError && !result.data),
+      presets: results.map((result) => result.data ?? []),
+    }),
+  });
   /** Exposed tools grouped by server; undefined while a query loads. */
   const grouped = useMemo(
     () =>
-      preview.data && servers.data && settings.data && !capabilities.pending
+      preview.data && servers.data && settings.data && !capabilities.pending && !presets.pending
         ? groupTools(
             preview.data.tools ?? [],
             servers.data,
             capabilities.tools,
+            presets.presets,
             settings.data.toolSeparator,
           )
         : undefined,
-    [preview.data, servers.data, settings.data, capabilities.pending, capabilities.tools],
+    [
+      preview.data,
+      servers.data,
+      settings.data,
+      capabilities.pending,
+      capabilities.tools,
+      presets.pending,
+      presets.presets,
+    ],
   );
   /** Queries that the tab needs. */
-  const required = [profile, preview, servers, settings, ...capabilities.failed];
+  const required = [profile, preview, servers, settings, ...capabilities.failed, ...presets.failed];
   /** Number of exposed tools. */
   const total = preview.data?.tools?.length ?? 0;
   /** Number of servers with exposed tools; the built-in Signalbox tools count as one. */
@@ -264,16 +221,19 @@ export function ClientAccessTab({ client }: ClientTabProps) {
                   {tools.length} {tools.length === 1 ? "tool" : "tools"}
                 </span>
                 <span className="ml-auto">
-                  <DestructiveCount count={destructiveCount(tools)} />
+                  <DestructiveCount count={destructiveCount(tools.map((entry) => entry.tool))} />
                 </span>
               </div>
               <ul className="sb-inset-group m-0">
-                {tools.map((tool) => (
+                {tools.map(({ label, tool, presetOf }) => (
                   <li
-                    key={tool.name}
+                    key={label}
                     className="sb-inset-row flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-1.5"
                   >
-                    <span className="mr-auto font-mono text-xs break-all">{tool.name}</span>
+                    <span className="mr-auto font-mono text-xs break-all">{label}</span>
+                    {presetOf ? (
+                      <span className="text-xs text-muted-foreground">Preset of {presetOf}</span>
+                    ) : null}
                     <ToolChips tool={tool} />
                   </li>
                 ))}
