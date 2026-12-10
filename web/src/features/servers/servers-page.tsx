@@ -10,7 +10,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import {
   type CallSummaryItem,
@@ -44,6 +44,7 @@ import { AddServerWizard } from "@/features/wizard/add-server-wizard";
 import { KIND_FILTERS, kindLabel } from "@/features/wizard/server-form";
 import { formatLatency } from "@/lib/format";
 import { needsAttention, stateDisplay } from "@/lib/state-display";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { ServerIcon } from "./server-icon";
 import { ServerInspector } from "./server-inspector";
 import { type ServerActions, useServerActions } from "./use-server-actions";
@@ -71,19 +72,6 @@ function inBucket(server: Server, bucket: StateBucket): boolean {
 /** Media query of the split view: from the `lg` breakpoint the inspector sits beside the grid. */
 const SPLIT_QUERY = "(min-width: 64rem)";
 
-/** Subscribes to changes of the split-view media query. */
-function subscribeSplit(onChange: () => void): () => void {
-  /** Media query list of the split view. */
-  const list = window.matchMedia(SPLIT_QUERY);
-  list.addEventListener("change", onChange);
-  return () => list.removeEventListener("change", onChange);
-}
-
-/** Returns true while the viewport is wide enough to show the inspector beside the grid. */
-function useSplitView(): boolean {
-  return useSyncExternalStore(subscribeSplit, () => window.matchMedia(SPLIT_QUERY).matches);
-}
-
 /**
  * One grid row: the server plus its hour totals. The table caches values per row object, so a
  * change of the totals must produce new row objects instead of changing the columns.
@@ -96,12 +84,6 @@ type ServerRow = Server & {
   /** True while the inspector shows this server. */
   inspected: boolean;
 };
-
-/** Columns that leave the grid while the inspector pane narrows it. */
-const WIDE_ONLY_COLUMNS = new Set(["kind", "p95"]);
-
-/** Count columns that show only from the `xl` breakpoint while the inspector pane narrows the grid. */
-const XL_WHEN_NARROW_COLUMNS = new Set(["tools", "calls", "errors"]);
 
 /** Returns hour totals of a server that had no calls. */
 function emptyTotals(serverId: string): CallSummaryItem {
@@ -222,7 +204,7 @@ export function ServersPage() {
   /** Lifecycle actions shared with the server header and inspector. */
   const actions = useServerActions();
   /** True when the inspector sits beside the grid; false when it opens as a sheet. */
-  const split = useSplitView();
+  const split = useMediaQuery(SPLIT_QUERY);
   /**
    * Search text. It starts from the URL and each change writes it back, so Back restores it; the
    * field reads this state, because the URL updates a moment later and would drop typed characters.
@@ -302,11 +284,11 @@ export function ServersPage() {
   }, [servers.data]);
 
   /**
-   * Grid columns of the full-width grid; secondary columns hide first on narrow screens. The cell
-   * renderers keep their identity, because the table renders each one as a component and a new
-   * function would remount the cells and drop the keyboard focus.
+   * Grid columns; secondary columns hide first while the grid is narrow, on a phone or beside the
+   * inspector pane. The cell renderers keep their identity, because the table renders each one as
+   * a component and a new function would remount the cells and drop the keyboard focus.
    */
-  const wideColumns = useMemo<DataColumn<ServerRow>[]>(
+  const columns = useMemo<DataColumn<ServerRow>[]>(
     () => [
       {
         id: "name",
@@ -430,24 +412,6 @@ export function ServersPage() {
       },
     ],
     [actions, toggleInspect],
-  );
-
-  /**
-   * Grid columns in use: while the inspector pane narrows the grid, Kind and p95 leave it and the
-   * counts show only from the `xl` breakpoint. The columns keep the cell renderers of `wideColumns`.
-   */
-  const columns = useMemo(
-    () =>
-      narrowGrid
-        ? wideColumns
-            .filter((column) => !WIDE_ONLY_COLUMNS.has(column.id ?? ""))
-            .map((column) =>
-              XL_WHEN_NARROW_COLUMNS.has(column.id ?? "")
-                ? { ...column, meta: { ...column.meta, hideBelow: "xl" as const } }
-                : column,
-            )
-        : wideColumns,
-    [wideColumns, narrowGrid],
   );
 
   /** Rows after search and faceted filters. */
@@ -646,8 +610,11 @@ export function ServersPage() {
         description="Its container stops and clients lose its tools."
         confirmLabel="Delete server"
         onConfirm={async () => {
-          if (deleting && (await actions.remove(deleting)) && inspectedId === deleting.id) {
-            setSearch({ inspect: undefined });
+          if (deleting) {
+            await actions.remove(deleting);
+            if (inspectedId === deleting.id) {
+              setSearch({ inspect: undefined });
+            }
           }
         }}
       />

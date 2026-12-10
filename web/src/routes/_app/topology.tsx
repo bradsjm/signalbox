@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   getGetSettingsQueryOptions,
   getListClientsQueryOptions,
@@ -25,6 +25,7 @@ import type { TopologySelection, TopologyWindow } from "@/features/topology/topo
 import { TopologyPanel } from "@/features/topology/topology-panel";
 import { TopologyTable } from "@/features/topology/topology-table";
 import { SIGNALBOX_SERVER_ID, SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { reconnectLive } from "@/live/live-provider";
 import { useLive, useLiveStatus } from "@/live/live-store";
 import { flag, oneOf, optional, text } from "@/routes/-search";
@@ -44,19 +45,6 @@ const VIEWS: SegmentedOption<"graph" | "table">[] = [
 
 /** Media query of the `md` breakpoint, from which the graph view is available and the default. */
 const WIDE_QUERY = "(min-width: 48rem)";
-
-/** Subscribes to changes of the `md` media query. */
-function subscribeWide(onChange: () => void): () => void {
-  /** Media query list of the breakpoint. */
-  const query = window.matchMedia(WIDE_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-/** Returns true while the viewport is at least as wide as the `md` breakpoint. */
-function readWide(): boolean {
-  return window.matchMedia(WIDE_QUERY).matches;
-}
 
 /** Topology route; the search parameters keep the filters in the URL. */
 export const Route = createFileRoute("/_app/topology")({
@@ -91,7 +79,7 @@ function TopologyPage() {
   /** Search parameters as the URL holds them. */
   const urlSearch = Route.useSearch();
   /** True on a screen wide enough for a readable graph; a narrower screen shows only the table. */
-  const wide = useSyncExternalStore(subscribeWide, readWide);
+  const wide = useMediaQuery(WIDE_QUERY);
   /** Search parameters with their defaults filled in. */
   const search = {
     ...urlSearch,

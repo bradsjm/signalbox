@@ -23,14 +23,14 @@ export type ServerActions = {
   stop: (server: ServerRef) => Promise<void>;
   /** Restarts an enabled server. */
   restart: (server: ServerRef) => Promise<void>;
-  /** Deletes the server; resolves true when it succeeded. */
-  remove: (server: ServerRef) => Promise<boolean>;
+  /** Deletes the server; rejects when the request fails, so the confirm dialog shows the error. */
+  remove: (server: ServerRef) => Promise<void>;
 };
 
 /**
- * Returns the start, stop, restart, and delete actions. Each action refreshes the server queries
- * and shows an error toast that names the action when the request fails. The returned object
- * keeps its identity between renders.
+ * Returns the start, stop, restart, and delete actions. Each action refreshes the server queries.
+ * Start, stop, and restart show an error toast that names the action when the request fails;
+ * delete rejects instead. The returned object keeps its identity between renders.
  */
 export function useServerActions(): ServerActions {
   /** Query client that refreshes server data after an action. */
@@ -71,34 +71,24 @@ export function useServerActions(): ServerActions {
       ]);
     };
 
-    /** Runs one request, refreshes, and reports a failure; resolves true on success. */
-    const run = async (
-      action: string,
-      server: ServerRef,
-      request: () => Promise<unknown>,
-      deleted = false,
-    ): Promise<boolean> => {
+    /** Runs one request and refreshes; a failure shows an error toast that names the action. */
+    const run = async (action: string, server: ServerRef, request: () => Promise<unknown>) => {
       try {
         await request();
-        await refresh(server.id, deleted);
-        return true;
+        await refresh(server.id, false);
       } catch (error) {
         toast.error(`${action} failed for ${server.displayName}. ${errorMessage(error)}`);
-        return false;
       }
     };
 
     return {
-      start: async (server) => {
-        await run("Start", server, () => sendStart({ id: server.id }));
+      start: (server) => run("Start", server, () => sendStart({ id: server.id })),
+      stop: (server) => run("Stop", server, () => sendStop({ id: server.id })),
+      restart: (server) => run("Restart", server, () => sendRestart({ id: server.id })),
+      remove: async (server) => {
+        await sendRemove({ id: server.id });
+        await refresh(server.id, true);
       },
-      stop: async (server) => {
-        await run("Stop", server, () => sendStop({ id: server.id }));
-      },
-      restart: async (server) => {
-        await run("Restart", server, () => sendRestart({ id: server.id }));
-      },
-      remove: (server) => run("Delete", server, () => sendRemove({ id: server.id }), true),
     };
   }, [queryClient, sendStart, sendStop, sendRestart, sendRemove]);
 }

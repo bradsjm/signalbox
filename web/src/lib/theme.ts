@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { useMediaQuery } from "./use-media-query";
 
 /** The user's color scheme choice: follow the system or pin light or dark. */
 export type SchemeChoice = "system" | "light" | "dark";
@@ -99,7 +100,7 @@ export function setScheme(
   notify();
 }
 
-/** Subscribes to storage events of other tabs and to system scheme changes. */
+/** Subscribes to storage events of other tabs and to scheme changes in this page. */
 function subscribe(onChange: () => void): () => void {
   /** Applies the stored choice to the meta element after another tab changed it, then notifies. */
   const onStorage = (event: StorageEvent) => {
@@ -113,15 +114,11 @@ function subscribe(onChange: () => void): () => void {
     }
     notify();
   };
-  /** Media query list of the system scheme. */
-  const media = window.matchMedia(DARK_QUERY);
   listeners.add(onChange);
   window.addEventListener("storage", onStorage);
-  media.addEventListener("change", onChange);
   return () => {
     listeners.delete(onChange);
     window.removeEventListener("storage", onStorage);
-    media.removeEventListener("change", onChange);
   };
 }
 
@@ -138,11 +135,7 @@ export function useColorScheme(): {
     () => "system" as const,
   );
   /** True while the system scheme is dark. */
-  const systemDark = useSyncExternalStore(
-    subscribe,
-    () => window.matchMedia(DARK_QUERY).matches,
-    () => false,
-  );
+  const systemDark = useMediaQuery(DARK_QUERY);
   /** The system scheme. */
   const system = systemDark ? "dark" : "light";
   return { choice, system, rendered: choice === "system" ? system : choice };

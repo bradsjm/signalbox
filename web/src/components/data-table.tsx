@@ -27,20 +27,29 @@ import { cn } from "@/lib/utils";
 export type DataColumnMeta = {
   /** `end` right-aligns the header and cells, for numbers. */
   align?: "end";
-  /** Hides the column below this breakpoint, so narrow screens keep the key columns. */
+  /**
+   * Hides the column while the table is narrower than a full-width table at this viewport
+   * breakpoint, so a narrow table (a phone, or a grid beside an inspector) keeps the key columns.
+   */
   hideBelow?: "sm" | "md" | "lg" | "xl";
 };
 
-/** Classes that hide a column below each breakpoint; literal strings so Tailwind generates them. */
+/**
+ * Classes that hide a column below each table width; literal strings so Tailwind generates them.
+ * Each width is the width of a full-width table at the viewport breakpoint of the same name.
+ */
 const HIDE_BELOW: Record<NonNullable<DataColumnMeta["hideBelow"]>, string> = {
-  sm: "hidden sm:table-cell",
-  md: "hidden md:table-cell",
-  lg: "hidden lg:table-cell",
-  xl: "hidden xl:table-cell",
+  sm: "hidden @min-[36rem]:table-cell",
+  md: "hidden @min-[41rem]:table-cell",
+  lg: "hidden @min-[56rem]:table-cell",
+  xl: "hidden @min-[62rem]:table-cell",
 };
 
-/** Returns the alignment and visibility classes of a column from its meta. */
-function columnClass(meta: DataColumnMeta | undefined): string | undefined {
+/**
+ * Returns the alignment and visibility classes of a column from its meta. The table wrapper must
+ * be an `@container`, because the visibility classes query its width.
+ */
+export function columnClass(meta: DataColumnMeta | undefined): string | undefined {
   if (!meta) {
     return undefined;
   }
@@ -128,7 +137,8 @@ export function DataTable<TData extends RowData>({
   const columnCount = columns.length + (renderExpanded ? 1 : 0);
   return (
     // `min-w-0` lets the surface shrink in a grid or flex parent, so a wide table scrolls inside it.
-    <div className="sb-surface min-w-0 overflow-clip">
+    // The surface is the container whose width hides the secondary columns.
+    <div className="@container sb-surface min-w-0 overflow-clip">
       <Table
         // The wrapper scrolls sideways on narrow screens, so it is a named, focusable region.
         containerProps={{

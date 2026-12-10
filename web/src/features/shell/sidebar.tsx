@@ -13,12 +13,13 @@ import {
   Waypoints,
   XIcon,
 } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { useGetSystem, useListServers } from "@/api/gen/signalbox";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { needsAttention } from "@/lib/state-display";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
 import { BrandMark } from "./brand-mark";
 
@@ -56,19 +57,6 @@ function readCollapsed(): boolean {
   } catch {
     return false;
   }
-}
-
-/** Subscribes to changes of the `xl` media query; returns the unsubscribe function. */
-function subscribeWide(onChange: () => void): () => void {
-  /** Media query list of the `xl` breakpoint. */
-  const query = window.matchMedia(WIDE_QUERY);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-/** Returns true while the viewport is at least as wide as the `xl` breakpoint. */
-function readWide(): boolean {
-  return window.matchMedia(WIDE_QUERY).matches;
 }
 
 /** Returns the text that names an attention count, for tooltips and screen readers. */
@@ -169,7 +157,7 @@ export function Sidebar() {
   /** True while the admin keeps the full sidebar collapsed to the rail. */
   const [collapsed, setCollapsed] = useState(readCollapsed);
   /** True while the viewport is wide enough for the full sidebar. */
-  const wide = useSyncExternalStore(subscribeWide, readWide);
+  const wide = useMediaQuery(WIDE_QUERY);
   /** System information that holds the version. */
   const system = useGetSystem();
   /** True when the sidebar shows icons only. */

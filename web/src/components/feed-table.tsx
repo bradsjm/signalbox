@@ -1,5 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, type Ref, useEffect, useRef } from "react";
+import { columnClass } from "@/components/data-table";
 import {
   Table,
   TableBody,
@@ -28,24 +29,9 @@ export type FeedColumn<T> = {
   className?: string;
   /** `end` right-aligns the header and the cells, for numbers. */
   align?: "end";
-  /** Hides the column below this breakpoint, so a narrow screen keeps the key columns. */
+  /** Hides the column below a table width, as `hideBelow` of a data table column does. */
   hideBelow?: "md" | "lg" | "xl";
 };
-
-/** Classes that hide a column below each breakpoint; literal strings so Tailwind generates them. */
-const HIDE_BELOW = {
-  md: "hidden md:table-cell",
-  lg: "hidden lg:table-cell",
-  xl: "hidden xl:table-cell",
-} as const;
-
-/** Returns the alignment and visibility classes of a column. */
-function columnClass<T>(column: FeedColumn<T>): string | undefined {
-  return (
-    cn(column.align === "end" && "text-right", column.hideBelow && HIDE_BELOW[column.hideBelow]) ||
-    undefined
-  );
-}
 
 /** Props of `FeedTable`. */
 type FeedTableProps<T> = {
@@ -130,7 +116,8 @@ export function FeedTable<T>({
       // The region scrolls, so it takes the keyboard focus.
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
       tabIndex={0}
-      className="sb-surface max-h-[60svh] overflow-auto"
+      // The region is the container whose width hides the secondary columns.
+      className="@container sb-surface max-h-[60svh] overflow-auto"
       ref={(element) => {
         scroller.current = element;
         if (typeof scrollerRef === "function") {
