@@ -126,6 +126,7 @@ export const ListCallsQueryParams = zod.object({
   "serverId": zod.string().optional(),
   "outcome": zod.string().optional(),
   "kind": zod.string().optional(),
+  "name": zod.string().optional(),
   "from": zod.iso.datetime({"offset":true}).optional(),
   "to": zod.iso.datetime({"offset":true}).optional(),
   "cursor": zod.string().optional(),
@@ -140,6 +141,7 @@ export const ListCallsResponse = zod.object({
   "durationMs": zod.int(),
   "era": zod.string(),
   "error": zod.string(),
+  "hasPayload": zod.boolean(),
   "id": zod.string(),
   "kind": zod.string(),
   "name": zod.string(),
@@ -182,10 +184,13 @@ export const getCallSummaryQueryGroupByDefault = `none`;
 
 export const GetCallSummaryQueryParams = zod.object({
   "window": zod.enum(['1h', '24h', '7d']).default(getCallSummaryQueryWindowDefault),
+  "from": zod.iso.datetime({"offset":true}).optional(),
+  "to": zod.iso.datetime({"offset":true}).optional(),
   "groupBy": zod.enum(['none', 'server', 'client', 'name']).default(getCallSummaryQueryGroupByDefault),
   "serverId": zod.string().optional(),
   "clientId": zod.string().optional(),
-  "kind": zod.enum(['tool', 'prompt', 'resource']).optional()
+  "kind": zod.enum(['tool', 'prompt', 'resource']).optional(),
+  "name": zod.string().optional()
 })
 
 export const GetCallSummaryResponse = zod.object({
@@ -217,10 +222,16 @@ export const GetCallResponse = zod.object({
   "durationMs": zod.int(),
   "era": zod.string(),
   "error": zod.string(),
+  "hasPayload": zod.boolean(),
   "id": zod.string(),
   "kind": zod.string(),
   "name": zod.string(),
   "outcome": zod.string(),
+  "payload": zod.object({
+  "arguments": zod.unknown(),
+  "result": zod.unknown(),
+  "truncated": zod.boolean()
+}).optional(),
   "serverId": zod.string(),
   "startedAt": zod.iso.datetime({"offset":true})
 })

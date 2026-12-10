@@ -34,7 +34,7 @@ func (q *Queries) DeleteCallRecordsBefore(ctx context.Context, startedAt int64) 
 }
 
 const getCallRecord = `-- name: GetCallRecord :one
-SELECT id, started_at, duration_ms, client_id, agent_name, agent_version, era, server_id, kind, name, outcome, error FROM call_records WHERE id = ?
+SELECT id, started_at, duration_ms, client_id, agent_name, agent_version, era, server_id, kind, name, outcome, error, payload FROM call_records WHERE id = ?
 `
 
 func (q *Queries) GetCallRecord(ctx context.Context, id string) (CallRecord, error) {
@@ -53,6 +53,7 @@ func (q *Queries) GetCallRecord(ctx context.Context, id string) (CallRecord, err
 		&i.Name,
 		&i.Outcome,
 		&i.Error,
+		&i.Payload,
 	)
 	return i, err
 }
@@ -61,8 +62,8 @@ const insertCallRecord = `-- name: InsertCallRecord :exec
 
 INSERT INTO call_records (
     id, started_at, duration_ms, client_id, agent_name, agent_version,
-    era, server_id, kind, name, outcome, error
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    era, server_id, kind, name, outcome, error, payload
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertCallRecordParams struct {
@@ -78,6 +79,7 @@ type InsertCallRecordParams struct {
 	Name         string
 	Outcome      string
 	Error        string
+	Payload      string
 }
 
 // Call record and retention queries for the telemetry package.
@@ -95,23 +97,27 @@ func (q *Queries) InsertCallRecord(ctx context.Context, arg InsertCallRecordPara
 		arg.Name,
 		arg.Outcome,
 		arg.Error,
+		arg.Payload,
 	)
 	return err
 }
 
 const listCallRecords = `-- name: ListCallRecords :many
-SELECT id, started_at, duration_ms, client_id, agent_name, agent_version, era, server_id, kind, name, outcome, error FROM call_records
+SELECT id, started_at, duration_ms, client_id, agent_name, agent_version, era,
+       server_id, kind, name, outcome, error, payload <> '' AS has_payload
+FROM call_records
 WHERE (CAST(?1 AS TEXT) = '' OR client_id = ?1)
   AND (CAST(?2 AS TEXT) = '' OR server_id = ?2)
   AND (CAST(?3 AS TEXT) = '' OR outcome = ?3)
   AND (CAST(?4 AS TEXT) = '' OR kind = ?4)
-  AND started_at >= CAST(?5 AS INTEGER)
-  AND started_at <= CAST(?6 AS INTEGER)
-  AND (CAST(?7 AS INTEGER) < 0
-       OR started_at < ?7
-       OR (started_at = ?7 AND id < CAST(?8 AS TEXT)))
+  AND (CAST(?5 AS TEXT) = '' OR name = ?5)
+  AND started_at >= CAST(?6 AS INTEGER)
+  AND started_at <= CAST(?7 AS INTEGER)
+  AND (CAST(?8 AS INTEGER) < 0
+       OR started_at < ?8
+       OR (started_at = ?8 AND id < CAST(?9 AS TEXT)))
 ORDER BY started_at DESC, id DESC
-LIMIT CAST(?9 AS INTEGER)
+LIMIT CAST(?10 AS INTEGER)
 `
 
 type ListCallRecordsParams struct {
@@ -119,6 +125,7 @@ type ListCallRecordsParams struct {
 	ServerID     string
 	Outcome      string
 	Kind         string
+	Name         string
 	FromMs       int64
 	ToMs         int64
 	AfterStarted int64
@@ -126,14 +133,32 @@ type ListCallRecordsParams struct {
 	RowLimit     int64
 }
 
+type ListCallRecordsRow struct {
+	ID           string
+	StartedAt    int64
+	DurationMs   int64
+	ClientID     string
+	AgentName    string
+	AgentVersion string
+	Era          string
+	ServerID     string
+	Kind         string
+	Name         string
+	Outcome      string
+	Error        string
+	HasPayload   bool
+}
+
 // Filters match when their argument is empty; from_ms and to_ms bound started_at;
-// a negative after_started disables the keyset cursor.
-func (q *Queries) ListCallRecords(ctx context.Context, arg ListCallRecordsParams) ([]CallRecord, error) {
+// a negative after_started disables the keyset cursor. The payload text stays
+// out of the list; has_payload reports whether the row has one.
+func (q *Queries) ListCallRecords(ctx context.Context, arg ListCallRecordsParams) ([]ListCallRecordsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCallRecords,
 		arg.ClientID,
 		arg.ServerID,
 		arg.Outcome,
 		arg.Kind,
+		arg.Name,
 		arg.FromMs,
 		arg.ToMs,
 		arg.AfterStarted,
@@ -144,9 +169,9 @@ func (q *Queries) ListCallRecords(ctx context.Context, arg ListCallRecordsParams
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CallRecord
+	var items []ListCallRecordsRow
 	for rows.Next() {
-		var i CallRecord
+		var i ListCallRecordsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.StartedAt,
@@ -160,6 +185,7 @@ func (q *Queries) ListCallRecords(ctx context.Context, arg ListCallRecordsParams
 			&i.Name,
 			&i.Outcome,
 			&i.Error,
+			&i.HasPayload,
 		); err != nil {
 			return nil, err
 		}
@@ -232,6 +258,7 @@ WHERE started_at >= CAST(?1 AS INTEGER)
   AND (CAST(?3 AS TEXT) = '' OR client_id = ?3)
   AND (CAST(?4 AS TEXT) = '' OR server_id = ?4)
   AND (CAST(?5 AS TEXT) = '' OR kind = ?5)
+  AND (CAST(?6 AS TEXT) = '' OR name = ?6)
 `
 
 type ListCallSummaryRowsParams struct {
@@ -240,6 +267,7 @@ type ListCallSummaryRowsParams struct {
 	ClientID string
 	ServerID string
 	Kind     string
+	Name     string
 }
 
 type ListCallSummaryRowsRow struct {
@@ -260,6 +288,7 @@ func (q *Queries) ListCallSummaryRows(ctx context.Context, arg ListCallSummaryRo
 		arg.ClientID,
 		arg.ServerID,
 		arg.Kind,
+		arg.Name,
 	)
 	if err != nil {
 		return nil, err

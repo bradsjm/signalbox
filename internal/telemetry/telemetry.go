@@ -8,6 +8,7 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -66,6 +67,10 @@ type Call struct {
 	Outcome string
 	// Error is the short error text, empty on success.
 	Error string
+	// Arguments is the raw JSON request arguments; nil when capture is off.
+	Arguments json.RawMessage
+	// Result is the raw JSON result or error object; nil when capture is off.
+	Result json.RawMessage
 }
 
 // Tickers holds the time sources of Run; a nil channel gets a real ticker.
@@ -339,7 +344,7 @@ func (s *Service) flushLocked(ctx context.Context) {
 			DurationMs: c.Duration.Milliseconds(), ClientID: c.ClientID,
 			AgentName: c.AgentName, AgentVersion: c.AgentVersion, Era: c.Era,
 			ServerID: c.ServerID, Kind: c.Kind, Name: c.Name,
-			Outcome: c.Outcome, Error: c.Error,
+			Outcome: c.Outcome, Error: c.Error, Payload: payloadText(c.Arguments, c.Result),
 		}
 	}
 	// n is the batch size for the hook and the drop count.
@@ -356,6 +361,43 @@ func (s *Service) flushLocked(ctx context.Context) {
 	if s.afterFlush != nil {
 		s.afterFlush(n)
 	}
+}
+
+// payloadPartCap is the largest stored size in bytes of the arguments or of the result.
+const payloadPartCap = 65536
+
+// payloadText builds the stored payload JSON text of one call:
+// {"arguments":..,"result":..,"truncated":..}. A part above payloadPartCap
+// bytes becomes a JSON string of its first payloadPartCap bytes and sets
+// truncated. It returns an empty string when both parts are empty.
+func payloadText(arguments, result json.RawMessage) string {
+	if len(arguments) == 0 && len(result) == 0 {
+		return ""
+	}
+	// truncated becomes true when a part was cut.
+	truncated := false
+	// capPart returns the part as stored: raw when it fits, a cut JSON string
+	// otherwise, and null when the part is empty.
+	capPart := func(part json.RawMessage) json.RawMessage {
+		if len(part) == 0 {
+			return json.RawMessage("null")
+		}
+		if len(part) <= payloadPartCap {
+			return part
+		}
+		truncated = true
+		// cut holds the first bytes of the part as a valid JSON string; the
+		// encoder replaces a split UTF-8 sequence at the cut.
+		cut, _ := json.Marshal(string(part[:payloadPartCap]))
+		return cut
+	}
+	// out holds the encoded payload; encoding raw JSON parts cannot fail.
+	out, _ := json.Marshal(struct {
+		Arguments json.RawMessage `json:"arguments"`
+		Result    json.RawMessage `json:"result"`
+		Truncated bool            `json:"truncated"`
+	}{capPart(arguments), capPart(result), truncated})
+	return string(out)
 }
 
 // Close stops Run and inserts every call still queued or buffered. Call it

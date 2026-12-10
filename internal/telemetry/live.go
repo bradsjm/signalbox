@@ -158,6 +158,8 @@ type CallSummary struct {
 	Outcome string `json:"outcome"`
 	// Error is the short error text.
 	Error string `json:"error"`
+	// HasPayload is true when the stored record has a captured payload.
+	HasPayload bool `json:"hasPayload"`
 }
 
 // ActivityItem is one activity event in a delta. Its JSON fields equal those
@@ -501,6 +503,7 @@ func (l *live) recordCall(c Call) {
 			ClientID: c.ClientID, AgentName: c.AgentName, AgentVersion: c.AgentVersion,
 			Era: c.Era, ServerID: c.ServerID, Kind: c.Kind,
 			Name: c.Name, Outcome: c.Outcome, Error: c.Error,
+			HasPayload: len(c.Arguments) > 0 || len(c.Result) > 0,
 		})
 	} else {
 		l.truncated = true

@@ -123,6 +123,12 @@ type CallEvent struct {
 	Outcome string
 	// Error is the short error text, empty on success.
 	Error string
+	// Arguments is the raw JSON request arguments; nil unless payload capture
+	// is on for the call.
+	Arguments json.RawMessage
+	// Result is the raw JSON result or {"error":{...}} object; nil unless
+	// payload capture is on and the upstream answered.
+	Result json.RawMessage
 }
 
 // serverMeta is the per-server routing data refreshed on every sync.
@@ -153,6 +159,23 @@ func (g *Gateway) callTimeout(ctx context.Context, sm serverMeta) time.Duration 
 		return defaultCallTimeoutMs * time.Millisecond
 	}
 	return time.Duration(ms) * time.Millisecond
+}
+
+// signalboxServerID is the server ID of the built-in Signalbox tools. Calls
+// to them never store a payload.
+const signalboxServerID = "signalbox"
+
+// capturesPayloads reports whether a call to the server stores its arguments
+// and result: payload capture is on and the server is an upstream server. It
+// reads the setting from the store's memory cache on each call, so a settings
+// change applies to the next call.
+func (g *Gateway) capturesPayloads(serverID string) bool {
+	if serverID == signalboxServerID {
+		return false
+	}
+	// raw holds the stored flag; the error is sql.ErrNoRows when it was never set.
+	raw, err := g.store.GetSetting(context.Background(), store.SettingPayloadCapture)
+	return err == nil && raw == "true"
 }
 
 // progressRoute maps one gateway-unique upstream progress token back to the

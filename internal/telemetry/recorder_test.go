@@ -2,12 +2,16 @@
 // call_records exactly once with its field values: batches insert when 200 rows
 // are buffered (without waiting for a tick) and on each flush tick, a full
 // queue drops and counts rows, Close inserts the remainder, and Prune deletes
-// call records older than 14 d and activity events older than 90 d.
+// call records older than 14 d and activity events older than 90 d. A call's
+// captured arguments and result reach call_records.payload as
+// {"arguments","result","truncated"} JSON text, each part capped at 65 536
+// bytes, and stay an empty string when the call has no captured parts.
 //
 // Defects that fail these tests: no size trigger (the first flush waits for the
 // tick), a batch that loses or duplicates rows, a field mapped to the wrong
 // column, Record blocking on a full queue, Close dropping buffered rows, a
-// wrong retention cutoff or table.
+// wrong retention cutoff or table, a payload that is not stored, not capped
+// (unbounded database growth), or stored for a call without capture.
 //
 // No stronger test covers this: the store tests do not touch call_records and
 // the gateway tests stop at the CallEvent callback.
@@ -16,7 +20,9 @@ package telemetry
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -260,5 +266,52 @@ func TestPrune_DeletesOnlyRowsPastRetention(t *testing.T) {
 	}
 	if len(ids) != 2 || ids[0] != "a89" || ids[1] != "c13" {
 		t.Fatalf("remaining ids = %v, want [a89 c13]", ids)
+	}
+}
+
+func TestRecorder_PayloadStoredCappedOrEmpty(t *testing.T) {
+	svc, raw := newTestService(t, nil)
+	ctx := context.Background()
+	// big exceeds the 65 536-byte cap of one payload part; it is a valid JSON string.
+	big := `"` + strings.Repeat("x", 70000) + `"`
+	started := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	svc.Record(Call{Started: started, ID: "off", Name: "t"})
+	svc.Record(Call{Started: started, ID: "small", Name: "t",
+		Arguments: json.RawMessage(`{"a":1}`), Result: json.RawMessage(`{"ok":true}`)})
+	svc.Record(Call{Started: started, ID: "argsonly", Name: "t", Arguments: json.RawMessage(`{"a":1}`)})
+	svc.Record(Call{Started: started, ID: "big", Name: "t",
+		Arguments: json.RawMessage(`{"a":1}`), Result: json.RawMessage(big)})
+	if err := svc.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// payload returns the stored payload text of one record.
+	payload := func(id string) string {
+		var p string
+		if err := raw.QueryRow("SELECT payload FROM call_records WHERE id = ?", id).Scan(&p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if got := payload("off"); got != "" {
+		t.Errorf("payload without capture = %q, want empty", got)
+	}
+	if got, want := payload("small"), `{"arguments":{"a":1},"result":{"ok":true},"truncated":false}`; got != want {
+		t.Errorf("payload = %q, want %q", got, want)
+	}
+	if got, want := payload("argsonly"), `{"arguments":{"a":1},"result":null,"truncated":false}`; got != want {
+		t.Errorf("payload without result = %q, want %q", got, want)
+	}
+	// cut holds the decoded stored payload of the oversized call.
+	var cut struct {
+		Arguments json.RawMessage `json:"arguments"`
+		Result    string          `json:"result"`
+		Truncated bool            `json:"truncated"`
+	}
+	if err := json.Unmarshal([]byte(payload("big")), &cut); err != nil {
+		t.Fatalf("decode big payload: %v", err)
+	}
+	// The result is the first 65 536 bytes of the raw text: the opening quote and 65 535 x.
+	if want := `"` + strings.Repeat("x", 65535); cut.Result != want || !cut.Truncated || string(cut.Arguments) != `{"a":1}` {
+		t.Errorf("big payload: result len %d (want %d), truncated %v, arguments %s", len(cut.Result), len(want), cut.Truncated, cut.Arguments)
 	}
 }

@@ -629,7 +629,7 @@ The gateway records each `tools/call`, `prompts/get`, and `resources/read` reque
 | `server_id`, `kind`, `name` | Target |
 | `outcome` | `ok`, `tool_error`, `protocol_error`, `denied`, `unknown`, `not_ready`, `timeout`, `cancelled`, `input_required` |
 | `error` | Short error text |
-| `payload` | Arguments and result. Stored only if payload capture is on (default off). |
+| `payload` | JSON text `{"arguments":..,"result":..,"truncated":..}`, or an empty string. Stored only if payload capture is on (default off; migration 5). The gateway reads the setting at each call, so a change applies to the next call. `arguments` holds the tool or prompt arguments, or `{"uri": ..}` for a resource read. `result` holds the upstream `CallToolResult`, `GetPromptResult`, or `ReadResourceResult`, or `{"error":{"code","message","data"}}` for an upstream JSON-RPC error; it is `null` when the upstream did not answer (not ready, timeout, cancelled) or asked for input (MRTR). Denied and unknown calls and calls to the built-in Signalbox tools store no payload. Each of `arguments` and `result` is capped at 65 536 bytes: the recorder replaces a larger part with a JSON string of its first 65 536 bytes and sets `truncated`. |
 
 The recorder inserts rows in batches every 1 s or every 200 rows. List requests update live state but do not create call records.
 
@@ -841,7 +841,7 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | `/clients` | list, create (returns the token once), get, update, delete, `rotate` |
 | `/secrets` | list (metadata only), create, update value, rename, delete |
 | `/activity` | System events. Query with filters (`type`, `actor`, `subjectId`, time range) and cursor paging. Admin actions have actor `admin`. Server state changes (`server.ready`, `server.unhealthy`, `server.failed`, `server.needs_config`, `server.needs_auth`) have actor `system`, one event for each change of type. |
-| `/calls` | Tool calls. Query with filters and cursor paging, get one record, statistics (`/calls/stats`: 60 buckets with calls, errors, and p95), and totals (`/calls/summary`: calls, errors, p95, and distinct clients for 1 h, 24 h, or 7 d, grouped by `none`, `server`, `client`, or `name`, with server, client, and kind filters). |
+| `/calls` | Tool calls. Query with filters and cursor paging, get one record, statistics (`/calls/stats`: 60 buckets with calls, errors, and p95), and totals (`/calls/summary`: calls, errors, p95, and distinct clients for 1 h, 24 h, or 7 d, grouped by `none`, `server`, `client`, or `name`, with server, client, kind, and name filters; `from` and `to` replace the window and the response window is `custom`). The calls list also filters by exact `name`. `GET /calls/{id}` returns the stored `payload` (`arguments`, `result`, `truncated`); lists return only `hasPayload`. |
 | `/live` | SSE (section 5.6.3) |
 | `/docker` | status, `prune-orphans` |
 | `/settings` | get, update. Settings: `publicURL`, `toolSeparator`, `extraAllowedHosts`, `clientAuthMode`, `payloadCapture`, `defaultCallTimeoutMs` (1 000 to 600 000, default 120 000; applies to servers whose `callTimeoutMs` is 0, read at each call) |
@@ -1077,7 +1077,7 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 - Streaming table (Dockhand pattern): time (monospace), type icon, actor, subject, summary, outcome.
 - Filters: client, server, outcome, and time range on "Tool calls"; type and time range on "System events". The type "Configuration" lists actor `admin`, and "Lifecycle" lists actor `system` (server state events).
 - "Stream" toggle. When the user scrolls away from the top, the table pauses and shows "N new events".
-- The details drawer for a call shows client, agent, server, tool, start time, duration, outcome, and error. M1 does not store payloads: the `payloadCapture` setting exists, but `call_records` has no payload column, so the drawer has no arguments or result view. Payload storage moves to M2.
+- The details drawer for a call shows client, agent, server, tool, start time, duration, outcome, and error. When the call has a stored payload (`hasPayload`), the drawer fetches the record by ID (`GET /calls/{id}`) and shows two read-only JSON views, "Arguments" and "Result", each with a copy button, and the note "Truncated at 64 KiB." when `truncated` is true. List requests return `hasPayload` but never the payload.
 
 #### 6.4.9 Settings
 
@@ -1508,7 +1508,7 @@ M1 build order. Each slice ends in a working, tested state.
 - Completions (`completion/complete`) routing.
 - `⌘K` command palette (`cmdk`).
 - Prometheus `/metrics` endpoint (mcpx parity).
-- Payload capture storage: a payload column on `call_records` written when `payloadCapture` is on, and the arguments and result view in the call details drawer.
+- (done, backend) Payload capture storage: a payload column on `call_records` written when `payloadCapture` is on. The arguments and result view in the call details drawer is open.
 - Client source IP and protocol version on the client Overview tab.
 
 ### M3: Reach

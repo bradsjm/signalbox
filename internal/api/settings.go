@@ -27,7 +27,7 @@ type Settings struct {
 	PublicURL string `json:"publicURL"`
 	// ExtraAllowedHosts lists extra host names that the Host check accepts.
 	ExtraAllowedHosts []string `json:"extraAllowedHosts"`
-	// PayloadCapture selects whether call payloads are stored; the setting is stored only.
+	// PayloadCapture selects whether the gateway stores the arguments and result of each call.
 	PayloadCapture bool `json:"payloadCapture"`
 	// DefaultCallTimeoutMs bounds an upstream call of a server without its own call timeout.
 	DefaultCallTimeoutMs int `json:"defaultCallTimeoutMs" minimum:"1000" maximum:"600000"`

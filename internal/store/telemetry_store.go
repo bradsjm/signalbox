@@ -35,7 +35,7 @@ func (s *Store) InsertCallRecords(ctx context.Context, rows []db.InsertCallRecor
 }
 
 // ListCallRecords returns call records newest first under the filters of p.
-func (s *Store) ListCallRecords(ctx context.Context, p db.ListCallRecordsParams) ([]db.CallRecord, error) {
+func (s *Store) ListCallRecords(ctx context.Context, p db.ListCallRecordsParams) ([]db.ListCallRecordsRow, error) {
 	return s.reads.ListCallRecords(ctx, p)
 }
 

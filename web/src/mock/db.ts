@@ -1,5 +1,7 @@
 import type {
   ActivityEvent,
+  CallDetail,
+  CallPayload,
   CallRecord,
   CallStats,
   CallSummaryItem,
@@ -143,6 +145,8 @@ export class MockDb {
   activity: ActivityEvent[];
   /** Call records, oldest first. */
   readonly calls: CallRecord[] = [];
+  /** Captured payloads by call ID; only calls made while payload capture was on have one. */
+  readonly payloads = new Map<string, CallPayload>();
   /** Failure state that a server returns to after each start until its secret or spec changes. */
   readonly failures = new Map<string, { state: string; reason: string }>();
   /** True while the admin session is valid. */
@@ -570,8 +574,22 @@ export class MockDb {
     } else if (fate < 0.042 && agent.era === "modern") {
       outcome = "input_required";
     }
+    /** ID of the new call. */
+    const id = this.newId();
+    /** True when payload capture is on and the call reached the upstream. */
+    const hasPayload = this.settings.payloadCapture && outcome !== "not_ready";
+    if (hasPayload) {
+      this.payloads.set(id, {
+        arguments: kind === "resource" ? { uri: name } : { text: "hello" },
+        result:
+          outcome === "ok"
+            ? { content: [{ type: "text", text: "hello" }] }
+            : { error: { code: -32603, message: error } },
+        truncated: false,
+      });
+    }
     return {
-      id: this.newId(),
+      id,
       startedAt: new Date(at).toISOString(),
       durationMs,
       clientId: client.id,
@@ -583,6 +601,7 @@ export class MockDb {
       name,
       outcome,
       error,
+      hasPayload,
     };
   }
 
@@ -666,11 +685,12 @@ export class MockDb {
   /** Lists calls newest first with the filters and the offset cursor of `GET /calls`. */
   listCalls(query: URLSearchParams): { items: CallRecord[]; nextCursor?: string } {
     /** Filter values. */
-    const [clientId, serverId, outcome, kind, from, to] = [
+    const [clientId, serverId, outcome, kind, name, from, to] = [
       "clientId",
       "serverId",
       "outcome",
       "kind",
+      "name",
       "from",
       "to",
     ].map((key) => query.get(key) || undefined);
@@ -682,6 +702,7 @@ export class MockDb {
           (!serverId || c.serverId === serverId) &&
           (!outcome || c.outcome === outcome) &&
           (!kind || c.kind === kind) &&
+          (!name || c.name === name) &&
           (!from || c.startedAt >= new Date(from).toISOString()) &&
           (!to || c.startedAt < new Date(to).toISOString()),
       )
@@ -689,14 +710,14 @@ export class MockDb {
     return page(matching, query);
   }
 
-  /** Returns one call or throws 404. */
-  call(id: string): CallRecord {
+  /** Returns one call with its captured payload, or throws 404. */
+  call(id: string): CallDetail {
     /** Stored call. */
     const found = this.calls.find((c) => c.id === id);
     if (!found) {
       throw new HttpError(404, "call not found");
     }
-    return found;
+    return { ...found, payload: this.payloads.get(id) };
   }
 
   /** Returns the 60-bucket statistics of `GET /calls/stats`. */
@@ -747,7 +768,13 @@ export class MockDb {
       { item: CallSummaryItem; durations: number[]; clients: Set<string> }
     >();
     /** One call in the window. */
-    for (const call of this.filtered(query, now - (WINDOWS[window] ?? HOUR), now)) {
+    /** Custom range start; it replaces the window. */
+    const customFrom = query.get("from");
+    /** Range bounds in milliseconds. */
+    const [rangeFrom, rangeTo] = customFrom
+      ? [Date.parse(customFrom), query.get("to") ? Date.parse(query.get("to") ?? "") : now]
+      : [now - (WINDOWS[window] ?? HOUR), now];
+    for (const call of this.filtered(query, rangeFrom, rangeTo)) {
       /** Group key fields. */
       const key: CallSummaryItem = {
         serverId: groupBy === "server" || groupBy === "name" ? call.serverId : "",
@@ -786,7 +813,7 @@ export class MockDb {
       });
     }
     return {
-      window,
+      window: customFrom ? "custom" : window,
       items: [...groups.values()]
         .map((g) => ({ ...g.item, p95Ms: p95(g.durations), clients: g.clients.size }))
         .toSorted(
@@ -800,10 +827,10 @@ export class MockDb {
     };
   }
 
-  /** Returns the calls in `[from, to)` that match the server, client, and kind filters. */
+  /** Returns the calls in `[from, to)` that match the server, client, kind, and name filters. */
   private filtered(query: URLSearchParams, from: number, to: number): CallRecord[] {
     /** Filter values. */
-    const [serverId, clientId, kind] = ["serverId", "clientId", "kind"].map(
+    const [serverId, clientId, kind, name] = ["serverId", "clientId", "kind", "name"].map(
       (key) => query.get(key) || undefined,
     );
     /** Window bounds as ISO strings, which sort like times. */
@@ -814,7 +841,8 @@ export class MockDb {
         c.startedAt < toIso &&
         (!serverId || c.serverId === serverId) &&
         (!clientId || c.clientId === clientId) &&
-        (!kind || c.kind === kind),
+        (!kind || c.kind === kind) &&
+        (!name || c.name === name),
     );
   }
 

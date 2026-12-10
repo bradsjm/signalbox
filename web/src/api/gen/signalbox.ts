@@ -51,6 +51,29 @@ export interface ActivityPage {
   nextCursor?: string;
 }
 
+export interface CallPayload {
+  arguments: unknown;
+  result: unknown;
+  truncated: boolean;
+}
+
+export interface CallDetail {
+  agentName: string;
+  agentVersion: string;
+  clientId: string;
+  durationMs: number;
+  era: string;
+  error: string;
+  hasPayload: boolean;
+  id: string;
+  kind: string;
+  name: string;
+  outcome: string;
+  payload?: CallPayload;
+  serverId: string;
+  startedAt: string;
+}
+
 export interface CallRecord {
   agentName: string;
   agentVersion: string;
@@ -58,6 +81,7 @@ export interface CallRecord {
   durationMs: number;
   era: string;
   error: string;
+  hasPayload: boolean;
   id: string;
   kind: string;
   name: string;
@@ -93,6 +117,7 @@ export interface CallSummary {
   durationMs: number;
   era: string;
   error: string;
+  hasPayload: boolean;
   id: string;
   kind: string;
   name: string;
@@ -924,6 +949,7 @@ export type ListCallsParams = {
   serverId?: string;
   outcome?: string;
   kind?: string;
+  name?: string;
   from?: string;
   to?: string;
   cursor?: string;
@@ -951,10 +977,13 @@ export const GetCallStatsWindow = {
 
 export type GetCallSummaryParams = {
   window?: GetCallSummaryWindow;
+  from?: string;
+  to?: string;
   groupBy?: GetCallSummaryGroupBy;
   serverId?: string;
   clientId?: string;
   kind?: GetCallSummaryKind;
+  name?: string;
 };
 
 export type GetCallSummaryWindow = typeof GetCallSummaryWindow[keyof typeof GetCallSummaryWindow];
@@ -1957,9 +1986,9 @@ export const getGetCallUrl = (id: string,) => {
 /**
  * @summary Get one call record
  */
-export const getCall = async (id: string, options?: Parameters<typeof apiFetch>[1]): Promise<CallRecord> => {
+export const getCall = async (id: string, options?: Parameters<typeof apiFetch>[1]): Promise<CallDetail> => {
 
-  return apiFetch<CallRecord>(getGetCallUrl(id),
+  return apiFetch<CallDetail>(getGetCallUrl(id),
   {
     ...options,
     method: 'GET'

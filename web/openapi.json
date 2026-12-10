@@ -96,6 +96,71 @@
         ],
         "type": "object"
       },
+      "CallDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "agentName": {
+            "type": "string"
+          },
+          "agentVersion": {
+            "type": "string"
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "durationMs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "era": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "hasPayload": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/CallPayload"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "startedAt",
+          "durationMs",
+          "clientId",
+          "agentName",
+          "agentVersion",
+          "era",
+          "serverId",
+          "kind",
+          "name",
+          "outcome",
+          "error",
+          "hasPayload"
+        ],
+        "type": "object"
+      },
       "CallPage": {
         "additionalProperties": false,
         "properties": {
@@ -114,6 +179,22 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "CallPayload": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {},
+          "result": {},
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "arguments",
+          "result",
+          "truncated"
         ],
         "type": "object"
       },
@@ -138,6 +219,9 @@
           },
           "error": {
             "type": "string"
+          },
+          "hasPayload": {
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -171,7 +255,8 @@
           "kind",
           "name",
           "outcome",
-          "error"
+          "error",
+          "hasPayload"
         ],
         "type": "object"
       },
@@ -224,6 +309,9 @@
           "error": {
             "type": "string"
           },
+          "hasPayload": {
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -256,7 +344,8 @@
           "kind",
           "name",
           "outcome",
-          "error"
+          "error",
+          "hasPayload"
         ],
         "type": "object"
       },
@@ -2930,6 +3019,14 @@
           {
             "explode": false,
             "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
             "name": "from",
             "schema": {
               "format": "date-time",
@@ -3088,6 +3185,24 @@
           {
             "explode": false,
             "in": "query",
+            "name": "from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
             "name": "groupBy",
             "schema": {
               "default": "none",
@@ -3126,6 +3241,14 @@
                 "prompt",
                 "resource"
               ],
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "name",
+            "schema": {
               "type": "string"
             }
           }
@@ -3181,7 +3304,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CallRecord"
+                  "$ref": "#/components/schemas/CallDetail"
                 }
               }
             },

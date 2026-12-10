@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -54,6 +55,26 @@ type CallRecord struct {
 	Outcome string `json:"outcome"`
 	// Error is the short error text.
 	Error string `json:"error"`
+	// HasPayload is true when the gateway stored the arguments and result of this call;
+	// get-call returns them.
+	HasPayload bool `json:"hasPayload"`
+}
+
+// CallPayload is the captured arguments and result of one call.
+type CallPayload struct {
+	// Arguments holds the request arguments; null when the call had none to capture.
+	Arguments any `json:"arguments"`
+	// Result holds the result, or {"error":{code,message,data}} for a JSON-RPC error; null when the upstream did not answer.
+	Result any `json:"result"`
+	// Truncated is true when the gateway cut the arguments or the result at 64 KiB.
+	Truncated bool `json:"truncated"`
+}
+
+// CallDetail is one call record with its captured payload.
+type CallDetail struct {
+	CallRecord
+	// Payload holds the captured arguments and result; absent when the call has none.
+	Payload *CallPayload `json:"payload,omitempty"`
 }
 
 // CallPage is one page of call records, newest first.
@@ -74,6 +95,8 @@ type ListCallsInput struct {
 	Outcome string `query:"outcome"`
 	// Kind keeps tool, prompt, or resource calls.
 	Kind string `query:"kind"`
+	// Name keeps the calls with this exact exposed tool, prompt, or resource name.
+	Name string `query:"name"`
 	// From keeps calls that started at or after this time (RFC 3339).
 	From time.Time `query:"from"`
 	// To keeps calls that started at or before this time (RFC 3339).
@@ -90,10 +113,10 @@ type CallPageOutput struct {
 	Body CallPage
 }
 
-// CallOutput wraps one call record.
+// CallOutput wraps one call record with its payload.
 type CallOutput struct {
 	// Body holds the record.
-	Body CallRecord
+	Body CallDetail
 }
 
 // StatsBucket is the call statistics of one time slice.
@@ -156,7 +179,7 @@ type CallSummaryItem struct {
 
 // CallSummaryResult is the call totals of one window, grouped.
 type CallSummaryResult struct {
-	// Window is 1h, 24h, or 7d.
+	// Window is 1h, 24h, 7d, or custom when the request set from.
 	Window string `json:"window"`
 	// Items holds the groups, most calls first.
 	Items []CallSummaryItem `json:"items"`
@@ -164,8 +187,12 @@ type CallSummaryResult struct {
 
 // CallSummaryInput selects the window, the grouping, and the filters of the summary.
 type CallSummaryInput struct {
-	// Window is the time span: 1h, 24h, or 7d.
+	// Window is the time span: 1h, 24h, or 7d. From replaces it.
 	Window string `query:"window" enum:"1h,24h,7d" default:"1h"`
+	// From starts a custom range (RFC 3339) that replaces Window.
+	From time.Time `query:"from"`
+	// To ends the custom range (RFC 3339); it defaults to now and is used only with From.
+	To time.Time `query:"to"`
 	// GroupBy is none, server, client, or name (server, kind, and name).
 	GroupBy string `query:"groupBy" enum:"none,server,client,name" default:"none"`
 	// ServerID keeps the calls of one server.
@@ -174,6 +201,8 @@ type CallSummaryInput struct {
 	ClientID string `query:"clientId"`
 	// Kind keeps tool, prompt, or resource calls.
 	Kind string `query:"kind" enum:"tool,prompt,resource"`
+	// Name keeps the calls with this exact exposed tool, prompt, or resource name.
+	Name string `query:"name"`
 }
 
 // CallSummaryOutput wraps the summary.
@@ -299,13 +328,31 @@ func rangeMs(from, to time.Time) (int64, int64) {
 	return fromMs, toMs
 }
 
-// callOf converts a stored call row to the response type.
-func callOf(row db.CallRecord) CallRecord {
+// callOf converts a listed call row to the response type.
+func callOf(row db.ListCallRecordsRow) CallRecord {
 	return CallRecord{
 		ID: row.ID, StartedAt: unixTime(row.StartedAt), DurationMs: row.DurationMs,
 		ClientID: row.ClientID, AgentName: row.AgentName, AgentVersion: row.AgentVersion, Era: row.Era,
 		ServerID: row.ServerID, Kind: row.Kind, Name: row.Name, Outcome: row.Outcome, Error: row.Error,
+		HasPayload: row.HasPayload,
 	}
+}
+
+// payloadOf decodes the stored payload text of one call. It returns nil for
+// an empty or unreadable text. Numbers keep their exact digits.
+func payloadOf(text string) *CallPayload {
+	if text == "" {
+		return nil
+	}
+	// dec reads the stored JSON; UseNumber keeps large integers exact.
+	dec := json.NewDecoder(strings.NewReader(text))
+	dec.UseNumber()
+	// out holds the decoded payload; err reports damaged text.
+	var out CallPayload
+	if err := dec.Decode(&out); err != nil {
+		return nil
+	}
+	return &out
 }
 
 // listCalls returns one page of call records under the filters.
@@ -319,7 +366,7 @@ func (s *service) listCalls(ctx context.Context, in *ListCallsInput) (*CallPageO
 	fromMs, toMs := rangeMs(in.From, in.To)
 	// rows holds one row more than the page, to detect a next page; err reports the query failure.
 	rows, err := s.Store.ListCallRecords(ctx, db.ListCallRecordsParams{
-		ClientID: in.ClientID, ServerID: in.ServerID, Outcome: in.Outcome, Kind: in.Kind,
+		ClientID: in.ClientID, ServerID: in.ServerID, Outcome: in.Outcome, Kind: in.Kind, Name: in.Name,
 		FromMs: fromMs, ToMs: toMs, AfterStarted: afterStarted, AfterID: afterID, RowLimit: int64(in.Limit) + 1,
 	})
 	if err != nil {
@@ -345,7 +392,16 @@ func (s *service) getCall(ctx context.Context, in *IDInput) (*CallOutput, error)
 	if err != nil {
 		return nil, notFound(err, "call")
 	}
-	return &CallOutput{Body: callOf(row)}, nil
+	// payload holds the captured arguments and result, nil without capture.
+	payload := payloadOf(row.Payload)
+	return &CallOutput{Body: CallDetail{
+		CallRecord: callOf(db.ListCallRecordsRow{
+			ID: row.ID, StartedAt: row.StartedAt, DurationMs: row.DurationMs, ClientID: row.ClientID,
+			AgentName: row.AgentName, AgentVersion: row.AgentVersion, Era: row.Era, ServerID: row.ServerID,
+			Kind: row.Kind, Name: row.Name, Outcome: row.Outcome, Error: row.Error, HasPayload: payload != nil,
+		}),
+		Payload: payload,
+	}}, nil
 }
 
 // callStats buckets the calls of a window into 60 slices. Bucket starts are
@@ -421,10 +477,21 @@ func (s *service) callSummary(ctx context.Context, in *CallSummaryInput) (*CallS
 	window := map[string]time.Duration{"1h": time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour}[in.Window]
 	// now is the end of the window.
 	now := time.Now()
-	// rows holds the filtered calls of the window; err reports the query failure.
+	// fromMs and toMs bound the summary; a custom range replaces the window.
+	fromMs, toMs := now.Add(-window).UnixMilli(), now.UnixMilli()
+	// windowName is echoed in the response.
+	windowName := in.Window
+	if !in.From.IsZero() {
+		fromMs = in.From.UnixMilli()
+		if !in.To.IsZero() {
+			toMs = in.To.UnixMilli()
+		}
+		windowName = "custom"
+	}
+	// rows holds the filtered calls of the range; err reports the query failure.
 	rows, err := s.Store.ListCallSummaryRows(ctx, db.ListCallSummaryRowsParams{
-		FromMs: now.Add(-window).UnixMilli(), ToMs: now.UnixMilli(),
-		ClientID: in.ClientID, ServerID: in.ServerID, Kind: in.Kind,
+		FromMs: fromMs, ToMs: toMs,
+		ClientID: in.ClientID, ServerID: in.ServerID, Kind: in.Kind, Name: in.Name,
 	})
 	if err != nil {
 		return nil, err
@@ -460,7 +527,7 @@ func (s *service) callSummary(ctx context.Context, in *CallSummaryInput) (*CallS
 		groups[CallSummaryItem{}] = &summaryGroup{}
 	}
 	// out holds the response with an empty array instead of null.
-	out := CallSummaryResult{Window: in.Window, Items: []CallSummaryItem{}}
+	out := CallSummaryResult{Window: windowName, Items: []CallSummaryItem{}}
 	// g holds one finished group.
 	for _, g := range groups {
 		if len(g.durations) > 0 {

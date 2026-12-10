@@ -369,6 +369,7 @@ func runServe() error {
 				AgentName: ev.AgentName, AgentVersion: ev.AgentVersion, Era: ev.Era,
 				ServerID: ev.ServerID, Kind: ev.Kind, Name: ev.Name,
 				Outcome: ev.Outcome, Error: ev.Error,
+				Arguments: ev.Arguments, Result: ev.Result,
 			})
 		}),
 		gateway.WithOnSeen(func(s gateway.Seen) {

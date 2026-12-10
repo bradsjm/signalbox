@@ -47,6 +47,7 @@ type CallRecord struct {
 	Name         string
 	Outcome      string
 	Error        string
+	Payload      string
 }
 
 type Client struct {

@@ -56,6 +56,7 @@ const call = (id: string, clientId = "c1", serverId = "s1"): CallSummary => ({
   error: "",
   kind: "tool",
   name: "echo",
+  hasPayload: false,
   outcome: "ok",
   startedAt: "2026-01-01T00:00:00Z",
 });

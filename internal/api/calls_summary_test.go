@@ -16,6 +16,7 @@ package api
 import (
 	"database/sql"
 	"net/http"
+	"net/url"
 	"reflect"
 	"testing"
 	"time"
@@ -97,6 +98,36 @@ func TestCallSummary_GroupsCountErrorsAndP95(t *testing.T) {
 			{Calls: 0, Errors: 0, P95Ms: 0, Clients: 0},
 		}}},
 		{"window=1h&clientId=nobody&groupBy=server", summaryResult{Window: "1h", Items: []CallSummaryItem{}}},
+	} {
+		if got := e.summary(t, cookie, tc.query); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("summary %s = %+v, want %+v", tc.query, got, tc.want)
+		}
+	}
+}
+
+func TestCallSummary_CustomRangeAndNameFilter(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	// at returns the start time of a call that began the given time ago.
+	at := func(ago time.Duration) int64 { return time.Now().Add(-ago).UnixMilli() }
+	e.insertCalls(
+		// c1 is 3 h old: outside the 1 h window, inside the custom range.
+		db.InsertCallRecordParams{ID: "c1", StartedAt: at(3 * time.Hour), DurationMs: 10, ClientID: "a", ServerID: "s", Kind: "tool", Name: "echo", Outcome: "ok"},
+		db.InsertCallRecordParams{ID: "c2", StartedAt: at(3 * time.Hour), DurationMs: 20, ClientID: "a", ServerID: "s", Kind: "tool", Name: "other", Outcome: "ok"},
+		// c3 is 5 min old: after the custom range ends.
+		db.InsertCallRecordParams{ID: "c3", StartedAt: at(5 * time.Minute), DurationMs: 30, ClientID: "a", ServerID: "s", Kind: "tool", Name: "echo", Outcome: "ok"},
+	)
+	// from and to bracket the 4 h to 2 h range in RFC 3339.
+	from := url.QueryEscape(time.Now().Add(-4 * time.Hour).UTC().Format(time.RFC3339))
+	to := url.QueryEscape(time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339))
+	for _, tc := range []struct {
+		query string
+		want  summaryResult
+	}{
+		{"window=1h&from=" + from + "&to=" + to, summaryResult{Window: "custom", Items: []CallSummaryItem{{Calls: 2, P95Ms: 20, Clients: 1}}}},
+		{"from=" + from + "&to=" + to + "&name=echo", summaryResult{Window: "custom", Items: []CallSummaryItem{{Calls: 1, P95Ms: 10, Clients: 1}}}},
+		// Without to, the range ends now.
+		{"from=" + from + "&name=echo", summaryResult{Window: "custom", Items: []CallSummaryItem{{Calls: 2, P95Ms: 30, Clients: 1}}}},
 	} {
 		if got := e.summary(t, cookie, tc.query); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("summary %s = %+v, want %+v", tc.query, got, tc.want)

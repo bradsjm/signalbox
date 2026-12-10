@@ -4,7 +4,12 @@
 // timestamp across a page boundary), and bucket statistics with exact
 // counts, error counts, and p95. GET /docker reports mode none without a
 // runtime and prune-orphans answers 409. The OpenAPI document registers the
-// SSE payload types as components.
+// SSE payload types as components. Lists report hasPayload without the payload;
+// GET /calls/{id} returns the stored payload with exact numbers; the name filter
+// and a custom summary range select exact rows.
+// Defect (payload): a list that returns payloads (large responses), a get that
+// omits them or rounds large integers, a name filter that is ignored, or a
+// custom range that falls back to the window.
 // Defect: a filter that is ignored or applied to the wrong column, a cursor
 // on the timestamp alone (skips or repeats tied rows), an error rule that
 // counts cancelled calls, or a missing component breaks the Activity page,
@@ -19,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,6 +127,38 @@ func TestCalls_FiltersEachField(t *testing.T) {
 	}
 	if r := e.do(http.MethodGet, "/api/v1/calls?cursor=%21%21", nil, cookie); r.status != http.StatusUnprocessableEntity {
 		t.Fatalf("GET /calls with a garbage cursor = %d, want 422", r.status)
+	}
+}
+
+func TestCalls_PayloadOnGetOnlyAndNameFilter(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	e.insertCalls(
+		db.InsertCallRecordParams{ID: "p1", StartedAt: sec(10), Kind: "tool", Name: "s__echo", Outcome: "ok",
+			Payload: `{"arguments":{"id":12345678901234567890},"result":{"ok":true},"truncated":true}`},
+		db.InsertCallRecordParams{ID: "p2", StartedAt: sec(20), Kind: "tool", Name: "s__other", Outcome: "ok"},
+	)
+	// list holds the decoded list items with the fields under test.
+	var list struct {
+		Items []map[string]any `json:"items"`
+	}
+	r := e.do(http.MethodGet, "/api/v1/calls?name=s__echo", nil, cookie)
+	r.decode(t, &list)
+	if len(list.Items) != 1 || list.Items[0]["id"] != "p1" || list.Items[0]["hasPayload"] != true {
+		t.Fatalf("GET /calls?name=s__echo = %s, want only p1 with hasPayload true", r.body)
+	}
+	if _, has := list.Items[0]["payload"]; has {
+		t.Errorf("list item carries a payload: %s", r.body)
+	}
+	// get1 and get2 hold the single-record fetches.
+	get1 := e.do(http.MethodGet, "/api/v1/calls/p1", nil, cookie)
+	if want := `"payload":{"arguments":{"id":12345678901234567890},"result":{"ok":true},"truncated":true}`; !strings.Contains(string(get1.body), want) ||
+		!strings.Contains(string(get1.body), `"hasPayload":true`) {
+		t.Errorf("GET /calls/p1 = %s, want %s and hasPayload true", get1.body, want)
+	}
+	get2 := e.do(http.MethodGet, "/api/v1/calls/p2", nil, cookie)
+	if strings.Contains(string(get2.body), "payload\":{") || !strings.Contains(string(get2.body), `"hasPayload":false`) {
+		t.Errorf("GET /calls/p2 = %s, want hasPayload false and no payload object", get2.body)
 	}
 }
 

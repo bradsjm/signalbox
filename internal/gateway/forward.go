@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"maps"
 	"time"
@@ -425,6 +426,11 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 		defer g.trackInFlight(clientID, serverID)()
 		// era, agentName and agentVersion describe the caller.
 		era, agentName, agentVersion := requestFacts(req)
+		// payloads holds the captured arguments and result of this call.
+		var payloads callPayloads
+		if g.capturesPayloads(serverID) {
+			payloads.arguments = rawArguments(req.Params.Arguments)
+		}
 		// report emits one call event for this attempt.
 		report := func(outcome, errText string) {
 			g.emit(CallEvent{
@@ -432,6 +438,7 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 				AgentName: agentName, AgentVersion: agentVersion, Era: era,
 				ServerID: serverID, Kind: KindTool, Name: exposedName,
 				Outcome: outcome, Error: errText,
+				Arguments: payloads.arguments, Result: payloads.result,
 			})
 		}
 		// sm holds the routing data of the server; state holds its last known state.
@@ -492,6 +499,7 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 		// res holds the upstream result for pass-through.
 		res, err := sess.CallTool(callCtx, upParams)
 		if err != nil {
+			payloads.setError(err)
 			return g.toolCallError(callCtx, ctx, err, sm, report)
 		}
 		// The upstream answered, so health checks may skip it for a while.
@@ -511,6 +519,7 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 			report(OutcomeInputRequired, "")
 			return &mcp.CallToolResult{InputRequests: requests, RequestState: sealed}, nil
 		}
+		payloads.setResult(res)
 		if res.IsError {
 			report(OutcomeToolError, toolText(res))
 			return res, nil
@@ -534,6 +543,11 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 		defer g.trackInFlight(clientID, serverID)()
 		// era, agentName and agentVersion describe the caller.
 		era, agentName, agentVersion := requestFacts(req)
+		// payloads holds the captured arguments and result of this call.
+		var payloads callPayloads
+		if g.capturesPayloads(serverID) {
+			payloads.arguments = rawArguments(req.Params.Arguments)
+		}
 		// report emits one call event for this attempt.
 		report := func(outcome, errText string) {
 			g.emit(CallEvent{
@@ -541,6 +555,7 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 				AgentName: agentName, AgentVersion: agentVersion, Era: era,
 				ServerID: serverID, Kind: KindPrompt, Name: exposedName,
 				Outcome: outcome, Error: errText,
+				Arguments: payloads.arguments, Result: payloads.result,
 			})
 		}
 		// sm holds the routing data of the server; state holds its last known state.
@@ -588,6 +603,7 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 		// res holds the upstream result for pass-through.
 		res, err := sess.GetPrompt(callCtx, upParams)
 		if err != nil {
+			payloads.setError(err)
 			return g.promptCallError(callCtx, ctx, err, sm, report)
 		}
 		// The upstream answered, so health checks may skip it for a while.
@@ -607,6 +623,7 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 			report(OutcomeInputRequired, "")
 			return &mcp.GetPromptResult{Description: res.Description, Messages: res.Messages, InputRequests: requests, RequestState: sealed}, nil
 		}
+		payloads.setResult(res)
 		report(OutcomeOK, "")
 		return res, nil
 	}
@@ -629,6 +646,11 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 		era, agentName, agentVersion := requestFacts(req)
 		// uri is the downstream and upstream resource URI.
 		uri := req.Params.URI
+		// payloads holds the captured arguments and result of this call.
+		var payloads callPayloads
+		if g.capturesPayloads(serverID) {
+			payloads.arguments, _ = json.Marshal(map[string]string{"uri": uri})
+		}
 		// report emits one call event for this attempt.
 		report := func(outcome, errText string) {
 			g.emit(CallEvent{
@@ -636,6 +658,7 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 				AgentName: agentName, AgentVersion: agentVersion, Era: era,
 				ServerID: serverID, Kind: KindResource, Name: uri,
 				Outcome: outcome, Error: errText,
+				Arguments: payloads.arguments, Result: payloads.result,
 			})
 		}
 		// sm holds the routing data of the server; state holds its last known state.
@@ -682,6 +705,7 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 		// res holds the upstream result for pass-through.
 		res, err := sess.ReadResource(callCtx, upParams)
 		if err != nil {
+			payloads.setError(err)
 			return g.resourceCallError(callCtx, ctx, err, sm, report)
 		}
 		// The upstream answered, so health checks may skip it for a while.
@@ -700,9 +724,66 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 			report(OutcomeInputRequired, "")
 			return &mcp.ReadResourceResult{Contents: res.Contents, InputRequests: requests, RequestState: sealed}, nil
 		}
+		payloads.setResult(res)
 		report(OutcomeOK, "")
 		return cloneReadResult(res), nil
 	}
+}
+
+// callPayloads holds the captured payload parts of one call. Both parts stay
+// nil when payload capture is off for the call.
+type callPayloads struct {
+	// arguments is the raw JSON request arguments.
+	arguments json.RawMessage
+	// result is the raw JSON result or {"error":{...}} object.
+	result json.RawMessage
+}
+
+// setResult stores the marshaled upstream result when capture is on, which
+// is when arguments is set. A result that cannot be marshaled stays unset.
+func (p *callPayloads) setResult(res any) {
+	if p.arguments == nil {
+		return
+	}
+	// raw holds the marshaled result; err reports a marshal failure.
+	if raw, err := json.Marshal(res); err == nil {
+		p.result = raw
+	}
+}
+
+// setError stores {"error":{"code","message","data"}} when capture is on and
+// err is an upstream JSON-RPC error. Other errors leave the result unset.
+func (p *callPayloads) setError(err error) {
+	if p.arguments == nil {
+		return
+	}
+	// jerr holds the upstream JSON-RPC error.
+	var jerr *jsonrpc.Error
+	if !errors.As(err, &jerr) {
+		return
+	}
+	// body holds the error object in the JSON-RPC shape; data is omitted when empty.
+	body := struct {
+		Code    int64           `json:"code"`
+		Message string          `json:"message"`
+		Data    json.RawMessage `json:"data,omitempty"`
+	}{Code: jerr.Code, Message: jerr.Message, Data: jerr.Data}
+	// raw holds the marshaled wrapper; err reports a marshal failure.
+	if raw, merr := json.Marshal(map[string]any{"error": body}); merr == nil {
+		p.result = raw
+	}
+}
+
+// rawArguments returns the arguments of one call as JSON for the call
+// record. Omitted arguments become an empty object so that a captured call
+// always has non-nil arguments.
+func rawArguments(args any) json.RawMessage {
+	// raw holds the encoded arguments; err reports a marshal failure.
+	raw, err := json.Marshal(args)
+	if err != nil || string(raw) == "null" {
+		return json.RawMessage("{}")
+	}
+	return raw
 }
 
 // withoutServerInfo returns a copy of one upstream result _meta without the
