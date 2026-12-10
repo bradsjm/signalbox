@@ -47,6 +47,9 @@ type Server struct {
 	expiresIn int
 	// refreshError is the OAuth error code that refresh requests get, empty to accept them.
 	refreshError string
+	// refreshStatus is the HTTP status of a non-OAuth refresh failure, such as
+	// 503 from an outage; 0 accepts refresh requests.
+	refreshStatus int
 	// onChallenge runs before the MCP endpoint answers HTTP 401; nil runs nothing.
 	onChallenge func()
 	// registrations counts dynamic client registrations.
@@ -137,6 +140,10 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_grant"})
 		return
 	}
+	if req.GrantType == "refresh_token" && s.refreshStatus != 0 {
+		http.Error(w, "token endpoint unavailable", s.refreshStatus)
+		return
+	}
 	if req.GrantType == "refresh_token" && s.refreshError != "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": s.refreshError})
 		return
@@ -175,6 +182,15 @@ func (s *Server) SetRefreshError(code string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refreshError = code
+}
+
+// SetRefreshStatus makes the token endpoint fail refresh requests with an
+// HTTP status and a plain text body, which carries no OAuth error code; 0
+// accepts them again.
+func (s *Server) SetRefreshStatus(status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshStatus = status
 }
 
 // SetChallengeHook sets a function that runs before each HTTP 401 of the MCP

@@ -33,6 +33,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -600,5 +601,37 @@ func TestOAuthRejectedRefreshNeedsAuth(t *testing.T) {
 	reqs := fx.provider.TokenRequests()
 	if len(reqs) == 0 || reqs[0].GrantType != "refresh_token" {
 		t.Fatalf("token requests = %+v, want a refresh", reqs)
+	}
+}
+
+func TestOAuthRefreshOutageRetriesWithBackoff(t *testing.T) {
+	fx := newOAuthFixture(t, RemoteAuth{Type: AuthTypeOAuth})
+	fx.provider.SetRefreshStatus(http.StatusServiceUnavailable)
+	// expired holds a state whose token must refresh.
+	expired := oauthState{
+		ClientID: oauthserver.DCRClientID, TokenURL: fx.provider.URL + "/token", AuthURL: fx.provider.URL + "/authorize",
+		AuthStyle: int(oauth2.AuthStyleInParams),
+		Token:     &oauth2.Token{AccessToken: "old-access", RefreshToken: "rt-" + oauthMarker, Expiry: time.Now().Add(-time.Hour)},
+	}
+	if _, err := fx.m.saveOAuthState("o1", fx.m.oauthGeneration("o1"), expired, false); err != nil {
+		t.Fatalf("saveOAuthState() = %v", err)
+	}
+	fx.m.Retry("o1")
+	// An outage is no sign-in request: the server fails and retries on its own.
+	if s := fx.settledState(t); s != StateFailed {
+		t.Fatalf("state during the outage = %s, want Failed", s)
+	}
+	fx.provider.SetRefreshStatus(0)
+	// The supervisor sleeps in backoff on the fake clock; wait until it asked
+	// for the timer, then move the clock past the first backoff of 1 s.
+	for deadline := time.Now().Add(5 * time.Second); !slices.Contains(fx.clock.Waits(), time.Second); {
+		if time.Now().After(deadline) {
+			t.Fatalf("no backoff wait; waits = %v", fx.clock.Waits())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	fx.clock.Advance(2 * time.Second)
+	if s := fx.settledState(t); s != StateReady {
+		t.Fatalf("state after the outage = %s, want Ready without a new sign-in", s)
 	}
 }

@@ -94,18 +94,20 @@ type persistingSource struct {
 
 // Token returns a valid token and stores it when its access token changed.
 // A failed save is logged without token data; the token stays usable. A
-// refresh that the token endpoint rejects with an OAuth error (any
-// *oauth2.RetrieveError, such as invalid_grant or invalid_client) returns no
-// token and no error: the request goes out without a token, the server
-// answers HTTP 401, and the server waits in NeedsAuth for a new sign-in.
+// refresh that the token endpoint rejects with an OAuth error code (such as
+// invalid_grant or invalid_client) returns no token and no error: the request
+// goes out without a token, the server answers HTTP 401, and the server waits
+// in NeedsAuth for a new sign-in. A failure without an OAuth error code, such
+// as a 503 during an outage, returns the error, so the dial fails and the
+// supervisor retries with backoff.
 func (p *persistingSource) Token() (*oauth2.Token, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// tok holds the current token from the wrapped source.
 	tok, err := p.base.Token()
-	// rerr holds the OAuth error response of a rejected refresh.
+	// rerr holds the error response of a failed refresh.
 	var rerr *oauth2.RetrieveError
-	if errors.As(err, &rerr) {
+	if errors.As(err, &rerr) && rerr.ErrorCode != "" {
 		return nil, nil
 	}
 	if err != nil {
