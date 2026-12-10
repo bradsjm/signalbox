@@ -1098,6 +1098,8 @@ Profile editor (UI): a section "Signalbox tools" below the server list with a se
 
 ### 6.2 Visual language
 
+`DESIGN.md` in the repository root holds the target visual system. For a visual decision, it wins over this section. Its section "Migration from Quiet Precision" lists the changes that the UI still needs.
+
 | Token | Dark | Light | Use |
 | --- | --- | --- | --- |
 | Background | zinc 950 | zinc 50 | App background |

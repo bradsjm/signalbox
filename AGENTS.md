@@ -5,6 +5,7 @@
 Signalbox is a self-hosted MCP (Model Context Protocol) aggregation gateway. One Go binary exposes one MCP endpoint, `/mcp`. It connects to many upstream MCP servers, aggregates their tools, prompts, and resources, and starts local MCP servers as Docker containers. An embedded React web UI configures everything and shows live usage.
 
 - **Design source of truth:** `docs/TDS.md` (Technical Design Specification). Read the relevant section before you change behavior. Acceptance criteria A1 to A9 are in TDS section 2.3.
+- **Visual system:** `DESIGN.md` holds the tokens, the themes, and the look of each component. For a visual decision, it wins over TDS section 6.2. Read it before you change UI styles.
 - **Terms:** "upstream" is an MCP server the gateway connects to. "Downstream" is an MCP client that connects to the gateway. "Modern" is MCP `2026-07-28`. "Legacy" is MCP `2025-11-25` and earlier (with the `initialize` handshake). MRTR is the modern elicitation flow (TDS 5.2).
 - **Gateway:** Go (module `signalbox`), `modelcontextprotocol/go-sdk`, `moby/moby/client`, Huma v2 (admin API and OpenAPI 3.1), `modernc.org/sqlite` (no cgo), goose migrations, sqlc queries.
 - **Web UI:** `web/`, Bun, React 19, Vite, TanStack Router/Query/Form/Table, Tailwind 4, shadcn/Radix, Orval-generated client and Zod schemas, Biome, Vitest, Playwright.
