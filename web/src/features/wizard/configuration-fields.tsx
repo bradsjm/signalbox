@@ -2,6 +2,7 @@ import type { DeepKeysOfType } from "@tanstack/react-form";
 import { ChevronRight } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
 import { ControlField, SegmentedField, StepperField, TextField } from "@/components/form-fields";
+import { SuggestInput, type Suggestion } from "@/components/suggest-input";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -20,7 +21,118 @@ import {
   runtimeVersionsOf,
   type ServerFormValues,
 } from "./server-form";
+import {
+  useImageSuggestions,
+  usePackageNameSuggestions,
+  useVersionSuggestions,
+} from "./use-lookups";
 import type { FieldGroupProps } from "./use-server-form";
+
+/** Text field of the server form, as a `form.Field` render function passes it. */
+type StringField = ComponentProps<typeof TextField>["field"];
+
+/** Props of `SuggestField`. */
+type SuggestFieldProps = Pick<
+  ComponentProps<typeof TextField>,
+  "field" | "label" | "hint" | "optional" | "error"
+> & {
+  /** Suggestions for the current text. */
+  items: Suggestion[];
+  /** Receives true while the input has the focus. */
+  onActiveChange: (active: boolean) => void;
+  /** True to open the list when the input is clicked, also with empty text. */
+  openOnInputClick?: boolean;
+};
+
+/** Machine-text field with registry suggestions; it accepts any typed text. */
+function SuggestField({ items, onActiveChange, openOnInputClick, ...shell }: SuggestFieldProps) {
+  const { field, optional } = shell;
+  return (
+    <ControlField {...shell}>
+      {(control) => (
+        <SuggestInput
+          {...MACHINE_TEXT}
+          {...control}
+          name={field.name}
+          value={field.state.value}
+          onValueChange={field.handleChange}
+          onBlur={field.handleBlur}
+          aria-required={!optional}
+          items={items}
+          onActiveChange={onActiveChange}
+          openOnInputClick={openOnInputClick}
+        />
+      )}
+    </ControlField>
+  );
+}
+
+/** Image field with Docker Hub name suggestions and tag suggestions after a ":". */
+function ImageField({ field, error }: { field: StringField; error?: string }) {
+  /** True while the input has the focus; lookups run only then. */
+  const [active, setActive] = useState(false);
+  return (
+    <SuggestField
+      field={field}
+      error={error}
+      label="Image"
+      hint="Image reference, for example ghcr.io/acme/server:1.2. Type : after the name for tag suggestions."
+      items={useImageSuggestions(field.state.value, active)}
+      onActiveChange={setActive}
+    />
+  );
+}
+
+/** Package name field with npm search suggestions; PyPI has no search API. */
+function PackageNameField({
+  field,
+  error,
+  ecosystem,
+}: {
+  field: StringField;
+  error?: string;
+  ecosystem: "npm" | "pypi";
+}) {
+  /** True while the input has the focus; lookups run only then. */
+  const [active, setActive] = useState(false);
+  return (
+    <SuggestField
+      field={field}
+      error={error}
+      label="Package name"
+      items={usePackageNameSuggestions(ecosystem, field.state.value, active)}
+      onActiveChange={setActive}
+    />
+  );
+}
+
+/** Version field with the versions of the typed package; a click opens the list. */
+function VersionField({
+  field,
+  error,
+  ecosystem,
+  name,
+}: {
+  field: StringField;
+  error?: string;
+  ecosystem: "npm" | "pypi";
+  name: string;
+}) {
+  /** True while the input has the focus; lookups run only then. */
+  const [active, setActive] = useState(false);
+  return (
+    <SuggestField
+      field={field}
+      error={error}
+      label="Version"
+      hint="Default latest."
+      optional
+      items={useVersionSuggestions(ecosystem, name, field.state.value, active)}
+      onActiveChange={setActive}
+      openOnInputClick
+    />
+  );
+}
 
 /** Labels of the authentication types. */
 const AUTH_LABELS = { none: "None", bearer: "Bearer token from a secret", oauth: "OAuth" };
@@ -124,10 +236,9 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
         <div className="grid gap-4">
           {spec.kind === "container-stdio" || spec.kind === "container-http" ? (
             <>
-              {textField("spec.container.image", {
-                label: "Image",
-                hint: "Image reference, for example ghcr.io/acme/server:1.2.",
-              })}
+              <form.Field name="spec.container.image">
+                {(field) => <ImageField field={field} error={errors[field.name]} />}
+              </form.Field>
               {tokenField(
                 "spec.container.command",
                 "Command override",
@@ -180,12 +291,25 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                   />
                 )}
               </form.Field>
-              {textField("spec.package.name", { label: "Package name" })}
-              {textField("spec.package.version", {
-                label: "Version",
-                hint: "Default latest.",
-                optional: true,
-              })}
+              <form.Field name="spec.package.name">
+                {(field) => (
+                  <PackageNameField
+                    field={field}
+                    error={errors[field.name]}
+                    ecosystem={spec.package.ecosystem}
+                  />
+                )}
+              </form.Field>
+              <form.Field name="spec.package.version">
+                {(field) => (
+                  <VersionField
+                    field={field}
+                    error={errors[field.name]}
+                    ecosystem={spec.package.ecosystem}
+                    name={spec.package.name}
+                  />
+                )}
+              </form.Field>
               {tokenField("spec.package.args")}
             </>
           ) : null}

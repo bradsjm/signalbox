@@ -51,6 +51,8 @@ for (const scheme of SCHEMES) {
   test.describe(`color scheme ${scheme}`, () => {
     test.beforeEach(async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
+      // Registry lookups return no suggestions, so the audit needs no internet.
+      await page.route("**/api/v1/lookup/**", (route) => route.fulfill({ json: [] }));
       // Animations off, so axe never samples a half-faded dialog or menu.
       await page.addInitScript(() => {
         document.addEventListener("DOMContentLoaded", () => {

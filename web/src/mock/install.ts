@@ -10,7 +10,7 @@ import type {
   ToolPresetBody,
   ToolSettingsInputBody,
 } from "@/api/gen/signalbox";
-import { HttpError, MockDb, type SignalboxLevel } from "./db";
+import { HttpError, MockDb, mockLookup, type SignalboxLevel } from "./db";
 import { typicalInstall } from "./fixtures";
 import { parseSnippet } from "./snippet";
 import { liveStream, logStream, testStream } from "./streams";
@@ -166,6 +166,9 @@ function routes(db: MockDb): Route[] {
       ({ params: [id = ""], body }) => db.updateRegistry(id, body as never),
     ],
     ["DELETE", path("/registries/{id}"), ({ params: [id = ""] }) => db.deleteRegistry(id)],
+
+    // Registry lookups of the wizard suggestions.
+    ["GET", path("/lookup/{kind}"), ({ params: [kind = ""], query }) => mockLookup(kind, query)],
 
     // Configuration export and import.
     ["GET", path("/config/export"), () => db.exportConfig()],

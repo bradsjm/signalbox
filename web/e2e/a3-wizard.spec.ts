@@ -22,6 +22,11 @@ import {
 
 test.describe.configure({ mode: "serial" });
 
+// Registry lookups return no suggestions, so the suite needs no internet and no list covers Next.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/v1/lookup/**", (route) => route.fulfill({ json: [] }));
+});
+
 /** Source card of the wizard step 1 by its accessible name. */
 type Source = RegExp;
 

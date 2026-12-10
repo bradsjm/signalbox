@@ -22,6 +22,7 @@ import type {
   EdgeLive,
   LiveDelta,
   LiveSnapshot,
+  LookupItem,
   PreviewOutputBody,
   Profile,
   ProfileBody,
@@ -2554,4 +2555,73 @@ export function probeCapabilities(
     resources: [],
     templates: [],
   };
+}
+
+/** Fixed registry data of the mock lookups. */
+const LOOKUP_DATA = {
+  /** npm packages with their descriptions. */
+  npm: [
+    ["@modelcontextprotocol/server-filesystem", "MCP server for filesystem access"],
+    ["@modelcontextprotocol/server-memory", "MCP server for a knowledge graph memory"],
+    ["@modelcontextprotocol/server-everything", "MCP server that exercises all MCP features"],
+    ["@playwright/mcp", "Playwright Tools for MCP"],
+    ["mcp-remote", "Remote proxy for MCP servers"],
+  ],
+  /** Package versions, newest first, by ecosystem and name. */
+  versions: {
+    "npm:@modelcontextprotocol/server-filesystem": ["2026.7.1", "2026.1.14", "2025.12.18"],
+    "pypi:mcp-server-fetch": ["2026.2.3", "2025.4.7", "2025.1.17"],
+    "pypi:mcp-server-time": ["2026.1.26", "2025.9.25"],
+  } as Record<string, string[]>,
+  /** Docker Hub repositories with their descriptions. */
+  images: [
+    ["mcp/fetch", "Fetches a URL from the internet and extracts its contents as markdown."],
+    ["mcp/filesystem", "Node.js server implementing MCP for filesystem operations."],
+    ["mcp/github", "Tools for interacting with the GitHub API."],
+    ["mcp/postgres", "Read-only database access to PostgreSQL."],
+    ["postgres", "The PostgreSQL object-relational database system."],
+  ],
+  /** Image tags, latest first, by repository. */
+  tags: {
+    "mcp/fetch": ["latest", "1.2.0", "1.1.0"],
+    postgres: ["latest", "18", "18.1", "17", "17.7"],
+    "ghcr.io/github/github-mcp-server": ["latest", "v1.4.0", "v1.3.2"],
+  } as Record<string, string[]>,
+};
+
+/**
+ * Returns the mock result of a `/lookup/*` operation: searches match a part of the name, and
+ * versions and tags match a prefix.
+ */
+export function mockLookup(kind: string, query: URLSearchParams): LookupItem[] {
+  /** Search text, in lower case. */
+  const text = (query.get("query") ?? "").toLowerCase();
+  /** Version or tag prefix. */
+  const prefix = query.get("prefix") ?? "";
+  /** Converts name and detail pairs to items whose name contains the search text. */
+  const search = (rows: string[][]) =>
+    rows
+      .filter(([name = ""]) => name.includes(text))
+      .map(([value = "", detail = ""]) => ({ value, detail }));
+  /** Converts a list to items that start with the prefix; the first value gets `firstDetail`. */
+  const list = (values: string[] | undefined, firstDetail: string) =>
+    (values ?? [])
+      .map((value, index) => ({ value, detail: index === 0 ? firstDetail : "" }))
+      .filter((item) => item.value.startsWith(prefix));
+  switch (kind) {
+    case "npm-packages":
+      return search(LOOKUP_DATA.npm);
+    case "package-versions":
+      return list(
+        LOOKUP_DATA.versions[`${query.get("ecosystem")}:${query.get("name")}`],
+        query.get("ecosystem") === "npm" ? "latest" : "",
+      );
+    case "images":
+      return search(LOOKUP_DATA.images);
+    default: {
+      /** Repository without the Docker Hub prefixes. */
+      const image = (query.get("image") ?? "").replace(/^(docker\.io\/)?(library\/)?/, "");
+      return list(LOOKUP_DATA.tags[image], "");
+    }
+  }
 }
