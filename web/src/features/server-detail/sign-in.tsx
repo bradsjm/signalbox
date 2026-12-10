@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader, LogIn } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   getGetServerQueryKey,
@@ -34,6 +34,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { returnFocusOf } from "@/lib/return-focus";
 import { useLive } from "@/live/live-store";
 
 /** Returns true when a server signs in to its upstream with OAuth (TDS 5.3.6). */
@@ -62,6 +63,8 @@ type CompleteSignInDialogProps = {
   authorizationUrl: string;
   /** Closes the dialog. */
   onClose: () => void;
+  /** Focus target after the dialog closes; Sign in leaves the page once the server is ready. */
+  finalFocus: () => HTMLElement | true;
 };
 
 /**
@@ -69,7 +72,12 @@ type CompleteSignInDialogProps = {
  * browser reaches the gateway; else the admin pastes the final address of the approval tab. The
  * dialog shows the live server state and closes when the server is ready.
  */
-function CompleteSignInDialog({ server, authorizationUrl, onClose }: CompleteSignInDialogProps) {
+function CompleteSignInDialog({
+  server,
+  authorizationUrl,
+  onClose,
+  finalFocus,
+}: CompleteSignInDialogProps) {
   /** Live state and health of the server. */
   const { state, healthy } = useServerState(server);
   /** Mutation that completes the sign-in with the pasted address. */
@@ -114,7 +122,7 @@ function CompleteSignInDialog({ server, authorizationUrl, onClose }: CompleteSig
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent>
+      <DialogContent finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>Complete sign-in</DialogTitle>
           <DialogDescription>
@@ -192,20 +200,27 @@ export function SignInAction({ server, size = "default" }: SignInActionProps) {
   const { state } = useServerState(server);
   /** Mutation that starts the sign-in. */
   const start = useStartServerSignIn();
-  /** Authorization URL of the started sign-in; the dialog is open while it is set. */
-  const [authorizationUrl, setAuthorizationUrl] = useState<string>();
+  /** Started sign-in: its authorization URL and the focus target after its dialog; the dialog is open while it is set. */
+  const [started, setStarted] = useState<{
+    /** Authorization URL that the sign-in opened. */
+    url: string;
+    /** Focus target after the dialog closes. */
+    finalFocus: () => HTMLElement | true;
+  }>();
 
   /** Starts the sign-in, opens the approval tab, and opens the dialog. */
   const begin = async () => {
     if (start.isPending) {
       return;
     }
+    /** Focus target after the dialog, recorded while Sign in is still on the page. */
+    const finalFocus = returnFocusOf(document.activeElement);
     try {
       /** Start response with the authorization URL. */
-      const started = await start.mutateAsync({ id: server.id });
+      const response = await start.mutateAsync({ id: server.id });
       // A browser can block this tab after the request; the dialog then links to the page.
-      window.open(started.authorizationUrl, "_blank", "noopener,noreferrer");
-      setAuthorizationUrl(started.authorizationUrl);
+      window.open(response.authorizationUrl, "_blank", "noopener,noreferrer");
+      setStarted({ url: response.authorizationUrl, finalFocus });
     } catch (error) {
       toast.error(`Sign-in failed. ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -229,11 +244,12 @@ export function SignInAction({ server, size = "default" }: SignInActionProps) {
           Sign in
         </Button>
       ) : null}
-      {authorizationUrl ? (
+      {started ? (
         <CompleteSignInDialog
           server={server}
-          authorizationUrl={authorizationUrl}
-          onClose={() => setAuthorizationUrl(undefined)}
+          authorizationUrl={started.url}
+          onClose={() => setStarted(undefined)}
+          finalFocus={started.finalFocus}
         />
       ) : null}
     </>
@@ -257,6 +273,8 @@ export function SignInSection({ server }: SignInSectionProps) {
   const signOut = useSignOutServer();
   /** True while the sign-out confirmation is open. */
   const [confirming, setConfirming] = useState(false);
+  /** Token state text; it takes the focus after a sign-out, because Sign out leaves the page. */
+  const statusRef = useRef<HTMLParagraphElement>(null);
   /** Stored token state; the gateway sets it for OAuth servers. */
   const oauth = server.status.oauth;
 
@@ -268,6 +286,14 @@ export function SignInSection({ server }: SignInSectionProps) {
         queryClient.invalidateQueries({ queryKey: getGetServerQueryKey(server.id) }),
         queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
       ]);
+      // The confirmation closed before the sign-out, so its focus went back to Sign out, which
+      // the reload removed. After the next paint, a focus that fell to the body goes to the token
+      // state, which now reads "Not signed in".
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) {
+          statusRef.current?.focus();
+        }
+      });
     } catch (error) {
       toast.error(`Sign-out failed. ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -279,7 +305,11 @@ export function SignInSection({ server }: SignInSectionProps) {
         Sign-in
       </h2>
       <div className="sb-inset-group flex flex-wrap items-center gap-3 px-4 py-2.5">
-        <p className="mr-auto">
+        <p
+          ref={statusRef}
+          tabIndex={-1}
+          className="mr-auto rounded-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/45"
+        >
           {oauth?.signedIn ? (
             <>
               Signed in

@@ -19,6 +19,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { returnFocusOf } from "@/lib/return-focus";
 import { TokenDialog } from "./token-dialog";
 import { ANONYMOUS_CLIENT_ID } from "./visible-clients";
 
@@ -33,51 +34,6 @@ export function NoTokenBadge() {
 /** True when a client has no token: the anonymous client never has one, so it does not count. */
 export function hasNoToken(client: Client): boolean {
   return client.tokenPrefix === "" && client.id !== ANONYMOUS_CLIENT_ID;
-}
-
-/** Focusable controls, for the focus target after the token dialog closes. */
-const FOCUSABLE =
-  "a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
-
-/**
- * Returns the focus target for the token dialog close: the control that requested the token while
- * it is still on the page, else the first control of its nearest ancestor that still is. A Create
- * token button leaves the page once the client has a token, so without this the focus would fall
- * to the page body. A menu item stands for the button of its menu, which names it in
- * `aria-labelledby`. Any other control outside `main`, such as a confirmation, keeps the default.
- */
-function returnFocusOf(focused: Element | null): () => HTMLElement | true {
-  /** Open menu of a focused menu item. */
-  const menu = focused?.closest('[role="menu"]');
-  /** Control on the page that requested the token. */
-  const origin = menu
-    ? document.getElementById(menu.getAttribute("aria-labelledby") ?? "")
-    : focused;
-  /** Ancestors of the origin up to `main`, nearest first, recorded while the origin is on the page. */
-  const chain: Element[] = [];
-  if (origin?.closest("main")) {
-    for (let node: Element | null = origin; node && node.tagName !== "MAIN"; ) {
-      chain.push(node);
-      node = node.parentElement;
-    }
-  }
-  return () => {
-    /** One recorded ancestor, nearest first. */
-    for (const node of chain) {
-      if (!node.isConnected) {
-        continue;
-      }
-      if (node === origin && node instanceof HTMLElement) {
-        return node;
-      }
-      /** First control inside the ancestor. */
-      const target = node.querySelector<HTMLElement>(FOCUSABLE);
-      if (target) {
-        return target;
-      }
-    }
-    return true;
-  };
 }
 
 /** Result of `useIssueToken`. */
