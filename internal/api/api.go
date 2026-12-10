@@ -112,6 +112,7 @@ func Mount(mux *http.ServeMux, deps Deps) huma.API {
 	s.registerCalls(api)
 	s.registerDocker(api)
 	s.registerRegistries(api)
+	s.registerConfig(api)
 	return api
 }
 

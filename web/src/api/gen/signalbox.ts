@@ -226,6 +226,346 @@ export interface CompleteSignInInputBody {
   redirectUrl: string;
 }
 
+export interface ConfigClient {
+  builtIn?: boolean;
+  description?: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  profile: string;
+}
+
+export type ConfigRuleKind = typeof ConfigRuleKind[keyof typeof ConfigRuleKind];
+
+
+export const ConfigRuleKind = {
+  all: 'all',
+  server: 'server',
+  tool: 'tool',
+} as const;
+
+export interface ConfigRule {
+  kind: ConfigRuleKind;
+  server?: string;
+  tool?: string;
+}
+
+export type ConfigProfileSignalboxTools = typeof ConfigProfileSignalboxTools[keyof typeof ConfigProfileSignalboxTools];
+
+
+export const ConfigProfileSignalboxTools = {
+  off: 'off',
+  read: 'read',
+  operate: 'operate',
+  manage: 'manage',
+} as const;
+
+export interface ConfigProfile {
+  builtIn?: boolean;
+  description?: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  name: string;
+  /** @nullable */
+  rules: ConfigRule[] | null;
+  signalboxTools: ConfigProfileSignalboxTools;
+}
+
+export interface ConfigRegistry {
+  /**
+     * @maxLength 255
+     * @pattern ^[a-z0-9.-]+(:[0-9]+)?$
+     */
+  registry: string;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  secretName: string;
+  /**
+     * @minLength 1
+     * @maxLength 255
+     */
+  username: string;
+}
+
+export type ToolPresetBodyArguments = {[key: string]: unknown};
+
+export interface ToolPresetBody {
+  arguments: ToolPresetBodyArguments;
+  /** @maxLength 4000 */
+  description: string;
+  /** @pattern ^[A-Za-z0-9_-]{1,64}$ */
+  name: string;
+  /** @minLength 1 */
+  toolName: string;
+}
+
+export interface ContainerSource {
+  /** @nullable */
+  args: string[] | null;
+  /** @nullable */
+  command?: string[] | null;
+  image: string;
+  path?: string;
+  port?: number;
+}
+
+export interface ConfigEnvVar {
+  literal?: string;
+  /** @pattern ^[A-Za-z_][A-Za-z0-9_]*$ */
+  name: string;
+  /** @maxLength 128 */
+  secretName?: string;
+}
+
+export type ConfigServerSpecKind = typeof ConfigServerSpecKind[keyof typeof ConfigServerSpecKind];
+
+
+export const ConfigServerSpecKind = {
+  'container-stdio': 'container-stdio',
+  'container-http': 'container-http',
+  package: 'package',
+  remote: 'remote',
+} as const;
+
+export type PackageSourceEcosystem = typeof PackageSourceEcosystem[keyof typeof PackageSourceEcosystem];
+
+
+export const PackageSourceEcosystem = {
+  npm: 'npm',
+  pypi: 'pypi',
+} as const;
+
+export interface PackageSource {
+  /** @nullable */
+  args: string[] | null;
+  ecosystem: PackageSourceEcosystem;
+  name: string;
+  version: string;
+}
+
+export type ConfigRemoteAuthType = typeof ConfigRemoteAuthType[keyof typeof ConfigRemoteAuthType];
+
+
+export const ConfigRemoteAuthType = {
+  none: 'none',
+  bearer: 'bearer',
+  oauth: 'oauth',
+} as const;
+
+export interface ConfigRemoteAuth {
+  clientId?: string;
+  /** @maxLength 128 */
+  clientSecretName?: string;
+  /** @maxLength 128 */
+  secretName?: string;
+  type: ConfigRemoteAuthType;
+}
+
+export interface ConfigHeaderVar {
+  literal?: string;
+  /** @pattern ^[A-Za-z0-9-]+$ */
+  name: string;
+  /** @maxLength 128 */
+  secretName?: string;
+}
+
+export type ConfigRemoteSourceTransport = typeof ConfigRemoteSourceTransport[keyof typeof ConfigRemoteSourceTransport];
+
+
+export const ConfigRemoteSourceTransport = {
+  auto: 'auto',
+  'streamable-http': 'streamable-http',
+  sse: 'sse',
+} as const;
+
+export interface ConfigRemoteSource {
+  auth: ConfigRemoteAuth;
+  /** @nullable */
+  headers: ConfigHeaderVar[] | null;
+  transport: ConfigRemoteSourceTransport;
+  url: string;
+}
+
+export type MountType = typeof MountType[keyof typeof MountType];
+
+
+export const MountType = {
+  bind: 'bind',
+  volume: 'volume',
+} as const;
+
+export interface Mount {
+  readOnly: boolean;
+  source: string;
+  target: string;
+  type: MountType;
+}
+
+export type ContainerRuntimeNetwork = typeof ContainerRuntimeNetwork[keyof typeof ContainerRuntimeNetwork];
+
+
+export const ContainerRuntimeNetwork = {
+  network: 'network',
+  none: 'none',
+} as const;
+
+export interface ContainerRuntime {
+  cpus: number;
+  keepDefaultCapabilities: boolean;
+  memoryMiB: number;
+  /** @nullable */
+  mounts: Mount[] | null;
+  network: ContainerRuntimeNetwork;
+  readOnlyRootFs: boolean;
+  user?: string;
+}
+
+export interface ConfigServerSpec {
+  container?: ContainerSource;
+  /** @nullable */
+  env: ConfigEnvVar[] | null;
+  kind: ConfigServerSpecKind;
+  package?: PackageSource;
+  remote?: ConfigRemoteSource;
+  runtime?: ContainerRuntime;
+}
+
+export type ConfigToolDescriptionMode = typeof ConfigToolDescriptionMode[keyof typeof ConfigToolDescriptionMode];
+
+
+export const ConfigToolDescriptionMode = {
+  none: 'none',
+  append: 'append',
+  replace: 'replace',
+} as const;
+
+export interface ConfigTool {
+  /** @pattern ^[A-Za-z0-9_-]{0,64}$ */
+  alias: string;
+  /** @maxLength 4000 */
+  description: string;
+  descriptionMode: ConfigToolDescriptionMode;
+  enabled: boolean;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface ConfigServer {
+  /**
+     * @minimum 1000
+     * @maximum 600000
+     */
+  callTimeoutMs?: number;
+  description?: string;
+  /** @minLength 1 */
+  displayName: string;
+  enabled: boolean;
+  icon?: string;
+  /** @nullable */
+  presets: ToolPresetBody[] | null;
+  /** @pattern ^[a-z0-9][a-z0-9-]{0,31}$ */
+  slug: string;
+  spec: ConfigServerSpec;
+  /** @nullable */
+  tools: ConfigTool[] | null;
+}
+
+export type ConfigSettingsToolSeparator = typeof ConfigSettingsToolSeparator[keyof typeof ConfigSettingsToolSeparator];
+
+
+export const ConfigSettingsToolSeparator = {
+  __: '__',
+  '-': '-',
+} as const;
+
+export interface ConfigSettings {
+  /**
+     * @minimum 1000
+     * @maximum 600000
+     */
+  defaultCallTimeoutMs: number;
+  metricsEnabled: boolean;
+  payloadCapture: boolean;
+  toolSeparator: ConfigSettingsToolSeparator;
+}
+
+export interface ConfigDocument {
+  /** @nullable */
+  clients: ConfigClient[] | null;
+  exportedAt: string;
+  /** @nullable */
+  profiles: ConfigProfile[] | null;
+  /** @nullable */
+  registries: ConfigRegistry[] | null;
+  /** @nullable */
+  secrets: string[] | null;
+  /** @nullable */
+  servers: ConfigServer[] | null;
+  settings: ConfigSettings;
+  /**
+     * @minimum 1
+     * @maximum 1
+     */
+  version: number;
+}
+
+export interface ConfigImportError {
+  location: string;
+  message: string;
+}
+
+export type ConfigImportItemAction = typeof ConfigImportItemAction[keyof typeof ConfigImportItemAction];
+
+
+export const ConfigImportItemAction = {
+  create: 'create',
+  update: 'update',
+  unchanged: 'unchanged',
+} as const;
+
+export interface ConfigImportItem {
+  action: ConfigImportItemAction;
+  name: string;
+}
+
+export interface ConfigImportPreview {
+  /** @nullable */
+  clients: ConfigImportItem[] | null;
+  /** @nullable */
+  errors: ConfigImportError[] | null;
+  /** @nullable */
+  missingSecrets: string[] | null;
+  /** @nullable */
+  profiles: ConfigImportItem[] | null;
+  /** @nullable */
+  registries: ConfigImportItem[] | null;
+  /** @nullable */
+  secrets: ConfigImportItem[] | null;
+  /** @nullable */
+  servers: ConfigImportItem[] | null;
+}
+
+export interface ConfigImportPreviewRequest {
+  document: ConfigDocument;
+}
+
+export type ConfigImportRequestSecretValues = {[key: string]: string};
+
+export interface ConfigImportRequest {
+  document: ConfigDocument;
+  secretValues?: ConfigImportRequestSecretValues;
+}
+
 export interface ConsoleError {
   code?: number;
   data?: unknown;
@@ -250,50 +590,6 @@ export interface ConsoleResult {
   error?: ConsoleError;
   outcome: ConsoleResultOutcome;
   result?: ConsoleResultResult;
-}
-
-export type ContainerRuntimeNetwork = typeof ContainerRuntimeNetwork[keyof typeof ContainerRuntimeNetwork];
-
-
-export const ContainerRuntimeNetwork = {
-  network: 'network',
-  none: 'none',
-} as const;
-
-export type MountType = typeof MountType[keyof typeof MountType];
-
-
-export const MountType = {
-  bind: 'bind',
-  volume: 'volume',
-} as const;
-
-export interface Mount {
-  readOnly: boolean;
-  source: string;
-  target: string;
-  type: MountType;
-}
-
-export interface ContainerRuntime {
-  cpus: number;
-  keepDefaultCapabilities: boolean;
-  memoryMiB: number;
-  /** @nullable */
-  mounts: Mount[] | null;
-  network: ContainerRuntimeNetwork;
-  readOnlyRootFs: boolean;
-  user?: string;
-}
-
-export interface ContainerSource {
-  /** @nullable */
-  args: string[] | null;
-  /** @nullable */
-  command?: string[] | null;
-  image: string;
-  path?: string;
-  port?: number;
 }
 
 export interface CreateSecretInputBody {
@@ -322,22 +618,6 @@ export const ServerSpecKind = {
   package: 'package',
   remote: 'remote',
 } as const;
-
-export type PackageSourceEcosystem = typeof PackageSourceEcosystem[keyof typeof PackageSourceEcosystem];
-
-
-export const PackageSourceEcosystem = {
-  npm: 'npm',
-  pypi: 'pypi',
-} as const;
-
-export interface PackageSource {
-  /** @nullable */
-  args: string[] | null;
-  ecosystem: PackageSourceEcosystem;
-  name: string;
-  version: string;
-}
 
 export type RemoteAuthType = typeof RemoteAuthType[keyof typeof RemoteAuthType];
 
@@ -1051,18 +1331,6 @@ export interface ToolPreset {
   name: string;
   toolName: string;
   updatedAt: string;
-}
-
-export type ToolPresetBodyArguments = {[key: string]: unknown};
-
-export interface ToolPresetBody {
-  arguments: ToolPresetBodyArguments;
-  /** @maxLength 4000 */
-  description: string;
-  /** @pattern ^[A-Za-z0-9_-]{1,64}$ */
-  name: string;
-  /** @minLength 1 */
-  toolName: string;
 }
 
 export type ToolSettingsInputBodyDescriptionMode = typeof ToolSettingsInputBodyDescriptionMode[keyof typeof ToolSettingsInputBodyDescriptionMode];
@@ -2732,6 +3000,251 @@ export const useRotateClientToken = <TError = ErrorType<ErrorModel>,
         TContext
       > => {
       return useMutation(getRotateClientTokenMutationOptions(options), queryClient);
+    }
+
+export const getExportConfigUrl = () => {
+
+
+
+
+  return `/config/export`
+}
+
+/**
+ * @summary Export the configuration without secret values and client tokens
+ */
+export const exportConfig = async ( options?: Parameters<typeof apiFetch>[1]): Promise<ConfigDocument> => {
+
+  return apiFetch<ConfigDocument>(getExportConfigUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getExportConfigQueryKey = () => {
+    return [
+    `/config/export`
+    ] as const;
+    }
+
+
+export const getExportConfigQueryOptions = <TData = Awaited<ReturnType<typeof exportConfig>>, TError = ErrorType<ErrorModel>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getExportConfigQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportConfig>>> = ({ signal }) => exportConfig({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportConfig>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ExportConfigQueryResult = NonNullable<Awaited<ReturnType<typeof exportConfig>>>
+export type ExportConfigQueryError = ErrorType<ErrorModel>
+
+
+/** @summary Export the configuration without secret values and client tokens */
+export function useExportConfig<TData = Awaited<ReturnType<typeof exportConfig>>, TError = ErrorType<ErrorModel>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportConfig>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportConfig>>,
+          TError,
+          Awaited<ReturnType<typeof exportConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Export the configuration without secret values and client tokens */
+export function useExportConfig<TData = Awaited<ReturnType<typeof exportConfig>>, TError = ErrorType<ErrorModel>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportConfig>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportConfig>>,
+          TError,
+          Awaited<ReturnType<typeof exportConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Export the configuration without secret values and client tokens */
+export function useExportConfig<TData = Awaited<ReturnType<typeof exportConfig>>, TError = ErrorType<ErrorModel>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary Export the configuration without secret values and client tokens */
+export function useExportConfig<TData = Awaited<ReturnType<typeof exportConfig>>, TError = ErrorType<ErrorModel>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportConfig>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getExportConfigQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getApplyConfigImportUrl = () => {
+
+
+
+
+  return `/config/import`
+}
+
+/**
+ * @summary Merge a configuration document into the gateway in one transaction
+ */
+export const applyConfigImport = async (configImportRequest: ConfigImportRequest, options?: Parameters<typeof apiFetch>[1]): Promise<ConfigImportPreview> => {
+
+  return apiFetch<ConfigImportPreview>(getApplyConfigImportUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(configImportRequest)
+  }
+);}
+
+
+
+
+
+export const getApplyConfigImportMutationKey = () => ['applyConfigImport'] as const;
+
+export const getApplyConfigImportMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyConfigImport>>, TError,ApplyConfigImportMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof applyConfigImport>>, TError,ApplyConfigImportMutationVariables, TContext> => {
+
+const mutationKey = getApplyConfigImportMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyConfigImport>>, ApplyConfigImportMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  applyConfigImport(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApplyConfigImportMutationResult = NonNullable<Awaited<ReturnType<typeof applyConfigImport>>>
+    export type ApplyConfigImportMutationBody = ConfigImportRequest
+    export type ApplyConfigImportMutationError = ErrorType<ErrorModel>
+    export type ApplyConfigImportMutationVariables = {data: ConfigImportRequest}
+
+    /** @summary Merge a configuration document into the gateway in one transaction */
+export const useApplyConfigImport = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyConfigImport>>, TError,ApplyConfigImportMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof applyConfigImport>>,
+        TError,
+        ApplyConfigImportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getApplyConfigImportMutationOptions(options), queryClient);
+    }
+
+export const getPreviewConfigImportUrl = () => {
+
+
+
+
+  return `/config/import/preview`
+}
+
+/**
+ * @summary List what an import would create and update, and its validation errors
+ */
+export const previewConfigImport = async (configImportPreviewRequest: ConfigImportPreviewRequest, options?: Parameters<typeof apiFetch>[1]): Promise<ConfigImportPreview> => {
+
+  return apiFetch<ConfigImportPreview>(getPreviewConfigImportUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(configImportPreviewRequest)
+  }
+);}
+
+
+
+
+
+export const getPreviewConfigImportMutationKey = () => ['previewConfigImport'] as const;
+
+export const getPreviewConfigImportMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewConfigImport>>, TError,PreviewConfigImportMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewConfigImport>>, TError,PreviewConfigImportMutationVariables, TContext> => {
+
+const mutationKey = getPreviewConfigImportMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewConfigImport>>, PreviewConfigImportMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  previewConfigImport(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewConfigImportMutationResult = NonNullable<Awaited<ReturnType<typeof previewConfigImport>>>
+    export type PreviewConfigImportMutationBody = ConfigImportPreviewRequest
+    export type PreviewConfigImportMutationError = ErrorType<ErrorModel>
+    export type PreviewConfigImportMutationVariables = {data: ConfigImportPreviewRequest}
+
+    /** @summary List what an import would create and update, and its validation errors */
+export const usePreviewConfigImport = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewConfigImport>>, TError,PreviewConfigImportMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof previewConfigImport>>,
+        TError,
+        PreviewConfigImportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPreviewConfigImportMutationOptions(options), queryClient);
     }
 
 export const getGetDockerStatusUrl = () => {

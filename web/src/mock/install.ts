@@ -4,7 +4,12 @@
  * until the page reloads. `main.tsx` loads this module only in the `mock` Vite mode, so production
  * builds do not contain it.
  */
-import type { ToolPresetBody, ToolSettingsInputBody } from "@/api/gen/signalbox";
+import type {
+  ConfigImportPreviewRequest,
+  ConfigImportRequest,
+  ToolPresetBody,
+  ToolSettingsInputBody,
+} from "@/api/gen/signalbox";
 import { HttpError, MockDb, type SignalboxLevel } from "./db";
 import { typicalInstall } from "./fixtures";
 import { parseSnippet } from "./snippet";
@@ -161,6 +166,15 @@ function routes(db: MockDb): Route[] {
       ({ params: [id = ""], body }) => db.updateRegistry(id, body as never),
     ],
     ["DELETE", path("/registries/{id}"), ({ params: [id = ""] }) => db.deleteRegistry(id)],
+
+    // Configuration export and import.
+    ["GET", path("/config/export"), () => db.exportConfig()],
+    [
+      "POST",
+      path("/config/import/preview"),
+      ({ body }) => db.previewImport((body as ConfigImportPreviewRequest).document),
+    ],
+    ["POST", path("/config/import"), ({ body }) => db.applyImport(body as ConfigImportRequest)],
 
     // Servers.
     ["GET", path("/servers"), () => db.listServers()],

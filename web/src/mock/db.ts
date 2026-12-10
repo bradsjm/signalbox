@@ -10,6 +10,13 @@ import type {
   ClientBody,
   ClientLive,
   ClientWithToken,
+  ConfigClient,
+  ConfigDocument,
+  ConfigImportItem,
+  ConfigImportPreview,
+  ConfigImportRequest,
+  ConfigProfile,
+  ConfigServer,
   ConsoleResult,
   CreateServerRequest,
   EdgeLive,
@@ -207,6 +214,8 @@ export class MockDb {
   private tickCount = 0;
   /** Number of orphaned objects that the next prune removes. */
   private orphans: PruneResult = { containers: 1, networks: 1, volumes: 0 };
+  /** True while an import applies its items, so only its one `config.imported` event is recorded. */
+  private muted = false;
 
   /** Creates the database from a seed and generates seven days of call history before `now`. */
   constructor(seed: MockSeed, now: number) {
@@ -316,6 +325,9 @@ export class MockDb {
 
   /** Records an admin activity event and publishes it. */
   private audit(type: string, subjectType: string, subjectId: string, summary: string): void {
+    if (this.muted) {
+      return;
+    }
     /** New event. */
     const event: ActivityEvent = {
       id: this.newId(),
@@ -1893,6 +1905,508 @@ export class MockDb {
     this.orphans = { containers: 0, networks: 0, volumes: 0 };
     return removed;
   }
+
+  // ---- Configuration export and import ----
+
+  /** Returns the document of `GET /config/export`: secret names, no secret values or tokens. */
+  exportConfig(): ConfigDocument {
+    /** Secret names by ID. */
+    const secretName = new Map(this.secrets.map((s) => [s.id, s.name]));
+    /** Server slugs by ID. */
+    const slugOf = new Map([...this.servers.values()].map((e) => [e.server.id, e.server.slug]));
+    /** Profile names by ID. */
+    const profileName = new Map(this.profiles.map((p) => [p.id, p.name]));
+    return {
+      version: 1,
+      exportedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+      settings: {
+        toolSeparator: this.settings.toolSeparator,
+        payloadCapture: this.settings.payloadCapture,
+        defaultCallTimeoutMs: this.settings.defaultCallTimeoutMs,
+        metricsEnabled: this.settings.metricsEnabled,
+      },
+      secrets: this.secrets.map((s) => s.name).sort(),
+      registries: this.registries
+        .toSorted((a, b) => a.registry.localeCompare(b.registry))
+        .map((r) => ({
+          registry: r.registry,
+          username: r.username,
+          secretName: secretName.get(r.secretId) ?? "",
+        })),
+      servers: [...this.servers.values()]
+        .toSorted((a, b) => a.server.slug.localeCompare(b.server.slug))
+        .map((e) => this.configServer(e, secretName)),
+      profiles: this.listProfiles().map((p) => ({
+        name: p.name,
+        description: p.description,
+        builtIn: p.builtIn || undefined,
+        signalboxTools: p.signalboxTools,
+        rules: (p.rules ?? []).map((r) => ({
+          kind: r.kind,
+          server: r.serverId ? slugOf.get(r.serverId) : undefined,
+          tool: r.toolName || undefined,
+        })),
+      })),
+      clients: this.listClients().map((c) => ({
+        name: c.name,
+        description: c.description,
+        builtIn: c.id === "anonymous" || undefined,
+        profile: profileName.get(c.profileId) ?? "",
+      })),
+    };
+  }
+
+  /** Converts one server to its document form, with secret names instead of secret IDs. */
+  private configServer(entry: MockServer, secretName: Map<string, string>): ConfigServer {
+    /** Stored server. */
+    const { server } = entry;
+    /** Returns the name of a secret ID, or undefined without an ID. */
+    const nameOf = (id?: string) => (id ? (secretName.get(id) ?? "") : undefined);
+    /** Remote source of the spec. */
+    const remote = server.spec.remote;
+    return {
+      slug: server.slug,
+      displayName: server.displayName,
+      description: server.description,
+      icon: server.icon,
+      enabled: server.enabled,
+      callTimeoutMs: server.callTimeoutMs || undefined,
+      spec: {
+        kind: server.spec.kind,
+        container: server.spec.container,
+        package: server.spec.package,
+        runtime: server.spec.runtime,
+        env: (server.spec.env ?? []).map((v) => ({
+          name: v.name,
+          literal: v.literal,
+          secretName: nameOf(v.secretId),
+        })),
+        remote: remote && {
+          url: remote.url,
+          transport: remote.transport,
+          headers: (remote.headers ?? []).map((h) => ({
+            name: h.name,
+            literal: h.literal,
+            secretName: nameOf(h.secretId),
+          })),
+          auth: {
+            type: remote.auth.type,
+            secretName: nameOf(remote.auth.secretId),
+            clientId: remote.auth.clientId,
+            clientSecretName: nameOf(remote.auth.clientSecretId),
+          },
+        },
+      },
+      tools: (entry.caps.tools ?? [])
+        .filter((t) => !t.enabled || t.alias || t.descriptionMode !== "none")
+        .map((t) => ({
+          name: t.name,
+          enabled: t.enabled,
+          alias: t.alias,
+          description: t.descriptionOverride,
+          descriptionMode: t.descriptionMode,
+        })),
+      presets: this.listPresets(server.id).map((p) => ({
+        toolName: p.toolName,
+        name: p.name,
+        description: p.description,
+        arguments: p.arguments,
+      })),
+    };
+  }
+
+  /** Answers `POST /config/import/preview`: the import actions and errors of a document. */
+  previewImport(doc: ConfigDocument): ConfigImportPreview {
+    return this.planImport(doc, undefined).preview;
+  }
+
+  /** Answers `POST /config/import`: merges the document, or throws 422 with the preview errors. */
+  applyImport(body: ConfigImportRequest): ConfigImportPreview {
+    /** Checked plan with its write steps. */
+    const plan = this.planImport(body.document, body.secretValues ?? {});
+    /** Preview of the plan. */
+    const { preview } = plan;
+    if ((preview.errors ?? []).length > 0) {
+      throw new HttpError(422, "validation failed", preview.errors ?? []);
+    }
+    this.muted = true;
+    try {
+      /** One write step. */
+      for (const step of plan.steps) {
+        step();
+      }
+    } finally {
+      this.muted = false;
+    }
+    /** Returns the created and updated counts of one item list. */
+    const count = (items: ConfigImportItem[] | null) =>
+      `${(items ?? []).filter((i) => i.action === "create").length} created, ${(items ?? []).filter((i) => i.action === "update").length} updated`;
+    this.audit(
+      "config.imported",
+      "config",
+      "",
+      `Configuration imported: servers ${count(preview.servers)}; profiles ${count(preview.profiles)}; clients ${count(preview.clients)}; registry credentials ${count(preview.registries)}; secrets ${count(preview.secrets)}`,
+    );
+    return preview;
+  }
+
+  /**
+   * Matches a document against the mock data with the gateway merge rules (servers by slug,
+   * registries by registry, profiles and clients by name, built-in items by their flag) and
+   * returns the preview with the write steps. With `values`, each missing secret needs a value.
+   * The mock checks duplicates and references, not the server spec rules.
+   */
+  private planImport(
+    doc: ConfigDocument,
+    values: Record<string, string> | undefined,
+  ): { preview: ConfigImportPreview; steps: (() => void)[] } {
+    /** Validation errors. */
+    const errors: { location: string; message: string }[] = [];
+    /** Write steps in dependency order. */
+    const steps: (() => void)[] = [];
+    /** Records one error under body.document. */
+    const fail = (location: string, message: string) =>
+      errors.push({ location: `body.document.${location}`, message });
+    /** Current document form of the mock data, for the change checks. */
+    const current = this.exportConfig();
+
+    // Secrets: listed and referenced names; existing secrets keep their values.
+    /** Listed and referenced secret names. */
+    const needed = new Set(doc.secrets ?? []);
+    /** One registry credential of the document. */
+    for (const r of doc.registries ?? []) {
+      needed.add(r.secretName);
+    }
+    /** One server of the document. */
+    for (const s of doc.servers ?? []) {
+      /** Secret name of one env entry, header, or auth field. */
+      for (const name of [
+        ...(s.spec.env ?? []).map((v) => v.secretName),
+        ...(s.spec.remote?.headers ?? []).map((h) => h.secretName),
+        s.spec.remote?.auth.secretName,
+        s.spec.remote?.auth.clientSecretName,
+      ]) {
+        if (name) {
+          needed.add(name);
+        }
+      }
+    }
+    /** Secret items of the preview. */
+    const secrets: ConfigImportItem[] = [];
+    /** Names of the secrets that the gateway does not have. */
+    const missing: string[] = [];
+    /** One needed name, sorted. */
+    for (const name of [...needed].sort()) {
+      if (this.secrets.some((s) => s.name === name)) {
+        secrets.push({ name, action: "unchanged" });
+        continue;
+      }
+      secrets.push({ name, action: "create" });
+      missing.push(name);
+      if (values && !values[name]) {
+        errors.push({
+          location: `body.secretValues.${name}`,
+          message: "is required for a missing secret",
+        });
+      }
+      steps.push(() => {
+        /** Creation time. */
+        const now = new Date().toISOString();
+        this.secrets.push({
+          id: this.newId(),
+          name,
+          value: values?.[name] ?? "",
+          createdAt: now,
+          updatedAt: now,
+        });
+      });
+    }
+    /** Returns the ID of a secret name at apply time. */
+    const secretId = (name?: string) =>
+      name ? this.secrets.find((s) => s.name === name)?.id : undefined;
+
+    // Registry credentials, matched by registry.
+    /** Registry items of the preview. */
+    const registries: ConfigImportItem[] = [];
+    /** Index and value of one document credential. */
+    for (const [i, r] of (doc.registries ?? []).entries()) {
+      if ((doc.registries ?? []).findIndex((o) => o.registry === r.registry) !== i) {
+        fail(`registries[${i}].registry`, "appears more than once");
+        continue;
+      }
+      /** Matched credential in document form. */
+      const cur = (current.registries ?? []).find((o) => o.registry === r.registry);
+      registries.push({ name: r.registry, action: importAction(cur, r) });
+      steps.push(() => {
+        /** Stored credential with the registry. */
+        const stored = this.registries.find((o) => o.registry === r.registry);
+        /** Secret ID of the password. */
+        const id = secretId(r.secretName) ?? "";
+        if (stored) {
+          stored.username = r.username;
+          stored.secretId = id;
+          return;
+        }
+        this.registries.push({
+          id: this.newId(),
+          registry: r.registry,
+          username: r.username,
+          secretId: id,
+          updatedAt: new Date().toISOString(),
+        });
+      });
+    }
+
+    // Servers, matched by slug, with their tool settings and presets.
+    /** Server items of the preview. */
+    const servers: ConfigImportItem[] = [];
+    /** Slugs of the gateway and the document. */
+    const slugs = new Set([...this.servers.values()].map((e) => e.server.slug));
+    /** Index and value of one document server. */
+    for (const [i, s] of (doc.servers ?? []).entries()) {
+      if (s.slug === "signalbox") {
+        fail(`servers[${i}].slug`, "is reserved for the Signalbox tools");
+        continue;
+      }
+      if ((doc.servers ?? []).findIndex((o) => o.slug === s.slug) !== i) {
+        fail(`servers[${i}].slug`, "appears more than once");
+        continue;
+      }
+      slugs.add(s.slug);
+      /** Matched server in document form. */
+      const cur = (current.servers ?? []).find((o) => o.slug === s.slug);
+      servers.push({ name: s.slug, action: importAction(cur, s) });
+      steps.push(() => this.importServer(s, secretId));
+    }
+
+    // Profiles, matched by name; the built-in profile by its flag.
+    /** Profile items of the preview. */
+    const profiles: ConfigImportItem[] = [];
+    /** Index and value of one document profile. */
+    for (const [i, p] of (doc.profiles ?? []).entries()) {
+      if ((doc.profiles ?? []).findIndex((o) => o.name === p.name) !== i) {
+        fail(`profiles[${i}].name`, "appears more than once");
+        continue;
+      }
+      /** Index and value of one rule. */
+      for (const [k, r] of (p.rules ?? []).entries()) {
+        if (r.server && !slugs.has(r.server)) {
+          fail(`profiles[${i}].rules[${k}].server`, "unknown server");
+        }
+      }
+      /** Matched profile in document form. */
+      const cur = (current.profiles ?? []).find((o) =>
+        p.builtIn ? o.builtIn : !o.builtIn && o.name === p.name,
+      );
+      profiles.push({ name: p.name, action: importAction(cur, p) });
+      steps.push(() => this.importProfile(p));
+    }
+
+    // Clients, matched by name; the anonymous client by its flag. New clients have no token.
+    /** Client items of the preview. */
+    const clients: ConfigImportItem[] = [];
+    /** Profile names of the gateway and the document. */
+    const profileNames = new Set([
+      ...this.profiles.map((p) => p.name),
+      ...(doc.profiles ?? []).map((p) => p.name),
+    ]);
+    /** Index and value of one document client. */
+    for (const [i, c] of (doc.clients ?? []).entries()) {
+      if ((doc.clients ?? []).findIndex((o) => o.name === c.name) !== i) {
+        fail(`clients[${i}].name`, "appears more than once");
+        continue;
+      }
+      if (!profileNames.has(c.profile)) {
+        fail(
+          `clients[${i}].profile`,
+          "must name exactly one profile of the document or the gateway",
+        );
+        continue;
+      }
+      /** Matched client in document form. */
+      const cur = (current.clients ?? []).find((o) =>
+        c.builtIn ? o.builtIn : !o.builtIn && o.name === c.name,
+      );
+      clients.push({ name: c.name, action: importAction(cur, c) });
+      steps.push(() => this.importClient(c));
+    }
+
+    steps.push(() => {
+      this.settings = { ...this.settings, ...doc.settings };
+    });
+    return {
+      preview: {
+        servers,
+        profiles,
+        clients,
+        registries,
+        secrets,
+        missingSecrets: missing,
+        errors,
+      },
+      steps,
+    };
+  }
+
+  /** Creates or updates one document server with its tool settings and presets. */
+  private importServer(s: ConfigServer, secretId: (name?: string) => string | undefined): void {
+    /** Remote source of the document spec. */
+    const remote = s.spec.remote;
+    /** Spec with secret IDs. */
+    const spec: ServerSpec = {
+      kind: s.spec.kind,
+      container: s.spec.container,
+      package: s.spec.package,
+      runtime: s.spec.runtime,
+      env: (s.spec.env ?? []).map((v) => ({
+        name: v.name,
+        literal: v.literal,
+        secretId: secretId(v.secretName),
+      })),
+      remote: remote && {
+        url: remote.url,
+        transport: remote.transport,
+        headers: (remote.headers ?? []).map((h) => ({
+          name: h.name,
+          literal: h.literal,
+          secretId: secretId(h.secretName),
+        })),
+        auth: {
+          type: remote.auth.type,
+          secretId: secretId(remote.auth.secretName),
+          clientId: remote.auth.clientId,
+          clientSecretId: secretId(remote.auth.clientSecretName),
+        },
+      },
+    };
+    /** Server fields of the create and update bodies. */
+    const fields = {
+      displayName: s.displayName,
+      description: s.description,
+      icon: s.icon,
+      enabled: s.enabled,
+      callTimeoutMs: s.callTimeoutMs,
+      spec,
+    };
+    /** Matched server. */
+    const existing = [...this.servers.values()].find((e) => e.server.slug === s.slug);
+    /** Created or updated server. */
+    const server = existing
+      ? this.updateServer(existing.server.id, fields)
+      : this.createServer({ ...fields, slug: s.slug, profileIds: [] });
+    /** Stored entry of the server. */
+    const entry = this.serverEntry(server.id);
+    /** One document tool setting; tools that the mock cache does not list are skipped. */
+    for (const t of s.tools ?? []) {
+      /** Cached tool. */
+      const target = entry.caps.tools?.find((c) => c.name === t.name);
+      if (target) {
+        target.enabled = t.enabled;
+        target.alias = t.alias;
+        target.descriptionOverride = t.description;
+        target.descriptionMode = t.descriptionMode;
+      }
+    }
+    entry.server.capabilities.enabledTools = entry.caps.tools?.filter((t) => t.enabled).length ?? 0;
+    /** Presets of the server. */
+    const presets = this.presets.get(server.id) ?? [];
+    /** One document preset, matched by name. */
+    for (const p of s.presets ?? []) {
+      /** Current time as ISO text. */
+      const now = new Date().toISOString();
+      /** Matched preset. */
+      const stored = presets.find((o) => o.name === p.name);
+      if (stored) {
+        Object.assign(stored, { ...p, arguments: p.arguments ?? {}, updatedAt: now });
+      } else {
+        presets.push({
+          ...p,
+          arguments: p.arguments ?? {},
+          id: this.newId(),
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+    this.presets.set(server.id, presets);
+  }
+
+  /** Creates or updates one document profile; rule servers resolve by slug. */
+  private importProfile(p: ConfigProfile): void {
+    /** Rules with server IDs. */
+    const rules: Rule[] = (p.rules ?? []).map((r) => ({
+      kind: r.kind,
+      serverId: r.server
+        ? [...this.servers.values()].find((e) => e.server.slug === r.server)?.server.id
+        : undefined,
+      toolName: r.tool,
+    }));
+    /** Matched profile. */
+    const stored = this.profiles.find((o) =>
+      p.builtIn ? o.builtIn : !o.builtIn && o.name === p.name,
+    );
+    /** Current time as ISO text. */
+    const now = new Date().toISOString();
+    /** Profile fields of the document. */
+    const fields = {
+      name: p.name,
+      description: p.description ?? "",
+      rules,
+      signalboxTools: p.signalboxTools,
+      updatedAt: now,
+    };
+    if (stored) {
+      Object.assign(stored, fields);
+      return;
+    }
+    this.profiles.push({ ...fields, id: this.newId(), builtIn: false, createdAt: now });
+  }
+
+  /** Creates a client without a token or updates one; the profile resolves by name. */
+  private importClient(c: ConfigClient): void {
+    /** Profile ID of the client. */
+    const profileId = this.profiles.find((p) => p.name === c.profile)?.id ?? "default";
+    /** Matched client. */
+    const stored = this.clients.find((o) =>
+      c.builtIn ? o.id === "anonymous" : o.id !== "anonymous" && o.name === c.name,
+    );
+    if (stored) {
+      Object.assign(stored, { name: c.name, description: c.description ?? "", profileId });
+      return;
+    }
+    this.clients.push({
+      id: this.newId(),
+      name: c.name,
+      description: c.description ?? "",
+      profileId,
+      tokenPrefix: "",
+      createdAt: new Date().toISOString(),
+    });
+  }
+}
+
+/**
+ * Returns the import action of one document item: create without a match, update when the
+ * canonical JSON of the matched item differs.
+ */
+function importAction(current: unknown, next: unknown): ConfigImportItem["action"] {
+  if (current === undefined) {
+    return "create";
+  }
+  return canonicalJson(current) === canonicalJson(next) ? "unchanged" : "update";
+}
+
+/** Returns JSON with sorted object keys, without empty strings, false flags, and empty lists. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => {
+    if (v === "" || v === false || v === null || (Array.isArray(v) && v.length === 0)) {
+      return undefined;
+    }
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)));
+    }
+    return v;
+  });
 }
 
 /**

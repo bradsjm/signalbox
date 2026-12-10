@@ -880,6 +880,7 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | `/clients` | list, create (returns the token once), get, update, delete, `rotate` |
 | `/secrets` | list (metadata only), create, update value, rename, delete (409 while a server spec or a registry credential uses the secret) |
 | `/registries` | list, create, update, delete registry credentials (`registry`, `username`, `secretId`; the response adds `secretName` and never the password). 409 for a second credential of one registry, 422 for an unknown secret. |
+| `/config` | `GET export` returns the configuration document as a file (`Content-Disposition: attachment; filename="signalbox-config-<date>.json"`). `POST import/preview` with `{document}` returns the import actions, the missing secrets, and the validation errors. `POST import` with `{document, secretValues}` merges the document in one transaction (422 with the same errors, 409 when the configuration changed during the import). Section 5.9.1. |
 | `/activity` | System events. Query with filters (`type`, `actor`, `subjectId`, time range) and cursor paging. Admin actions have actor `admin`. Server state changes (`server.ready`, `server.unhealthy`, `server.failed`, `server.needs_config`, `server.needs_auth`) have actor `system`, one event for each change of type. |
 | `/calls` | Tool calls. Query with filters and cursor paging, get one record, statistics (`/calls/stats`: 60 buckets with calls, errors, and p95), and totals (`/calls/summary`: calls, errors, p95, and distinct clients for 1 h, 24 h, or 7 d, grouped by `none`, `server`, `client`, or `name`, with server, client, kind, and name filters; `from` and `to` replace the window and the response window is `custom`). The calls list also filters by exact `name`. `GET /calls/{id}` returns the stored `payload` (`arguments`, `result`, `truncated`); lists return only `hasPayload`. |
 | `/live` | SSE (section 5.6.3) |
@@ -892,6 +893,30 @@ Admin authentication:
 - Password hash: Argon2id from `golang.org/x/crypto/argon2` with m = 19 MiB, t = 2, p = 1 (OWASP minimum parameters).
 - Session cookie `sb_session`: `HttpOnly`, `SameSite=Strict`, and `Secure` when the public URL uses HTTPS.
 - The shared `http.CrossOriginProtection` middleware (section 5.2.1) rejects cross-origin mutating requests.
+
+#### 5.9.1 Configuration export and import
+
+The configuration document (`ConfigDocument`, `version` 1) moves a configuration to another gateway or back. Types and handlers: `internal/api/config.go`, `config_import.go`; the store transaction: `store.ApplyImport` (`internal/store/import_store.go`).
+
+| Part | Content |
+| --- | --- |
+| `settings` | `toolSeparator`, `payloadCapture`, `defaultCallTimeoutMs`, `metricsEnabled` |
+| `secrets` | Secret names. Never values. |
+| `registries` | `registry`, `username`, `secretName` |
+| `servers` | `slug`, `displayName`, `description`, `icon`, `enabled`, `callTimeoutMs`, `spec`, `tools` (`name`, `enabled`, `alias`, `description`, `descriptionMode`), `presets` (`toolName`, `name`, `description`, `arguments`). The spec is `ServerSpec` with `secretName` and `clientSecretName` fields in place of `secretId` and `clientSecretId`. |
+| `profiles` | `name`, `description`, `builtIn` (the Default profile), `signalboxTools`, `rules` (`kind`, `server` slug, `tool`) |
+| `clients` | `name`, `description`, `builtIn` (the Anonymous client), `profile` name. Never tokens or token prefixes. |
+
+The document never holds `publicURL`, `extraAllowedHosts`, `clientAuthMode`, OAuth state, secret values, or client tokens. These belong to one installation. The schema rejects other keys, so an import cannot change them. Lists are in a stable order, so two exports of one configuration differ only in `exportedAt`.
+
+Import merges the document into the gateway:
+
+- Match rules: servers by slug, registry credentials by registry, presets by server and name, profiles and clients by name, the item with `builtIn` by its built-in ID (`default`, `anonymous`). The import creates the other items and updates matched items whose fields differ. It keeps every gateway item that the document does not name. A profile gets the rules of the document. Tool settings change only for the tools that the document lists.
+- Secrets: the import needs the listed names and the names that specs and registry credentials reference. A name that the gateway has keeps its value (`unchanged`); a missing name needs a value in `secretValues` and is created. Values for existing secrets are ignored.
+- Clients that the import creates have no token. The admin creates one with `rotate-client-token` ("Create token").
+- Validation, in the preview and before the apply: the schema rules of the admin API (slug, names, aliases, enums), each spec through the create-server rules after the secret names map to IDs (errors at `body.document.servers[i].spec...`), no duplicate slug or name in a list, the slug `signalbox` is reserved, rule servers name a slug of the document or the gateway, client profiles name exactly one profile of the document or the gateway, a name that matches more than one gateway profile or client is an error, and aliases and preset names are unique among the cached upstream tool names, aliases, and presets of the server after the merge. Import does not check preset arguments against the cached input schema, because a new server has no cache. The preview returns errors in its body with status 200; the import returns 422 with the same locations, and `body.secretValues.<name>` for a missing value.
+- Transaction: one write transaction stores secrets, registry credentials, servers (a changed spec increases `revision`), tool settings, presets, profiles with their rules, clients, and settings. A failed item rolls back the whole import. An update of an item that another request deleted after the plan returns 409. The settings cache changes after the commit.
+- After the commit: servers whose OAuth URL or client ID changes sign out (before and after the write, as `update-server` does); the token cache reloads; every profile view syncs; each created or updated server row applies to its supervisor; the sessions of clients on an updated profile and of clients that move to another profile end. The import writes one activity event `config.imported` with the created and updated counts of each kind. The import response has the form of the preview.
 
 ### 5.10 Security model
 
@@ -1284,10 +1309,10 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 | Security | Admin password, client auth mode (`token` or `none`) |
 | Docker | Mode, engine version, and status (read-only), "Remove orphaned containers", "Registry credentials" (registry, user name, password secret) |
 | Secrets | Name, used by, updated time. Create, update value, rename, delete. |
-| Data | Payload capture (with the hint "Stores tool arguments and results in the database. Profiles with Signalbox tools can read them."), Prometheus metrics switch (the `metricsEnabled` setting, hint "Serves metrics at /metrics without authentication."; the endpoint URL with a copy button shows while the saved setting is on). Backup note: copy the `/data` volume, and keep `SIGNALBOX_MASTER_KEY` separate. |
+| Data | Payload capture (with the hint "Stores tool arguments and results in the database. Profiles with Signalbox tools can read them."), Prometheus metrics switch (the `metricsEnabled` setting, hint "Serves metrics at /metrics without authentication."; the endpoint URL with a copy button shows while the saved setting is on). Configuration export and import (section 5.9.1; the API is done, the Settings rows follow). Backup note: copy the `/data` volume, and keep `SIGNALBOX_MASTER_KEY` separate. |
 | About | Version, build, SDK versions, license notices |
 
-Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min, 20 sessions for each client, list `ttlMs` 60 000, stdio line limit 16 MiB, retention (calls 14 d, events 90 d), runner images (pinned by digest in the build). Configuration export and import is M2.
+Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min, 20 sessions for each client, list `ttlMs` 60 000, stdio line limit 16 MiB, retention (calls 14 d, events 90 d), runner images (pinned by digest in the build).
 
 #### 6.4.10 First run
 
@@ -1301,7 +1326,7 @@ Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min
 | --- | --- | --- |
 | Add server, "custom" tab: `mcpServers` JSON in Monaco | `AddServerModal.tsx`, `McpJsonForm.tsx` | Add server wizard (section 6.4.5) |
 | Edit server JSON | `EditServerModal.tsx` | Server Settings tab |
-| Add server, "migrate" tab: JSON paste or upload of many servers | `AddServerModal.tsx`, `components/ui/json-upload.tsx` | Snippet prefill in the wizard (M2). Configuration import (M2). |
+| Add server, "migrate" tab: JSON paste or upload of many servers | `AddServerModal.tsx`, `components/ui/json-upload.tsx` | Snippet prefill in the wizard (section 6.4.5). Configuration import (section 5.9.1). |
 | `app.yaml`: permissions, tool groups, tool extensions, auth | `packages/mcpx-server/src/config.ts`, `env.ts:108` | Profiles editor, client editor, tool settings, Security settings |
 | `mcp.json` server list | `env.ts:109` | Server records in SQLite |
 | Env value objects `{ fromEnv }` and `{ fromSecret }` | `request-schemas.ts` (`envValueSchema`) | Environment editor with secret toggle and secret picker |
@@ -1700,7 +1725,7 @@ M1 build order. Each slice ends in a working, tested state.
 - (done) "Try tool" runner with a form generated from `inputSchema`, resource reading, and prompt preview.
 - (done) Snippet prefill in the wizard: `POST /servers/parse-snippet` and the "Paste a snippet" panel of step 1 (section 6.4.5).
 - (done) Private registry credentials (Settings, Docker). Container CPU and memory statistics on the Dashboard server health table and the Servers inspector.
-- Configuration export and import (JSON, with a diff preview and prompts for missing secret values).
+- (done, backend) Configuration export and import (JSON, with a diff preview and prompts for missing secret values; section 5.9.1). The Settings, Data UI follows.
 - (done) Completions (`completion/complete`) routing (section 5.2.3).
 - (done) `⌘K` command palette.
 - (done) Prometheus `/metrics` endpoint (mcpx parity): `GET /metrics` behind the `metricsEnabled` setting, with the switch in Settings, Data.

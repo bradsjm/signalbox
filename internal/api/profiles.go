@@ -30,33 +30,41 @@ type Rule struct {
 
 // Resolve checks the kind-to-field rules that struct tags cannot express.
 func (r *Rule) Resolve(_ huma.Context, prefix *huma.PathBuffer) []error {
+	return ruleFieldErrors(r.Kind, r.ServerID, r.ToolName, prefix, "serverId", "toolName")
+}
+
+// ruleFieldErrors checks the kind-to-field rules of one rule: an all-servers
+// rule has no server and no tool, a server rule has a server only, and a
+// tool rule has both. serverField and toolField name the two scope fields
+// under prefix in the error locations.
+func ruleFieldErrors(kind, server, tool string, prefix *huma.PathBuffer, serverField, toolField string) []error {
 	// errs collects the failures of this rule.
 	var errs []error
 	// fail appends one field error at the given location.
 	fail := func(field, message string) {
 		errs = append(errs, &huma.ErrorDetail{Location: prefix.With(field), Message: message})
 	}
-	switch r.Kind {
+	switch kind {
 	case policy.RuleAll:
-		if r.ServerID != "" {
-			fail("serverId", "must be empty for an all-servers rule")
+		if server != "" {
+			fail(serverField, "must be empty for an all-servers rule")
 		}
-		if r.ToolName != "" {
-			fail("toolName", "must be empty for an all-servers rule")
+		if tool != "" {
+			fail(toolField, "must be empty for an all-servers rule")
 		}
 	case policy.RuleServer:
-		if r.ServerID == "" {
-			fail("serverId", "is required for a server rule")
+		if server == "" {
+			fail(serverField, "is required for a server rule")
 		}
-		if r.ToolName != "" {
-			fail("toolName", "must be empty for a server rule")
+		if tool != "" {
+			fail(toolField, "must be empty for a server rule")
 		}
 	case policy.RuleTool:
-		if r.ServerID == "" {
-			fail("serverId", "is required for a tool rule")
+		if server == "" {
+			fail(serverField, "is required for a tool rule")
 		}
-		if r.ToolName == "" {
-			fail("toolName", "is required for a tool rule")
+		if tool == "" {
+			fail(toolField, "is required for a tool rule")
 		}
 	}
 	return errs

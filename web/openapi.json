@@ -644,6 +644,609 @@
         ],
         "type": "object"
       },
+      "ConfigClient": {
+        "additionalProperties": false,
+        "properties": {
+          "builtIn": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "profile": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "profile"
+        ],
+        "type": "object"
+      },
+      "ConfigDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "clients": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigClient"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "exportedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigProfile"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "registries": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigRegistry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "secrets": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigServer"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settings": {
+            "$ref": "#/components/schemas/ConfigSettings"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 1,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "exportedAt",
+          "settings",
+          "secrets",
+          "registries",
+          "servers",
+          "profiles",
+          "clients"
+        ],
+        "type": "object"
+      },
+      "ConfigEnvVar": {
+        "additionalProperties": false,
+        "properties": {
+          "literal": {
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "secretName": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "ConfigHeaderVar": {
+        "additionalProperties": false,
+        "properties": {
+          "literal": {
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[A-Za-z0-9-]+$",
+            "type": "string"
+          },
+          "secretName": {
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "ConfigImportError": {
+        "additionalProperties": false,
+        "properties": {
+          "location": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "location",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ConfigImportItem": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "unchanged"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "action"
+        ],
+        "type": "object"
+      },
+      "ConfigImportPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "clients": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigImportItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigImportError"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "missingSecrets": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigImportItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "registries": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigImportItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigImportItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigImportItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "servers",
+          "profiles",
+          "clients",
+          "registries",
+          "secrets",
+          "missingSecrets",
+          "errors"
+        ],
+        "type": "object"
+      },
+      "ConfigImportPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/ConfigDocument"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "ConfigImportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/ConfigDocument"
+          },
+          "secretValues": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "document"
+        ],
+        "type": "object"
+      },
+      "ConfigProfile": {
+        "additionalProperties": false,
+        "properties": {
+          "builtIn": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigRule"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "signalboxTools": {
+            "enum": [
+              "off",
+              "read",
+              "operate",
+              "manage"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "signalboxTools",
+          "rules"
+        ],
+        "type": "object"
+      },
+      "ConfigRegistry": {
+        "additionalProperties": false,
+        "properties": {
+          "registry": {
+            "maxLength": 255,
+            "pattern": "^[a-z0-9.-]+(:[0-9]+)?$",
+            "type": "string"
+          },
+          "secretName": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "registry",
+          "username",
+          "secretName"
+        ],
+        "type": "object"
+      },
+      "ConfigRemoteAuth": {
+        "additionalProperties": false,
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "clientSecretName": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "secretName": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "none",
+              "bearer",
+              "oauth"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "ConfigRemoteSource": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/ConfigRemoteAuth"
+          },
+          "headers": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigHeaderVar"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "transport": {
+            "enum": [
+              "auto",
+              "streamable-http",
+              "sse"
+            ],
+            "type": "string"
+          },
+          "url": {
+            "format": "uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "transport",
+          "headers",
+          "auth"
+        ],
+        "type": "object"
+      },
+      "ConfigRule": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "all",
+              "server",
+              "tool"
+            ],
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ConfigServer": {
+        "additionalProperties": false,
+        "properties": {
+          "callTimeoutMs": {
+            "format": "int64",
+            "maximum": 600000,
+            "minimum": 1000,
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "displayName": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/ToolPresetBody"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "slug": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,31}$",
+            "type": "string"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ConfigServerSpec"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigTool"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "slug",
+          "displayName",
+          "enabled",
+          "spec",
+          "tools",
+          "presets"
+        ],
+        "type": "object"
+      },
+      "ConfigServerSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "container": {
+            "$ref": "#/components/schemas/ContainerSource"
+          },
+          "env": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigEnvVar"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "container-stdio",
+              "container-http",
+              "package",
+              "remote"
+            ],
+            "type": "string"
+          },
+          "package": {
+            "$ref": "#/components/schemas/PackageSource"
+          },
+          "remote": {
+            "$ref": "#/components/schemas/ConfigRemoteSource"
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/ContainerRuntime"
+          }
+        },
+        "required": [
+          "kind",
+          "env"
+        ],
+        "type": "object"
+      },
+      "ConfigSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "defaultCallTimeoutMs": {
+            "format": "int64",
+            "maximum": 600000,
+            "minimum": 1000,
+            "type": "integer"
+          },
+          "metricsEnabled": {
+            "type": "boolean"
+          },
+          "payloadCapture": {
+            "type": "boolean"
+          },
+          "toolSeparator": {
+            "enum": [
+              "__",
+              "-"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "toolSeparator",
+          "payloadCapture",
+          "defaultCallTimeoutMs",
+          "metricsEnabled"
+        ],
+        "type": "object"
+      },
+      "ConfigTool": {
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "pattern": "^[A-Za-z0-9_-]{0,64}$",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 4000,
+            "type": "string"
+          },
+          "descriptionMode": {
+            "enum": [
+              "none",
+              "append",
+              "replace"
+            ],
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "enabled",
+          "alias",
+          "description",
+          "descriptionMode"
+        ],
+        "type": "object"
+      },
       "ConsoleError": {
         "additionalProperties": false,
         "properties": {
@@ -4057,6 +4660,161 @@
         "summary": "Replace the token of a client and return the new one once",
         "tags": [
           "clients"
+        ]
+      }
+    },
+    "/config/export": {
+      "get": {
+        "operationId": "export-config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigDocument"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Export the configuration without secret values and client tokens",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/config/import": {
+      "post": {
+        "operationId": "apply-config-import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigImportPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Merge a configuration document into the gateway in one transaction",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/config/import/preview": {
+      "post": {
+        "operationId": "preview-config-import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigImportPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigImportPreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List what an import would create and update, and its validation errors",
+        "tags": [
+          "config"
         ]
       }
     },

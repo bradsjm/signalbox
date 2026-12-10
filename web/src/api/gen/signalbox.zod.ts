@@ -364,6 +364,553 @@ export const RotateClientTokenResponse = zod.object({
 
 
 /**
+ * @summary Export the configuration without secret values and client tokens
+ */
+export const exportConfigResponseClientsItemNameMin = 1;
+export const exportConfigResponseClientsItemNameMax = 128;
+
+export const exportConfigResponseClientsItemProfileMin = 1;
+export const exportConfigResponseClientsItemProfileMax = 128;
+
+export const exportConfigResponseProfilesItemNameMin = 1;
+export const exportConfigResponseProfilesItemNameMax = 128;
+
+export const exportConfigResponseRegistriesItemRegistryMax = 255;
+
+
+export const exportConfigResponseRegistriesItemRegistryRegExp = new RegExp('^[a-z0-9.-]+(:[0-9]+)?$');
+export const exportConfigResponseRegistriesItemSecretNameMin = 1;
+export const exportConfigResponseRegistriesItemSecretNameMax = 128;
+
+export const exportConfigResponseRegistriesItemUsernameMin = 1;
+export const exportConfigResponseRegistriesItemUsernameMax = 255;
+
+export const exportConfigResponseServersItemCallTimeoutMsMin = 1000;
+export const exportConfigResponseServersItemCallTimeoutMsMax = 600000;
+
+export const exportConfigResponseServersItemDisplayNameMin = 1;
+
+export const exportConfigResponseServersItemPresetsItemDescriptionMax = 4000;
+
+export const exportConfigResponseServersItemPresetsItemNameRegExp = new RegExp('^[A-Za-z0-9_-]{1,64}$');
+export const exportConfigResponseServersItemPresetsItemToolNameMin = 1;
+
+export const exportConfigResponseServersItemSlugRegExp = new RegExp('^[a-z0-9][a-z0-9-]{0,31}$');
+export const exportConfigResponseServersItemSpecEnvItemNameRegExp = new RegExp('^[A-Za-z_][A-Za-z0-9_]*$');
+export const exportConfigResponseServersItemSpecEnvItemSecretNameMax = 128;
+
+export const exportConfigResponseServersItemSpecRemoteAuthClientSecretNameMax = 128;
+
+export const exportConfigResponseServersItemSpecRemoteAuthSecretNameMax = 128;
+
+export const exportConfigResponseServersItemSpecRemoteHeadersItemNameRegExp = new RegExp('^[A-Za-z0-9-]+$');
+export const exportConfigResponseServersItemSpecRemoteHeadersItemSecretNameMax = 128;
+
+export const exportConfigResponseServersItemToolsItemAliasRegExp = new RegExp('^[A-Za-z0-9_-]{0,64}$');
+export const exportConfigResponseServersItemToolsItemDescriptionMax = 4000;
+
+export const exportConfigResponseServersItemToolsItemNameMin = 1;
+
+export const exportConfigResponseSettingsDefaultCallTimeoutMsMin = 1000;
+export const exportConfigResponseSettingsDefaultCallTimeoutMsMax = 600000;
+
+export const exportConfigResponseVersionMin = 1;
+export const exportConfigResponseVersionMax = 1;
+
+
+
+export const ExportConfigResponse = zod.object({
+  "clients": zod.array(zod.object({
+  "builtIn": zod.boolean().optional(),
+  "description": zod.string().optional(),
+  "name": zod.string().min(exportConfigResponseClientsItemNameMin).max(exportConfigResponseClientsItemNameMax),
+  "profile": zod.string().min(exportConfigResponseClientsItemProfileMin).max(exportConfigResponseClientsItemProfileMax)
+})).nullable(),
+  "exportedAt": zod.iso.datetime({"offset":true}),
+  "profiles": zod.array(zod.object({
+  "builtIn": zod.boolean().optional(),
+  "description": zod.string().optional(),
+  "name": zod.string().min(exportConfigResponseProfilesItemNameMin).max(exportConfigResponseProfilesItemNameMax),
+  "rules": zod.array(zod.object({
+  "kind": zod.enum(['all', 'server', 'tool']),
+  "server": zod.string().optional(),
+  "tool": zod.string().optional()
+})).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage'])
+})).nullable(),
+  "registries": zod.array(zod.object({
+  "registry": zod.string().max(exportConfigResponseRegistriesItemRegistryMax).regex(exportConfigResponseRegistriesItemRegistryRegExp),
+  "secretName": zod.string().min(exportConfigResponseRegistriesItemSecretNameMin).max(exportConfigResponseRegistriesItemSecretNameMax),
+  "username": zod.string().min(exportConfigResponseRegistriesItemUsernameMin).max(exportConfigResponseRegistriesItemUsernameMax)
+})).nullable(),
+  "secrets": zod.array(zod.string()).nullable(),
+  "servers": zod.array(zod.object({
+  "callTimeoutMs": zod.int().min(exportConfigResponseServersItemCallTimeoutMsMin).max(exportConfigResponseServersItemCallTimeoutMsMax).optional(),
+  "description": zod.string().optional(),
+  "displayName": zod.string().min(exportConfigResponseServersItemDisplayNameMin),
+  "enabled": zod.boolean(),
+  "icon": zod.string().optional(),
+  "presets": zod.array(zod.object({
+  "arguments": zod.record(zod.string(), zod.unknown()),
+  "description": zod.string().max(exportConfigResponseServersItemPresetsItemDescriptionMax),
+  "name": zod.string().regex(exportConfigResponseServersItemPresetsItemNameRegExp),
+  "toolName": zod.string().min(exportConfigResponseServersItemPresetsItemToolNameMin)
+})).nullable(),
+  "slug": zod.string().regex(exportConfigResponseServersItemSlugRegExp),
+  "spec": zod.object({
+  "container": zod.object({
+  "args": zod.array(zod.string()).nullable(),
+  "command": zod.array(zod.string()).nullish(),
+  "image": zod.string(),
+  "path": zod.string().optional(),
+  "port": zod.int().optional()
+}).optional(),
+  "env": zod.array(zod.object({
+  "literal": zod.string().optional(),
+  "name": zod.string().regex(exportConfigResponseServersItemSpecEnvItemNameRegExp),
+  "secretName": zod.string().max(exportConfigResponseServersItemSpecEnvItemSecretNameMax).optional()
+})).nullable(),
+  "kind": zod.enum(['container-stdio', 'container-http', 'package', 'remote']),
+  "package": zod.object({
+  "args": zod.array(zod.string()).nullable(),
+  "ecosystem": zod.enum(['npm', 'pypi']),
+  "name": zod.string(),
+  "version": zod.string()
+}).optional(),
+  "remote": zod.object({
+  "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretName": zod.string().max(exportConfigResponseServersItemSpecRemoteAuthClientSecretNameMax).optional(),
+  "secretName": zod.string().max(exportConfigResponseServersItemSpecRemoteAuthSecretNameMax).optional(),
+  "type": zod.enum(['none', 'bearer', 'oauth'])
+}),
+  "headers": zod.array(zod.object({
+  "literal": zod.string().optional(),
+  "name": zod.string().regex(exportConfigResponseServersItemSpecRemoteHeadersItemNameRegExp),
+  "secretName": zod.string().max(exportConfigResponseServersItemSpecRemoteHeadersItemSecretNameMax).optional()
+})).nullable(),
+  "transport": zod.enum(['auto', 'streamable-http', 'sse']),
+  "url": zod.url()
+}).optional(),
+  "runtime": zod.object({
+  "cpus": zod.number(),
+  "keepDefaultCapabilities": zod.boolean(),
+  "memoryMiB": zod.int(),
+  "mounts": zod.array(zod.object({
+  "readOnly": zod.boolean(),
+  "source": zod.string(),
+  "target": zod.string(),
+  "type": zod.enum(['bind', 'volume'])
+})).nullable(),
+  "network": zod.enum(['network', 'none']),
+  "readOnlyRootFs": zod.boolean(),
+  "user": zod.string().optional()
+}).optional()
+}),
+  "tools": zod.array(zod.object({
+  "alias": zod.string().regex(exportConfigResponseServersItemToolsItemAliasRegExp),
+  "description": zod.string().max(exportConfigResponseServersItemToolsItemDescriptionMax),
+  "descriptionMode": zod.enum(['none', 'append', 'replace']),
+  "enabled": zod.boolean(),
+  "name": zod.string().min(exportConfigResponseServersItemToolsItemNameMin)
+})).nullable()
+})).nullable(),
+  "settings": zod.object({
+  "defaultCallTimeoutMs": zod.int().min(exportConfigResponseSettingsDefaultCallTimeoutMsMin).max(exportConfigResponseSettingsDefaultCallTimeoutMsMax),
+  "metricsEnabled": zod.boolean(),
+  "payloadCapture": zod.boolean(),
+  "toolSeparator": zod.enum(['__', '-'])
+}),
+  "version": zod.int().min(exportConfigResponseVersionMin).max(exportConfigResponseVersionMax)
+})
+
+
+/**
+ * @summary Merge a configuration document into the gateway in one transaction
+ */
+export const applyConfigImportBodyDocumentClientsItemNameMin = 1;
+export const applyConfigImportBodyDocumentClientsItemNameMax = 128;
+
+export const applyConfigImportBodyDocumentClientsItemProfileMin = 1;
+export const applyConfigImportBodyDocumentClientsItemProfileMax = 128;
+
+export const applyConfigImportBodyDocumentProfilesItemNameMin = 1;
+export const applyConfigImportBodyDocumentProfilesItemNameMax = 128;
+
+export const applyConfigImportBodyDocumentRegistriesItemRegistryMax = 255;
+
+
+export const applyConfigImportBodyDocumentRegistriesItemRegistryRegExp = new RegExp('^[a-z0-9.-]+(:[0-9]+)?$');
+export const applyConfigImportBodyDocumentRegistriesItemSecretNameMin = 1;
+export const applyConfigImportBodyDocumentRegistriesItemSecretNameMax = 128;
+
+export const applyConfigImportBodyDocumentRegistriesItemUsernameMin = 1;
+export const applyConfigImportBodyDocumentRegistriesItemUsernameMax = 255;
+
+export const applyConfigImportBodyDocumentServersItemCallTimeoutMsMin = 1000;
+export const applyConfigImportBodyDocumentServersItemCallTimeoutMsMax = 600000;
+
+export const applyConfigImportBodyDocumentServersItemDisplayNameMin = 1;
+
+export const applyConfigImportBodyDocumentServersItemPresetsItemDescriptionMax = 4000;
+
+export const applyConfigImportBodyDocumentServersItemPresetsItemNameRegExp = new RegExp('^[A-Za-z0-9_-]{1,64}$');
+export const applyConfigImportBodyDocumentServersItemPresetsItemToolNameMin = 1;
+
+export const applyConfigImportBodyDocumentServersItemSlugRegExp = new RegExp('^[a-z0-9][a-z0-9-]{0,31}$');
+export const applyConfigImportBodyDocumentServersItemSpecEnvItemNameRegExp = new RegExp('^[A-Za-z_][A-Za-z0-9_]*$');
+export const applyConfigImportBodyDocumentServersItemSpecEnvItemSecretNameMax = 128;
+
+export const applyConfigImportBodyDocumentServersItemSpecRemoteAuthClientSecretNameMax = 128;
+
+export const applyConfigImportBodyDocumentServersItemSpecRemoteAuthSecretNameMax = 128;
+
+export const applyConfigImportBodyDocumentServersItemSpecRemoteHeadersItemNameRegExp = new RegExp('^[A-Za-z0-9-]+$');
+export const applyConfigImportBodyDocumentServersItemSpecRemoteHeadersItemSecretNameMax = 128;
+
+export const applyConfigImportBodyDocumentServersItemToolsItemAliasRegExp = new RegExp('^[A-Za-z0-9_-]{0,64}$');
+export const applyConfigImportBodyDocumentServersItemToolsItemDescriptionMax = 4000;
+
+export const applyConfigImportBodyDocumentServersItemToolsItemNameMin = 1;
+
+export const applyConfigImportBodyDocumentSettingsDefaultCallTimeoutMsMin = 1000;
+export const applyConfigImportBodyDocumentSettingsDefaultCallTimeoutMsMax = 600000;
+
+export const applyConfigImportBodyDocumentVersionMin = 1;
+export const applyConfigImportBodyDocumentVersionMax = 1;
+
+
+
+export const ApplyConfigImportBody = zod.object({
+  "document": zod.object({
+  "clients": zod.array(zod.object({
+  "builtIn": zod.boolean().optional(),
+  "description": zod.string().optional(),
+  "name": zod.string().min(applyConfigImportBodyDocumentClientsItemNameMin).max(applyConfigImportBodyDocumentClientsItemNameMax),
+  "profile": zod.string().min(applyConfigImportBodyDocumentClientsItemProfileMin).max(applyConfigImportBodyDocumentClientsItemProfileMax)
+})).nullable(),
+  "exportedAt": zod.iso.datetime({"offset":true}),
+  "profiles": zod.array(zod.object({
+  "builtIn": zod.boolean().optional(),
+  "description": zod.string().optional(),
+  "name": zod.string().min(applyConfigImportBodyDocumentProfilesItemNameMin).max(applyConfigImportBodyDocumentProfilesItemNameMax),
+  "rules": zod.array(zod.object({
+  "kind": zod.enum(['all', 'server', 'tool']),
+  "server": zod.string().optional(),
+  "tool": zod.string().optional()
+})).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage'])
+})).nullable(),
+  "registries": zod.array(zod.object({
+  "registry": zod.string().max(applyConfigImportBodyDocumentRegistriesItemRegistryMax).regex(applyConfigImportBodyDocumentRegistriesItemRegistryRegExp),
+  "secretName": zod.string().min(applyConfigImportBodyDocumentRegistriesItemSecretNameMin).max(applyConfigImportBodyDocumentRegistriesItemSecretNameMax),
+  "username": zod.string().min(applyConfigImportBodyDocumentRegistriesItemUsernameMin).max(applyConfigImportBodyDocumentRegistriesItemUsernameMax)
+})).nullable(),
+  "secrets": zod.array(zod.string()).nullable(),
+  "servers": zod.array(zod.object({
+  "callTimeoutMs": zod.int().min(applyConfigImportBodyDocumentServersItemCallTimeoutMsMin).max(applyConfigImportBodyDocumentServersItemCallTimeoutMsMax).optional(),
+  "description": zod.string().optional(),
+  "displayName": zod.string().min(applyConfigImportBodyDocumentServersItemDisplayNameMin),
+  "enabled": zod.boolean(),
+  "icon": zod.string().optional(),
+  "presets": zod.array(zod.object({
+  "arguments": zod.record(zod.string(), zod.unknown()),
+  "description": zod.string().max(applyConfigImportBodyDocumentServersItemPresetsItemDescriptionMax),
+  "name": zod.string().regex(applyConfigImportBodyDocumentServersItemPresetsItemNameRegExp),
+  "toolName": zod.string().min(applyConfigImportBodyDocumentServersItemPresetsItemToolNameMin)
+})).nullable(),
+  "slug": zod.string().regex(applyConfigImportBodyDocumentServersItemSlugRegExp),
+  "spec": zod.object({
+  "container": zod.object({
+  "args": zod.array(zod.string()).nullable(),
+  "command": zod.array(zod.string()).nullish(),
+  "image": zod.string(),
+  "path": zod.string().optional(),
+  "port": zod.int().optional()
+}).optional(),
+  "env": zod.array(zod.object({
+  "literal": zod.string().optional(),
+  "name": zod.string().regex(applyConfigImportBodyDocumentServersItemSpecEnvItemNameRegExp),
+  "secretName": zod.string().max(applyConfigImportBodyDocumentServersItemSpecEnvItemSecretNameMax).optional()
+})).nullable(),
+  "kind": zod.enum(['container-stdio', 'container-http', 'package', 'remote']),
+  "package": zod.object({
+  "args": zod.array(zod.string()).nullable(),
+  "ecosystem": zod.enum(['npm', 'pypi']),
+  "name": zod.string(),
+  "version": zod.string()
+}).optional(),
+  "remote": zod.object({
+  "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretName": zod.string().max(applyConfigImportBodyDocumentServersItemSpecRemoteAuthClientSecretNameMax).optional(),
+  "secretName": zod.string().max(applyConfigImportBodyDocumentServersItemSpecRemoteAuthSecretNameMax).optional(),
+  "type": zod.enum(['none', 'bearer', 'oauth'])
+}),
+  "headers": zod.array(zod.object({
+  "literal": zod.string().optional(),
+  "name": zod.string().regex(applyConfigImportBodyDocumentServersItemSpecRemoteHeadersItemNameRegExp),
+  "secretName": zod.string().max(applyConfigImportBodyDocumentServersItemSpecRemoteHeadersItemSecretNameMax).optional()
+})).nullable(),
+  "transport": zod.enum(['auto', 'streamable-http', 'sse']),
+  "url": zod.url()
+}).optional(),
+  "runtime": zod.object({
+  "cpus": zod.number(),
+  "keepDefaultCapabilities": zod.boolean(),
+  "memoryMiB": zod.int(),
+  "mounts": zod.array(zod.object({
+  "readOnly": zod.boolean(),
+  "source": zod.string(),
+  "target": zod.string(),
+  "type": zod.enum(['bind', 'volume'])
+})).nullable(),
+  "network": zod.enum(['network', 'none']),
+  "readOnlyRootFs": zod.boolean(),
+  "user": zod.string().optional()
+}).optional()
+}),
+  "tools": zod.array(zod.object({
+  "alias": zod.string().regex(applyConfigImportBodyDocumentServersItemToolsItemAliasRegExp),
+  "description": zod.string().max(applyConfigImportBodyDocumentServersItemToolsItemDescriptionMax),
+  "descriptionMode": zod.enum(['none', 'append', 'replace']),
+  "enabled": zod.boolean(),
+  "name": zod.string().min(applyConfigImportBodyDocumentServersItemToolsItemNameMin)
+})).nullable()
+})).nullable(),
+  "settings": zod.object({
+  "defaultCallTimeoutMs": zod.int().min(applyConfigImportBodyDocumentSettingsDefaultCallTimeoutMsMin).max(applyConfigImportBodyDocumentSettingsDefaultCallTimeoutMsMax),
+  "metricsEnabled": zod.boolean(),
+  "payloadCapture": zod.boolean(),
+  "toolSeparator": zod.enum(['__', '-'])
+}),
+  "version": zod.int().min(applyConfigImportBodyDocumentVersionMin).max(applyConfigImportBodyDocumentVersionMax)
+}),
+  "secretValues": zod.record(zod.string(), zod.string()).optional()
+})
+
+export const ApplyConfigImportResponse = zod.object({
+  "clients": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable(),
+  "errors": zod.array(zod.object({
+  "location": zod.string(),
+  "message": zod.string()
+})).nullable(),
+  "missingSecrets": zod.array(zod.string()).nullable(),
+  "profiles": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable(),
+  "registries": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable(),
+  "secrets": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable(),
+  "servers": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable()
+})
+
+
+/**
+ * @summary List what an import would create and update, and its validation errors
+ */
+export const previewConfigImportBodyDocumentClientsItemNameMin = 1;
+export const previewConfigImportBodyDocumentClientsItemNameMax = 128;
+
+export const previewConfigImportBodyDocumentClientsItemProfileMin = 1;
+export const previewConfigImportBodyDocumentClientsItemProfileMax = 128;
+
+export const previewConfigImportBodyDocumentProfilesItemNameMin = 1;
+export const previewConfigImportBodyDocumentProfilesItemNameMax = 128;
+
+export const previewConfigImportBodyDocumentRegistriesItemRegistryMax = 255;
+
+
+export const previewConfigImportBodyDocumentRegistriesItemRegistryRegExp = new RegExp('^[a-z0-9.-]+(:[0-9]+)?$');
+export const previewConfigImportBodyDocumentRegistriesItemSecretNameMin = 1;
+export const previewConfigImportBodyDocumentRegistriesItemSecretNameMax = 128;
+
+export const previewConfigImportBodyDocumentRegistriesItemUsernameMin = 1;
+export const previewConfigImportBodyDocumentRegistriesItemUsernameMax = 255;
+
+export const previewConfigImportBodyDocumentServersItemCallTimeoutMsMin = 1000;
+export const previewConfigImportBodyDocumentServersItemCallTimeoutMsMax = 600000;
+
+export const previewConfigImportBodyDocumentServersItemDisplayNameMin = 1;
+
+export const previewConfigImportBodyDocumentServersItemPresetsItemDescriptionMax = 4000;
+
+export const previewConfigImportBodyDocumentServersItemPresetsItemNameRegExp = new RegExp('^[A-Za-z0-9_-]{1,64}$');
+export const previewConfigImportBodyDocumentServersItemPresetsItemToolNameMin = 1;
+
+export const previewConfigImportBodyDocumentServersItemSlugRegExp = new RegExp('^[a-z0-9][a-z0-9-]{0,31}$');
+export const previewConfigImportBodyDocumentServersItemSpecEnvItemNameRegExp = new RegExp('^[A-Za-z_][A-Za-z0-9_]*$');
+export const previewConfigImportBodyDocumentServersItemSpecEnvItemSecretNameMax = 128;
+
+export const previewConfigImportBodyDocumentServersItemSpecRemoteAuthClientSecretNameMax = 128;
+
+export const previewConfigImportBodyDocumentServersItemSpecRemoteAuthSecretNameMax = 128;
+
+export const previewConfigImportBodyDocumentServersItemSpecRemoteHeadersItemNameRegExp = new RegExp('^[A-Za-z0-9-]+$');
+export const previewConfigImportBodyDocumentServersItemSpecRemoteHeadersItemSecretNameMax = 128;
+
+export const previewConfigImportBodyDocumentServersItemToolsItemAliasRegExp = new RegExp('^[A-Za-z0-9_-]{0,64}$');
+export const previewConfigImportBodyDocumentServersItemToolsItemDescriptionMax = 4000;
+
+export const previewConfigImportBodyDocumentServersItemToolsItemNameMin = 1;
+
+export const previewConfigImportBodyDocumentSettingsDefaultCallTimeoutMsMin = 1000;
+export const previewConfigImportBodyDocumentSettingsDefaultCallTimeoutMsMax = 600000;
+
+export const previewConfigImportBodyDocumentVersionMin = 1;
+export const previewConfigImportBodyDocumentVersionMax = 1;
+
+
+
+export const PreviewConfigImportBody = zod.object({
+  "document": zod.object({
+  "clients": zod.array(zod.object({
+  "builtIn": zod.boolean().optional(),
+  "description": zod.string().optional(),
+  "name": zod.string().min(previewConfigImportBodyDocumentClientsItemNameMin).max(previewConfigImportBodyDocumentClientsItemNameMax),
+  "profile": zod.string().min(previewConfigImportBodyDocumentClientsItemProfileMin).max(previewConfigImportBodyDocumentClientsItemProfileMax)
+})).nullable(),
+  "exportedAt": zod.iso.datetime({"offset":true}),
+  "profiles": zod.array(zod.object({
+  "builtIn": zod.boolean().optional(),
+  "description": zod.string().optional(),
+  "name": zod.string().min(previewConfigImportBodyDocumentProfilesItemNameMin).max(previewConfigImportBodyDocumentProfilesItemNameMax),
+  "rules": zod.array(zod.object({
+  "kind": zod.enum(['all', 'server', 'tool']),
+  "server": zod.string().optional(),
+  "tool": zod.string().optional()
+})).nullable(),
+  "signalboxTools": zod.enum(['off', 'read', 'operate', 'manage'])
+})).nullable(),
+  "registries": zod.array(zod.object({
+  "registry": zod.string().max(previewConfigImportBodyDocumentRegistriesItemRegistryMax).regex(previewConfigImportBodyDocumentRegistriesItemRegistryRegExp),
+  "secretName": zod.string().min(previewConfigImportBodyDocumentRegistriesItemSecretNameMin).max(previewConfigImportBodyDocumentRegistriesItemSecretNameMax),
+  "username": zod.string().min(previewConfigImportBodyDocumentRegistriesItemUsernameMin).max(previewConfigImportBodyDocumentRegistriesItemUsernameMax)
+})).nullable(),
+  "secrets": zod.array(zod.string()).nullable(),
+  "servers": zod.array(zod.object({
+  "callTimeoutMs": zod.int().min(previewConfigImportBodyDocumentServersItemCallTimeoutMsMin).max(previewConfigImportBodyDocumentServersItemCallTimeoutMsMax).optional(),
+  "description": zod.string().optional(),
+  "displayName": zod.string().min(previewConfigImportBodyDocumentServersItemDisplayNameMin),
+  "enabled": zod.boolean(),
+  "icon": zod.string().optional(),
+  "presets": zod.array(zod.object({
+  "arguments": zod.record(zod.string(), zod.unknown()),
+  "description": zod.string().max(previewConfigImportBodyDocumentServersItemPresetsItemDescriptionMax),
+  "name": zod.string().regex(previewConfigImportBodyDocumentServersItemPresetsItemNameRegExp),
+  "toolName": zod.string().min(previewConfigImportBodyDocumentServersItemPresetsItemToolNameMin)
+})).nullable(),
+  "slug": zod.string().regex(previewConfigImportBodyDocumentServersItemSlugRegExp),
+  "spec": zod.object({
+  "container": zod.object({
+  "args": zod.array(zod.string()).nullable(),
+  "command": zod.array(zod.string()).nullish(),
+  "image": zod.string(),
+  "path": zod.string().optional(),
+  "port": zod.int().optional()
+}).optional(),
+  "env": zod.array(zod.object({
+  "literal": zod.string().optional(),
+  "name": zod.string().regex(previewConfigImportBodyDocumentServersItemSpecEnvItemNameRegExp),
+  "secretName": zod.string().max(previewConfigImportBodyDocumentServersItemSpecEnvItemSecretNameMax).optional()
+})).nullable(),
+  "kind": zod.enum(['container-stdio', 'container-http', 'package', 'remote']),
+  "package": zod.object({
+  "args": zod.array(zod.string()).nullable(),
+  "ecosystem": zod.enum(['npm', 'pypi']),
+  "name": zod.string(),
+  "version": zod.string()
+}).optional(),
+  "remote": zod.object({
+  "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretName": zod.string().max(previewConfigImportBodyDocumentServersItemSpecRemoteAuthClientSecretNameMax).optional(),
+  "secretName": zod.string().max(previewConfigImportBodyDocumentServersItemSpecRemoteAuthSecretNameMax).optional(),
+  "type": zod.enum(['none', 'bearer', 'oauth'])
+}),
+  "headers": zod.array(zod.object({
+  "literal": zod.string().optional(),
+  "name": zod.string().regex(previewConfigImportBodyDocumentServersItemSpecRemoteHeadersItemNameRegExp),
+  "secretName": zod.string().max(previewConfigImportBodyDocumentServersItemSpecRemoteHeadersItemSecretNameMax).optional()
+})).nullable(),
+  "transport": zod.enum(['auto', 'streamable-http', 'sse']),
+  "url": zod.url()
+}).optional(),
+  "runtime": zod.object({
+  "cpus": zod.number(),
+  "keepDefaultCapabilities": zod.boolean(),
+  "memoryMiB": zod.int(),
+  "mounts": zod.array(zod.object({
+  "readOnly": zod.boolean(),
+  "source": zod.string(),
+  "target": zod.string(),
+  "type": zod.enum(['bind', 'volume'])
+})).nullable(),
+  "network": zod.enum(['network', 'none']),
+  "readOnlyRootFs": zod.boolean(),
+  "user": zod.string().optional()
+}).optional()
+}),
+  "tools": zod.array(zod.object({
+  "alias": zod.string().regex(previewConfigImportBodyDocumentServersItemToolsItemAliasRegExp),
+  "description": zod.string().max(previewConfigImportBodyDocumentServersItemToolsItemDescriptionMax),
+  "descriptionMode": zod.enum(['none', 'append', 'replace']),
+  "enabled": zod.boolean(),
+  "name": zod.string().min(previewConfigImportBodyDocumentServersItemToolsItemNameMin)
+})).nullable()
+})).nullable(),
+  "settings": zod.object({
+  "defaultCallTimeoutMs": zod.int().min(previewConfigImportBodyDocumentSettingsDefaultCallTimeoutMsMin).max(previewConfigImportBodyDocumentSettingsDefaultCallTimeoutMsMax),
+  "metricsEnabled": zod.boolean(),
+  "payloadCapture": zod.boolean(),
+  "toolSeparator": zod.enum(['__', '-'])
+}),
+  "version": zod.int().min(previewConfigImportBodyDocumentVersionMin).max(previewConfigImportBodyDocumentVersionMax)
+})
+})
+
+export const PreviewConfigImportResponse = zod.object({
+  "clients": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable(),
+  "errors": zod.array(zod.object({
+  "location": zod.string(),
+  "message": zod.string()
+})).nullable(),
+  "missingSecrets": zod.array(zod.string()).nullable(),
+  "profiles": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable(),
+  "registries": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable(),
+  "secrets": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable(),
+  "servers": zod.array(zod.object({
+  "action": zod.enum(['create', 'update', 'unchanged']),
+  "name": zod.string()
+})).nullable()
+})
+
+
+/**
  * @summary Show the container runtime status
  */
 export const GetDockerStatusResponse = zod.object({
