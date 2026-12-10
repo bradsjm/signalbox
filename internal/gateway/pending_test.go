@@ -19,7 +19,6 @@ package gateway
 import (
 	"context"
 	"reflect"
-	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -402,28 +401,15 @@ func TestGateway_BridgeStaleRetryAnswer(t *testing.T) {
 		t.Fatalf("withdrawn BridgeElicitation() = %v, want context.Canceled", out.err)
 	}
 	second := bridge(context.Background(), "B")
-	// B must hold the call before the retry, or no answer could reach it.
-	for deadline := time.Now().Add(2 * time.Second); ; {
-		g.pending.mu.Lock()
-		// claimed reports that B holds the call.
-		claimed := p.ask != nil && p.ask.params.Message == "B"
-		g.pending.mu.Unlock()
-		if claimed {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("elicitation B did not claim the call")
-		}
-		runtime.Gosched()
+	// next holds elicitation B; receiving it proves that B holds the call, so
+	// the retry below could reach it.
+	next := take()
+	if next.params.Message != "B" {
+		t.Fatalf("next round message = %q, want B", next.params.Message)
 	}
 	// The retry answers A; B must not receive that answer.
 	if _, err := g.pending.resume(p.id, fc, answer("A")); err != nil {
 		t.Fatalf("resume(A) = %v", err)
-	}
-	// next holds the elicitation that the retry handler takes as its next round.
-	next := take()
-	if next.params.Message != "B" {
-		t.Fatalf("next round message = %q, want B", next.params.Message)
 	}
 	g.pending.detach(p, next)
 	if _, err := g.pending.resume(p.id, fc, answer("B")); err != nil {
