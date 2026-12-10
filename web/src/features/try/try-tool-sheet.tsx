@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   callServerTool,
   type Server,
@@ -12,10 +12,10 @@ import { annotationChips } from "@/features/server-detail/annotation-chips";
 import { ContentView, type McpContent } from "./mcp-content";
 import { fieldsOf } from "./schema-form";
 import { TryForm } from "./try-form";
-import { TrySheet, useConsoleRequest } from "./try-sheet";
+import { type ConsoleState, TrySheet, useConsoleRequest } from "./try-sheet";
 
-/** Former draft of a tool: `TryForm` now keeps the values in session storage, so it is unused. */
-export type ToolDraft = Record<string, never>;
+/** Last run of a tool, kept while the Tools tab stays open; `TryForm` keeps the values. */
+export type ToolDraft = ConsoleState<Parameters<typeof callServerTool>[1]>;
 
 /** Answer to one input request: the elicitation result that the retry sends. */
 type InputAnswer = {
@@ -44,9 +44,9 @@ type TryToolSheetProps = {
   server: Server;
   /** Tool to run. */
   tool: ToolInfo;
-  /** Unused: the form keeps its values in session storage. */
+  /** Last run of the tool, which the sheet shows again when it reopens. */
   draft: ToolDraft | undefined;
-  /** Unused: the form keeps its values in session storage. */
+  /** Receives the last run of the tool after each response. */
   onDraft: (draft: ToolDraft) => void;
   /** Opens a resource link of the result. */
   onReadResource: (uri: string) => void;
@@ -58,7 +58,14 @@ type TryToolSheetProps = {
  * Try tool sheet: a form generated from the input schema, a confirmation for destructive tools,
  * the formatted result, and forms for elicitation requests that retry the call.
  */
-export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolSheetProps) {
+export function TryToolSheet({
+  server,
+  tool,
+  draft,
+  onDraft,
+  onReadResource,
+  onClose,
+}: TryToolSheetProps) {
   /** Fields of the input schema, or undefined for one root JSON field. */
   const fields = useMemo(() => fieldsOf(tool.inputSchema), [tool.inputSchema]);
   /** Presets of the server; the form can fill in the fixed values of this tool's presets. */
@@ -68,9 +75,15 @@ export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolS
   /** Answers to the input requests of the current result by request ID. */
   const [answers, setAnswers] = useState<Record<string, InputAnswer>>({});
   /** Runner of the tool calls. */
-  const runner = useConsoleRequest(callServerTool, server.id);
+  const runner = useConsoleRequest(callServerTool, server.id, draft);
   /** Last request and response. */
   const { request, response } = runner;
+  // Each response goes back to the Tools tab, so a reopened sheet shows the last result.
+  useEffect(() => {
+    if (response) {
+      onDraft({ request, response });
+    }
+  }, [request, response, onDraft]);
 
   /** Sends the first call with new arguments. */
   const start = (args: Record<string, unknown>) => {

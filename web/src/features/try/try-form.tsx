@@ -187,8 +187,9 @@ export function TryForm(props: TryFormProps) {
             <span aria-hidden="true" className="sb-kbd pointer-coarse:hidden">
               {APPLE_PLATFORM ? "⌘↵" : "Ctrl ↵"}
             </span>
+            {/* The status empties while a call runs, so a repeated result is announced again. */}
             <div role="status" className="ml-auto">
-              {response ? (
+              {response && !runner.running ? (
                 <Button
                   variant="ghost"
                   size="sm"

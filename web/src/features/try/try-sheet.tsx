@@ -54,7 +54,7 @@ export function disabledReason(server: Server): string | undefined {
 }
 
 /** Last request and response of one runner. */
-type ConsoleState<TBody> = {
+export type ConsoleState<TBody> = {
   /** Body of the last request. */
   request?: TBody;
   /** Response of the last request. */
@@ -69,9 +69,10 @@ type ConsoleState<TBody> = {
 export function useConsoleRequest<TBody>(
   send: (serverId: string, body: TBody, options: { signal: AbortSignal }) => Promise<ConsoleResult>,
   serverId: string,
+  initial: ConsoleState<TBody> = {},
 ) {
-  /** Last request and response. */
-  const [state, setState] = useState<ConsoleState<TBody>>({});
+  /** Last request and response; `initial` restores the last run of a reopened sheet. */
+  const [state, setState] = useState<ConsoleState<TBody>>(initial);
   /** True while a request runs. */
   const [running, setRunning] = useState(false);
   /** Controller of the running request. */
