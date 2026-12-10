@@ -1,7 +1,7 @@
 import { useForm } from "@tanstack/react-form";
 import { type ChangeEvent, useState } from "react";
 import type { ZodType } from "zod";
-import { useListSecrets } from "@/api/gen/signalbox";
+import { type CreateSecretInputBody, useListSecrets } from "@/api/gen/signalbox";
 import { reportSubmitError } from "@/api/submit-error";
 import type { FieldControlProps } from "@/components/field-shell";
 import { ControlField, TextField } from "@/components/form-fields";
@@ -70,14 +70,6 @@ function focusOnMount(element: HTMLTextAreaElement | null) {
   element?.focus();
 }
 
-/** Values of the secret dialog form; a dialog uses only the fields it shows. */
-export type SecretValues = {
-  /** Secret name. */
-  name: string;
-  /** Secret value; it never leaves the form except in the submit request. */
-  value: string;
-};
-
 /** Props of `SecretDialog`. */
 type SecretDialogProps = {
   /** Dialog title. */
@@ -92,8 +84,11 @@ type SecretDialogProps = {
   valueSchema?: ZodType;
   /** Label of the value field. */
   valueLabel?: string;
-  /** Sends the values; it rejects with the API error when the request fails. */
-  onSubmit: (values: SecretValues) => Promise<void>;
+  /**
+   * Sends the name and the value, of which a dialog uses only the fields it shows; it rejects with
+   * the API error when the request fails.
+   */
+  onSubmit: (values: CreateSecretInputBody) => Promise<void>;
   /** Closes the dialog. */
   onClose: () => void;
 };

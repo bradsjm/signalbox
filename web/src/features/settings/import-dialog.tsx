@@ -80,14 +80,6 @@ function problemErrors(error: unknown): ConfigImportError[] | undefined {
   }));
 }
 
-/** File that the user chose, with its parsed content. */
-type ChosenFile = {
-  /** File name, shown next to the Choose file button. */
-  name: string;
-  /** Parsed JSON content; the API checks its shape. */
-  document: unknown;
-};
-
 /** Props of `ImportDialog`. */
 type ImportDialogProps = {
   /** Closes the dialog. */
@@ -111,8 +103,11 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
   const apply = useApplyConfigImport({ mutation: { gcTime: 0 } });
   /** Hidden file input that the Choose file button opens. */
   const inputRef = useRef<HTMLInputElement>(null);
-  /** Chosen file, or undefined before the first choice. */
-  const [file, setFile] = useState<ChosenFile>();
+  /**
+   * Chosen file, or undefined before the first choice: its name, shown next to the Choose file
+   * button, and its parsed JSON content, whose shape the API checks.
+   */
+  const [file, setFile] = useState<{ name: string; document: unknown }>();
   /** Validation errors of a rejected import; a changed secret value clears its own error. */
   const [applyErrors, setApplyErrors] = useState<ConfigImportError[]>([]);
   /** Typed values of the missing secrets, by secret name. */

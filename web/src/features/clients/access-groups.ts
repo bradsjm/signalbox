@@ -11,19 +11,12 @@ export type ExposedTool = {
   presetOf?: string;
 };
 
-/** Tools of one server that a profile exposes. */
-export type ServerGroup = {
-  /** Server of the tools. */
-  server: Server;
-  /** Exposed tools of the server, in the order of the preview. */
-  tools: ExposedTool[];
-};
-
 /**
- * Groups exposed tool names by server. A tool maps back to its server by the exposed name that the
- * API reports with the alias, if any; a preset maps by the server slug, the tool name separator,
- * and the preset name, and shows the annotations of its base tool. A name
- * with the prefix of the built-in Signalbox tools that no listed tool produces lands in
+ * Groups exposed tool names by server: each group has the server and its exposed tools in the
+ * order of the preview, and the groups are sorted by server name. A tool maps back to its server
+ * by the exposed name that the API reports with the alias, if any; a preset maps by the server
+ * slug, the tool name separator, and the preset name, and shows the annotations of its base tool.
+ * A name with the prefix of the built-in Signalbox tools that no listed tool produces lands in
  * `signalbox` without its prefix; any other name lands in `unknown`.
  */
 export function groupTools(
@@ -32,7 +25,7 @@ export function groupTools(
   toolsByServer: ToolInfo[][],
   presetsByServer: ToolPreset[][],
   separator: string,
-): { groups: ServerGroup[]; signalbox: string[]; unknown: string[] } {
+) {
   /** Server and entry of every exposed name that a listed tool or preset produces. */
   const byName = new Map<string, { server: Server; entry: ExposedTool }>();
   servers.forEach((server, index) => {
@@ -55,7 +48,7 @@ export function groupTools(
     }
   });
   /** Groups by server ID, in the order of their first tool. */
-  const groups = new Map<string, ServerGroup>();
+  const groups = new Map<string, { server: Server; tools: ExposedTool[] }>();
   /** Names of the built-in Signalbox tools, without their prefix. */
   const signalbox: string[] = [];
   /** Names without a listed tool. */

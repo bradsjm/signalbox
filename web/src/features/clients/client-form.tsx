@@ -1,7 +1,7 @@
 import { useForm } from "@tanstack/react-form";
 import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
-import { useListProfiles } from "@/api/gen/signalbox";
+import { type ClientBody, useListProfiles } from "@/api/gen/signalbox";
 import { CreateClientBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { FormActionBar } from "@/components/form-action-bar";
@@ -16,24 +16,14 @@ import { zodCheck } from "@/lib/zod-check";
 /** ID of the built-in Default profile that a new client starts with. */
 export const DEFAULT_PROFILE_ID = "default";
 
-/** Values of the client form. */
-export type ClientFormValues = {
-  /** Client name. */
-  name: string;
-  /** Free-text description. */
-  description: string;
-  /** ID of the profile that filters the client's tools. */
-  profileId: string;
-};
-
 /** Props of `ClientForm`. */
 type ClientFormProps = {
-  /** Values that the form starts with. */
-  initial: ClientFormValues;
+  /** Name, description, and profile ID that the form starts with. */
+  initial: Required<ClientBody>;
   /** Label of the submit button. */
   submitLabel: string;
   /** Sends the values; it rejects with the API error when the request fails. */
-  onSubmit: (values: ClientFormValues) => Promise<void>;
+  onSubmit: (values: Required<ClientBody>) => Promise<void>;
   /**
    * Closes the dialog that holds the form. Omit it on a page: the fields then sit in an inset
    * group with an "Edit profile" link, and the form ends with the sticky save bar.

@@ -14,14 +14,11 @@ export function CautionLine({ children }: PropsWithChildren) {
   );
 }
 
-/** Props of `InsetBlock`. */
-type InsetBlockProps = {
-  /** Row content, for example a `FieldShell` with a wide input. */
-  children: ReactNode;
-};
-
-/** Settings row whose content spans the row, for a wide input with its label above it. */
-export function InsetBlock({ children }: InsetBlockProps) {
+/**
+ * Settings row whose content spans the row, for a wide input with its label above it, for example
+ * a `FieldShell` with a wide input.
+ */
+export function InsetBlock({ children }: PropsWithChildren) {
   // A field label in an inset row uses Body at 500 weight, like the labels of the compact rows.
   return <div className="sb-inset-row px-4 py-3 [&_[data-slot=label]]:text-sm">{children}</div>;
 }

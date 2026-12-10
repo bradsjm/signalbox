@@ -2,7 +2,7 @@ import { useForm, useStore } from "@tanstack/react-form";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
 import {
@@ -123,11 +123,8 @@ export function useServerTools(servers: Server[] | null | undefined) {
 function useSummary(profileId: string, rules: Rule[], signalboxTools: ProfileSignalboxTools) {
   /** Rules and level as a string, so the debounce compares by value. */
   const key = useDebounced(JSON.stringify({ rules, signalboxTools }), PREVIEW_DEBOUNCE_MS);
-  /** Settled rules and level parsed back from the key. */
-  const settled = useMemo(
-    () => JSON.parse(key) as { rules: Rule[]; signalboxTools: ProfileSignalboxTools },
-    [key],
-  );
+  /** Settled rules and level parsed back from the key; the query key compares them by value. */
+  const settled = JSON.parse(key) as { rules: Rule[]; signalboxTools: ProfileSignalboxTools };
   /** Preview of the settled rules and level. */
   const preview = useProfilePreview(profileId, settled.rules, settled.signalboxTools);
   return {
@@ -139,33 +136,6 @@ function useSummary(profileId: string, rules: Rule[], signalboxTools: ProfileSig
 
 /** Soft context-window token reference ceiling for the profile budget meter. */
 const TOKEN_BUDGET_REF = 20_000;
-
-/** Props of `InstructionsDialog`. */
-type InstructionsDialogProps = {
-  /** Instructions text that clients of the profile receive. */
-  instructions: string;
-  /** Closes the dialog. */
-  onClose: () => void;
-};
-
-/** Read-only dialog with the MCP server instructions that clients of the profile receive. */
-function InstructionsDialog({ instructions, onClose }: InstructionsDialogProps) {
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Client instructions</DialogTitle>
-          <DialogDescription>
-            Clients of this profile receive this text as MCP server instructions.
-          </DialogDescription>
-        </DialogHeader>
-        <pre className="sb-scroll m-0 max-h-[65svh] overflow-auto rounded-sm border border-border bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
-          {instructions}
-        </pre>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 /**
  * Summary card: tool count, context-token budget meter (debounced), the client instructions, and
@@ -243,10 +213,21 @@ function SummaryCard({
             <Button type="button" variant="outline" size="sm" onClick={() => setViewing(true)}>
               View
             </Button>
+            {/* Read-only dialog with the MCP server instructions that clients receive. */}
+            <Dialog open={viewing} onOpenChange={setViewing}>
+              <DialogContent className="sm:max-w-2xl">
+                <DialogHeader>
+                  <DialogTitle>Client instructions</DialogTitle>
+                  <DialogDescription>
+                    Clients of this profile receive this text as MCP server instructions.
+                  </DialogDescription>
+                </DialogHeader>
+                <pre className="sb-scroll m-0 max-h-[65svh] overflow-auto rounded-sm border border-border bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
+                  {instructions}
+                </pre>
+              </DialogContent>
+            </Dialog>
           </div>
-        ) : null}
-        {viewing && instructions ? (
-          <InstructionsDialog instructions={instructions} onClose={() => setViewing(false)} />
         ) : null}
         <div className="border-t border-border pt-3">
           <div className="text-xs font-medium text-foreground">

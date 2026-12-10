@@ -49,13 +49,9 @@ function checkSeconds({ value }: { value: string }): string | undefined {
  * brackets, as the Host check compares it; text that gives no plain host name comes back unchanged.
  */
 function hostOf(text: string): string {
-  try {
-    /** Host name of the text read as a URL; a browser can percent-encode a bad character. */
-    const host = new URL(text.includes("://") ? text : `http://${text}`).hostname;
-    return /^[\w.-]+$|^\[[\da-f:.]+\]$/i.test(host) ? host.replace(/^\[|\]$/g, "") : text;
-  } catch {
-    return text;
-  }
+  /** Host name of the text as a URL, or empty; a browser can percent-encode a bad character. */
+  const host = URL.parse(text.includes("://") ? text : `http://${text}`)?.hostname ?? "";
+  return /^[\w.-]+$|^\[[\da-f:.]+\]$/i.test(host) ? host.replace(/^\[|\]$/g, "") : text;
 }
 
 /**
@@ -177,16 +173,9 @@ function GeneralForm({ settings }: SettingsFormProps) {
                 spellCheck={false}
                 className="font-mono"
                 onPaste={(event) => {
-                  /** Text and selection of the textarea that receives the paste. */
-                  const { value, selectionStart, selectionEnd } = event.currentTarget;
-                  event.preventDefault();
-                  field.handleChange(
-                    hostList(
-                      value.slice(0, selectionStart) +
-                        event.clipboardData.getData("text") +
-                        value.slice(selectionEnd),
-                    ).join("\n"),
-                  );
+                  /** Textarea of the paste; the browser inserts the text after this event. */
+                  const textarea = event.currentTarget;
+                  setTimeout(() => field.handleChange(hostList(textarea.value).join("\n")));
                 }}
               />
             )}

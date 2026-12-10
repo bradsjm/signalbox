@@ -1,6 +1,5 @@
 import type {
   ConfigImportError,
-  ConfigImportItem,
   ConfigImportItemAction,
   ConfigImportPreview,
 } from "@/api/gen/signalbox";
@@ -11,19 +10,14 @@ export const IMPORT_GROUPS = ["servers", "profiles", "clients", "registries", "s
 /** Key of one item list of an import preview. */
 export type ImportGroupKey = (typeof IMPORT_GROUPS)[number];
 
-/** One item list of an import preview with its items. */
-export type ImportGroup = {
-  /** Key of the list in the preview and in the configuration document. */
-  key: ImportGroupKey;
-  /** Items of the list: the created items, then the updated, then the unchanged ones. */
-  items: ConfigImportItem[];
-};
-
 /** Display rank of each import action: the changes first. */
 const ACTION_RANK: Record<ConfigImportItemAction, number> = { create: 0, update: 1, unchanged: 2 };
 
-/** Returns the non-empty item lists of a preview in display order, each with its changes first. */
-export function previewGroups(preview: ConfigImportPreview): ImportGroup[] {
+/**
+ * Returns the non-empty item lists of a preview in display order, each as its key and its items:
+ * the created items, then the updated, then the unchanged ones.
+ */
+export function previewGroups(preview: ConfigImportPreview) {
   return IMPORT_GROUPS.map((key) => ({
     key,
     items: (preview[key] ?? []).toSorted((a, b) => ACTION_RANK[a.action] - ACTION_RANK[b.action]),
