@@ -812,7 +812,7 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 ### Navigation
 
 - **Sidebar item:** 32px high, 8px corners, a 16px icon and Button text in Ink 2. Hover uses Inset Fill with Ink 1. The current page uses Selection Blue Soft with Selection Blue Text for the icon and the label.
-- **Brand row:** the 28px brand tile (Primary fill, 8px corners, a white diamond mark) and "Signalbox" in the Title style.
+- **Brand row:** the 28px brand tile (Primary fill, 8px corners, the white Junction mark: three tracks that join at one node and leave as one line) and "Signalbox" in the Title style. The favicon (`web/public/favicon.svg`) is the same tile and mark.
 - **Rail item:** a 40px square with the 16px icon. The label shows in a tooltip.
 - **Tabs:** text tabs 36px high and 12px apart. The selected tab uses Selection Blue Text and a 2px Selection Blue underline with round ends. A 6px Caution Amber or Stop Red dot after a label marks a tab whose content needs the admin.
 - **Back link:** a small ghost button with an `arrow-left` icon and the parent page name.
