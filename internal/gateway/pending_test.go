@@ -2,12 +2,14 @@
 // client of the one call that caused it as an MRTR round and the answer goes
 // back to the upstream (A9 with a legacy upstream); an ambiguous elicitation
 // is declined; an elicitation that the upstream withdraws frees its call
-// for the next one; a pending call expires after 10 min without a retry; a retry
+// for the next one, and the retry answer of the withdrawn round never
+// answers the next one; a pending call expires after 10 min without a retry; a retry
 // for an ended pending call or with a wrong answer type is -32602; a
 // downstream cancel ends the upstream call; completion/complete routes
 // prompt and template references to their upstream.
 // Defect: a lost or misrouted elicitation answer, an elicitation delivered
-// to another client's call, a withdrawn elicitation that blocks the next one, a pending call that never ends, a replayed state
+// to another client's call, a withdrawn elicitation that blocks the next one, an answer that
+// reaches another elicitation than the one its round showed, a pending call that never ends, a replayed state
 // that resumes a finished call, or a completion sent to the wrong server or
 // name.
 // No stronger test covers it: TestGateway_MRTR uses modern upstreams only,
@@ -17,6 +19,7 @@ package gateway
 import (
 	"context"
 	"reflect"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -343,5 +346,95 @@ func TestGateway_BridgeWithdrawnElicitation(t *testing.T) {
 	take().answer <- &mcp.ElicitResult{Action: "accept"}
 	if err := <-second; err != nil {
 		t.Fatalf("second BridgeElicitation() = %v, want an answer", err)
+	}
+}
+
+// TestGateway_BridgeStaleRetryAnswer checks that the retry answer of a round
+// whose elicitation the upstream withdrew does not answer the next
+// elicitation: the retry gets the next elicitation as a new round, and only
+// the answer to that round reaches the upstream.
+func TestGateway_BridgeStaleRetryAnswer(t *testing.T) {
+	// g holds only the pending registry that the bridge uses.
+	g := &Gateway{}
+	// fc describes the call and its retries.
+	fc := forwardCall{serverID: "s1", clientID: "c1", method: methodCallTool, name: "srv__ask", timeout: time.Minute}
+	// p holds one pending call that runs until the test ends it.
+	p := g.pending.start(context.Background(), fc, func(ctx context.Context) (any, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	t.Cleanup(p.cancel)
+	// result is one bridge outcome.
+	type result struct {
+		res *mcp.ElicitResult
+		err error
+	}
+	// bridge runs one elicitation in the background.
+	bridge := func(ctx context.Context, message string) chan result {
+		// out receives the bridge outcome.
+		out := make(chan result, 1)
+		go func() {
+			res, err := g.BridgeElicitation(ctx, "s1", &mcp.ElicitParams{Message: message})
+			out <- result{res, err}
+		}()
+		return out
+	}
+	// take waits for the call to receive an elicitation.
+	take := func() *elicitAsk {
+		select {
+		case ask := <-p.elicit:
+			return ask
+		case <-time.After(2 * time.Second):
+			t.Fatal("the pending call received no elicitation")
+			return nil
+		}
+	}
+	// answer builds the downstream retry responses for one value.
+	answer := func(value string) mcp.InputResponseMap {
+		return mcp.InputResponseMap{bridgedInputKey: &mcp.ElicitResult{Action: "accept", Content: map[string]any{"for": value}}}
+	}
+	// Round A goes to the client, then the upstream withdraws it and asks B.
+	withdrawCtx, withdraw := context.WithCancel(context.Background())
+	first := bridge(withdrawCtx, "A")
+	g.pending.detach(p, take())
+	withdraw()
+	if out := <-first; out.err != context.Canceled {
+		t.Fatalf("withdrawn BridgeElicitation() = %v, want context.Canceled", out.err)
+	}
+	second := bridge(context.Background(), "B")
+	// B must hold the call before the retry, or no answer could reach it.
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		g.pending.mu.Lock()
+		// claimed reports that B holds the call.
+		claimed := p.ask != nil && p.ask.params.Message == "B"
+		g.pending.mu.Unlock()
+		if claimed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("elicitation B did not claim the call")
+		}
+		runtime.Gosched()
+	}
+	// The retry answers A; B must not receive that answer.
+	if _, err := g.pending.resume(p.id, fc, answer("A")); err != nil {
+		t.Fatalf("resume(A) = %v", err)
+	}
+	// next holds the elicitation that the retry handler takes as its next round.
+	next := take()
+	if next.params.Message != "B" {
+		t.Fatalf("next round message = %q, want B", next.params.Message)
+	}
+	g.pending.detach(p, next)
+	if _, err := g.pending.resume(p.id, fc, answer("B")); err != nil {
+		t.Fatalf("resume(B) = %v", err)
+	}
+	select {
+	case out := <-second:
+		if out.err != nil || !reflect.DeepEqual(out.res.Content, map[string]any{"for": "B"}) {
+			t.Fatalf("BridgeElicitation(B) = %+v, %v; want the answer for B", out.res, out.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("BridgeElicitation(B) got no answer")
 	}
 }

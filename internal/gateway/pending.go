@@ -78,6 +78,10 @@ type pendingCall struct {
 	// ask is the elicitation that waits for a downstream answer, nil while
 	// the call waits on the upstream. The registry mutex guards it.
 	ask *elicitAsk
+	// handed is the elicitation of the round that the downstream client
+	// holds while the call is detached; its retry answers only that one. The
+	// registry mutex guards it.
+	handed *elicitAsk
 	// attached reports that a downstream handler waits on the call. The
 	// registry mutex guards it.
 	attached bool
@@ -210,7 +214,7 @@ func (g *Gateway) awaitPending(ctx context.Context, p *pendingCall, fc forwardCa
 			g.pending.end(p)
 			return forwardStep{}, err
 		}
-		g.pending.detach(p)
+		g.pending.detach(p, ask)
 		return forwardStep{requests: mcp.InputRequestMap{bridgedInputKey: ask.params}, state: sealed}, nil
 	case <-ctx.Done():
 		return cancelled()
@@ -295,7 +299,10 @@ func (r *pendingRegistry) start(ctx context.Context, fc forwardCall, call func(c
 }
 
 // resume attaches the downstream retry of one detached pending call and
-// hands its answer to the waiting elicitation. The call must exist, belong
+// hands its answer to the waiting elicitation, but only when that is still
+// the elicitation of the round. An answer to a round that the upstream
+// withdrew is dropped, so it never answers a later elicitation; the handler
+// then returns that later elicitation as the next round. The call must exist, belong
 // to the same client, server, method, and name, and wait for an answer.
 func (r *pendingRegistry) resume(id string, fc forwardCall, responses mcp.InputResponseMap) (*pendingCall, error) {
 	r.mu.Lock()
@@ -316,22 +323,25 @@ func (r *pendingRegistry) resume(id string, fc forwardCall, responses mcp.InputR
 		p.stopExpiry()
 		p.stopExpiry = nil
 	}
-	if p.ask != nil {
+	if p.ask != nil && p.ask == p.handed {
 		p.ask.answer <- answer
 		p.ask = nil
 	}
+	p.handed = nil
 	return p, nil
 }
 
-// detach marks one call as waiting for its downstream retry and starts the
-// expiry timer. A call that already left the registry stays ended.
-func (r *pendingRegistry) detach(p *pendingCall) {
+// detach marks one call as waiting for its downstream retry of the round
+// that carries ask, and starts the expiry timer. A call that already left
+// the registry stays ended.
+func (r *pendingRegistry) detach(p *pendingCall, ask *elicitAsk) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.calls[p.id] != p {
 		return
 	}
 	p.attached = false
+	p.handed = ask
 	// after starts the expiry timer.
 	after := r.afterFunc
 	if after == nil {
