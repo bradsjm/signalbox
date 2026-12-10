@@ -73,6 +73,16 @@ function EndpointCopy() {
   );
 }
 
+/** Returns one fact row of the runtime popover; `className` styles the value. */
+function fact(label: string, value: string, className: string) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className={cn("text-right", className)}>{value}</dd>
+    </>
+  );
+}
+
 /**
  * Gateway runtime chip and popover: Docker state on the chip (engine version from `xl`), and
  * version, protocol, uptime, and Docker details in the popover.
@@ -132,38 +142,17 @@ function RuntimeStatusPopover() {
           <PopoverTitle>Gateway runtime</PopoverTitle>
         </PopoverHeader>
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-xs">
-          {system.data ? (
-            <>
-              <dt className="text-muted-foreground">Version</dt>
-              <dd className="text-right font-mono tabular-nums">{system.data.version}</dd>
-            </>
-          ) : null}
-          <dt className="text-muted-foreground">Protocol</dt>
-          <dd className="text-right font-medium">{MCP_LABEL}</dd>
-          <dt className="text-muted-foreground">Uptime</dt>
-          <dd className="text-right tabular-nums">{uptime}</dd>
-          {docker.data ? (
-            <>
-              <dt className="text-muted-foreground">Docker mode</dt>
-              <dd className="text-right font-mono">{docker.data.mode}</dd>
-              {enabled ? (
-                <>
-                  <dt className="text-muted-foreground">Engine</dt>
-                  <dd
-                    className={
-                      docker.data.connected && docker.data.engineVersion
-                        ? "text-right font-mono"
-                        : "text-right"
-                    }
-                  >
-                    {docker.data.connected
-                      ? docker.data.engineVersion || "Connected"
-                      : "Not connected"}
-                  </dd>
-                </>
-              ) : null}
-            </>
-          ) : null}
+          {system.data ? fact("Version", system.data.version, "font-mono tabular-nums") : null}
+          {fact("Protocol", MCP_LABEL, "font-medium")}
+          {fact("Uptime", uptime, "tabular-nums")}
+          {docker.data ? fact("Docker mode", docker.data.mode, "font-mono") : null}
+          {docker.data && enabled
+            ? fact(
+                "Engine",
+                docker.data.connected ? docker.data.engineVersion || "Connected" : "Not connected",
+                docker.data.connected && docker.data.engineVersion ? "font-mono" : "",
+              )
+            : null}
         </dl>
       </PopoverContent>
     </Popover>

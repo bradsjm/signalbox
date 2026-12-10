@@ -310,8 +310,9 @@ export function CallDetailsSheet({
                 <EraBadge era={call.era} />
               </Fact>
               <Fact label="Server">
-                {/* A denied or unknown call has no server, so the row shows a hyphen and no link.
-                    The built-in Signalbox tools have no server page, so their name is plain text. */}
+                {/* A denied or unknown call has no server, so the row shows a hyphen and no
+                    link. The built-in Signalbox tools have no server page, so their name is plain
+                    text. */}
                 {call.serverId === SIGNALBOX_SERVER_ID ? (
                   serverName
                 ) : call.serverId ? (

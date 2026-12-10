@@ -9,6 +9,11 @@ export const SIGNALBOX_SERVER_ID = "signalbox";
 /** Display name of the built-in Signalbox tools wherever the UI shows a server name. */
 export const SIGNALBOX_SERVER_NAME = "Signalbox";
 
+/** Returns the name of each item by ID, for example of each client or profile. */
+export function namesById(items: { id: string; name: string }[]): Map<string, string> {
+  return new Map(items.map((item) => [item.id, item.name]));
+}
+
 /** Returns the display name of each server by ID, with the built-in Signalbox tools. */
 export function serverNames(servers: Server[]): Map<string, string> {
   return new Map([

@@ -414,15 +414,14 @@ export function ServersPage() {
           inBucket(server, stateFilter) &&
           (kindFilter === "all" || kindLabel(server.spec) === kindFilter) &&
           // The fields of the `list_servers` query: no URL path or query, which can hold a credential.
-          (needle === "" ||
-            [
-              server.displayName,
-              server.slug,
-              server.description,
-              server.spec.container?.image,
-              server.spec.package?.name,
-              URL.parse(server.spec.remote?.url ?? "")?.host,
-            ].some((field) => field?.toLowerCase().includes(needle))),
+          [
+            server.displayName,
+            server.slug,
+            server.description,
+            server.spec.container?.image,
+            server.spec.package?.name,
+            URL.parse(server.spec.remote?.url ?? "")?.host,
+          ].some((field) => field?.toLowerCase().includes(needle)),
       )
       .map((server) => ({
         ...server,

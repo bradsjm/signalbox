@@ -9,7 +9,7 @@ import { emptyText } from "@/components/search-field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentLabel } from "@/lib/agent";
 import { formatClock, formatDateTime, formatLatency } from "@/lib/format";
-import { serverNames as serverNamesOf } from "@/lib/server-names";
+import { namesById, serverNames as serverNamesOf } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
 import { CallDetailsSheet } from "./call-details-sheet";
 import { FeedBar } from "./feed-bar";
@@ -121,10 +121,7 @@ export function CallsFeed({
   const startText = (iso: string) =>
     filters.range === "1h" || filters.range === "24h" ? formatClock(iso) : formatDateTime(iso);
   /** Name of each client by ID. */
-  const clientNames = useMemo(
-    () => new Map(clients.map((client) => [client.id, client.name])),
-    [clients],
-  );
+  const clientNames = useMemo(() => namesById(clients), [clients]);
   /** Display name of each server by ID, with the built-in Signalbox tools. */
   const serverNames = useMemo(() => serverNamesOf(servers), [servers]);
   if (!query.data) {

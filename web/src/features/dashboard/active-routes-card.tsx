@@ -4,16 +4,11 @@ import type { Client, Server } from "@/api/gen/signalbox";
 import { TONE_CLASS } from "@/components/error-rate";
 import { Skeleton } from "@/components/ui/skeleton";
 import { errorRateTone } from "@/lib/format";
-import { serverNames as serverNamesOf } from "@/lib/server-names";
+import { namesById, serverNames as serverNamesOf } from "@/lib/server-names";
 import { useLive, useLiveStatus } from "@/live/live-store";
 
 /** Most routes that the card lists; the Topology page shows all of them. */
 const MAX_ROUTES = 8;
-
-/** Returns the text of a call count, for example "1 call" or "12 calls". */
-function callsText(calls: number): string {
-  return calls === 1 ? "1 call" : `${calls} calls`;
-}
 
 /** Props of `ActiveRoutesCard`. */
 type ActiveRoutesCardProps = {
@@ -50,10 +45,7 @@ export function ActiveRoutesCard({ clients, servers }: ActiveRoutesCardProps) {
     [edges],
   );
   /** Name of each client by ID. */
-  const clientNames = useMemo(
-    () => new Map(clients.map((client) => [client.id, client.name])),
-    [clients],
-  );
+  const clientNames = useMemo(() => namesById(clients), [clients]);
   /** Display name of each server by ID, with the built-in Signalbox tools. */
   const serverNames = useMemo(() => serverNamesOf(servers), [servers]);
 
@@ -115,7 +107,7 @@ export function ActiveRoutesCard({ clients, servers }: ActiveRoutesCardProps) {
                   data-testid={`edge-label-${edge.clientId}-${edge.serverId}`}
                   className="text-foreground"
                 >
-                  {callsText(edge.calls5m)}
+                  {edge.calls5m === 1 ? "1 call" : `${edge.calls5m} calls`}
                 </span>
                 {edge.errors5m > 0 ? (
                   <span

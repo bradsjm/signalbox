@@ -153,15 +153,10 @@ export function ProfilesPage() {
 
   /** Rows after the search, with client counts added. */
   const rows = useMemo<ProfileRow[]>(() => {
-    /** Lower-case search text. */
+    /** Lower-case search text; a line break joins the fields, so a match cannot span two. */
     const needle = search.trim().toLowerCase();
     return (profiles.data ?? [])
-      .filter(
-        (profile) =>
-          needle === "" ||
-          profile.name.toLowerCase().includes(needle) ||
-          profile.description.toLowerCase().includes(needle),
-      )
+      .filter((profile) => `${profile.name}\n${profile.description}`.toLowerCase().includes(needle))
       .map((profile) => ({ ...profile, clientCount: clientCounts.get(profile.id) ?? 0 }));
   }, [profiles.data, search, clientCounts]);
 

@@ -18,9 +18,6 @@ import { useLive } from "@/live/live-store";
 const CELL =
   "grid content-start gap-1 bg-card p-4 outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset";
 
-/** Classes of the large figure of a cell: the Metric style. */
-const FIGURE = "sb-metric";
-
 /** Props of `KpiCards`. */
 type KpiCardsProps = {
   /** Servers of the gateway. */
@@ -92,7 +89,7 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
         <Link to="/servers" className={CELL}>
           <span className="text-xs font-medium text-muted-foreground">Servers ready</span>
           <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className={`${FIGURE} text-foreground`}>{ready}</span>
+            <span className="sb-metric text-foreground">{ready}</span>
             <span className="text-xs text-muted-foreground">/ {enabled.length} enabled</span>
           </div>
           <span
@@ -109,7 +106,7 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
         <Link to="/clients" className={CELL}>
           <span className="text-xs font-medium text-muted-foreground">Active clients</span>
           <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className={`${FIGURE} text-foreground`}>{active}</span>
+            <span className="sb-metric text-foreground">{active}</span>
             <span className="text-xs text-muted-foreground">/ {clients.length} configured</span>
           </div>
           {presenceText ? (
@@ -120,7 +117,7 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
         <Link to="/activity" search={{ tab: "calls", range: window, type: "all" }} className={CELL}>
           <span className="text-xs font-medium text-muted-foreground">Throughput</span>
           <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className={`${FIGURE} text-foreground`}>{callsPerMinute}</span>
+            <span className="sb-metric text-foreground">{callsPerMinute}</span>
             <span className="text-xs text-muted-foreground">calls/min</span>
           </div>
           <Sparkline values={buckets} className="h-5.5" />
@@ -131,7 +128,7 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
           {summary.data ? (
             <>
               <div className="flex items-baseline gap-2 tabular-nums">
-                <ErrorRate calls={calls} errors={errors} className={FIGURE} />
+                <ErrorRate calls={calls} errors={errors} className="sb-metric" />
                 <span className="text-xs text-muted-foreground">
                   {calls === 0 ? "-" : formatLatency(totals?.p95Ms ?? 0)}
                 </span>
@@ -141,7 +138,7 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
               </span>
             </>
           ) : summary.isError ? (
-            <span className={`${FIGURE} text-muted-foreground`}>-</span>
+            <span className="sb-metric text-muted-foreground">-</span>
           ) : (
             <Skeleton className="h-7 w-24" />
           )}

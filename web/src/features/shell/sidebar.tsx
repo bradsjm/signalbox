@@ -50,15 +50,6 @@ const ITEMS: NavItem[] = [
   { label: "Settings", to: "/settings", icon: Settings },
 ];
 
-/** Reads the stored collapse state; a blocked storage counts as expanded. */
-function readCollapsed(): boolean {
-  try {
-    return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
-  } catch {
-    return false;
-  }
-}
-
 /** Returns the text that names an attention count, for tooltips and screen readers. */
 function attentionText(count: number): string {
   return `${count} ${count === 1 ? "server needs" : "servers need"} attention`;
@@ -154,8 +145,14 @@ function SidebarNav({ rail, onNavigate }: SidebarNavProps) {
  * to `xl` it is an icon rail; from `xl` it is the full sidebar with a stored collapse toggle.
  */
 export function Sidebar() {
-  /** True while the admin keeps the full sidebar collapsed to the rail. */
-  const [collapsed, setCollapsed] = useState(readCollapsed);
+  /** True while the full sidebar is collapsed to the rail; a blocked storage means expanded. */
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === "collapsed";
+    } catch {
+      return false;
+    }
+  });
   /** True while the viewport is wide enough for the full sidebar. */
   const wide = useMediaQuery(WIDE_QUERY);
   /** System information that holds the version. */

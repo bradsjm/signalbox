@@ -21,6 +21,7 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { agentLabel } from "@/lib/agent";
+import { namesById } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
 import {
   type ClientAction,
@@ -85,10 +86,7 @@ export function ClientsPage() {
     void navigate({ search: (prev) => ({ ...prev, add: open || undefined }), replace: !open });
 
   /** Profile names by ID. */
-  const profileNames = useMemo(
-    () => new Map((profiles.data ?? []).map((profile) => [profile.id, profile.name])),
-    [profiles.data],
-  );
+  const profileNames = useMemo(() => namesById(profiles.data ?? []), [profiles.data]);
   /** Call count of the last 24 hours by client ID; a client without calls has no entry. */
   const calls24h = useMemo(
     () => new Map((summary.data?.items ?? []).map((item) => [item.clientId, item.calls])),
@@ -267,15 +265,10 @@ export function ClientsPage() {
 
   /** Rows after the anonymous rule and the search, with live facts and call counts added. */
   const rows = useMemo<ClientRow[]>(() => {
-    /** Lower-case search text. */
+    /** Lower-case search text; a line break joins the fields, so a match cannot span two. */
     const needle = search.trim().toLowerCase();
     return visibleClients(clients.data ?? [], settings.data?.clientAuthMode)
-      .filter(
-        (client) =>
-          needle === "" ||
-          client.name.toLowerCase().includes(needle) ||
-          client.description.toLowerCase().includes(needle),
-      )
+      .filter((client) => `${client.name}\n${client.description}`.toLowerCase().includes(needle))
       .map((client) => {
         /** Live facts of the client; undefined until the gateway has seen a request. */
         const live = liveClients[client.id];

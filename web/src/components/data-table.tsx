@@ -27,17 +27,11 @@ import { cn } from "@/lib/utils";
 export type DataColumnMeta = {
   /** `end` right-aligns the header and cells, for numbers. */
   align?: "end";
-  /**
-   * Hides the column while the table is narrower than a full-width table at this viewport
-   * breakpoint, so a narrow table (a phone, or a grid beside an inspector) keeps the key columns.
-   */
+  /** Hides the column while the table is narrower than a full-width table at this breakpoint. */
   hideBelow?: "sm" | "md" | "lg" | "xl";
 };
 
-/**
- * Classes that hide a column below each table width; literal strings so Tailwind generates them.
- * Each width is the width of a full-width table at the viewport breakpoint of the same name.
- */
+/** Classes that hide a column below the table width of each breakpoint; literal for Tailwind. */
 const HIDE_BELOW: Record<NonNullable<DataColumnMeta["hideBelow"]>, string> = {
   sm: "hidden @min-[36rem]:table-cell",
   md: "hidden @min-[41rem]:table-cell",
@@ -45,10 +39,7 @@ const HIDE_BELOW: Record<NonNullable<DataColumnMeta["hideBelow"]>, string> = {
   xl: "hidden @min-[62rem]:table-cell",
 };
 
-/**
- * Returns the alignment and visibility classes of a column from its meta. The table wrapper must
- * be an `@container`, because the visibility classes query its width.
- */
+/** Returns the alignment and visibility classes of a column; its table must be an `@container`. */
 export function columnClass(meta: DataColumnMeta | undefined): string | undefined {
   if (!meta) {
     return undefined;

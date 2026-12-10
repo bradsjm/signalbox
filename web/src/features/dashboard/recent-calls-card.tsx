@@ -5,6 +5,7 @@ import { Outcome } from "@/components/outcome";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FeedBar } from "@/features/activity/feed-bar";
 import { formatClock } from "@/lib/format";
+import { namesById } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
 
 /** Number of calls that the panel lists. */
@@ -83,10 +84,7 @@ export function RecentCallsCard({ clients }: RecentCallsCardProps) {
     ? liveCalls.filter((call) => Date.parse(call.startedAt) > pausedAt).length
     : 0;
   /** Name of each client by ID. */
-  const names = useMemo(
-    () => new Map(clients.map((client) => [client.id, client.name])),
-    [clients],
-  );
+  const names = useMemo(() => namesById(clients), [clients]);
   return (
     <section
       aria-labelledby="recent-calls-heading"
