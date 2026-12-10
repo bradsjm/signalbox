@@ -2,7 +2,15 @@ import { useRouter } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnsiUp } from "ansi_up";
 import { Download, Pause, Play } from "lucide-react";
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ApiError, errorMessage } from "@/api/errors";
 import { ClearFilters, emptyText, SearchField } from "@/components/search-field";
 import { Button } from "@/components/ui/button";
@@ -279,6 +287,26 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
   /** Freezes the view on a copy of the lines, or returns it to the live lines. */
   const togglePause = () =>
     setFrozen((current) => (current === undefined ? [...lines] : undefined));
+  /** Returns a tool button: icon and text in the tab, the icon with a tooltip in the inspector. */
+  const toolButton = (label: string, icon: ReactNode, onClick: () => void, disabled = false) => (
+    <Tooltip disabled={!compact}>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="outline"
+            size={compact ? "icon-sm" : "sm"}
+            aria-label={compact ? `${label} logs` : undefined}
+            disabled={disabled}
+            onClick={onClick}
+          />
+        }
+      >
+        {icon}
+        {compact ? null : label}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
   /** Saves the received lines as a plain-text file. */
   const download = () => {
     /** Plain-text file of the received lines. */
@@ -326,39 +354,8 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
           </Label>
           {/* The inspector pane is narrow, so there the tool buttons show only their icons. */}
           <div className="ml-auto flex items-center gap-1.5">
-            <Tooltip disabled={!compact}>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size={compact ? "icon-sm" : "sm"}
-                    aria-label={compact ? `${pauseLabel} logs` : undefined}
-                    onClick={togglePause}
-                  />
-                }
-              >
-                {frozen === undefined ? <Pause /> : <Play />}
-                {compact ? null : pauseLabel}
-              </TooltipTrigger>
-              <TooltipContent>{pauseLabel}</TooltipContent>
-            </Tooltip>
-            <Tooltip disabled={!compact}>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size={compact ? "icon-sm" : "sm"}
-                    aria-label={compact ? "Download logs" : undefined}
-                    disabled={lines.length === 0}
-                    onClick={download}
-                  />
-                }
-              >
-                <Download />
-                {compact ? null : "Download"}
-              </TooltipTrigger>
-              <TooltipContent>Download</TooltipContent>
-            </Tooltip>
+            {toolButton(pauseLabel, frozen === undefined ? <Pause /> : <Play />, togglePause)}
+            {toolButton("Download", <Download />, download, lines.length === 0)}
           </div>
         </div>
       )}

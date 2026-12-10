@@ -41,12 +41,11 @@ function EndpointCopy() {
   }
   /** Full MCP endpoint URL of the gateway. */
   const endpoint = `${settings.data.publicURL.replace(/\/+$/, "")}/mcp`;
-  /** Shortened display URL without the protocol scheme. */
-  const display = endpoint.replace(/^https?:\/\//, "");
   return (
     <div className="hidden min-h-7 max-w-64 items-center gap-1 rounded-sm bg-muted py-0.5 pr-0.5 pl-2.5 lg:inline-flex">
       <code title={endpoint} className="truncate font-mono text-xs text-ink-2">
-        {display}
+        {/* The chip shows the URL without its scheme. */}
+        {endpoint.replace(/^https?:\/\//, "")}
       </code>
       <Button
         variant="ghost"

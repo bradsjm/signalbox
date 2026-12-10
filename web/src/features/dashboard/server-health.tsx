@@ -63,6 +63,8 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
    * and not on the statistics, so it does not appear and disappear with the samples.
    */
   const containers = enabled.some((server) => server.spec.kind !== "remote");
+  /** Classes of the p95 header and cells; it ends the row while the CPU and memory column hides. */
+  const p95Class = cn("hidden text-right sm:table-cell", containers ? "@max-[40rem]:pr-4" : "pr-4");
 
   return (
     <section aria-labelledby="server-health" className="sb-inset-group @container flex flex-col">
@@ -90,13 +92,7 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
               <TableHead scope="col" className="hidden text-right sm:table-cell">
                 Errors
               </TableHead>
-              <TableHead
-                scope="col"
-                className={cn(
-                  "hidden text-right sm:table-cell",
-                  containers ? "@max-[40rem]:pr-4" : "pr-4",
-                )}
-              >
+              <TableHead scope="col" className={p95Class}>
                 p95
               </TableHead>
               {containers ? (
@@ -151,12 +147,7 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
                   <TableCell className="hidden text-right sm:table-cell">
                     {loaded ? <ErrorRate calls={calls} errors={row?.errors ?? 0} /> : "-"}
                   </TableCell>
-                  <TableCell
-                    className={cn(
-                      "hidden text-right text-muted-foreground sm:table-cell",
-                      containers ? "@max-[40rem]:pr-4" : "pr-4",
-                    )}
-                  >
+                  <TableCell className={cn(p95Class, "text-muted-foreground")}>
                     {loaded && calls > 0 ? formatLatency(row?.p95Ms ?? 0) : "-"}
                   </TableCell>
                   {containers ? (

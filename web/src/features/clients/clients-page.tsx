@@ -1,6 +1,6 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Activity, KeyRound, Plus, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   type Client,
   useGetCallSummary,
@@ -75,6 +75,12 @@ export function ClientsPage() {
   const { add: creating, q } = route.useSearch();
   /** Search text; it starts from the URL and writes back to it, as on the Servers page. */
   const [search, setSearch] = useState(q ?? "");
+  // A search text change from outside replaces the typed text, as on the Servers page.
+  useEffect(() => {
+    if (document.activeElement?.getAttribute("type") !== "search") {
+      setSearch(q ?? "");
+    }
+  }, [q]);
   /** ID and token of the client just created, or undefined when the token dialog is closed. */
   const [created, setCreated] = useState<{ id: string; token: string }>();
   /** Client of the last row confirmation and its action; the client stays after close for the exit fade. */

@@ -52,6 +52,9 @@ const RECENT_KEY = "sb:palette:recent";
 /** Number of entries that the Recent group keeps. */
 const RECENT_LIMIT = 5;
 
+/** Extra search word of each server action: Start and Stop also match enable and disable. */
+const ACTION_WORDS = { Start: "enable", Stop: "disable", Restart: "" };
+
 /** Start of a word: a letter or digit after another character, or a capital after a small letter. */
 const WORD_START = /(?<![\p{L}\p{N}])[\p{L}\p{N}]|(?<=\p{Ll})\p{Lu}/gu;
 
@@ -278,7 +281,7 @@ function PaletteSearch({ onClose }: PaletteSearchProps) {
         id: `${verb.toLowerCase()}-${server.id}`,
         title: `${verb} ${server.displayName}`,
         group: "Actions" as const,
-        keywords: `${server.slug} server`,
+        keywords: `${server.slug} server ${ACTION_WORDS[verb]}`,
         icon,
         run: () => {
           toast(`${verb === "Stop" ? "Stopping" : `${verb}ing`} ${server.displayName}.`);

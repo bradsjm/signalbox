@@ -1,6 +1,6 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { FileText, PanelRight, Pencil, Play, Plus, RotateCw, Square, Trash2 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import {
   type CallSummaryItem,
@@ -200,6 +200,13 @@ export function ServersPage() {
    * field reads this state, because the URL updates a moment later and would drop typed characters.
    */
   const [query, setQuery] = useState(search.q ?? "");
+  // A search text change from outside, such as a sidebar link that drops `q`, replaces the typed
+  // text; while a search field has the focus, the URL only follows the typing.
+  useEffect(() => {
+    if (document.activeElement?.getAttribute("type") !== "search") {
+      setQuery(search.q ?? "");
+    }
+  }, [search.q]);
   /** Kind filter from the URL; `all` shows every kind. */
   const kindFilter = search.kind ?? "all";
   /** Server that the delete confirmation is open for. */

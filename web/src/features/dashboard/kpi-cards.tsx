@@ -67,10 +67,7 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
     .filter(Boolean)
     .join(", ");
   /** Calls of the last 60 seconds over all edges. */
-  const callsPerMinute = useMemo(
-    () => Object.values(edges).reduce((sum, edge) => sum + edge.calls60s, 0),
-    [edges],
-  );
+  const callsPerMinute = Object.values(edges).reduce((sum, edge) => sum + edge.calls60s, 0);
   /** Counts per bucket of the last hour. */
   const buckets = useMemo(
     () => (stats.data?.buckets ?? []).map((bucket) => bucket.calls),
