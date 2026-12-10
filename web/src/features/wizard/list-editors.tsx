@@ -155,7 +155,9 @@ function RowList<T>(props: RowListProps<T>) {
               update: (next) => onChange((list) => list.with(index, next)),
               paste: (pasted) => {
                 onChange((list) => list.toSpliced(index, 1, ...pasted));
-                setStatus(`Added ${pasted.length} ${noun.toLowerCase()}s.`);
+                setStatus(
+                  `Added ${pasted.length} ${noun.toLowerCase()}${pasted.length === 1 ? "" : "s"}.`,
+                );
                 focusLater(firstInput(index + pasted.length - 1));
               },
             })}

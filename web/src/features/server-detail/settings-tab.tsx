@@ -1,6 +1,6 @@
 import { useStore } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   getGetServerQueryKey,
@@ -68,6 +68,9 @@ export function SettingsTab({ server }: ServerTabProps) {
   const pristine = useStore(form.store, (state) => state.isDefaultValue);
   /** True while a save runs. */
   const saving = useStore(form.store, (state) => state.isSubmitting);
+
+  // Leaving the tab closes a running test stream, which stops the test on the server.
+  useEffect(() => test.abort, [test.abort]);
 
   /** Validates the fields, starts a test of their current values, and shows its result. */
   const runTest = () => {
