@@ -9,21 +9,11 @@ import {
   useListRegistryCredentials,
   useUpdateRegistryCredential,
 } from "@/api/gen/signalbox";
-import { reportFailure } from "@/api/submit-error";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { RelativeTime } from "@/components/relative-time";
 import { RowActionsMenu } from "@/components/row-actions-menu";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -177,33 +167,17 @@ export function RegistriesSection() {
         />
       ) : null}
       {dialog?.kind === "delete" ? (
-        <AlertDialog open onOpenChange={(open) => !open && close()}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                Delete the credential for {dialog.credential.registry}?
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                Image pulls from {dialog.credential.registry} run without authentication.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={async () => {
-                  try {
-                    await remove.mutateAsync({ id: dialog.credential.id });
-                    await refresh();
-                  } catch (error) {
-                    reportFailure(error, "Delete");
-                  }
-                }}
-              >
-                Delete credential
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && close()}
+          title={`Delete the credential for ${dialog.credential.registry}?`}
+          description={`Image pulls from ${dialog.credential.registry} run without authentication.`}
+          confirmLabel="Delete credential"
+          onConfirm={async () => {
+            await remove.mutateAsync({ id: dialog.credential.id });
+            await refresh();
+          }}
+        />
       ) : null}
     </section>
   );

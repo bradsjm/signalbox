@@ -14,21 +14,11 @@ import {
   useUpdateSecretValue,
 } from "@/api/gen/signalbox";
 import { CreateSecretBody, RenameSecretBody, UpdateSecretValueBody } from "@/api/gen/signalbox.zod";
-import { reportFailure } from "@/api/submit-error";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { RelativeTime } from "@/components/relative-time";
 import { RowActionsMenu } from "@/components/row-actions-menu";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -39,7 +29,7 @@ type Dialog =
   | { kind: "new" }
   | { kind: "value"; secret: Secret }
   | { kind: "rename"; secret: Secret }
-  | { kind: "delete"; secret: Secret };
+  | { kind: "delete"; secret: SecretRow };
 
 /** Grid row: the secret with the servers that use it, resolved from their slugs. */
 type SecretRow = Secret & {
@@ -159,10 +149,9 @@ export function SecretsTab() {
               Rename
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            {/* The API refuses to delete a secret that a server or a registry credential uses; the Used by column names them. */}
+            {/* A secret in use opens the dialog too, which states why the API refuses the delete. */}
             <DropdownMenuItem
               variant="destructive"
-              disabled={row.original.useCount > 0}
               onSelect={() => setDialog({ kind: "delete", secret: row.original })}
             >
               <Trash2 aria-hidden="true" />
@@ -237,29 +226,25 @@ export function SecretsTab() {
         />
       ) : null}
       {dialog?.kind === "delete" ? (
-        <AlertDialog open onOpenChange={(open) => !open && close()}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete secret {dialog.secret.name}?</AlertDialogTitle>
-              <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={async () => {
-                  try {
-                    await remove.mutateAsync({ id: dialog.secret.id });
-                    await refresh();
-                  } catch (error) {
-                    reportFailure(error, "Delete");
-                  }
-                }}
-              >
-                Delete secret
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && close()}
+          title={`Delete secret ${dialog.secret.name}?`}
+          description="This cannot be undone."
+          confirmLabel="Delete secret"
+          blockedReason={
+            dialog.secret.useCount > 0
+              ? `${new Intl.ListFormat("en").format([
+                  ...dialog.secret.users.map(({ slug, server }) => server?.displayName ?? slug),
+                  ...(dialog.secret.usedByRegistries ?? []),
+                ])} ${dialog.secret.useCount === 1 ? "uses" : "use"} this secret. Select another secret there first.`
+              : undefined
+          }
+          onConfirm={async () => {
+            await remove.mutateAsync({ id: dialog.secret.id });
+            await refresh();
+          }}
+        />
       ) : null}
     </div>
   );

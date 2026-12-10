@@ -38,7 +38,10 @@ function DropdownMenuContent({
   );
 }
 
-/** Interactive menu item supporting both Base UI `onClick` and Radix-style `onSelect`. */
+/**
+ * Interactive menu item supporting both Base UI `onClick` and Radix-style `onSelect`. A disabled
+ * item uses Ink 4, also in the destructive variant.
+ */
 function DropdownMenuItem({
   className,
   inset,
@@ -63,7 +66,7 @@ function DropdownMenuItem({
         }
       }}
       className={cn(
-        "group/dropdown-menu-item relative flex min-h-8 cursor-default items-center gap-2 rounded-xs px-2.5 py-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-inset:pl-8 data-[variant=destructive]:text-destructive data-[variant=destructive]:data-highlighted:bg-destructive-soft data-[variant=destructive]:data-highlighted:text-destructive data-disabled:pointer-events-none data-disabled:text-ink-4 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:*:[svg]:text-destructive",
+        "group/dropdown-menu-item relative flex min-h-8 cursor-default items-center gap-2 rounded-xs px-2.5 py-1.5 text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-inset:pl-8 data-[variant=destructive]:not-data-disabled:text-destructive data-[variant=destructive]:data-highlighted:bg-destructive-soft data-[variant=destructive]:data-highlighted:text-destructive data-disabled:pointer-events-none data-disabled:text-ink-4 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground data-[variant=destructive]:not-data-disabled:*:[svg]:text-destructive",
         className,
       )}
       {...props}

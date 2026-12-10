@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
 import {
   type Client,
@@ -7,17 +6,7 @@ import {
   type Profile,
   useDeleteProfile,
 } from "@/api/gen/signalbox";
-import { reportFailure } from "@/api/submit-error";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 
 /** Props of `DeleteProfileDialog`. */
 type DeleteProfileDialogProps = {
@@ -35,7 +24,8 @@ type DeleteProfileDialogProps = {
 
 /**
  * Delete confirmation of a profile. The API refuses to delete a profile that a client uses, so
- * for such a profile the dialog names the number of clients and disables Delete.
+ * for such a profile the dialog names the number of clients and blocks Delete. A client that
+ * moves to the profile after the dialog opened makes the delete fail inside the dialog.
  */
 export function DeleteProfileDialog({
   profile,
@@ -51,42 +41,29 @@ export function DeleteProfileDialog({
   /** Number of clients that use the profile, including the anonymous client that the API counts too. */
   const used = profile ? clients.filter((client) => client.profileId === profile.id).length : 0;
   return (
-    <AlertDialog open={open && profile !== undefined} onOpenChange={(next) => !next && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete profile {profile?.name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {used > 0
-              ? `${used} ${used === 1 ? "client uses" : "clients use"} this profile. Move ${used === 1 ? "it" : "them"} to another profile first.`
-              : "This cannot be undone."}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={used > 0}
-            onClick={async () => {
-              if (!profile) {
-                return;
-              }
-              try {
-                await remove.mutateAsync({ id: profile.id });
-                await queryClient.invalidateQueries({ queryKey: getListProfilesQueryKey() });
-                onDeleted?.();
-              } catch (error) {
-                if (error instanceof ApiError && error.status === 409) {
-                  // A client moved to the profile after the dialog opened.
-                  toast.error("A client uses this profile. Move it to another profile first.");
-                } else {
-                  reportFailure(error, `Deleting ${profile.name}`);
-                }
-              }
-            }}
-          >
-            Delete profile
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDialog
+      open={open && profile !== undefined}
+      onOpenChange={(next) => !next && onClose()}
+      title={`Delete profile ${profile?.name}?`}
+      description="This cannot be undone."
+      confirmLabel="Delete profile"
+      blockedReason={
+        used > 0
+          ? `${used} ${used === 1 ? "client uses" : "clients use"} this profile. Move ${used === 1 ? "it" : "them"} to another profile first.`
+          : undefined
+      }
+      onConfirm={async () => {
+        if (profile) {
+          await remove.mutateAsync({ id: profile.id }).catch((error) => {
+            // A client moved to the profile after the dialog opened.
+            throw error instanceof ApiError && error.status === 409
+              ? new Error("A client uses this profile. Move it to another profile first.")
+              : error;
+          });
+          await queryClient.invalidateQueries({ queryKey: getListProfilesQueryKey() });
+          onDeleted?.();
+        }
+      }}
+    />
   );
 }

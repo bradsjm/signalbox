@@ -8,16 +8,7 @@ import {
   useRotateClientToken,
 } from "@/api/gen/signalbox";
 import { reportFailure } from "@/api/submit-error";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Chip } from "@/components/ui/badge";
 import { returnFocusOf } from "@/lib/return-focus";
 import { TokenDialog } from "./token-dialog";
@@ -39,10 +30,11 @@ export function hasNoToken(client: Client): boolean {
 /** Result of `useIssueToken`. */
 type IssueToken = {
   /**
-   * Creates a new token for the client with `rotate-client-token` and opens the token dialog. A
-   * failure shows a toast; `verb` names the action in it, for example "Creating the token".
+   * Creates a new token for the client with `rotate-client-token` and opens the token dialog. With
+   * `verb`, a failure shows a toast that names the action, for example "Creating the token";
+   * without it, the promise rejects, so a confirmation can show the failure.
    */
-  issue: (client: Client, verb: string) => Promise<void>;
+  issue: (client: Client, verb?: string) => Promise<void>;
   /** ID of the client whose token request runs now, or undefined. */
   pendingId: string | undefined;
   /** One-time token dialog after a success, or null; render it once. */
@@ -68,7 +60,7 @@ export function useIssueToken(): IssueToken {
   }>();
   /** Stable issue function, so memoized grid cells can call it. */
   const issue = useCallback(
-    async (client: Client, verb: string) => {
+    async (client: Client, verb?: string) => {
       /** Focus target on close, recorded before the pending state or the refresh re-renders the control. */
       const finalFocus = returnFocusOf(document.activeElement);
       try {
@@ -81,6 +73,9 @@ export function useIssueToken(): IssueToken {
         ]);
         setIssued({ clientId: client.id, token: result.token, finalFocus });
       } catch (error) {
+        if (verb === undefined) {
+          throw error;
+        }
         reportFailure(error, verb);
       }
     },
@@ -130,62 +125,29 @@ export function ClientActionDialogs({
   const remove = useDeleteClient();
   return (
     <>
-      <AlertDialog
+      <ConfirmDialog
         open={client !== undefined && action === "rotate"}
         onOpenChange={(open) => !open && onClose()}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Rotate token of {client?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The current token stops working immediately.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={async () => {
-                if (client) {
-                  await tokens.issue(client, "Rotating the token");
-                }
-              }}
-            >
-              Rotate token
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog
+        title={`Rotate token of ${client?.name}?`}
+        description="The current token stops working immediately."
+        confirmLabel="Rotate token"
+        onConfirm={() => (client ? tokens.issue(client) : undefined)}
+      />
+      <ConfirmDialog
         open={client !== undefined && action === "delete"}
         onOpenChange={(open) => !open && onClose()}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete client {client?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>Its token stops working immediately.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={async () => {
-                if (!client) {
-                  return;
-                }
-                try {
-                  await remove.mutateAsync({ id: client.id });
-                  await queryClient.invalidateQueries({ queryKey: getListClientsQueryKey() });
-                  await onDeleted?.();
-                  queryClient.removeQueries({ queryKey: getGetClientQueryKey(client.id) });
-                } catch (error) {
-                  reportFailure(error, `Deleting ${client.name}`);
-                }
-              }}
-            >
-              Delete client
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={`Delete client ${client?.name}?`}
+        description="Its token stops working immediately."
+        confirmLabel="Delete client"
+        onConfirm={async () => {
+          if (client) {
+            await remove.mutateAsync({ id: client.id });
+            await queryClient.invalidateQueries({ queryKey: getListClientsQueryKey() });
+            await onDeleted?.();
+            queryClient.removeQueries({ queryKey: getGetClientQueryKey(client.id) });
+          }
+        }}
+      />
       {tokens.dialog}
     </>
   );

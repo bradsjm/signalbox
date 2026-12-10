@@ -1,25 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, XCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import {
   getGetDockerStatusQueryKey,
   useGetDockerStatus,
   usePruneDockerOrphans,
 } from "@/api/gen/signalbox";
-import { reportFailure } from "@/api/submit-error";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoadError } from "@/components/load-error";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { InsetFacts } from "./inset-rows";
@@ -40,6 +29,8 @@ export function DockerTab() {
   const docker = useGetDockerStatus();
   /** Mutation that removes orphaned containers, networks, and cache volumes. */
   const prune = usePruneDockerOrphans();
+  /** True while the cleanup confirmation is open. */
+  const [confirming, setConfirming] = useState(false);
   if (!docker.data) {
     return docker.isError ? (
       <LoadError queries={[docker]} className="max-w-2xl" />
@@ -91,47 +82,29 @@ export function DockerTab() {
             Stopped Signalbox containers, empty networks, and cache volumes of deleted servers.
           </p>
         </div>
-        <AlertDialog>
-          <AlertDialogTrigger
-            render={
-              <Button
-                variant="outline"
-                aria-label="Remove orphaned containers"
-                disabled={!docker.data.connected}
-              />
-            }
-          >
-            Remove
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Remove orphaned containers?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Stopped Signalbox containers, empty networks, and cache volumes of deleted servers
-                are removed.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={async () => {
-                  try {
-                    /** Counts of the removed objects. */
-                    const removed = await prune.mutateAsync();
-                    toast.success(
-                      `Removed ${removed.containers} containers, ${removed.networks} networks, and ${removed.volumes} volumes.`,
-                    );
-                    await queryClient.invalidateQueries({ queryKey: getGetDockerStatusQueryKey() });
-                  } catch (error) {
-                    reportFailure(error, "Cleanup");
-                  }
-                }}
-              >
-                Remove
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <Button
+          variant="outline"
+          aria-label="Remove orphaned containers"
+          disabled={!docker.data.connected}
+          onClick={() => setConfirming(true)}
+        >
+          Remove
+        </Button>
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title="Remove orphaned containers?"
+          description="Stopped Signalbox containers, empty networks, and cache volumes of deleted servers are removed."
+          confirmLabel="Remove"
+          onConfirm={async () => {
+            /** Counts of the removed objects. */
+            const removed = await prune.mutateAsync();
+            toast.success(
+              `Removed ${removed.containers} containers, ${removed.networks} networks, and ${removed.volumes} volumes.`,
+            );
+            await queryClient.invalidateQueries({ queryKey: getGetDockerStatusQueryKey() });
+          }}
+        />
       </div>
       <RegistriesSection />
     </div>
