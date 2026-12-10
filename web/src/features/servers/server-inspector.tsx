@@ -15,6 +15,7 @@ import {
   type GetServerCapabilitiesQueryResult,
   getGetServerCapabilitiesQueryKey,
   getListServersQueryKey,
+  getUpdateToolSettingsMutationKey,
   type Server,
   useGetServerCapabilities,
   useUpdateToolSettings,
@@ -148,8 +149,11 @@ function ToolList({ server }: ToolListProps) {
                 reportFailure(error, `Saving ${tool.name}`);
               }
               setSaving((names) => new Set([...names].filter((name) => name !== tool.name)));
+              /** True while another tool save runs; a refetch now would return its old flag. */
+              const othersSave =
+                queryClient.isMutating({ mutationKey: getUpdateToolSettingsMutationKey() }) > 0;
               await Promise.all([
-                queryClient.invalidateQueries({ queryKey: key }),
+                othersSave ? undefined : queryClient.invalidateQueries({ queryKey: key }),
                 // The grid shows the enabled tool count of each server.
                 queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
                 queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] }),

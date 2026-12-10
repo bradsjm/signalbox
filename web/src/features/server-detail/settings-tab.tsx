@@ -62,7 +62,10 @@ export function SettingsTab({ server }: ServerTabProps) {
   const testSection = useRef<HTMLElement>(null);
   /** JSON of the last test request; the result hides when the fields no longer match it. */
   const [testedBody, setTestedBody] = useState("");
-  /** True while "Save and restart" runs, so only that button is busy. */
+  /**
+   * True while "Save and restart" runs, so that button shows the busy state. `FormActionBar` also
+   * marks Save busy during every submit.
+   */
   const [restarting, setRestarting] = useState(false);
   /** True while the form has no unsaved changes. */
   const pristine = useStore(form.store, (state) => state.isDefaultValue);
