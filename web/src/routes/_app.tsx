@@ -1,5 +1,5 @@
-import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute, Outlet, redirect, useRouterState } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { getSetupStatus, me } from "@/api/gen/signalbox";
 import { CommandPalette } from "@/features/shell/command-palette";
@@ -35,17 +35,45 @@ export const Route = createFileRoute("/_app")({
 /**
  * Shell with the live stream, sidebar, top bar, command palette, and page canvas. Below `md` the
  * sidebar moves into a sheet that the top bar opens; the page column never scrolls sideways.
+ * A change of the page path moves the focus to the page canvas, so a screen reader announces the
+ * new page.
  */
 function AppLayout() {
   /** True while the global command palette is open. */
   const [commandOpen, setCommandOpen] = useState(false);
+  /** Page canvas that takes the focus after a page change. */
+  const main = useRef<HTMLElement>(null);
+  /** Path of the shown page; undefined until the router resolves the first page. */
+  const pathname = useRouterState({ select: (state) => state.resolvedLocation?.pathname });
+  /** Path at the last focus decision, so the first page and search-only changes keep the focus. */
+  const shownPath = useRef(pathname);
+
+  // A dialog, a sheet, or the command palette that holds the focus also owns where it goes next.
+  useEffect(() => {
+    /** Path before this change. */
+    const previous = shownPath.current;
+    shownPath.current = pathname;
+    if (previous === undefined || previous === pathname) {
+      return;
+    }
+    if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) {
+      return;
+    }
+    main.current?.focus({ preventScroll: true });
+  }, [pathname]);
+
   return (
     <div className="flex min-h-svh bg-background">
       <LiveProvider />
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onOpenCommand={() => setCommandOpen(true)} />
-        <main className="mx-auto w-full max-w-[90rem] min-w-0 flex-1 p-4 sm:p-6">
+        <main
+          ref={main}
+          id="main"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[90rem] min-w-0 flex-1 p-4 outline-none sm:p-6"
+        >
           <Outlet />
         </main>
       </div>
