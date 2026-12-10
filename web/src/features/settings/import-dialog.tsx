@@ -116,8 +116,8 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
   const queryClient = useQueryClient();
   /** Mutation that checks a document. */
   const preview = usePreviewConfigImport();
-  /** Mutation that merges a document. */
-  const apply = useApplyConfigImport();
+  /** Mutation that merges a document; gcTime 0 drops its variables, which hold secret values, when the dialog closes. */
+  const apply = useApplyConfigImport({ mutation: { gcTime: 0 } });
   /** Hidden file input that the Choose file button opens. */
   const inputRef = useRef<HTMLInputElement>(null);
   /** Number of the latest check; an answer to an older check is dropped. */
@@ -132,7 +132,7 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
   const [result, setResult] = useState<ConfigImportPreview>();
   /** Validation errors of the check; any error blocks the import. */
   const [checkErrors, setCheckErrors] = useState<ConfigImportError[]>([]);
-  /** Validation errors of a rejected import; a changed secret value clears them. */
+  /** Validation errors of a rejected import; a changed secret value clears its own error. */
   const [applyErrors, setApplyErrors] = useState<ConfigImportError[]>([]);
   /** Typed values of the missing secrets, by secret name. */
   const [values, setValues] = useState<Record<string, string>>({});
@@ -204,10 +204,11 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
 
   /** Names of the secrets that the import creates; each needs a value. */
   const missing = result?.missingSecrets ?? [];
-  /** True when the preview has no errors and every missing secret has a value. */
+  /** True when the preview and the last import have no errors and every missing secret has a value. */
   const ready =
     result !== undefined &&
     checkErrors.length === 0 &&
+    applyErrors.length === 0 &&
     missing.every((name) => (values[name] ?? "") !== "") &&
     !checking;
 
@@ -390,7 +391,10 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
                       onChange={(event) => {
                         /** Typed value. */
                         const value = event.target.value;
-                        setApplyErrors([]);
+                        // Only the error of this secret value is out of date now.
+                        setApplyErrors((current) =>
+                          current.filter((e) => e.location !== `body.secretValues.${name}`),
+                        );
                         setValues((current) => ({ ...current, [name]: value }));
                       }}
                     />
@@ -457,7 +461,13 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" data-testid="apply-import" disabled={!ready || apply.isPending}>
+            {/* aria-disabled keeps the focus on the button while a 409 checks the file again; disabled would drop it. */}
+            <Button
+              type="submit"
+              data-testid="apply-import"
+              aria-disabled={!ready || apply.isPending}
+              className="aria-disabled:cursor-default aria-disabled:opacity-50"
+            >
               {apply.isPending ? (
                 <Loader className="motion-safe:animate-spin" aria-hidden="true" />
               ) : null}
