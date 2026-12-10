@@ -33,6 +33,7 @@ import (
 	"signalbox/internal/policy"
 	"signalbox/internal/store"
 	"signalbox/internal/telemetry"
+	"signalbox/internal/tracing"
 	"signalbox/internal/upstream"
 	"signalbox/web"
 )
@@ -117,7 +118,7 @@ func setupLogger(level string) {
 	default:
 		lv = slog.LevelInfo
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: lv})))
+	slog.SetDefault(slog.New(tracing.NewLogHandler(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: lv}))))
 }
 
 // main runs the selected subcommand and exits non-zero on failure.
@@ -215,6 +216,26 @@ func runServe() error {
 	}
 	defer st.Close()
 	slog.Info("store opened", "install_id", st.InstallID())
+	// stopTracing flushes and stops the OpenTelemetry trace export; traced
+	// reports that the environment turned it on.
+	stopTracing, traced, err := tracing.Setup(ctx, version, st.InstallID())
+	if err != nil {
+		return err
+	}
+	if traced {
+		slog.Info("opentelemetry trace export on")
+	}
+	// The defer registers right after the store close, so it runs after the
+	// gateway, upstream, and telemetry teardown and exports their last spans.
+	defer func() {
+		// flushCtx bounds the final span export to 5 s.
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer flushCancel()
+		// flushErr reports spans that the exporter could not send.
+		if flushErr := stopTracing(flushCtx); flushErr != nil {
+			slog.Warn("opentelemetry shutdown", "error", flushErr)
+		}
+	}()
 	// gwRef holds the gateway once it exists; the telemetry loops read it
 	// from their own goroutines, so a plain variable would race.
 	var gwRef atomic.Pointer[gateway.Gateway]

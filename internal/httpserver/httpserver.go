@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // Config holds the static HTTP server settings.
@@ -67,7 +69,40 @@ func New(cfg Config, deps Deps) http.Handler {
 	allowed := allowedHosts(cfg.PublicURL)
 	// handler chains the Host check inside cross-origin protection.
 	handler := hostCheck(mux, deps, allowed)
-	return http.NewCrossOriginProtection().Handler(handler)
+	// The trace wrapper sits outside the checks, so a refused request gets a
+	// span with its 403 too. It is a no-op while tracing is off.
+	return otelhttp.NewHandler(http.NewCrossOriginProtection().Handler(handler), "http",
+		otelhttp.WithFilter(traced),
+		otelhttp.WithSpanNameFormatter(spanName),
+	)
+}
+
+// traced reports whether a request gets an HTTP server span: MCP posts and
+// deletes and admin API requests. Health checks, metrics, UI files, MCP
+// listen streams, and the long-lived admin SSE streams get none.
+func traced(r *http.Request) bool {
+	// path holds the request path without the query.
+	path := r.URL.Path
+	switch {
+	case path == "/mcp":
+		return r.Method != http.MethodGet
+	case strings.HasPrefix(path, "/api/"):
+		return r.Method != http.MethodGet || (path != "/api/v1/live" && !strings.HasSuffix(path, "/logs"))
+	default:
+		return false
+	}
+}
+
+// spanName names an HTTP server span by its mux route, for example
+// "GET /api/v1/servers/{id}", or by the method alone before routing.
+func spanName(_ string, r *http.Request) string {
+	if r.Pattern == "" {
+		return r.Method
+	}
+	if strings.HasPrefix(r.Pattern, r.Method+" ") {
+		return r.Pattern
+	}
+	return r.Method + " " + r.Pattern
 }
 
 // allowedHosts returns the lower-cased host name of the public URL.

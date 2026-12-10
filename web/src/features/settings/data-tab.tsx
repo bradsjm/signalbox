@@ -125,7 +125,7 @@ function DataForm({ settings }: SettingsFormProps) {
               field={field}
               id="data-payload-capture"
               label="Payload capture"
-              hint="Stores tool arguments and results in the database. Profiles with Signalbox tools can read them."
+              hint="Stores tool arguments and results in the database and in exported traces. Profiles with Signalbox tools can read them."
               data-testid="payload-capture"
             />
           )}

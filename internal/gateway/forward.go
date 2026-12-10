@@ -18,8 +18,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/yosida95/uritemplate/v3"
+	"go.opentelemetry.io/otel/trace"
 
 	"signalbox/internal/policy"
+	"signalbox/internal/tracing"
 	"signalbox/internal/upstream"
 )
 
@@ -33,9 +35,22 @@ import (
 // cannot drop the record or log a level-down call as a protocol error.
 func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
-		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, callErr error) {
 			// clientID holds the authenticated downstream client.
 			clientID := requestClient(req)
+			// span covers the whole request; the handlers add the call outcome
+			// through emit, and a returned error marks it failed here.
+			ctx, span := g.startServerSpan(ctx, profileID, method, req, clientID)
+			// fixedStatus reports that a Signalbox, denied, or unknown call event
+			// set the span status with its fixed text and outcome class. The
+			// returned error must not replace them: its text can quote argument values.
+			fixedStatus := false
+			defer func() {
+				if callErr != nil && !fixedStatus {
+					tracing.SetError(span, callErr)
+				}
+				span.End()
+			}()
 			// sess holds the server session of the request: a legacy session,
 			// or the per-request session of a modern stateless request.
 			sess, _ := req.GetSession().(*mcp.ServerSession)
@@ -75,10 +90,11 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 			// started marks the request arrival for a Signalbox call record.
 			started := time.Now()
 			// res holds the handler result; callErr holds the SDK lookup or handler error.
-			res, callErr := next(ctx, method, req)
+			res, callErr = next(ctx, method, req)
 			// lateSystem reports a denied Signalbox name whose handler ran,
 			// because a SyncAll installed the tool before the SDK lookup.
 			lateSystem := outcome == OutcomeDenied && owner == signalboxServerID && callErr == nil
+			fixedStatus = system != "" || lateSystem || (callErr != nil && (outcome == OutcomeDenied || outcome == OutcomeUnknown))
 			switch {
 			case system != "" && callErr != nil && !g.viewHasSystemTool(profileID, system):
 				// A SyncAll removed the tool before the SDK lookup: the call
@@ -114,7 +130,7 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 				if owner == signalboxServerID {
 					errText = systemDeniedText
 				}
-				g.emit(CallEvent{
+				g.emit(ctx, CallEvent{
 					Started: time.Now(), ClientID: clientID, AgentName: agentName,
 					AgentVersion: agentVersion, Era: era, ServerID: owner,
 					Kind: kind, Name: name, Outcome: outcome, Error: errText,
@@ -165,12 +181,12 @@ func (g *Gateway) recordSystemCall(ctx context.Context, req mcp.Request, clientI
 	era, agentName, agentVersion, _ := requestFacts(req)
 	// duration holds the handler wall time.
 	duration := time.Since(started)
-	g.emit(CallEvent{
+	g.emit(ctx, CallEvent{
 		Started: started, Duration: duration, ClientID: clientID, AgentName: agentName,
 		AgentVersion: agentVersion, Era: era, ServerID: signalboxServerID,
 		Kind: KindTool, Name: name, Outcome: outcome, Error: errText,
 	})
-	slog.Info("signalbox tool call", "client", clientID, "tool", name,
+	slog.InfoContext(ctx, "signalbox tool call", "client", clientID, "tool", name,
 		"duration_ms", duration.Milliseconds(), "outcome", outcome)
 }
 
@@ -590,7 +606,7 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string, pr
 		}
 		// report emits one call event for this attempt.
 		report := func(outcome, errText string) {
-			g.emit(CallEvent{
+			g.emit(ctx, CallEvent{
 				Started: start, Duration: time.Since(start), ClientID: clientID,
 				AgentName: agentName, AgentVersion: agentVersion, Era: era,
 				ServerID: serverID, Kind: KindTool, Name: exposedName,
@@ -726,7 +742,7 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 		}
 		// report emits one call event for this attempt.
 		report := func(outcome, errText string) {
-			g.emit(CallEvent{
+			g.emit(ctx, CallEvent{
 				Started: start, Duration: time.Since(start), ClientID: clientID,
 				AgentName: agentName, AgentVersion: agentVersion, Era: era,
 				ServerID: serverID, Kind: KindPrompt, Name: exposedName,
@@ -840,7 +856,7 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 		}
 		// report emits one call event for this attempt.
 		report := func(outcome, errText string) {
-			g.emit(CallEvent{
+			g.emit(ctx, CallEvent{
 				Started: start, Duration: time.Since(start), ClientID: clientID,
 				AgentName: agentName, AgentVersion: agentVersion, Era: era,
 				ServerID: serverID, Kind: KindResource, Name: uri,
@@ -1186,7 +1202,8 @@ func toolText(res *mcp.CallToolResult) string {
 }
 
 // forwardMeta builds the upstream request _meta: the trace keys pass through
-// unchanged, and modern upstreams get the downstream client capabilities so
+// unchanged (while tracing is on, the upstream client span replaces them
+// with its own context in the same trace), and modern upstreams get the downstream client capabilities so
 // they send only input requests the client can answer.
 func (g *Gateway) forwardMeta(downMeta map[string]any, caps *mcp.ClientCapabilities, modern bool) mcp.Meta {
 	// meta holds the upstream request metadata.
@@ -1285,8 +1302,10 @@ func (g *Gateway) OnUpstreamProgress(ctx context.Context, serverID string, req *
 	})
 }
 
-// emit sends one call event to the sink, if any.
-func (g *Gateway) emit(ev CallEvent) {
+// emit adds one call event to the request span in ctx and sends it to the
+// sink, if any.
+func (g *Gateway) emit(ctx context.Context, ev CallEvent) {
+	g.annotateSpan(trace.SpanFromContext(ctx), ev)
 	if g.onCall != nil {
 		g.onCall(ev)
 	}

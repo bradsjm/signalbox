@@ -20,9 +20,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"signalbox/internal/docker"
 	"signalbox/internal/store"
 	"signalbox/internal/store/db"
+	"signalbox/internal/tracing"
 )
 
 // Server states from TDS section 5.3.3. Ready carries a Healthy bool.
@@ -1485,10 +1489,17 @@ func (m *Manager) runRefreshFlight(id string) {
 		}
 		// ctx bounds one fetch to the Ready service and 60 s.
 		ctx, cancel := context.WithTimeout(readyCtx, 60*time.Second)
+		// span groups the list requests of this fetch.
+		ctx, span := tracer().Start(ctx, "upstream.refresh_capabilities", trace.WithAttributes(
+			tracing.KeyServerID.String(id), attribute.Int("signalbox.refresh.attempt", attempt+1)))
 		err := fetch(ctx, id, sess)
+		if err != nil {
+			tracing.SetError(span, err)
+		}
+		span.End()
 		cancel()
 		if err != nil && readyCtx.Err() == nil {
-			slog.Warn("upstream refresh capabilities", "server", id, "error", err)
+			slog.WarnContext(ctx, "upstream refresh capabilities", "server", id, "error", err)
 		}
 		m.mu.Lock()
 		// cur holds the supervisor after the fetch.

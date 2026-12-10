@@ -31,7 +31,8 @@ const legacyProtocolVersion = "2025-11-25"
 // trigger a debounced refresh, and the gateway progress relay when the
 // manager has one.
 func (m *Manager) newUpstreamClient(id string) *mcp.Client {
-	return mcp.NewClient(
+	// client holds the configured client before the trace middleware is added.
+	client := mcp.NewClient(
 		&mcp.Implementation{Name: "signalbox", Version: "0.1.0"},
 		&mcp.ClientOptions{
 			// An explicit empty Capabilities avoids the roots the go-sdk
@@ -58,6 +59,8 @@ func (m *Manager) newUpstreamClient(id string) *mcp.Client {
 			},
 		},
 	)
+	client.AddSendingMiddleware(clientSpans(id))
+	return client
 }
 
 // progressHandler returns the per-server progress relay, or nil when the
@@ -87,8 +90,11 @@ func (m *Manager) elicitHandler(id string) func(context.Context, *mcp.ElicitRequ
 	}
 }
 
-// dialServer establishes one upstream connection for a server row.
-func (m *Manager) dialServer(ctx context.Context, row serverRow, sup *supervisor) (dialResult, error) {
+// dialServer establishes one upstream connection for a server row inside
+// one upstream.connect span.
+func (m *Manager) dialServer(ctx context.Context, row serverRow, sup *supervisor) (res dialResult, err error) {
+	ctx, span := startConnectSpan(ctx, row)
+	defer func() { endConnectSpan(span, res, err) }()
 	switch row.spec.Kind {
 	case KindContainerStdio, KindPackage:
 		return m.dialStdio(ctx, row, sup)

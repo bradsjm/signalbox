@@ -8,12 +8,15 @@ package docker
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/moby/moby/client"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Label keys and values applied to every Docker object the gateway owns.
@@ -192,7 +195,11 @@ func (r *Runtime) Connect(ctx context.Context) error {
 	for {
 		// cli is the engine client configured from the environment.
 		// cliErr reports a client construction failure.
-		cli, cliErr := client.New(client.FromEnv)
+		// The client traces only requests inside a traced operation, such as a
+		// server start, so the periodic pings and statistics make no root spans.
+		cli, cliErr := client.New(client.FromEnv, client.WithTraceOptions(otelhttp.WithFilter(func(r *http.Request) bool {
+			return trace.SpanContextFromContext(r.Context()).IsValid()
+		})))
 		// ping carries the negotiated API version on success.
 		// pingErr reports the construction or ping failure for the backoff wait.
 		var ping client.PingResult

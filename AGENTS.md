@@ -22,6 +22,7 @@ internal/upstream/    One supervisor per server: dial, state machine, capability
 internal/docker/      Docker client, container spec, attach transport, reconciler, log rings
 internal/policy/      Client token auth, profile rules, BuildProfileView
 internal/telemetry/   Event bus, live state, call recorder
+internal/tracing/     Optional OpenTelemetry trace export (OTEL_* variables), MCP span attributes
 internal/api/         Huma operations, API types, SSE streams
 internal/store/       SQLite, goose migrations, sqlc queries, secrets vault
 internal/lookup/      Registry lookups (npm, PyPI, Docker Hub, OCI tags) for wizard suggestions
@@ -37,10 +38,10 @@ deploy/               Dockerfile, compose.socket.yaml, compose.dind.yaml
 
 | Package | May import |
 | --- | --- |
-| `store`, `docker`, `lookup` | no internal package |
+| `store`, `docker`, `lookup`, `tracing` | no internal package |
 | `telemetry`, `policy` | `store` |
-| `upstream` | `store`, `docker`, `telemetry` |
-| `gateway` | `policy`, `upstream`, `telemetry` |
+| `upstream` | `store`, `docker`, `telemetry`, `tracing` |
+| `gateway` | `policy`, `upstream`, `telemetry`, `tracing` |
 | `api` | all of the above |
 | `httpserver` | `gateway`, `api` |
 
@@ -79,6 +80,7 @@ Environment variables (TDS 9.4):
 | `SIGNALBOX_ADMIN_PASSWORD` | not set | First-run admin password; without it the UI shows the setup page |
 | `SIGNALBOX_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` | not set | Docker connection |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (or `..._TRACES_ENDPOINT`) | not set | Turns on OTLP trace export (TDS 5.6.5); other standard `OTEL_*` variables apply |
 
 All other settings live in the database and the UI.
 
