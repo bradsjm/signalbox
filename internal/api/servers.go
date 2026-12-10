@@ -632,7 +632,9 @@ func (s *service) updateServer(ctx context.Context, in *UpdateServerInput) (*Ser
 	}
 	// A token is bound to its server URL and client: another URL or client
 	// signs the server out before the change, so the token never reaches the new endpoint.
-	if oauthTargetChanged(row.Spec, b.Spec) {
+	// retarget is true when the change moves the server to another OAuth target.
+	retarget := oauthTargetChanged(row.Spec, b.Spec)
+	if retarget {
 		if err := s.Upstream.SignOut(ctx, in.ID); err != nil {
 			return nil, err
 		}
@@ -642,6 +644,14 @@ func (s *service) updateServer(ctx context.Context, in *UpdateServerInput) (*Ser
 		Enabled: b.Enabled, Spec: raw, CallTimeoutMs: int64(b.CallTimeoutMs),
 	}); err != nil {
 		return nil, notFound(err, "server")
+	}
+	// A second sign-out after the write ends a sign-in that read the old row
+	// between the first sign-out and the write, so it cannot store the token
+	// of the old target.
+	if retarget {
+		if err := s.Upstream.SignOut(context.WithoutCancel(ctx), in.ID); err != nil {
+			return nil, err
+		}
 	}
 	s.afterServerChange(ctx, in.ID)
 	s.audit(ctx, "server.updated", "server", in.ID, "Server "+row.Slug+" updated")
