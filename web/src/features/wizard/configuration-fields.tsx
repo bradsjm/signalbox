@@ -22,23 +22,6 @@ const AUTH_LABELS = { none: "None", bearer: "Bearer token from a secret", oauth:
 /** Element id of the bearer secret picker, which takes the focus after "Use bearer authentication". */
 const BEARER_SECRET_ID = "server-bearer-secret";
 
-/** Text field of the server form at `name`, with its message from `errors`. */
-export function ServerTextField({
-  form,
-  errors,
-  name,
-  ...props
-}: FieldGroupProps & {
-  /** Name of a text field of the server form. */
-  name: DeepKeysOfType<ServerFormValues, string>;
-} & Omit<ComponentProps<typeof TextField>, "field" | "error" | "form">) {
-  return (
-    <form.Field name={name}>
-      {(field) => <TextField {...props} field={field} error={errors[name]} />}
-    </form.Field>
-  );
-}
-
 /** Props of `ConfigurationFields`. */
 type ConfigurationFieldsProps = FieldGroupProps & {
   /** Docker mode of the gateway; it decides the mount path hint. */
@@ -61,18 +44,27 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
       setAdvancedOpen(true);
     }
   }, [runtimeError]);
+  /** Machine-text field of the server form at `name`, with its message from `errors`. */
+  const textField = (
+    name: DeepKeysOfType<ServerFormValues, string>,
+    props: Omit<ComponentProps<typeof TextField>, "field" | "error">,
+  ) => (
+    <form.Field name={name}>
+      {(field) => <TextField {...MACHINE_TEXT} {...props} field={field} error={errors[name]} />}
+    </form.Field>
+  );
   /** Token list editor of the command override or the arguments. */
   const tokenField = (
     name: "spec.container.command" | "spec.container.args" | "spec.package.args",
     label = "Arguments",
-    itemLabel = "Argument",
+    noun = "Argument",
     hint?: string,
   ) => (
     <form.Field name={name}>
       {(field) => (
         <TokenListEditor
           label={label}
-          itemLabel={itemLabel}
+          noun={noun}
           hint={hint}
           error={errors[name]}
           value={field.state.value}
@@ -121,14 +113,10 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
         <div className="grid gap-4">
           {spec.kind === "container-stdio" || spec.kind === "container-http" ? (
             <>
-              <ServerTextField
-                form={form}
-                errors={errors}
-                name="spec.container.image"
-                {...MACHINE_TEXT}
-                label="Image"
-                hint="Image reference, for example ghcr.io/acme/server:1.2."
-              />
+              {textField("spec.container.image", {
+                label: "Image",
+                hint: "Image reference, for example ghcr.io/acme/server:1.2.",
+              })}
               {tokenField(
                 "spec.container.command",
                 "Command override",
@@ -156,15 +144,11 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                       />
                     )}
                   </form.Field>
-                  <ServerTextField
-                    form={form}
-                    errors={errors}
-                    name="spec.container.path"
-                    {...MACHINE_TEXT}
-                    label="MCP path"
-                    hint="Default /mcp."
-                    optional
-                  />
+                  {textField("spec.container.path", {
+                    label: "MCP path",
+                    hint: "Default /mcp.",
+                    optional: true,
+                  })}
                 </div>
               ) : null}
             </>
@@ -185,22 +169,12 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                   />
                 )}
               </form.Field>
-              <ServerTextField
-                form={form}
-                errors={errors}
-                name="spec.package.name"
-                {...MACHINE_TEXT}
-                label="Package name"
-              />
-              <ServerTextField
-                form={form}
-                errors={errors}
-                name="spec.package.version"
-                {...MACHINE_TEXT}
-                label="Version"
-                hint="Default latest."
-                optional
-              />
+              {textField("spec.package.name", { label: "Package name" })}
+              {textField("spec.package.version", {
+                label: "Version",
+                hint: "Default latest.",
+                optional: true,
+              })}
               {tokenField("spec.package.args")}
             </>
           ) : null}
@@ -285,15 +259,11 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                   <p id="server-oauth-client-hint" className="text-xs text-muted-foreground">
                     Leave empty to register Signalbox with the authorization server.
                   </p>
-                  <ServerTextField
-                    form={form}
-                    errors={errors}
-                    name="spec.remote.auth.clientId"
-                    {...MACHINE_TEXT}
-                    label="Client ID"
-                    optional
-                    autoComplete="off"
-                  />
+                  {textField("spec.remote.auth.clientId", {
+                    label: "Client ID",
+                    optional: true,
+                    autoComplete: "off",
+                  })}
                   {secretField("spec.remote.auth.clientSecretId", "Client secret", true)}
                 </fieldset>
               ) : null}
@@ -432,15 +402,11 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                       />
                     )}
                   </form.Field>
-                  <ServerTextField
-                    form={form}
-                    errors={errors}
-                    name="spec.runtime.user"
-                    {...MACHINE_TEXT}
-                    label="User"
-                    hint="User or UID:GID inside the container. Empty uses the image default."
-                    optional
-                  />
+                  {textField("spec.runtime.user", {
+                    label: "User",
+                    hint: "User or UID:GID inside the container. Empty uses the image default.",
+                    optional: true,
+                  })}
                   <form.Field name="spec.runtime.readOnlyRootFs">
                     {(field) => (
                       <Label className="font-normal">

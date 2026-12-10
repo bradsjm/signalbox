@@ -247,38 +247,22 @@ export const MACHINE_TEXT = {
 type TokenListEditorProps = EditorProps<string> & {
   /** Visible group label, for example "Arguments". */
   label: string;
-  /** Singular name of one token, used in the accessible names of its controls. */
-  itemLabel: string;
+  /** Singular name of one token, for example "Argument", in the accessible names. */
+  noun: string;
 };
 
 /**
  * Editor for an ordered list of command or argument tokens. A paste of text with whitespace
  * outside quotes splits it into one token for each argument (A11).
  */
-export function TokenListEditor({
-  label,
-  itemLabel,
-  hint,
-  error,
-  value,
-  onChange,
-}: TokenListEditorProps) {
+export function TokenListEditor(props: TokenListEditorProps) {
   return (
-    <RowList
-      label={label}
-      hint={hint}
-      error={error}
-      noun={itemLabel}
-      value={value}
-      onChange={onChange}
-      newRow=""
-      movable
-    >
+    <RowList {...props} newRow="" movable>
       {({ row, index, errorId, update, paste }) => (
         <Input
           {...MACHINE_TEXT}
-          aria-label={`${itemLabel} ${index + 1}`}
-          aria-invalid={index === 0 && Boolean(error)}
+          aria-label={`${props.noun} ${index + 1}`}
+          aria-invalid={index === 0 && Boolean(props.error)}
           aria-describedby={errorId}
           className="w-auto flex-1 font-mono"
           value={row}
@@ -477,14 +461,10 @@ export function VarEditor(props: VarEditorProps) {
   return (
     <>
       <RowList
-        label={props.label}
-        hint={props.hint}
+        {...props}
         error={errors[path]}
-        noun={noun}
         columns={["Name", "Value"]}
         className="@lg:grid-cols-[fit-content(18rem)_minmax(8rem,1fr)_auto_auto_auto]"
-        value={value}
-        onChange={onChange}
         newRow={literalRow("", "")}
         rowError={(index) => messages(index).find(Boolean)}
         actions={
@@ -604,17 +584,14 @@ export function VarEditor(props: VarEditorProps) {
 type MountsEditorProps = EditorProps<MountRow>;
 
 /** Editor for the mount rows of the Advanced section; the source label follows the mount type. */
-export function MountsEditor({ value, onChange, hint, error }: MountsEditorProps) {
+export function MountsEditor(props: MountsEditorProps) {
   return (
     <RowList
+      {...props}
       label="Mounts"
-      hint={hint}
-      error={error}
       noun="Mount"
       columns={["Type", "Source", "Container path"]}
       className="@lg:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_auto_auto]"
-      value={value}
-      onChange={onChange}
       newRow={{ type: "bind", source: "", target: "", readOnly: true }}
     >
       {({ row, index, errorId, update }) => {
@@ -637,7 +614,7 @@ export function MountsEditor({ value, onChange, hint, error }: MountsEditorProps
               <Input
                 {...MACHINE_TEXT}
                 aria-label={`Mount ${index + 1} ${source.toLowerCase()}`}
-                aria-invalid={index === 0 && Boolean(error)}
+                aria-invalid={index === 0 && Boolean(props.error)}
                 aria-describedby={errorId}
                 placeholder={source}
                 value={row.source}
