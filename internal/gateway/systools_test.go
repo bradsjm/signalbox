@@ -192,16 +192,25 @@ func TestGateway_SystemCallRecordSurvivesLevelRace(t *testing.T) {
 		}
 		_, _ = env.gw.receiveMiddleware("p")(next)(env.ctx, methodCallTool, req)
 	}
+	// only returns the one record of the call; emit is synchronous, so every
+	// record of the call is on the channel when the middleware returns.
+	only := func(what string) CallEvent {
+		t.Helper()
+		if n := len(env.calls); n != 1 {
+			t.Fatalf("%s records = %d, want 1", what, n)
+		}
+		return <-env.calls
+	}
 	// The level drops to off before the SDK lookup, which fails: denied.
 	drainCalls(env.calls)
 	handler("off", nil, errors.New("unknown tool"))
-	if got := waitForCall(t, "level down", 10*time.Second, env.calls, "signalbox__status", OutcomeDenied); got.ServerID != "signalbox" || got.ClientID != "c" {
+	if got := only("level down"); got.Name != "signalbox__status" || got.Outcome != OutcomeDenied || got.ServerID != "signalbox" || got.ClientID != "c" {
 		t.Fatalf("level down record = %+v", got)
 	}
 	// The level rises to read before the SDK lookup, and the handler runs: ok.
 	drainCalls(env.calls)
 	handler("read", &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil)
-	if got := waitForCall(t, "level up", 10*time.Second, env.calls, "signalbox__status", OutcomeOK); got.ServerID != "signalbox" || got.ClientID != "c" {
+	if got := only("level up"); got.Name != "signalbox__status" || got.Outcome != OutcomeOK || got.ServerID != "signalbox" || got.ClientID != "c" {
 		t.Fatalf("level up record = %+v", got)
 	}
 }
