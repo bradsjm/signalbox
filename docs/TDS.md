@@ -859,7 +859,6 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 - OAuth state: the upstream OAuth client registration and token (section 5.3.6) use the same encryption with `oauth:<server ID>` as additional authenticated data. A referenced `clientSecretId` counts as a use of the secret.
 - Exposure: container environment is visible to any user of the Docker API (`docker inspect`). The Security section of the settings page states this.
 - Wrong key at startup: the gateway cannot decrypt secrets. Affected servers go to `NeedsConfig`, and the UI shows "Master key does not match stored secrets."
-- Key rotation is in M2.
 - Backups: if `master.key` is on the same volume as the database, a volume backup contains both. The settings page states this and recommends `SIGNALBOX_MASTER_KEY` for separation.
 
 ### 5.9 Admin API
@@ -919,7 +918,7 @@ The gateway never logs environment values, header values, or tokens. Code review
 3. Dense and easy to scan: data grids, chips, and status pills.
 4. Each destructive action has a confirmation that states the consequence.
 5. Each long operation (pull, start, discover) shows its steps and progress.
-6. Keyboard access: `/` focuses the page search, and all dialogs and grids work with the keyboard. M2 adds a `⌘K` command palette.
+6. Keyboard access: `/` focuses the page search, and all dialogs and grids work with the keyboard. `⌘K` (Ctrl K) opens the command palette.
 
 ### 6.2 Visual language
 
@@ -1240,8 +1239,8 @@ Accepted costs:
 | `github.com/pressly/goose/v3` | v3.30.2 | Embedded SQL migrations |
 | `golang.org/x/crypto` | v0.60.0 | Argon2id password hash |
 | `github.com/oklog/ulid/v2` | v2.1.2 | Sortable IDs for call records and events |
-| `mvdan.cc/sh/v3` | v3.15.0 | Shell-word parser for the snippet import (M2) |
-| `github.com/prometheus/client_golang` | v1.25.0 | Prometheus metrics (M2) |
+| `mvdan.cc/sh/v3` | v3.15.0 | Shell-word parser for the snippet import (`POST /servers/parse-snippet`) |
+| `github.com/prometheus/client_golang` | v1.25.0 | Prometheus metrics (`GET /metrics`) |
 | Standard library | Go 1.27 | `net/http` routing and SSE, `log/slog` JSON logs, `embed` for the UI and migrations, `crypto/hkdf`, `crypto/hmac`, AES-256-GCM, SHA-256 |
 
 ### 7.3 Web UI
@@ -1548,10 +1547,9 @@ M1 build order. Each slice ends in a working, tested state.
 - (done) "Try tool" runner with a form generated from `inputSchema`, resource reading, and prompt preview.
 - (done) Snippet prefill in the wizard: `POST /servers/parse-snippet` and the "Paste a snippet" panel of step 1 (section 6.4.5).
 - (done) Private registry credentials (Settings, Docker). Container CPU and memory statistics on the Dashboard server health table and the Servers inspector.
-- Master key rotation.
 - Configuration export and import (JSON, with a diff preview and prompts for missing secret values).
 - (done) Completions (`completion/complete`) routing (section 5.2.3).
-- `⌘K` command palette (`cmdk`).
+- (done) `⌘K` command palette.
 - (done) Prometheus `/metrics` endpoint (mcpx parity): `GET /metrics` behind the `metricsEnabled` setting, with the switch in Settings, Data.
 - (done) Payload capture: a payload column on `call_records` written when `payloadCapture` is on, and the arguments and result view in the call details drawer (section 6.4.8).
 - (done) Client source IP and protocol version: recorded in the `clients` table and the live state, and shown on the client Overview tab.
