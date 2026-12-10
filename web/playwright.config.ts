@@ -3,7 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 /**
  * Spec files in run order. Each spec needs the data of the earlier ones: setup creates the admin,
  * A4 creates the secret, A3 creates the servers, A6 creates the profile and client, A5 makes the
- * calls that fill the Activity page, and the axe spec visits all of them.
+ * calls that fill the Activity page, the config spec exports and re-imports all of it, and the axe
+ * spec visits all of them.
  */
 const SPEC_ORDER = [
   "setup.spec.ts",
@@ -12,6 +13,7 @@ const SPEC_ORDER = [
   "a6-profiles.spec.ts",
   "a5-live.spec.ts",
   "try.spec.ts",
+  "config.spec.ts",
   "a11y.spec.ts",
 ];
 
