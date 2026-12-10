@@ -28,6 +28,9 @@ import (
 // classifies unknown names as denied or unknown before the SDK lookup. An
 // upstream -32602 is never denied: the tool handler reports it instead,
 // because this middleware only reports when the name is absent from the view.
+// A Signalbox tool call gets its record from one view snapshot and the
+// handler outcome, so a SyncAll between the snapshot and the SDK lookup
+// cannot drop the record or log a level-down call as a protocol error.
 func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -63,11 +66,9 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 					SourceIP: g.clientAddr(clientID), ProtocolVersion: protocolVersion,
 				})
 			}
-			// outcome holds denied or unknown for names outside the view.
-			outcome, owner := g.classify(clientID, method, req)
-			// system holds the exposed name of a Signalbox tool call in the
-			// client's view, empty for every other request.
-			system := g.systemCall(profileID, method, req)
+			// outcome holds denied or unknown for names outside the view;
+			// system holds the name of a Signalbox tool call in the same view.
+			outcome, owner, system := g.classify(profileID, method, req)
 			if system != "" {
 				defer g.trackInFlight(clientID, signalboxServerID)()
 			}
@@ -75,8 +76,20 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 			started := time.Now()
 			// res holds the handler result; callErr holds the SDK lookup or handler error.
 			res, callErr := next(ctx, method, req)
-			if system != "" {
+			// lateSystem reports a denied Signalbox name whose handler ran,
+			// because a SyncAll installed the tool before the SDK lookup.
+			lateSystem := outcome == OutcomeDenied && owner == signalboxServerID && callErr == nil
+			switch {
+			case system != "" && callErr != nil && !g.viewHasSystemTool(profileID, system):
+				// A SyncAll removed the tool before the SDK lookup: the call
+				// is above the level now, so record it as denied.
+				outcome, owner = OutcomeDenied, signalboxServerID
+			case system != "":
 				g.recordSystemCall(ctx, req, clientID, system, started, res, callErr)
+			case lateSystem:
+				// name holds the Signalbox tool name that the handler served.
+				name, _ := requestName(method, req)
+				g.recordSystemCall(ctx, req, clientID, name, started, res, callErr)
 			}
 			// The SDK fills instructions from fixed server options; the
 			// profile view holds the current text, so set it on each answer.
@@ -95,10 +108,16 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 				era, agentName, agentVersion, _ := requestFacts(req)
 				// name holds the exposed name or URI of the request.
 				name, kind := requestName(method, req)
+				// errText holds the stored error; a Signalbox denial gets a
+				// fixed text, because a handler error can quote argument values.
+				errText := callErr.Error()
+				if owner == signalboxServerID {
+					errText = systemDeniedText
+				}
 				g.emit(CallEvent{
 					Started: time.Now(), ClientID: clientID, AgentName: agentName,
 					AgentVersion: agentVersion, Era: era, ServerID: owner,
-					Kind: kind, Name: name, Outcome: outcome, Error: callErr.Error(),
+					Kind: kind, Name: name, Outcome: outcome, Error: errText,
 				})
 			}
 			return res, callErr
@@ -106,27 +125,29 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 	}
 }
 
-// systemCall returns the exposed name of a tools/call request for a Signalbox
-// tool in the synced view of the profile, or empty for any other request.
-func (g *Gateway) systemCall(profileID, method string, req mcp.Request) string {
-	// name holds the requested name; kind holds its call kind.
-	name, kind := requestName(method, req)
-	if kind != KindTool || name == "" {
-		return ""
-	}
+// viewHasSystemTool reports whether the current synced view of a profile
+// exposes the Signalbox tool with the exposed name.
+func (g *Gateway) viewHasSystemTool(profileID, name string) bool {
 	// view holds the synced exposed set of the profile.
 	view, ok := g.ProfileView(profileID)
-	if !ok || !slices.Contains(view.SystemTools, name) {
-		return ""
-	}
-	return name
+	return ok && slices.Contains(view.SystemTools, name)
 }
 
+// systemToolErrorText, systemProtocolErrorText, and systemDeniedText are the
+// fixed error texts of Signalbox call records. The tool and SDK error texts can quote argument
+// values, such as a literal env value, so the record never stores them; the
+// client gets the full text in its answer.
+const (
+	systemToolErrorText     = "The Signalbox tool returned an error. The error text is not stored because it can hold argument values."
+	systemProtocolErrorText = "The Signalbox tool call failed with a protocol error. The error text is not stored because it can hold argument values."
+	systemDeniedText        = "The Signalbox tool is above the Signalbox tools level of the client's profile."
+)
+
 // recordSystemCall emits the call record of one Signalbox tool call with the
-// server ID signalbox and no payload (TDS section 5.11), and writes one log
-// line without the arguments. A cancelled context gives cancelled, a result
-// with isError gives tool_error, and an error without a result gives
-// protocol_error.
+// server ID signalbox, no payload, and a fixed error text (TDS section 5.11),
+// and writes one log line without the arguments. A cancelled context gives
+// cancelled, a result with isError gives tool_error, and an error without a
+// result gives protocol_error.
 func (g *Gateway) recordSystemCall(ctx context.Context, req mcp.Request, clientID, name string, started time.Time, res mcp.Result, callErr error) {
 	// outcome and errText hold the classified result of the call.
 	outcome, errText := OutcomeOK, ""
@@ -136,9 +157,9 @@ func (g *Gateway) recordSystemCall(ctx context.Context, req mcp.Request, clientI
 	case ctx.Err() != nil:
 		outcome, errText = OutcomeCancelled, ctx.Err().Error()
 	case callErr != nil:
-		outcome, errText = OutcomeProtocolError, callErr.Error()
+		outcome, errText = OutcomeProtocolError, systemProtocolErrorText
 	case tool != nil && tool.IsError:
-		outcome, errText = OutcomeToolError, toolText(tool)
+		outcome, errText = OutcomeToolError, systemToolErrorText
 	}
 	// era, agentName and agentVersion describe the caller.
 	era, agentName, agentVersion, _ := requestFacts(req)
@@ -317,31 +338,32 @@ func (g *Gateway) watchSession(sess *mcp.ServerSession) {
 }
 
 // classify maps one tools/call, prompts/get, or resources/read name to
-// denied when it is absent from the principal's view but present in another
-// profile's view, and to unknown when it is nowhere. Other methods and
-// names inside the view report empty. The owner server ID is set for denied.
-func (g *Gateway) classify(clientID, method string, req mcp.Request) (outcome, owner string) {
+// denied when it is absent from the view of the profile but present in
+// another profile's view, and to unknown when it is nowhere. Other methods
+// and names inside the view report empty. The owner server ID is set for
+// denied. system holds the name of a Signalbox tool call in the view, read
+// from the same view snapshot as the outcome. The middleware checked before
+// that the client's current profile is profileID.
+func (g *Gateway) classify(profileID, method string, req mcp.Request) (outcome, owner, system string) {
 	// name holds the exposed name or URI; kind holds its call kind.
 	name, kind := requestName(method, req)
 	if name == "" {
-		return "", ""
-	}
-	// profileID holds the principal's current profile.
-	profileID, ok := g.cache.ProfileOf(clientID)
-	if !ok {
-		return "", ""
+		return "", "", ""
 	}
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	// own holds the principal's exposed set.
+	// own holds the profile's exposed set.
 	own, ok := g.views[profileID]
-	if ok && (viewContains(own, kind, name) || (kind == KindTool && slices.Contains(own.SystemTools, name))) {
-		return "", ""
+	if ok && kind == KindTool && slices.Contains(own.SystemTools, name) {
+		return "", "", name
+	}
+	if ok && viewContains(own, kind, name) {
+		return "", "", ""
 	}
 	// A Signalbox tool above the level of the profile is denied, also when
 	// no other profile has its level.
 	if kind == KindTool && g.isSystemToolName(name) {
-		return OutcomeDenied, signalboxServerID
+		return OutcomeDenied, signalboxServerID, ""
 	}
 	// id holds one other profile ID for the denied scan.
 	for id, view := range g.views {
@@ -350,10 +372,10 @@ func (g *Gateway) classify(clientID, method string, req mcp.Request) (outcome, o
 		}
 		// ownerID holds the owning server of the name; found reports a match.
 		if ownerID, found := viewOwner(view, kind, name); found {
-			return OutcomeDenied, ownerID
+			return OutcomeDenied, ownerID, ""
 		}
 	}
-	return OutcomeUnknown, ""
+	return OutcomeUnknown, "", ""
 }
 
 // requestName extracts the exposed tool, prompt, or resource name of one

@@ -154,8 +154,15 @@ const installTagLen = 6
 // Two installations on one daemon get different names, so one cannot remove
 // the objects of the other by name.
 func (r *Runtime) installTag() string {
+	return InstallTag(r.installID)
+}
+
+// InstallTag returns the short install component of the names of one
+// installation: the lower-case tail of its install ID. The Signalbox tools
+// use it for the namespace of the named volumes that they create.
+func InstallTag(installID string) string {
 	// id holds the install ID, whose tail is the tag.
-	id := r.installID
+	id := installID
 	if len(id) > installTagLen {
 		id = id[len(id)-installTagLen:]
 	}

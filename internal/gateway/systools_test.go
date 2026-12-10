@@ -8,17 +8,22 @@
 // Defect: tools that the first sync lists but never installs; a level change
 // that leaves the old tools callable; a Signalbox call that is not recorded or
 // is recorded under an empty server ID; a call above the level recorded as
-// unknown, which hides an attempt to widen access.
+// unknown, which hides an attempt to widen access; a level change between the
+// classification and the SDK lookup that drops the record of a call whose
+// handler ran, or records a call to a removed tool as protocol_error instead
+// of denied; a stored error text that quotes argument values.
 // No stronger test covers this: the policy tests stop at the view names, and
 // the API tests use the real tools, not the gateway install and diff path.
 package gateway
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"signalbox/internal/policy"
@@ -26,7 +31,9 @@ import (
 )
 
 // fakeSystemTools returns the 12 Signalbox tools with handlers that answer
-// "ok <name>"; list_servers answers with isError, so the record shows tool_error.
+// "ok <name>"; list_servers answers with isError, so the record shows
+// tool_error, and search_calls fails with the error "bad search_calls", so
+// the record shows protocol_error.
 func fakeSystemTools() []SystemTool {
 	// out holds the tools in level order.
 	var out []SystemTool
@@ -39,6 +46,9 @@ func fakeSystemTools() []SystemTool {
 		out = append(out, SystemTool{Name: base, Level: level, Install: func(srv *mcp.Server, exposed string) {
 			srv.AddTool(&mcp.Tool{Name: exposed, InputSchema: map[string]any{"type": "object"}},
 				func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+					if base == "search_calls" {
+						return nil, errors.New("bad " + base)
+					}
 					return &mcp.CallToolResult{
 						Content: []mcp.Content{&mcp.TextContent{Text: "ok " + base}}, IsError: base == "list_servers",
 					}, nil
@@ -128,9 +138,18 @@ func TestGateway_SystemToolCallsRecorded(t *testing.T) {
 			t.Fatalf("%s status record = %+v", era, ok)
 		}
 		callText(t, cs, "signalbox__list_servers", map[string]any{})
-		// failed holds the record of the isError result.
-		if failed := waitForCall(t, era+" list_servers", 10*time.Second, env.calls, "signalbox__list_servers", OutcomeToolError); failed.ServerID != "signalbox" {
+		// failed holds the record of the isError result; its tool text
+		// "ok list_servers" stays out of the record, as argument values would.
+		if failed := waitForCall(t, era+" list_servers", 10*time.Second, env.calls, "signalbox__list_servers", OutcomeToolError); failed.ServerID != "signalbox" || strings.Contains(failed.Error, "ok list_servers") {
 			t.Fatalf("%s list_servers record = %+v", era, failed)
+		}
+		// failedCall holds the error of the protocol error; its text "bad
+		// search_calls" stays out of the record, as argument values would.
+		if _, failedCall := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "signalbox__search_calls", Arguments: map[string]any{}}); failedCall == nil {
+			t.Fatalf("%s search_calls succeeded, want a protocol error", era)
+		}
+		if failed := waitForCall(t, era+" search_calls", 10*time.Second, env.calls, "signalbox__search_calls", OutcomeProtocolError); failed.ServerID != "signalbox" || strings.Contains(failed.Error, "bad search_calls") {
+			t.Fatalf("%s search_calls record = %+v", era, failed)
 		}
 		// No profile has manage, so the denial cannot come from another view.
 		_, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "signalbox__delete", Arguments: map[string]any{}})
@@ -141,6 +160,49 @@ func TestGateway_SystemToolCallsRecorded(t *testing.T) {
 		if denied := waitForCall(t, era+" delete", 10*time.Second, env.calls, "signalbox__delete", OutcomeDenied); denied.ServerID != "signalbox" || denied.ClientID != "c-read" {
 			t.Fatalf("%s delete record = %+v", era, denied)
 		}
+	}
+}
+
+func TestGateway_SystemCallRecordSurvivesLevelRace(t *testing.T) {
+	env := newTestEnv(t, 0)
+	env.addLevelProfile(t, "p", "read")
+	env.addClient(t, "c", "p", "token-c")
+	if err := env.gw.SyncAll(env.ctx); err != nil {
+		t.Fatalf("SyncAll() = %v", err)
+	}
+	env.gw.SetSystemTools(fakeSystemTools())
+	// handler runs the middleware for one status call whose inner handler
+	// first moves the profile to level and syncs, as a SyncAll between the
+	// classification and the SDK lookup does, then answers with res and err.
+	handler := func(level string, res mcp.Result, err error) {
+		// next stands in for the SDK lookup and tool handler.
+		next := func(context.Context, string, mcp.Request) (mcp.Result, error) {
+			if saveErr := env.st.SaveProfile(env.ctx, "p", "p", "", level, false, nil); saveErr != nil {
+				t.Fatalf("SaveProfile(%s) = %v", level, saveErr)
+			}
+			if syncErr := env.gw.SyncAll(env.ctx); syncErr != nil {
+				t.Fatalf("SyncAll() = %v", syncErr)
+			}
+			return res, err
+		}
+		// req is one authenticated tools/call of the status tool.
+		req := &mcp.CallToolRequest{
+			Params: &mcp.CallToolParamsRaw{Name: "signalbox__status"},
+			Extra:  &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{UserID: "c"}},
+		}
+		_, _ = env.gw.receiveMiddleware("p")(next)(env.ctx, methodCallTool, req)
+	}
+	// The level drops to off before the SDK lookup, which fails: denied.
+	drainCalls(env.calls)
+	handler("off", nil, errors.New("unknown tool"))
+	if got := waitForCall(t, "level down", 10*time.Second, env.calls, "signalbox__status", OutcomeDenied); got.ServerID != "signalbox" || got.ClientID != "c" {
+		t.Fatalf("level down record = %+v", got)
+	}
+	// The level rises to read before the SDK lookup, and the handler runs: ok.
+	drainCalls(env.calls)
+	handler("read", &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil)
+	if got := waitForCall(t, "level up", 10*time.Second, env.calls, "signalbox__status", OutcomeOK); got.ServerID != "signalbox" || got.ClientID != "c" {
+		t.Fatalf("level up record = %+v", got)
 	}
 }
 

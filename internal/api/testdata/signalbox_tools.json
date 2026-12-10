@@ -41,7 +41,7 @@
         },
         "wait_seconds": {
           "default": 15,
-          "description": "Seconds to wait for start and restart to settle.",
+          "description": "Seconds to wait for start, stop, and restart to settle.",
           "maximum": 60,
           "minimum": 0,
           "type": "integer"

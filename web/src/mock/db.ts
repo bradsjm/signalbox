@@ -1003,6 +1003,12 @@ export class MockDb {
 
   /** Creates a server and starts it when it is enabled. */
   createServer(body: CreateServerRequest): Server {
+    // The Signalbox tools use the slug signalbox as their name prefix, so the gateway reserves it.
+    if (body.slug === "signalbox") {
+      throw new HttpError(409, "slug is reserved", [
+        { location: "body.slug", message: "is reserved for the Signalbox tools" },
+      ]);
+    }
     if ([...this.servers.values()].some((e) => e.server.slug === body.slug)) {
       throw new HttpError(409, "slug already in use", [
         { location: "body.slug", message: "already in use", value: body.slug },

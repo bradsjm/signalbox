@@ -86,6 +86,9 @@ type envOpts struct {
 	rt *docker.Runtime
 	// live replaces the telemetry service behind /live when set.
 	live LiveSource
+	// onCall receives each call record of the gateway when set, as the
+	// telemetry recorder does in cmd/signalbox.
+	onCall func(gateway.CallEvent)
 }
 
 // resp is one HTTP response of the harness.
@@ -161,7 +164,12 @@ func newEnvOpts(t *testing.T, opts envOpts) *env {
 			}
 		}),
 	)
-	e.gw = gateway.New(st, cache, e.mgr, "test")
+	// gwOpts holds the gateway options of opts.
+	var gwOpts []gateway.Option
+	if opts.onCall != nil {
+		gwOpts = append(gwOpts, gateway.WithOnCall(opts.onCall))
+	}
+	e.gw = gateway.New(st, cache, e.mgr, "test", gwOpts...)
 	gwHolder = e.gw
 	if err := e.mgr.Start(e.ctx); err != nil {
 		t.Fatalf("mgr.Start() = %v", err)

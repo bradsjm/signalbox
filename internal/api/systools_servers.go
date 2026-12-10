@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"signalbox/internal/docker"
 	"signalbox/internal/policy"
 	"signalbox/internal/store/db"
 	"signalbox/internal/telemetry"
@@ -341,7 +342,7 @@ func (t *sysTools) status(ctx context.Context, _ *caller, in statusIn) (statusOu
 		}
 		out.Problems = append(out.Problems, statusProblem{
 			Server: sv.Slug, State: stateKey(sv.Status.State), Health: healthOf(sv.Status),
-			Reason: cutText(sv.Status.Reason, 200), Since: rfc3339(sv.Status.ChangedAt),
+			Reason: reasonText(sv.Status.Reason), Since: rfc3339(sv.Status.ChangedAt),
 		})
 		if len(out.NextSteps) < 3 {
 			out.NextSteps = append(out.NextSteps, nextStep(sv))
@@ -631,8 +632,10 @@ func (t *sysTools) listServers(ctx context.Context, _ *caller, in listServersIn)
 	q := strings.ToLower(in.Query)
 	// sv holds one server.
 	for _, sv := range all.Body {
-		// text holds the searchable text of the server.
-		text := strings.ToLower(strings.Join([]string{sv.Slug, sv.DisplayName, sv.Description, sourceOf(sv.Spec), remoteURL(sv.Spec)}, "\n"))
+		// text holds the searchable text of the server. A remote source is
+		// the URL host only, so a substring search cannot read a secret in
+		// the URL path or query.
+		text := strings.ToLower(strings.Join([]string{sv.Slug, sv.DisplayName, sv.Description, sourceOf(sv.Spec)}, "\n"))
 		if q != "" && !strings.Contains(text, q) {
 			continue
 		}
@@ -708,12 +711,23 @@ func (t *sysTools) listServers(ctx context.Context, _ *caller, in listServersIn)
 	return out, strings.TrimRight(b.String(), "\n"), nil
 }
 
-// remoteURL returns the URL of a remote server, else empty.
-func remoteURL(spec upstream.ServerSpec) string {
-	if spec.Remote == nil {
-		return ""
-	}
-	return spec.Remote.URL
+// reasonURLRE matches one URL in a failure reason, up to a space or quote.
+var reasonURLRE = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'<>]+`)
+
+// reasonText returns a failure reason for the tool output, cut to 200
+// characters. Each URL in it loses its user info, query, and fragment,
+// because a Go url.Error quotes the whole remote URL, which can hold a
+// credential. A URL that does not parse keeps only its scheme.
+func reasonText(reason string) string {
+	return cutText(reasonURLRE.ReplaceAllStringFunc(reason, func(raw string) string {
+		// u holds the parsed URL.
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" {
+			return raw[:strings.Index(raw, "://")+3] + "…"
+		}
+		u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+		return u.String()
+	}), 200)
 }
 
 // toolSummary renders the tool names of a full row, marking disabled tools.
@@ -822,7 +836,7 @@ func (t *sysTools) fillFullRow(ctx context.Context, row *serverRow, sv Server, d
 	spec := sv.Spec
 	row.Description, row.Era, row.ProtocolVersion = sv.Description, sv.Status.Era, sv.Status.ProtocolVersion
 	row.CallTimeoutMs = new(sv.CallTimeoutMs)
-	row.FailureReason = cutText(sv.Status.Reason, 200)
+	row.FailureReason = reasonText(sv.Status.Reason)
 	row.Env, row.Headers = []string{}, []string{}
 	// e holds one env variable.
 	for _, e := range spec.Env {
@@ -1060,7 +1074,7 @@ type controlServerIn struct {
 	// Tools names the tools of enable_tools and disable_tools.
 	Tools []string `json:"tools,omitempty" jsonschema:"Tool names for enable_tools and disable_tools: upstream, alias, or exposed names." minItems:"1" maxItems:"200" itemMaxLength:"200"`
 	// WaitSeconds bounds the wait for a settled state.
-	WaitSeconds int `json:"wait_seconds,omitempty" jsonschema:"Seconds to wait for start and restart to settle." minimum:"0" maximum:"60" default:"15"`
+	WaitSeconds int `json:"wait_seconds,omitempty" jsonschema:"Seconds to wait for start, stop, and restart to settle." minimum:"0" maximum:"60" default:"15"`
 }
 
 // controlServerOut is the output of control_server.
@@ -1105,18 +1119,27 @@ func (t *sysTools) controlServer(ctx context.Context, _ *caller, in controlServe
 		return out, "", err
 	}
 	out.Server = row.Slug
-	// wait reports whether the action waits for a settled state; since is the action time.
-	wait, since := false, t.now()
+	// until holds the states that end the wait, nil for no wait; since is the action time.
+	until, since := []upstream.State(nil), t.now()
 	switch in.Action {
 	case "start":
 		if _, err := t.s.startServer(ctx, &IDInput{ID: row.ID}); err != nil {
 			return out, "", err
 		}
-		wait = true
+		until = settledStates
+		if row.Enabled != 0 {
+			// The server was enabled, so start changes no state: the
+			// current settled state ends the wait.
+			since = time.Time{}
+		}
 	case "stop":
 		if _, err := t.s.stopServer(ctx, &IDInput{ID: row.ID}); err != nil {
 			return out, "", err
 		}
+		// Any Disabled state ends the wait: a running server reaches
+		// Disabled only through the stop, and a stopped server is Disabled
+		// already.
+		until, since = stoppedStates, time.Time{}
 	case "restart":
 		if row.Enabled == 0 {
 			return out, "", failf("Server %q is stopped. Use action \"start\".", row.Slug)
@@ -1124,7 +1147,7 @@ func (t *sysTools) controlServer(ctx context.Context, _ *caller, in controlServe
 		if _, err := t.s.restartServer(ctx, &IDInput{ID: row.ID}); err != nil {
 			return out, "", err
 		}
-		wait = true
+		until = settledStates
 	case "enable_tools", "disable_tools":
 		if len(in.Tools) == 0 {
 			return out, "", failf("Parameter \"tools\" is required for action %q.", in.Action)
@@ -1134,9 +1157,9 @@ func (t *sysTools) controlServer(ctx context.Context, _ *caller, in controlServe
 		}
 	}
 	// settled reports a settled state; status holds the last status.
-	settled, status := t.waitSettled(ctx, row.ID, wait, in.WaitSeconds, since)
+	settled, status := t.waitSettled(ctx, row.ID, until, in.WaitSeconds, since)
 	out.Settled = settled
-	out.State, out.Health, out.FailureReason = stateKey(status.State), healthOf(status), cutText(status.Reason, 200)
+	out.State, out.Health, out.FailureReason = stateKey(status.State), healthOf(status), reasonText(status.Reason)
 	if out.State == "failed" {
 		out.LogTail = t.logTail(row.ID, 20)
 	}
@@ -1155,8 +1178,8 @@ func (t *sysTools) controlServer(ctx context.Context, _ *caller, in controlServe
 	if out.Health != "" {
 		b.WriteString(" (" + out.Health + ")")
 	}
-	if wait && !settled {
-		fmt.Fprintf(&b, ", not settled after %d s. Call list_servers with query %q later.", in.WaitSeconds, out.Server)
+	if until != nil && !settled {
+		fmt.Fprintf(&b, ", not settled after %d s. Call list_servers with query %q later", in.WaitSeconds, out.Server)
 	}
 	b.WriteString(".")
 	if out.FailureReason != "" {
@@ -1192,17 +1215,22 @@ func (t *sysTools) profilesWithRules(ctx context.Context) ([]db.Profile, map[str
 	return profiles, rules, nil
 }
 
-// settledStates are the states that end a wait.
+// settledStates are the states that end the wait of a start.
 var settledStates = []upstream.State{upstream.StateReady, upstream.StateFailed, upstream.StateNeedsConfig, upstream.StateNeedsAuth}
 
-// waitSettled waits until the server is in a settled state that it entered
-// at or after since, or until waitSeconds end, and returns the last status.
-// The supervisor applies a change asynchronously, so a settled state from
-// before the action does not end the wait. Ready counts once the capability
-// cache was fetched in it, because the supervisor reports Ready before it
-// stores the tools. Without wait, it reads the status once; Disabled counts
-// as settled then.
-func (t *sysTools) waitSettled(ctx context.Context, serverID string, wait bool, waitSeconds int, since time.Time) (bool, ServerStatus) {
+// stoppedStates are the states that end the wait of a stop.
+var stoppedStates = []upstream.State{upstream.StateDisabled}
+
+// waitSettled waits until the server is in one of the until states that it
+// entered at or after since, or until waitSeconds end, and returns the last
+// status. The supervisor applies a change asynchronously, so a state from
+// before the action does not end the wait; a zero since accepts the current
+// state. Ready counts once the capability cache was fetched in it, because
+// the supervisor reports Ready before it stores the tools. With until nil, it
+// reads the status once; a settled state or Disabled counts as settled then.
+func (t *sysTools) waitSettled(ctx context.Context, serverID string, until []upstream.State, waitSeconds int, since time.Time) (bool, ServerStatus) {
+	// wait reports whether the caller waits for a state.
+	wait := until != nil
 	// deadline ends the wait.
 	deadline := t.now().Add(time.Duration(waitSeconds) * time.Second)
 	for {
@@ -1216,7 +1244,7 @@ func (t *sysTools) waitSettled(ctx context.Context, serverID string, wait bool, 
 		if !wait && (slices.Contains(settledStates, state) || state == upstream.StateDisabled) {
 			return true, status
 		}
-		if wait && slices.Contains(settledStates, state) && !status.ChangedAt.Before(since) {
+		if wait && slices.Contains(until, state) && !status.ChangedAt.Before(since) {
 			if state != upstream.StateReady {
 				return true, status
 			}
@@ -1460,13 +1488,24 @@ func (t *sysTools) saveServer(ctx context.Context, c *caller, in saveServerIn) (
 	if err != nil {
 		return out, "", err
 	}
-	// wait reports a change that starts or restarts the server: a create, a
-	// new spec revision, or a start. Other updates keep the running server.
-	wait := sv.Enabled && (in.Action == "create" || sv.Revision != before.Revision || !before.Enabled)
+	// until holds the states that end the wait: a settled state after a
+	// change that starts or restarts the server (a create, a new spec
+	// revision, or a start), Disabled after a stop. Other updates keep the
+	// running server, so they do not wait.
+	var until []upstream.State
+	switch {
+	case sv.Enabled && (in.Action == "create" || sv.Revision != before.Revision || !before.Enabled):
+		until = settledStates
+	case !sv.Enabled && before.Enabled:
+		// Any Disabled state ends the wait, as for control_server stop.
+		until, since = stoppedStates, time.Time{}
+	}
+	// wait reports whether the change waits for a state.
+	wait := until != nil
 	// settled reports a settled state; status holds the last status.
-	settled, status := t.waitSettled(ctx, id, wait, in.WaitSeconds, since)
+	settled, status := t.waitSettled(ctx, id, until, in.WaitSeconds, since)
 	out.Server, out.Revision, out.Settled = sv.Slug, sv.Revision, settled
-	out.State, out.FailureReason = stateKey(status.State), cutText(status.Reason, 200)
+	out.State, out.FailureReason = stateKey(status.State), reasonText(status.Reason)
 	if out.State == "failed" {
 		out.LogTail = t.logTail(id, 20)
 	}
@@ -1761,12 +1800,13 @@ func (t *sysTools) setRemote(ctx context.Context, spec *upstream.ServerSpec, in 
 	setIf(&spec.Remote.Transport, in.Transport)
 	if in.Headers != nil {
 		spec.Remote.Headers = []upstream.HeaderVar{}
-		// h holds one header entry.
-		for _, h := range in.Headers {
+		// i and h hold one header entry. A bad entry is named by its
+		// position, because its text can hold a literal value.
+		for i, h := range in.Headers {
 			// name and value hold the two parts.
 			name, value, ok := strings.Cut(h, ":")
 			if !ok {
-				return failf("Parameter \"headers\": entry %q must be 'Name: value' or 'Name: secret:<secret name>'.", cutText(strings.TrimSpace(name), 60))
+				return failf("Parameter \"headers\": entry %d of %d must be 'Name: value' or 'Name: secret:<secret name>'.", i+1, len(in.Headers))
 			}
 			// hv holds the header.
 			hv := upstream.HeaderVar{Name: strings.TrimSpace(name)}
@@ -1816,12 +1856,13 @@ func (t *sysTools) setRemote(ctx context.Context, spec *upstream.ServerSpec, in 
 func (t *sysTools) setContainerRuntime(ctx context.Context, spec *upstream.ServerSpec, in saveServerIn, secrets map[string]string) error {
 	if in.Env != nil {
 		spec.Env = []upstream.EnvVar{}
-		// e holds one env entry.
-		for _, e := range in.Env {
+		// i and e hold one env entry. A bad entry is named by its position,
+		// because its text can hold a literal value.
+		for i, e := range in.Env {
 			// name and value hold the two parts.
 			name, value, ok := strings.Cut(e, "=")
 			if !ok {
-				return failf("Parameter \"env\": entry %q must be NAME=value or NAME=secret:<secret name>.", cutText(name, 60))
+				return failf("Parameter \"env\": entry %d of %d must be NAME=value or NAME=secret:<secret name>.", i+1, len(in.Env))
 			}
 			// ev holds the variable.
 			ev := upstream.EnvVar{Name: name}
@@ -1865,6 +1906,10 @@ func (t *sysTools) setContainerRuntime(ctx context.Context, spec *upstream.Serve
 				mounts = append(mounts, m)
 			}
 		}
+		// namespace prefixes the names of the volumes that the tools create,
+		// so a tool cannot mount a volume that it did not create, such as
+		// the data volume of the gateway.
+		namespace := "sb-" + docker.InstallTag(t.s.Store.InstallID()) + "-"
 		// v holds one volume entry.
 		for _, v := range in.Volumes {
 			// parts holds name, target, and the optional mode.
@@ -1873,7 +1918,13 @@ func (t *sysTools) setContainerRuntime(ctx context.Context, spec *upstream.Serve
 				!strings.HasPrefix(parts[1], "/") || (len(parts) == 3 && parts[2] != "rw" && parts[2] != "ro") {
 				return failf("Parameter \"volumes\": entry %q must be volume-name:/target or volume-name:/target:rw. Bind mounts of host paths are not available through Signalbox tools.", cutText(v, 80))
 			}
-			mounts = append(mounts, upstream.Mount{Type: "volume", Source: parts[0], Target: parts[1], ReadOnly: len(parts) < 3 || parts[2] == "ro"})
+			// source holds the stored volume name. A name that list_servers
+			// returned already has the namespace and keeps it.
+			source := parts[0]
+			if !strings.HasPrefix(source, namespace) {
+				source = namespace + source
+			}
+			mounts = append(mounts, upstream.Mount{Type: "volume", Source: source, Target: parts[1], ReadOnly: len(parts) < 3 || parts[2] == "ro"})
 		}
 		rt.Mounts = mounts
 	}

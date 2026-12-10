@@ -9,10 +9,17 @@
 // header value, a client token, or an OAuth token. Payloads appear only while
 // capture is on, with their status and bounds. A body that the admin API
 // rejects fails the tool at the same field. Changes are audited with actor
-// client. control_server waits for a settled state or reports the timeout.
+// client. control_server waits for a settled state or reports the timeout;
+// start of a ready server settles at once and stop settles on disabled. No
+// call record or activity event holds an argument value, also after a failed
+// call, and failure reasons hold no URL credential. Tool-created volumes get
+// the install namespace. search_calls finds a bare Signalbox tool name, and
+// list_activity takes the ID of a deleted item.
 // Defect: a tool that leaks a secret into a model transcript, lets a model
 // disconnect itself or widen its own access, deletes without confirm, accepts
-// a body that the HTTP path rejects, or changes its definitions unnoticed.
+// a body that the HTTP path rejects, or changes its definitions unnoticed; a
+// tool that mounts the gateway data volume, or a call record that stores a
+// literal env value from an error text.
 // No stronger existing test covers this: the gateway tests use fake tools,
 // and the admin API tests never call the tool adapter. The tests dial the real
 // /mcp handler instead of in-memory transports, because the tools read the
@@ -30,11 +37,13 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"signalbox/internal/gateway"
 	"signalbox/internal/store"
 	"signalbox/internal/store/db"
 	"signalbox/test/fixtures/echoserver"
@@ -89,8 +98,14 @@ func dialClient(t *testing.T, e *env, token string) *mcp.ClientSession {
 // newSysEnv starts a harness with client "agent" on profile "agents" at level.
 func newSysEnv(t *testing.T, level string) *sysEnv {
 	t.Helper()
+	return newSysEnvOpts(t, level, envOpts{})
+}
+
+// newSysEnvOpts starts a harness like newSysEnv with the collaborators of opts.
+func newSysEnvOpts(t *testing.T, level string, opts envOpts) *sysEnv {
+	t.Helper()
 	// s holds the harness under construction.
-	s := &sysEnv{e: newEnv(t)}
+	s := &sysEnv{e: newEnvOpts(t, opts)}
 	s.cookie = s.e.login()
 	s.profileID = newProfile(t, s.e, s.cookie, "agents", level)
 	s.clientID, s.token = newClient(t, s.e, s.cookie, "agent", s.profileID)
@@ -479,6 +494,25 @@ func TestSystemTools_Identifiers(t *testing.T) {
 	if !strings.Contains(text, "echo") {
 		t.Errorf("unknown tool error = %q, want the close match echo", text)
 	}
+	// A Signalbox tool name without the prefix finds the records, which store the exposed name.
+	s.e.insertCalls(db.InsertCallRecordParams{
+		ID: "sys1", StartedAt: time.Now().Add(-time.Minute).UnixMilli(), ClientID: s.clientID, ServerID: "signalbox",
+		Kind: "tool", Name: "signalbox__status", Outcome: "ok",
+	})
+	// calls holds the search by the bare Signalbox tool name.
+	var calls searchCallsOut
+	s.ok(t, "search_calls", map[string]any{"server": "signalbox", "tool": "status"}, &calls)
+	if len(calls.Calls) != 1 || calls.Calls[0].ID != "sys1" {
+		t.Errorf("search_calls signalbox status = %+v, want sys1", calls.Calls)
+	}
+	// The ID of a deleted server still selects its events.
+	s.ok(t, "delete", map[string]any{"kind": "server", "name": "gitlab", "confirm": true}, nil)
+	// activity holds the events of the deleted server.
+	var activity listActivityOut
+	s.ok(t, "list_activity", map[string]any{"subject": gitlab}, &activity)
+	if len(activity.Events) == 0 || activity.Events[0].Type != "server.deleted" || activity.Events[0].Subject != gitlab {
+		t.Errorf("list_activity of deleted %s = %+v, want its server.deleted event first", gitlab, activity.Events)
+	}
 }
 
 func TestSystemTools_PageTokens(t *testing.T) {
@@ -625,7 +659,15 @@ func TestSystemTools_SelfProtection(t *testing.T) {
 }
 
 func TestSystemTools_SecretSentinel(t *testing.T) {
-	s := newSysEnv(t, "manage")
+	// recordsMu guards records.
+	var recordsMu sync.Mutex
+	// records collects every call record of the gateway.
+	var records []gateway.CallEvent
+	s := newSysEnvOpts(t, "manage", envOpts{onCall: func(ev gateway.CallEvent) {
+		recordsMu.Lock()
+		defer recordsMu.Unlock()
+		records = append(records, ev)
+	}})
 	// marker is the sentinel in every secret, literal, and token value.
 	const marker = "SBMARK7f3a"
 	aaa := s.e.addRemote(s.cookie, "aaa")
@@ -658,10 +700,45 @@ func TestSystemTools_SecretSentinel(t *testing.T) {
 	run("save_profile", map[string]any{"action": "create", "profile": "ops", "server": "aaa", "access": "all"})
 	run("delete", map[string]any{"kind": "server", "name": "box"})
 	run("delete", map[string]any{"kind": "profile", "name": "ops"})
+	// Malformed env and header entries fail without their text.
+	outputs = append(outputs,
+		s.fails(t, "save_server", map[string]any{"action": "update", "server": "aaa", "headers": []string{"X-Bad " + marker + "-badheader"}}),
+		s.fails(t, "save_server", map[string]any{"action": "create", "server": "bad", "kind": "container-stdio", "image": "example/box:1",
+			"enabled": false, "env": []string{"PLAIN=ok", marker + "-badenv"}}))
+	// A schema failure quotes the input in its answer to the caller, so only
+	// the call record below must stay clean.
+	_, _ = s.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "signalbox__save_server", Arguments: map[string]any{
+		"action": "create", "server": "big", "kind": "container-stdio", "image": "example/box:1", "enabled": false,
+		"env": []string{"BIG=" + marker + strings.Repeat("x", 4100)},
+	}})
+	// A remote URL with a credential in its query is not searchable.
+	run("save_server", map[string]any{"action": "update", "server": "aaa", "url": s.e.upstreams[0].URL + "?key=" + marker + "-url"})
+	// byURL holds the search for the query credential; its text repeats the query, so it is not an output to scan.
+	var byURL listServersOut
+	s.ok(t, "list_servers", map[string]any{"query": marker}, &byURL)
+	if byURL.Total != 0 {
+		t.Errorf("list_servers query of the URL credential = %d servers, want 0", byURL.Total)
+	}
+	// activity holds every activity event as JSON.
+	activity := s.e.do(http.MethodGet, "/api/v1/activity?limit=100", nil, s.cookie)
+	outputs = append(outputs, string(activity.body))
+	recordsMu.Lock()
+	// ev holds one call record.
+	for _, ev := range records {
+		// raw holds the record as JSON.
+		raw, _ := json.Marshal(ev)
+		outputs = append(outputs, string(raw))
+	}
+	// recorded counts the Signalbox call records, so the scan cannot pass on an unconnected recorder.
+	recorded := len(records)
+	recordsMu.Unlock()
+	if recorded < 20 {
+		t.Fatalf("call records = %d, want one per Signalbox call", recorded)
+	}
 	// o holds one output.
 	for _, o := range outputs {
 		if strings.Contains(o, marker) || strings.Contains(o, s.token) || strings.Contains(o, s.token[:8]) {
-			t.Fatalf("tool output leaks a secret, literal, or token: %s", o)
+			t.Fatalf("tool output, call record, or activity event leaks a secret, literal, or token: %s", o)
 		}
 	}
 	// full holds the server rows to prove the references are listed without values.
@@ -669,6 +746,41 @@ func TestSystemTools_SecretSentinel(t *testing.T) {
 	s.ok(t, "list_servers", map[string]any{"query": "box", "detail": "full", "limit": 5}, &full)
 	if want := []string{"PLAIN=literal", "TAGGED=literal", "KEY=secret:api"}; len(full.Servers) != 1 || !reflect.DeepEqual(full.Servers[0].Env, want) {
 		t.Errorf("box env = %+v, want %v", full.Servers, want)
+	}
+}
+
+func TestSystemTools_VolumeNamespace(t *testing.T) {
+	s := newSysEnv(t, "manage")
+	// id holds the install ID; TDS 5.4.2 makes its last 6 characters in lower case the tag.
+	id := s.e.st.InstallID()
+	// prefix is the namespace of the volumes that the tools create.
+	prefix := "sb-" + strings.ToLower(id[len(id)-6:]) + "-"
+	// The gateway data volume gets the namespace; a name that has it keeps it.
+	s.ok(t, "save_server", map[string]any{"action": "create", "server": "box", "kind": "container-stdio", "image": "example/box:1",
+		"enabled": false, "volumes": []string{"signalbox-data:/data", prefix + "cache:/cache:rw"}}, nil)
+	// full holds the server row with its stored mounts.
+	var full listServersOut
+	s.ok(t, "list_servers", map[string]any{"query": "box", "detail": "full", "limit": 5}, &full)
+	if want := []string{prefix + "signalbox-data:/data:ro", prefix + "cache:/cache:rw"}; len(full.Servers) != 1 ||
+		full.Servers[0].Runtime == nil || !reflect.DeepEqual(full.Servers[0].Runtime.Mounts, want) {
+		t.Errorf("box mounts = %+v, want %v", full.Servers, want)
+	}
+}
+
+func TestReasonText_DropsURLCredentials(t *testing.T) {
+	// cases maps each failure reason to the text that the tools return.
+	cases := map[string]string{
+		`Post "https://user:pw@mcp.example.com/v1/mcp?key=abc#top": dial tcp: connection refused`: `Post "https://mcp.example.com/v1/mcp": dial tcp: connection refused`,
+		"GET http://a.example/x?t=1 and ws://b.example:8080/?u=2 failed":                          "GET http://a.example/x and ws://b.example:8080/ failed",
+		"http://[::1 bad":                   "http://… bad",
+		"connection refused":                "connection refused",
+		"see https://user@host.example/p?q": "see https://host.example/p",
+	}
+	// in and want hold one case.
+	for in, want := range cases {
+		if got := reasonText(in); got != want {
+			t.Errorf("reasonText(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -776,6 +888,18 @@ func TestSystemTools_ControlServerWait(t *testing.T) {
 	s.ok(t, "control_server", map[string]any{"server": "aaa", "action": "restart", "wait_seconds": 15}, &settled)
 	if st, _ := s.e.mgr.Status(aaa); !settled.Settled || settled.State != "ready" || st.ChangedAt.Before(before) {
 		t.Errorf("restart = %+v, state changed at %v, want settled and ready after the restart at %v", settled, st.ChangedAt, before)
+	}
+	// started holds the start of a server that is ready already: nothing changes, so it settles at once.
+	var started controlServerOut
+	s.ok(t, "control_server", map[string]any{"server": "aaa", "action": "start", "wait_seconds": 5}, &started)
+	if !started.Settled || started.State != "ready" {
+		t.Errorf("start of a ready server = %+v, want settled and ready", started)
+	}
+	// stopped holds the stop output, which waits for disabled.
+	var stopped controlServerOut
+	s.ok(t, "control_server", map[string]any{"server": "aaa", "action": "stop", "wait_seconds": 5}, &stopped)
+	if !stopped.Settled || stopped.State != "disabled" {
+		t.Errorf("stop = %+v, want settled and disabled", stopped)
 	}
 	// stop releases the hanging requests first at cleanup, so the fixture can close.
 	stop := make(chan struct{})

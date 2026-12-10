@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oklog/ulid/v2"
+
 	"signalbox/internal/policy"
 )
 
@@ -267,7 +269,9 @@ func (t *sysTools) scanCalls(ctx context.Context, query *ListCallsInput, errorsO
 }
 
 // exposedToolName returns the exposed name of the tool filter. With a server,
-// an upstream name or alias gets the server prefix.
+// an upstream name or alias gets the server prefix; with the server
+// signalbox, a tool name without the prefix gets it, because the call
+// records store the exposed name.
 func (t *sysTools) exposedToolName(ctx context.Context, serverID string, n names, tool string) (string, error) {
 	if tool == "" || serverID == "" {
 		return tool, nil
@@ -279,8 +283,14 @@ func (t *sysTools) exposedToolName(ctx context.Context, serverID string, n names
 	}
 	// prefix holds the exposed name prefix of the server.
 	prefix := n.server(serverID) + separator
-	if strings.HasPrefix(tool, prefix) || serverID == policy.SystemServerID {
+	if serverID == policy.SystemServerID {
+		prefix = policy.SystemServerID + separator
+	}
+	if strings.HasPrefix(tool, prefix) {
 		return tool, nil
+	}
+	if serverID == policy.SystemServerID {
+		return prefix + tool, nil
 	}
 	// settings holds the aliases of the server.
 	settings, err := t.s.Store.ListToolSettings(ctx, serverID)
@@ -543,10 +553,17 @@ func (t *sysTools) listActivity(ctx context.Context, _ *caller, in listActivityI
 	if in.Subject != "" {
 		// target holds the resolved subject.
 		target, err := resolveName("subject", "", in.Subject, items)
-		if err != nil {
+		// raw holds the input as a ULID: the ID of a deleted item, which
+		// matches no live item but still names the events about it.
+		raw, ulidErr := ulid.ParseStrict(in.Subject)
+		switch {
+		case err == nil:
+			subjectID = target.id
+		case ulidErr == nil:
+			subjectID = raw.String()
+		default:
 			return out, "", err
 		}
-		subjectID = target.id
 	}
 	// actor holds the actor filter.
 	actor := in.Actor
