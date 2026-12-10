@@ -110,6 +110,7 @@ export function RegistryDialog({
                     id={control.id}
                     invalid={control["aria-invalid"]}
                     describedBy={control["aria-describedby"]}
+                    required
                     value={field.state.value}
                     onChange={field.handleChange}
                   />

@@ -123,20 +123,21 @@ export function SettingsTab({ server }: ServerTabProps) {
   };
 
   /**
-   * Validates, saves, and optionally restarts the server. A failed restart after a good save
-   * reports the restart failure and keeps the saved values as the new form state.
+   * Validates, saves, and optionally restarts the server. The form resets to the saved values only
+   * after the restart ends, so the save bar stays busy while it runs. A failed restart after a good
+   * save reports the restart failure and keeps the saved values as the new form state.
    */
   const save = async (values: ServerFormValues, restartAfter: boolean) => {
     if (!validate(values)) {
       return;
     }
+    /** Server that the API returns after the change. */
+    let saved: Awaited<ReturnType<typeof update.mutateAsync>>;
     try {
-      /** Server that the API returns after the change. */
-      const saved = await update.mutateAsync({
+      saved = await update.mutateAsync({
         id: server.id,
         data: buildUpdateBody(values, server.enabled),
       });
-      form.reset(formFromServer(saved));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: getGetServerQueryKey(server.id) }),
         queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
@@ -152,15 +153,16 @@ export function SettingsTab({ server }: ServerTabProps) {
       });
       return;
     }
-    if (restartAfter && server.enabled) {
-      try {
+    try {
+      if (restartAfter && server.enabled) {
         await restart.mutateAsync({ id: server.id });
-      } catch (error) {
-        reportFailure(error, "Server saved. Restart");
-        return;
       }
+      toast.success(restartAfter ? "Server saved and restarted." : "Server saved.");
+    } catch (error) {
+      reportFailure(error, "Server saved. Restart");
+    } finally {
+      form.reset(formFromServer(saved));
     }
-    toast.success(restartAfter ? "Server saved and restarted." : "Server saved.");
   };
 
   return (

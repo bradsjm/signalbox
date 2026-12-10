@@ -11,7 +11,7 @@ import {
   useUpdateToolPreset,
 } from "@/api/gen/signalbox";
 import { CreateToolPresetBody } from "@/api/gen/signalbox.zod";
-import { applyFieldErrors, reportSubmitError } from "@/api/submit-error";
+import { applyFieldErrors, reportFailure, reportSubmitError } from "@/api/submit-error";
 import { TextareaField, TextField } from "@/components/form-fields";
 import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
@@ -100,7 +100,18 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
         if (isNameConflict(error)) {
           applyFieldErrors(form, { name: NAME_TAKEN });
         } else {
-          reportSubmitError(error, "Saving the preset", form, { onUnmatched: setArgumentErrors });
+          reportSubmitError(error, "Saving the preset", form, {
+            onUnmatched: (unmatched) => {
+              /** Unmatched errors of the fixed arguments; the fixed values section lists them. */
+              const argumentsOnly = Object.fromEntries(
+                Object.entries(unmatched).filter(([name]) => name.startsWith(ARGUMENTS_PREFIX)),
+              );
+              setArgumentErrors(argumentsOnly);
+              if (Object.keys(argumentsOnly).length < Object.keys(unmatched).length) {
+                reportFailure(error, "Saving the preset");
+              }
+            },
+          });
         }
         return;
       }

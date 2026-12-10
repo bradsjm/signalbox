@@ -1,8 +1,5 @@
 import type { ReactNode } from "react";
 
-/** Compact-control settings row; it moved to `field-shell.tsx`, and slice X removes this re-export. */
-export { InsetField } from "@/components/field-shell";
-
 /** Props of `InsetBlock`. */
 type InsetBlockProps = {
   /** Row content, for example a `FieldShell` with a wide input. */

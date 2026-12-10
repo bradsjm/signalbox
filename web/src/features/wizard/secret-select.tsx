@@ -28,6 +28,8 @@ type SecretSelectProps = {
   invalid?: boolean;
   /** Describes the select with the hint and error elements. */
   describedBy?: string;
+  /** True when the form requires a secret; it sets `aria-required` on the select. */
+  required?: boolean;
   /**
    * Removes the selection; set it for an optional secret. A Clear button then shows while a
    * secret is selected.
@@ -43,6 +45,7 @@ export function SecretSelect({
   id,
   invalid,
   describedBy,
+  required,
   onClear,
 }: SecretSelectProps) {
   /** Query client that refreshes the secret list after an inline create. */
@@ -64,6 +67,7 @@ export function SecretSelect({
           aria-label={id ? undefined : label}
           aria-invalid={invalid}
           aria-describedby={describedBy}
+          aria-required={required}
           // w-0 keeps a long secret name from widening the row; the name truncates with an
           // ellipsis, which the flex display of the shared select value would prevent.
           className="w-0 min-w-40 flex-1 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate"
