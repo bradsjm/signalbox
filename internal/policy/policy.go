@@ -127,8 +127,9 @@ type Preset struct {
 	Name string
 	// Description replaces the base description when not empty.
 	Description string
-	// Arguments holds the fixed argument values.
-	Arguments map[string]any
+	// Arguments holds the fixed argument values as raw JSON, so numbers keep
+	// every digit.
+	Arguments map[string]json.RawMessage
 }
 
 // ToolConfig holds the stored tool settings and presets of all servers, keyed
@@ -179,7 +180,7 @@ func LoadToolConfig(ctx context.Context, st *store.Store) (ToolConfig, error) {
 	// row holds one preset row.
 	for _, row := range rows {
 		// args holds the decoded fixed arguments.
-		var args map[string]any
+		var args map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(row.Arguments), &args); err != nil {
 			slog.Warn("policy skipped undecodable preset", "server", row.ServerID, "preset", row.Name, "error", err)
 			continue
@@ -209,9 +210,9 @@ type ExposedTool struct {
 	// Tool is the upstream definition with the description override and, for
 	// a preset, the reduced input schema applied.
 	Tool *mcp.Tool
-	// Preset holds the fixed arguments that the gateway merges into each
-	// call; nil for a plain tool.
-	Preset map[string]any
+	// Preset holds the fixed arguments as raw JSON that the gateway merges
+	// into each call; nil for a plain tool.
+	Preset map[string]json.RawMessage
 }
 
 // ExposedPrompt is one downstream prompt name with its upstream origin.

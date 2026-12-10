@@ -235,4 +235,11 @@ func TestToolOverrides_Validation(t *testing.T) {
 	if r := e.do(http.MethodPut, "/api/v1/servers/"+aaa+"/presets/"+list[0].ID, preset("quick", map[string]any{"ms": 2}), cookie); r.status != http.StatusOK {
 		t.Errorf("update with the own name = %d: %s", r.status, r.body)
 	}
+	// An integer above 2^53 keeps every digit through save and list.
+	if r := e.do(http.MethodPut, "/api/v1/servers/"+aaa+"/presets/"+list[0].ID, preset("quick", map[string]any{"ms": int64(9007199254740993)}), cookie); r.status != http.StatusOK {
+		t.Fatalf("update with a large integer = %d: %s", r.status, r.body)
+	}
+	if r := e.do(http.MethodGet, "/api/v1/servers/"+aaa+"/presets", nil, cookie); !strings.Contains(string(r.body), `"ms":9007199254740993`) {
+		t.Errorf("presets after a large integer = %s, want ms 9007199254740993", r.body)
+	}
 }

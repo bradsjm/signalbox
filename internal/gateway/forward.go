@@ -415,16 +415,17 @@ func eraOfProtocol(version string) string {
 // mergePreset returns the call arguments with each preset value set over the
 // downstream value of the same name. Nil or null arguments count as an empty
 // object; any other non-object value is an error.
-func mergePreset(arguments json.RawMessage, preset map[string]any) (json.RawMessage, error) {
-	// merged holds the decoded arguments that receive the preset values.
-	merged := map[string]any{}
+func mergePreset(arguments json.RawMessage, preset map[string]json.RawMessage) (json.RawMessage, error) {
+	// merged holds the downstream arguments as raw JSON values, so numbers keep
+	// every digit, and receives the preset values.
+	merged := map[string]json.RawMessage{}
 	if len(arguments) > 0 {
 		if err := json.Unmarshal(arguments, &merged); err != nil {
 			return nil, errors.New("arguments must be an object")
 		}
 		// A JSON null decodes to a nil map.
 		if merged == nil {
-			merged = map[string]any{}
+			merged = map[string]json.RawMessage{}
 		}
 	}
 	// name holds one preset argument name.
@@ -437,7 +438,7 @@ func mergePreset(arguments json.RawMessage, preset map[string]any) (json.RawMess
 // makeToolHandler returns the closure that forwards one exposed tool to its
 // upstream server per TDS section 5.2.4. A non-nil preset holds fixed
 // arguments that replace the downstream values of the same names.
-func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string, preset map[string]any) mcp.ToolHandler {
+func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string, preset map[string]json.RawMessage) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if !mcp.HasParams(req) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "missing params"}

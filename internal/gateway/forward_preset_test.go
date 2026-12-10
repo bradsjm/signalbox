@@ -1,49 +1,47 @@
 // Contract: mergePreset sets every fixed preset value over the downstream
-// arguments, accepts missing or null arguments as an empty object, and
-// rejects arguments that are no object.
+// arguments, accepts missing or null arguments as an empty object, rejects
+// arguments that are no object, and keeps every digit of large integers in
+// both the downstream and the preset values.
 // Defect: a merge that lets the downstream value win lets a client change a
 // fixed parameter; a merge that fails on omitted arguments breaks presets
-// that fix every parameter.
+// that fix every parameter; a float64 round trip changes integers above 2^53,
+// so the upstream acts on the wrong object.
 // No stronger existing test covers this: the API end-to-end preset test
 // checks one override on a live call, not the argument shapes.
 package gateway
 
 import (
 	"encoding/json"
-	"reflect"
 	"testing"
 )
 
 func TestMergePreset(t *testing.T) {
-	// cases holds each downstream argument text with the expected merged object.
+	// preset holds the fixed values: a string and an integer above 2^53.
+	preset := map[string]json.RawMessage{"repo": json.RawMessage(`"x"`), "owner": json.RawMessage(`9007199254740993`)}
+	// cases holds each downstream argument text with the exact merged JSON.
 	cases := []struct {
 		name    string
 		in      string
-		want    map[string]any
+		want    string
 		wantErr bool
 	}{
-		{"omitted", "", map[string]any{"repo": "x"}, false},
-		{"null", "null", map[string]any{"repo": "x"}, false},
-		{"empty object", "{}", map[string]any{"repo": "x"}, false},
-		{"other key stays", `{"q":"a"}`, map[string]any{"q": "a", "repo": "x"}, false},
-		{"preset wins", `{"repo":"mine","q":"a"}`, map[string]any{"q": "a", "repo": "x"}, false},
-		{"array", `[1]`, nil, true},
-		{"string", `"s"`, nil, true},
+		{"omitted", "", `{"owner":9007199254740993,"repo":"x"}`, false},
+		{"null", "null", `{"owner":9007199254740993,"repo":"x"}`, false},
+		{"empty object", "{}", `{"owner":9007199254740993,"repo":"x"}`, false},
+		{"other key stays exact", `{"id":12345678901234567890}`, `{"id":12345678901234567890,"owner":9007199254740993,"repo":"x"}`, false},
+		{"preset wins", `{"repo":"mine","owner":1}`, `{"owner":9007199254740993,"repo":"x"}`, false},
+		{"array", `[1]`, "", true},
+		{"string", `"s"`, "", true},
 	}
 	// c holds one case.
 	for _, c := range cases {
-		out, err := mergePreset(json.RawMessage(c.in), map[string]any{"repo": "x"})
+		out, err := mergePreset(json.RawMessage(c.in), preset)
 		if (err != nil) != c.wantErr {
 			t.Errorf("%s: error = %v, want error %v", c.name, err, c.wantErr)
 			continue
 		}
-		if c.wantErr {
-			continue
-		}
-		// got holds the merged arguments.
-		var got map[string]any
-		if err := json.Unmarshal(out, &got); err != nil || !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: merged = %s, want %v", c.name, out, c.want)
+		if !c.wantErr && string(out) != c.want {
+			t.Errorf("%s: merged = %s, want %s", c.name, out, c.want)
 		}
 	}
 }

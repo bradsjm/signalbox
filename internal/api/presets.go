@@ -25,8 +25,8 @@ type ToolPreset struct {
 	Name string `json:"name"`
 	// Description replaces the base description when not empty.
 	Description string `json:"description"`
-	// Arguments holds the fixed argument values.
-	Arguments map[string]any `json:"arguments"`
+	// Arguments holds the fixed argument values as raw JSON, so numbers keep every digit.
+	Arguments map[string]json.RawMessage `json:"arguments"`
 	// CreatedAt is the creation time.
 	CreatedAt time.Time `json:"createdAt"`
 	// UpdatedAt is the last change time.
@@ -42,7 +42,7 @@ type ToolPresetBody struct {
 	// Description replaces the base description when not empty.
 	Description string `json:"description" maxLength:"4000"`
 	// Arguments holds the fixed values; each key must be a property of the base tool input schema.
-	Arguments map[string]any `json:"arguments"`
+	Arguments map[string]json.RawMessage `json:"arguments"`
 }
 
 // ToolPresetListOutput wraps the preset list.
@@ -111,10 +111,10 @@ func (s *service) registerPresets(api huma.API) {
 // arguments column reads as an empty object.
 func presetOf(row db.ToolPreset) ToolPreset {
 	// args holds the decoded fixed arguments.
-	args := map[string]any{}
+	args := map[string]json.RawMessage{}
 	_ = json.Unmarshal([]byte(row.Arguments), &args)
 	if args == nil {
-		args = map[string]any{}
+		args = map[string]json.RawMessage{}
 	}
 	return ToolPreset{
 		ID: row.ID, ToolName: row.ToolName, Name: row.Name, Description: row.Description, Arguments: args,
@@ -275,7 +275,7 @@ func (s *service) checkPreset(ctx context.Context, serverID, exceptPreset string
 	// raw holds the arguments JSON for storage; a nil map stores an empty object.
 	args := body.Arguments
 	if args == nil {
-		args = map[string]any{}
+		args = map[string]json.RawMessage{}
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {

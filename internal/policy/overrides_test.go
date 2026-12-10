@@ -13,6 +13,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestBuildProfileViewOverrides(t *testing.T) {
 	base := func() ServerCaps {
 		srv := caps("s1", "gh", searchTool(), toolDef("create"))
 		srv.ToolOverrides = map[string]ToolOverride{"search": {Alias: "find", Description: "More.", DescriptionMode: DescriptionAppend}}
-		srv.Presets = []Preset{{ID: "p1", ToolName: "search", Name: "in_repo", Description: "Searches one repo.", Arguments: map[string]any{"repo": "signalbox"}}}
+		srv.Presets = []Preset{{ID: "p1", ToolName: "search", Name: "in_repo", Description: "Searches one repo.", Arguments: map[string]json.RawMessage{"repo": json.RawMessage(`"signalbox"`)}}}
 		return srv
 	}
 	// all includes every tool of every server.
@@ -57,7 +58,7 @@ func TestBuildProfileViewOverrides(t *testing.T) {
 		t.Fatalf("alias upstream name = %q, want search", got)
 	}
 	preset := byName["gh__in_repo"]
-	if preset.UpstreamName != "search" || preset.Tool.Description != "Searches one repo." || !reflect.DeepEqual(preset.Preset, map[string]any{"repo": "signalbox"}) {
+	if preset.UpstreamName != "search" || preset.Tool.Description != "Searches one repo." || !reflect.DeepEqual(preset.Preset, map[string]json.RawMessage{"repo": json.RawMessage(`"signalbox"`)}) {
 		t.Fatalf("preset tool = %+v", preset)
 	}
 	// schema holds the preset input schema.
@@ -132,7 +133,7 @@ func TestBuildProfileViewOverrideConflicts(t *testing.T) {
 	// srv holds an alias that equals another tool and a preset that equals a tool.
 	srv := caps("s1", "gh", searchTool(), toolDef("create"))
 	srv.ToolOverrides = map[string]ToolOverride{"search": {Alias: "create"}}
-	srv.Presets = []Preset{{ID: "p1", ToolName: "search", Name: "create", Arguments: map[string]any{}}}
+	srv.Presets = []Preset{{ID: "p1", ToolName: "search", Name: "create", Arguments: map[string]json.RawMessage{}}}
 	view := BuildProfileView(Profile{Rules: []ProfileRule{{Kind: RuleAll}}}, []ServerCaps{srv}, "__")
 	// The first item in cache order keeps the name; both later items are skipped.
 	if want := []string{"gh__create"}; !reflect.DeepEqual(exposedNames(view), want) {
@@ -162,10 +163,10 @@ func TestBuildProfileViewRevisionTracksOverrides(t *testing.T) {
 			s.ToolOverrides = map[string]ToolOverride{"search": {Description: "x", DescriptionMode: DescriptionAppend}}
 		},
 		"preset one": func(s *ServerCaps) {
-			s.Presets = []Preset{{Name: "a", ToolName: "search", Arguments: map[string]any{"repo": "one"}}}
+			s.Presets = []Preset{{Name: "a", ToolName: "search", Arguments: map[string]json.RawMessage{"repo": json.RawMessage(`"one"`)}}}
 		},
 		"preset two": func(s *ServerCaps) {
-			s.Presets = []Preset{{Name: "a", ToolName: "search", Arguments: map[string]any{"repo": "two"}}}
+			s.Presets = []Preset{{Name: "a", ToolName: "search", Arguments: map[string]json.RawMessage{"repo": json.RawMessage(`"two"`)}}}
 		},
 	} {
 		got := revision(mutate)
