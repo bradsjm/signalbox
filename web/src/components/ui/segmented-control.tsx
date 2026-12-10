@@ -23,8 +23,10 @@ type SegmentedControlProps<T extends string> = {
   value: T;
   /** Called when the user selects another option. */
   onValueChange: (value: T) => void;
-  /** Accessible name of the control group. */
-  "aria-label": string;
+  /** Accessible name of the control group, when no visible label names it. */
+  "aria-label"?: string;
+  /** Id of the visible label that names the control group. */
+  "aria-labelledby"?: string;
   /** Optional described-by element IDs for hints and field errors. */
   "aria-describedby"?: string;
   /** Optional invalid flag forwarded from field validation. */
@@ -49,6 +51,7 @@ export function SegmentedControl<T extends string>({
   value,
   onValueChange,
   "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
   className,
@@ -66,6 +69,7 @@ export function SegmentedControl<T extends string>({
     <RadioGroup
       id={id}
       aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
       aria-describedby={ariaDescribedBy}
       aria-invalid={ariaInvalid}
       value={value}

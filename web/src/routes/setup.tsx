@@ -1,16 +1,12 @@
 import { useForm } from "@tanstack/react-form";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
 import { ApiError } from "@/api/errors";
 import { getSetupStatus, useLogin, useSetup } from "@/api/gen/signalbox";
 import { SetupBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { AuthCard } from "@/components/auth-card";
-import { errorText, FieldShell } from "@/components/field-shell";
-import { PasswordInput } from "@/components/password-input";
-import { submitForm } from "@/components/submit-form";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { PasswordField, TextField } from "@/components/form-fields";
+import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { zodCheck } from "@/lib/zod-check";
 
 /** Message that a public URL with the wrong format shows. */
@@ -38,13 +34,10 @@ function SetupPage() {
   const setup = useSetup();
   /** Mutation that starts the session after setup. */
   const login = useLogin();
-  /** Field errors that the API returned for the last submit, by field name. */
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   /** Form state with the three setup fields. */
   const form = useForm({
     defaultValues: { password: "", confirm: "", publicURL: window.location.origin },
     onSubmit: async ({ value }) => {
-      setServerErrors({});
       try {
         await setup.mutateAsync({ data: { password: value.password, publicURL: value.publicURL } });
         await login.mutateAsync({ data: { password: value.password } });
@@ -54,14 +47,14 @@ function SetupPage() {
           await navigate({ to: "/login" });
           return;
         }
-        reportSubmitError(error, "Setup", setServerErrors);
+        reportSubmitError(error, "Setup", form);
       }
     },
   });
 
   return (
     <AuthCard title="Set up">
-      <form noValidate className="grid gap-4" onSubmit={(event) => submitForm(event, form)}>
+      <FormRoot form={form} className="grid gap-4">
         <form.Field
           name="password"
           validators={{
@@ -69,29 +62,13 @@ function SetupPage() {
           }}
         >
           {(field) => (
-            <FieldShell
+            <PasswordField
+              field={field}
               id="setup-password"
               label="Admin password"
               hint="Minimum 12 characters."
-              error={
-                (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                serverErrors.password
-              }
-            >
-              {(props) => (
-                <PasswordInput
-                  {...props}
-                  name="password"
-                  autoComplete="new-password"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(event) => {
-                    setServerErrors({});
-                    field.handleChange(event.target.value);
-                  }}
-                />
-              )}
-            </FieldShell>
+              autoComplete="new-password"
+            />
           )}
         </form.Field>
         <form.Field
@@ -105,22 +82,12 @@ function SetupPage() {
           }}
         >
           {(field) => (
-            <FieldShell
+            <PasswordField
+              field={field}
               id="setup-confirm"
               label="Confirm password"
-              error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
-            >
-              {(props) => (
-                <PasswordInput
-                  {...props}
-                  name="confirm"
-                  autoComplete="new-password"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(event) => field.handleChange(event.target.value)}
-                />
-              )}
-            </FieldShell>
+              autoComplete="new-password"
+            />
           )}
         </form.Field>
         <form.Field
@@ -130,42 +97,20 @@ function SetupPage() {
           }}
         >
           {(field) => (
-            <FieldShell
+            <TextField
+              field={field}
               id="setup-public-url"
               label="Public URL"
               hint="Clients connect to this address. Changing it later updates the setup snippets."
-              error={
-                (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                serverErrors.publicURL
-              }
-            >
-              {(props) => (
-                <Input
-                  {...props}
-                  name="publicURL"
-                  type="url"
-                  autoComplete="url"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(event) => {
-                    setServerErrors({});
-                    field.handleChange(event.target.value);
-                  }}
-                />
-              )}
-            </FieldShell>
+              type="url"
+              autoComplete="url"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
           )}
         </form.Field>
-        <form.Subscribe selector={(state) => state.isSubmitting}>
-          {(isSubmitting) => (
-            <Button type="submit" disabled={isSubmitting}>
-              Complete setup
-            </Button>
-          )}
-        </form.Subscribe>
-      </form>
+        <SubmitButton form={form}>Complete setup</SubmitButton>
+      </FormRoot>
     </AuthCard>
   );
 }

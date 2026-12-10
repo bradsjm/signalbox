@@ -1,48 +1,7 @@
 import type { ReactNode } from "react";
-import type { FieldControlProps } from "@/components/field-shell";
-import { Label } from "@/components/ui/label";
 
-/** Props of `InsetField`. */
-type InsetFieldProps = {
-  /** Element id of the control; the hint and error ids derive from it. */
-  id: string;
-  /** Visible label text. */
-  label: string;
-  /** Persistent help text under the label. */
-  hint?: string | undefined;
-  /** Error text, empty or undefined when the field is valid. */
-  error?: string | undefined;
-  /** Renders the compact control with the linking attributes, for example a switch or a stepper. */
-  children: (props: FieldControlProps) => ReactNode;
-};
-
-/**
- * Settings row for a compact control: the label and its hint on the left, the control on the
- * right, as in the grouped rows of macOS System Settings. The control wraps under the label on a
- * narrow screen. Use `FieldShell` in an `InsetBlock` for a wide input, such as a URL or a list.
- */
-export function InsetField({ id, label, hint, error, children }: InsetFieldProps) {
-  return (
-    <div className="sb-inset-row flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
-      <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
-        <Label htmlFor={id}>{label}</Label>
-        <p id={`${id}-hint`} className="text-xs text-muted-foreground empty:hidden">
-          {hint}
-        </p>
-        <p id={`${id}-error`} aria-live="polite" className="text-xs text-destructive empty:hidden">
-          {error}
-        </p>
-      </div>
-      <div className="shrink-0">
-        {children({
-          id,
-          "aria-describedby": `${id}-hint ${id}-error`,
-          "aria-invalid": Boolean(error),
-        })}
-      </div>
-    </div>
-  );
-}
+/** Compact-control settings row; it moved to `field-shell.tsx`, and slice X removes this re-export. */
+export { InsetField } from "@/components/field-shell";
 
 /** Props of `InsetBlock`. */
 type InsetBlockProps = {

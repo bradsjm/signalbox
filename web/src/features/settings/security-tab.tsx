@@ -1,5 +1,4 @@
 import { useForm } from "@tanstack/react-form";
-import { useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
 import {
@@ -8,12 +7,12 @@ import {
   useGetSettings,
 } from "@/api/gen/signalbox";
 import { ChangePasswordBody } from "@/api/gen/signalbox.zod";
-import { reportSubmitError } from "@/api/submit-error";
+import { applyFieldErrors, reportSubmitError } from "@/api/submit-error";
 import { errorText, FieldShell } from "@/components/field-shell";
 import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
 import { PasswordInput } from "@/components/password-input";
-import { submitForm } from "@/components/submit-form";
+import { FormRoot } from "@/components/submit-form";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { zodCheck } from "@/lib/zod-check";
@@ -28,20 +27,24 @@ const AUTH_MODES: SegmentedOption<"token" | "none">[] = [
 
 /** Client authentication form: one segmented control in an inset row, then the save bar. */
 function AuthModeForm({ settings }: SettingsFormProps) {
-  /** Save function and pending state of the settings update. */
-  const { save, saving } = useSaveSettings();
+  /** Save function of the settings update. */
+  const { save } = useSaveSettings();
   /** Form state; the value starts from the saved mode. */
   const form = useForm({
     defaultValues: { clientAuthMode: settings.clientAuthMode as string },
     onSubmit: async ({ value }) => {
-      await save(
+      /** Settings after the save, or undefined when it failed. */
+      const saved = await save(
         { clientAuthMode: value.clientAuthMode as SettingsPatchClientAuthMode },
-        () => undefined,
+        form,
       );
+      if (saved) {
+        form.reset({ clientAuthMode: saved.clientAuthMode });
+      }
     },
   });
   return (
-    <form noValidate className="grid max-w-2xl gap-4" onSubmit={(event) => submitForm(event, form)}>
+    <FormRoot form={form} className="grid max-w-2xl gap-4">
       <div className="sb-inset-group">
         <form.Field name="clientAuthMode">
           {(field) => (
@@ -69,10 +72,8 @@ function AuthModeForm({ settings }: SettingsFormProps) {
           )}
         </form.Field>
       </div>
-      <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <FormActionBar dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
-      </form.Subscribe>
-    </form>
+      <FormActionBar form={form} />
+    </FormRoot>
   );
 }
 
@@ -80,13 +81,10 @@ function AuthModeForm({ settings }: SettingsFormProps) {
 function PasswordForm() {
   /** Mutation that changes the admin password. */
   const change = useChangePassword();
-  /** Field errors that the API returned for the last submit, by field name. */
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   /** Form state with the three password fields. */
   const form = useForm({
     defaultValues: { currentPassword: "", newPassword: "", confirm: "" },
     onSubmit: async ({ value, formApi }) => {
-      setServerErrors({});
       try {
         await change.mutateAsync({
           data: { currentPassword: value.currentPassword, newPassword: value.newPassword },
@@ -95,19 +93,20 @@ function PasswordForm() {
         formApi.reset();
       } catch (error) {
         if (error instanceof ApiError && error.status === 403) {
-          setServerErrors({ currentPassword: "Wrong password. Enter your current password." });
+          applyFieldErrors(form, {
+            currentPassword: "Wrong password. Enter your current password.",
+          });
           return;
         }
-        reportSubmitError(error, "Password change", setServerErrors);
+        reportSubmitError(error, "Password change", form);
       }
     },
   });
   return (
-    <form
-      noValidate
+    <FormRoot
+      form={form}
       aria-labelledby="change-password-heading"
       className="grid max-w-2xl gap-2"
-      onSubmit={(event) => submitForm(event, form)}
     >
       <h2 id="change-password-heading" className="sb-heading px-1">
         Change password
@@ -124,10 +123,7 @@ function PasswordForm() {
               <FieldShell
                 id="password-current"
                 label="Current password"
-                error={
-                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                  serverErrors.currentPassword
-                }
+                error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
               >
                 {(props) => (
                   <PasswordInput
@@ -136,10 +132,7 @@ function PasswordForm() {
                     autoComplete="current-password"
                     value={field.state.value}
                     onBlur={field.handleBlur}
-                    onChange={(event) => {
-                      setServerErrors({});
-                      field.handleChange(event.target.value);
-                    }}
+                    onChange={(event) => field.handleChange(event.target.value)}
                   />
                 )}
               </FieldShell>
@@ -158,10 +151,7 @@ function PasswordForm() {
                 id="password-new"
                 label="New password"
                 hint="Minimum 12 characters."
-                error={
-                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                  serverErrors.newPassword
-                }
+                error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
               >
                 {(props) => (
                   <PasswordInput
@@ -170,10 +160,7 @@ function PasswordForm() {
                     autoComplete="new-password"
                     value={field.state.value}
                     onBlur={field.handleBlur}
-                    onChange={(event) => {
-                      setServerErrors({});
-                      field.handleChange(event.target.value);
-                    }}
+                    onChange={(event) => field.handleChange(event.target.value)}
                   />
                 )}
               </FieldShell>
@@ -212,21 +199,8 @@ function PasswordForm() {
           </form.Field>
         </InsetBlock>
       </div>
-      <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => (
-          <FormActionBar
-            className="mt-2"
-            dirty={dirty}
-            saving={change.isPending}
-            submitLabel="Change password"
-            onCancel={() => {
-              setServerErrors({});
-              form.reset();
-            }}
-          />
-        )}
-      </form.Subscribe>
-    </form>
+      <FormActionBar form={form} className="mt-2" submitLabel="Change password" />
+    </FormRoot>
   );
 }
 
@@ -237,7 +211,7 @@ export function SecurityTab() {
   return (
     <div className="grid gap-8">
       {settings.data ? (
-        <AuthModeForm key={JSON.stringify(settings.data)} settings={settings.data} />
+        <AuthModeForm settings={settings.data} />
       ) : settings.isError ? (
         <LoadError queries={[settings]} className="max-w-2xl" />
       ) : (

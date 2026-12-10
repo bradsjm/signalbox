@@ -1,10 +1,8 @@
 import { useForm } from "@tanstack/react-form";
-import { useState } from "react";
 import type { ZodType } from "zod";
 import { reportSubmitError } from "@/api/submit-error";
-import { errorText, FieldShell } from "@/components/field-shell";
-import { PasswordInput } from "@/components/password-input";
-import { submitForm } from "@/components/submit-form";
+import { PasswordField, TextField } from "@/components/form-fields";
+import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,7 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { zodCheck } from "@/lib/zod-check";
 
 /** Values of the secret dialog form; a dialog uses only the fields it shows. */
@@ -58,18 +55,15 @@ export function SecretDialog({
   onSubmit,
   onClose,
 }: SecretDialogProps) {
-  /** Field errors that the API returned for the last submit, by field name. */
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   /** Form state with the name and value fields. */
   const form = useForm({
     defaultValues: { name: initialName, value: "" },
     onSubmit: async ({ value }) => {
-      setServerErrors({});
       try {
         await onSubmit(value);
         onClose();
       } catch (error) {
-        reportSubmitError(error, "Save", setServerErrors);
+        reportSubmitError(error, "Save", form);
       }
     },
   });
@@ -79,61 +73,29 @@ export function SecretDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <form noValidate className="grid gap-4" onSubmit={(event) => submitForm(event, form)}>
+        <FormRoot form={form} className="grid gap-4">
           {nameSchema ? (
             <form.Field name="name" validators={{ onChange: zodCheck(nameSchema) }}>
               {(field) => (
-                <FieldShell
+                <TextField
+                  field={field}
                   id="secret-name"
                   label="Name"
-                  error={
-                    (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                    serverErrors.name
-                  }
-                >
-                  {(props) => (
-                    <Input
-                      {...props}
-                      name="name"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(event) => {
-                        setServerErrors({});
-                        field.handleChange(event.target.value);
-                      }}
-                    />
-                  )}
-                </FieldShell>
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
               )}
             </form.Field>
           ) : null}
           {valueSchema ? (
             <form.Field name="value" validators={{ onChange: zodCheck(valueSchema) }}>
               {(field) => (
-                <FieldShell
+                <PasswordField
+                  field={field}
                   id="secret-value"
                   label={valueLabel}
-                  error={
-                    (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                    serverErrors.value
-                  }
-                >
-                  {(props) => (
-                    <PasswordInput
-                      {...props}
-                      name="value"
-                      autoComplete="off"
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(event) => {
-                        setServerErrors({});
-                        field.handleChange(event.target.value);
-                      }}
-                    />
-                  )}
-                </FieldShell>
+                  autoComplete="off"
+                />
               )}
             </form.Field>
           ) : null}
@@ -141,15 +103,9 @@ export function SecretDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <form.Subscribe selector={(state) => state.isSubmitting}>
-              {(isSubmitting) => (
-                <Button type="submit" disabled={isSubmitting}>
-                  {submitLabel}
-                </Button>
-              )}
-            </form.Subscribe>
+            <SubmitButton form={form}>{submitLabel}</SubmitButton>
           </DialogFooter>
-        </form>
+        </FormRoot>
       </DialogContent>
     </Dialog>
   );

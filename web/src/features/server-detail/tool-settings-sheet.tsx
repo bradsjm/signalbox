@@ -1,6 +1,6 @@
 import { useForm } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId } from "react";
 import { toast } from "sonner";
 import {
   getGetServerCapabilitiesQueryKey,
@@ -11,12 +11,10 @@ import {
   useUpdateToolSettings,
 } from "@/api/gen/signalbox";
 import { UpdateToolSettingsBody } from "@/api/gen/signalbox.zod";
-import { reportSubmitError } from "@/api/submit-error";
-import { errorText, FieldShell } from "@/components/field-shell";
-import { submitForm } from "@/components/submit-form";
+import { applyFieldErrors, reportSubmitError } from "@/api/submit-error";
+import { SwitchField, TextareaField, TextField } from "@/components/form-fields";
+import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import {
   Sheet,
@@ -26,8 +24,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
 import { zodCheck } from "@/lib/zod-check";
 import { ExposedNameHint, isNameConflict, NAME_TAKEN, nameError } from "./exposed-name";
@@ -62,8 +58,6 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
   const update = useUpdateToolSettings();
   /** Base ID for the element IDs of the sheet. */
   const baseId = useId();
-  /** Field errors that the API returned for the last save, by field name. */
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   /** Form state that starts from the stored settings. */
   const form = useForm({
     defaultValues: {
@@ -73,7 +67,6 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
       enabled: tool.enabled,
     },
     onSubmit: async ({ value }) => {
-      setServerErrors({});
       try {
         // The generated client puts the name into the path unescaped, so the name is encoded here.
         await update.mutateAsync({
@@ -88,15 +81,10 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
         });
       } catch (error) {
         if (isNameConflict(error)) {
-          setServerErrors({ alias: NAME_TAKEN });
+          applyFieldErrors(form, { alias: NAME_TAKEN });
         } else {
           // The description field is hidden in Upstream mode, so its error goes to the toast then.
-          reportSubmitError(
-            error,
-            `Saving ${tool.name}`,
-            setServerErrors,
-            value.descriptionMode === "none" ? ["alias"] : ["alias", "description"],
-          );
+          reportSubmitError(error, `Saving ${tool.name}`, form);
         }
         return;
       }
@@ -120,11 +108,10 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
             {tool.name}
           </SheetDescription>
         </SheetHeader>
-        <form
-          noValidate
+        <FormRoot
+          form={form}
           aria-label={`Settings of ${tool.name}`}
           className="flex flex-1 flex-col"
-          onSubmit={(event) => submitForm(event, form)}
         >
           <div className="grid gap-6 px-5 pb-5">
             <form.Field
@@ -134,7 +121,8 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
               }}
             >
               {(field) => (
-                <FieldShell
+                <TextField
+                  field={field}
                   id={`${baseId}-alias`}
                   label="Exposed name"
                   hint={
@@ -144,26 +132,13 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
                       name={field.state.value || tool.name}
                     />
                   }
-                  error={errorText(field.state.meta.errors) ?? serverErrors.alias}
-                >
-                  {(props) => (
-                    <Input
-                      {...props}
-                      name="alias"
-                      className="font-mono"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder={tool.name}
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(event) => {
-                        setServerErrors({});
-                        field.handleChange(event.target.value);
-                      }}
-                    />
-                  )}
-                </FieldShell>
+                  optional
+                  className="font-mono"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder={tool.name}
+                />
               )}
             </form.Field>
             <fieldset className="grid gap-3">
@@ -192,7 +167,8 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
                         }}
                       >
                         {(field) => (
-                          <FieldShell
+                          <TextareaField
+                            field={field}
                             id={`${baseId}-description`}
                             label={mode === "append" ? "Text to append" : "New description"}
                             hint={
@@ -200,20 +176,10 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
                                 ? "Clients see the upstream description, a blank line, and this text."
                                 : undefined
                             }
-                            error={errorText(field.state.meta.errors) ?? serverErrors.description}
-                          >
-                            {(props) => (
-                              <Textarea
-                                {...props}
-                                name="description"
-                                rows={4}
-                                className="max-h-72"
-                                value={field.state.value}
-                                onBlur={field.handleBlur}
-                                onChange={(event) => field.handleChange(event.target.value)}
-                              />
-                            )}
-                          </FieldShell>
+                            optional
+                            rows={4}
+                            className="max-h-72"
+                          />
                         )}
                       </form.Field>
                     )}
@@ -223,20 +189,12 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
             </fieldset>
             <form.Field name="enabled">
               {(field) => (
-                <div className="flex items-start justify-between gap-4">
-                  <div className="grid gap-0.5">
-                    <Label htmlFor={`${baseId}-enabled`}>Enabled</Label>
-                    <p id={`${baseId}-enabled-hint`} className="text-xs text-muted-foreground">
-                      Turning it off also hides the presets of this tool.
-                    </p>
-                  </div>
-                  <Switch
-                    id={`${baseId}-enabled`}
-                    aria-describedby={`${baseId}-enabled-hint`}
-                    checked={field.state.value}
-                    onCheckedChange={field.handleChange}
-                  />
-                </div>
+                <SwitchField
+                  field={field}
+                  label="Enabled"
+                  hint="Turning it off also hides the presets of this tool."
+                  className="p-0"
+                />
               )}
             </form.Field>
           </div>
@@ -244,17 +202,15 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <form.Subscribe
-              selector={(state) => [state.isDefaultValue, state.isSubmitting] as const}
-            >
-              {([pristine, saving]) => (
-                <Button type="submit" disabled={pristine || saving}>
+            <form.Subscribe selector={(state) => state.isDefaultValue}>
+              {(pristine) => (
+                <SubmitButton form={form} aria-disabled={pristine}>
                   Save
-                </Button>
+                </SubmitButton>
               )}
             </form.Subscribe>
           </SheetFooter>
-        </form>
+        </FormRoot>
       </SheetContent>
     </Sheet>
   );

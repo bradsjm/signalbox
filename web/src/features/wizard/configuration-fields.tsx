@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { FieldShell } from "@/components/field-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import {
   Select,
@@ -201,8 +202,7 @@ function MountsEditor({ value, onChange, mode, errors }: MountsEditorProps) {
             value={row.target}
             onChange={(event) => onChange(patch(index, { target: event.target.value }))}
           />
-          {/* biome-ignore lint/a11y/noLabelWithoutControl: the label wraps a Radix switch button */}
-          <label className="flex items-center gap-1.5 text-sm">
+          <Label className="gap-1.5 font-normal">
             <Switch
               size="sm"
               checked={row.readOnly}
@@ -210,7 +210,7 @@ function MountsEditor({ value, onChange, mode, errors }: MountsEditorProps) {
               aria-label={`Mount ${index + 1} read-only`}
             />
             Read-only
-          </label>
+          </Label>
           <Button
             type="button"
             variant="ghost"
@@ -650,24 +650,22 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                   />
                   <form.Field name="spec.runtime.readOnlyRootFs">
                     {(field) => (
-                      // biome-ignore lint/a11y/noLabelWithoutControl: the label wraps a Radix switch button
-                      <label className="flex items-center gap-2 text-sm">
+                      <Label className="font-normal">
                         <Switch checked={field.state.value} onCheckedChange={field.handleChange} />
                         Read-only root filesystem
                         <span className="text-xs text-muted-foreground">Adds a tmpfs on /tmp.</span>
-                      </label>
+                      </Label>
                     )}
                   </form.Field>
                   <form.Field name="spec.runtime.keepDefaultCapabilities">
                     {(field) => (
-                      // biome-ignore lint/a11y/noLabelWithoutControl: the label wraps a Radix switch button
-                      <label className="flex items-center gap-2 text-sm">
+                      <Label className="font-normal">
                         <Switch checked={field.state.value} onCheckedChange={field.handleChange} />
                         Keep default capabilities
                         <span className="text-xs text-muted-foreground">
                           Keeps the Docker default Linux capabilities instead of dropping all.
                         </span>
-                      </label>
+                      </Label>
                     )}
                   </form.Field>
                 </div>

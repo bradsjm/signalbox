@@ -18,6 +18,8 @@ type NumberStepperProps = Omit<
   "aria-invalid"?: boolean;
   /** Optional described-by element IDs. */
   "aria-describedby"?: string;
+  /** Text that the empty input shows, for example the default that applies. */
+  placeholder?: string;
   /** Extra classes for the group wrapper. */
   className?: string;
 };
@@ -32,6 +34,7 @@ export function NumberStepper({
   "aria-label": ariaLabel,
   "aria-invalid": ariaInvalid,
   "aria-describedby": ariaDescribedBy,
+  placeholder,
   className,
   ...props
 }: NumberStepperProps) {
@@ -49,7 +52,8 @@ export function NumberStepper({
             aria-label={ariaLabel}
             aria-invalid={ariaInvalid}
             aria-describedby={ariaDescribedBy}
-            className="w-16 bg-transparent text-center text-sm text-foreground tabular-nums outline-none"
+            placeholder={placeholder}
+            className="w-16 bg-transparent text-center text-sm text-foreground tabular-nums outline-none placeholder:text-muted-foreground"
           />
           {unit ? <span className="text-xs text-muted-foreground select-none">{unit}</span> : null}
         </div>

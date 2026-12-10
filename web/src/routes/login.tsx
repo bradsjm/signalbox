@@ -1,15 +1,12 @@
 import { useForm } from "@tanstack/react-form";
 import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
-import { useState } from "react";
 import { ApiError } from "@/api/errors";
 import { getSetupStatus, useLogin } from "@/api/gen/signalbox";
 import { LoginBody } from "@/api/gen/signalbox.zod";
-import { reportSubmitError } from "@/api/submit-error";
+import { applyFieldErrors, reportSubmitError } from "@/api/submit-error";
 import { AuthCard } from "@/components/auth-card";
-import { errorText, FieldShell } from "@/components/field-shell";
-import { PasswordInput } from "@/components/password-input";
-import { submitForm } from "@/components/submit-form";
-import { Button } from "@/components/ui/button";
+import { PasswordField } from "@/components/form-fields";
+import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { safeRedirect } from "@/lib/redirect";
 import { zodCheck } from "@/lib/zod-check";
 import { optional, text } from "@/routes/-search";
@@ -39,29 +36,26 @@ function LoginPage() {
   const search = Route.useSearch();
   /** Mutation that starts the session. */
   const login = useLogin();
-  /** Error text that the last submit returned for the password field. */
-  const [wrongPassword, setWrongPassword] = useState("");
   /** Form state with the password field. */
   const form = useForm({
     defaultValues: { password: "" },
     onSubmit: async ({ value }) => {
-      setWrongPassword("");
       try {
         await login.mutateAsync({ data: { password: value.password } });
         router.history.push(safeRedirect(search.redirect) ?? "/");
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
-          setWrongPassword("Wrong password.");
+          applyFieldErrors(form, { password: "Wrong password." });
           return;
         }
-        reportSubmitError(error, "Login", () => undefined, []);
+        reportSubmitError(error, "Login", form);
       }
     },
   });
 
   return (
     <AuthCard title="Log in">
-      <form noValidate className="grid gap-4" onSubmit={(event) => submitForm(event, form)}>
+      <FormRoot form={form} className="grid gap-4">
         <form.Field
           name="password"
           validators={{
@@ -69,38 +63,16 @@ function LoginPage() {
           }}
         >
           {(field) => (
-            <FieldShell
+            <PasswordField
+              field={field}
               id="login-password"
               label="Password"
-              error={
-                (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                (wrongPassword || undefined)
-              }
-            >
-              {(props) => (
-                <PasswordInput
-                  {...props}
-                  name="password"
-                  autoComplete="current-password"
-                  value={field.state.value}
-                  onBlur={field.handleBlur}
-                  onChange={(event) => {
-                    setWrongPassword("");
-                    field.handleChange(event.target.value);
-                  }}
-                />
-              )}
-            </FieldShell>
+              autoComplete="current-password"
+            />
           )}
         </form.Field>
-        <form.Subscribe selector={(state) => state.isSubmitting}>
-          {(isSubmitting) => (
-            <Button type="submit" disabled={isSubmitting}>
-              Log in
-            </Button>
-          )}
-        </form.Subscribe>
-      </form>
+        <SubmitButton form={form}>Log in</SubmitButton>
+      </FormRoot>
     </AuthCard>
   );
 }

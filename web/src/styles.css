@@ -257,6 +257,11 @@
   ::selection {
     background-color: var(--selection-soft);
   }
+
+  /* Search matches in the log viewer (CSS Custom Highlight API, name `log-match`). */
+  ::highlight(log-match) {
+    background-color: var(--selection-soft);
+  }
 }
 
 /*

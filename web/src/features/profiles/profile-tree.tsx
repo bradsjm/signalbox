@@ -186,14 +186,13 @@ export function ProfileTreeEditor({ tree, onChange, nodes }: ProfileTreeEditorPr
 
   return (
     <div className="grid gap-3">
-      <div className="flex items-center gap-2">
+      <Label className="w-fit">
         <Checkbox
-          id={`${baseId}-all`}
           checked={tree.all}
           onCheckedChange={(checked) => onChange({ ...tree, all: checked === true })}
         />
-        <Label htmlFor={`${baseId}-all`}>All servers (includes servers added later)</Label>
-      </div>
+        All servers (includes servers added later)
+      </Label>
       <div className="flex flex-wrap items-center gap-3">
         <Input
           type="search"

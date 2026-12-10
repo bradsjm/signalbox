@@ -25,10 +25,10 @@ import {
 import { CreateProfileBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { DetailHeader, DetailHeaderSkeleton } from "@/components/detail-header";
-import { errorText, FieldShell } from "@/components/field-shell";
 import { FormActionBar } from "@/components/form-action-bar";
+import { SegmentedField, TextareaField, TextField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
-import { submitForm } from "@/components/submit-form";
+import { FormRoot } from "@/components/submit-form";
 import { Chip, Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -40,17 +40,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { BudgetMeter, type MeterTone } from "@/components/ui/meter";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
+import type { SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { compactCount } from "@/lib/format";
 import { useDebounced } from "@/lib/use-debounced";
 import { zodCheck } from "@/lib/zod-check";
 import { DEFAULT_PROFILE_ID } from "../clients/client-form";
 import { visibleClients } from "../clients/visible-clients";
-import { InsetField } from "../settings/inset-rows";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
 import { type ProfileTree, pruneTree, rulesToTree, treeToRules } from "./profile-rules";
 import { ProfileTreeEditor, type TreeNode, type TreeTool } from "./profile-tree";
@@ -248,8 +245,8 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
   const create = useCreateProfile();
   /** Mutation that saves the profile. */
   const update = useUpdateProfile();
-  /** Field errors that the API returned for the last submit, by field name. */
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  /** API messages for the rules, which no field shows; a tree change or Cancel clears them. */
+  const [ruleErrors, setRuleErrors] = useState<string[]>([]);
   /** Form state with the name, description, tree, and Signalbox tools level. */
   const form = useForm({
     defaultValues: {
@@ -259,7 +256,7 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
       signalboxTools: profile?.signalboxTools ?? ("off" as ProfileSignalboxTools),
     },
     onSubmit: async ({ value }) => {
-      setServerErrors({});
+      setRuleErrors([]);
       /** Body of the save request; the API sets an omitted level to off, so the body always has it. */
       const data = {
         name: value.name,
@@ -288,21 +285,21 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
             ? queryClient.invalidateQueries({ queryKey: getGetProfileQueryKey(profile.id) })
             : undefined,
         ]);
+        // The saved values are the new baseline, so the form is clean and Save keeps the focus.
+        form.reset(value);
         toast.success("Profile saved.", {
           description:
             clients.length > 0 ? "Connected clients reconnect to get the new tools." : undefined,
         });
       } catch (error) {
-        reportSubmitError(error, "Saving the profile", setServerErrors);
+        reportSubmitError(error, "Saving the profile", form, {
+          onUnmatched: (errors) => setRuleErrors(Object.values(errors)),
+        });
       }
     },
   });
-  /** Messages for the rules, from the API. */
-  const ruleErrors = Object.entries(serverErrors)
-    .filter(([name]) => name.startsWith("rules"))
-    .map(([, message]) => message);
   return (
-    <form noValidate className="grid gap-6" onSubmit={(event) => submitForm(event, form)}>
+    <FormRoot form={form} className="grid gap-6">
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
         <div className="grid max-w-xl gap-4">
           <form.Field
@@ -312,44 +309,18 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
             }}
           >
             {(field) => (
-              <FieldShell
-                id="profile-name"
-                label="Name"
-                error={
-                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                  serverErrors.name
-                }
-              >
-                {(props) => (
-                  <Input
-                    {...props}
-                    name="name"
-                    autoComplete="off"
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => {
-                      setServerErrors({});
-                      field.handleChange(event.target.value);
-                    }}
-                  />
-                )}
-              </FieldShell>
+              <TextField field={field} id="profile-name" label="Name" autoComplete="off" />
             )}
           </form.Field>
           <form.Field name="description">
             {(field) => (
-              <FieldShell id="profile-description" label="Description">
-                {(props) => (
-                  <Textarea
-                    {...props}
-                    name="description"
-                    rows={2}
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => field.handleChange(event.target.value)}
-                  />
-                )}
-              </FieldShell>
+              <TextareaField
+                field={field}
+                id="profile-description"
+                label="Description"
+                optional
+                rows={2}
+              />
             )}
           </form.Field>
         </div>
@@ -383,7 +354,7 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
                 tree={field.state.value}
                 nodes={nodes}
                 onChange={(tree) => {
-                  setServerErrors({});
+                  setRuleErrors([]);
                   field.handleChange(tree);
                 }}
               />
@@ -400,53 +371,35 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
           <div className="sb-inset-group">
             <form.Field name="signalboxTools">
               {(field) => (
-                <InsetField
+                <SegmentedField
+                  field={field}
                   id="profile-signalbox-tools"
                   label="Access level"
                   hint={SIGNALBOX_LEVELS.find((level) => level.value === field.state.value)?.hint}
-                  error={serverErrors.signalboxTools}
-                >
-                  {(props) => (
-                    <SegmentedControl
-                      id={props.id}
-                      aria-label="Signalbox tools access level"
-                      aria-describedby={props["aria-describedby"]}
-                      aria-invalid={props["aria-invalid"]}
-                      options={SIGNALBOX_LEVELS}
-                      value={field.state.value}
-                      onValueChange={(level) => {
-                        setServerErrors({});
-                        field.handleChange(level);
-                      }}
-                    />
-                  )}
-                </InsetField>
+                  inset
+                  options={SIGNALBOX_LEVELS}
+                />
               )}
             </form.Field>
           </div>
         </section>
       </div>
-      <form.Subscribe selector={(state) => [!state.isDefaultValue, state.isSubmitting] as const}>
-        {([dirty, saving]) => (
-          <FormActionBar
-            dirty={dirty}
-            saving={saving}
-            submitLabel="Save profile"
-            // A new profile saves from its empty state too, so a missing name shows its error.
-            allowPristineSubmit={profile === undefined}
-            onCancel={() => {
-              if (profile) {
-                setServerErrors({});
-                form.reset();
-              } else {
-                // Cancel discards the new profile, so the leave dialog must not ask again.
-                void navigate({ to: "/profiles", ignoreBlocker: true });
-              }
-            }}
-          />
-        )}
-      </form.Subscribe>
-    </form>
+      <FormActionBar
+        form={form}
+        submitLabel="Save profile"
+        // A new profile saves from its empty state too, so a missing name shows its error.
+        allowPristineSubmit={profile === undefined}
+        onCancel={() => {
+          if (profile) {
+            setRuleErrors([]);
+            form.reset();
+          } else {
+            // Cancel discards the new profile, so the leave dialog must not ask again.
+            void navigate({ to: "/profiles", ignoreBlocker: true });
+          }
+        }}
+      />
+    </FormRoot>
   );
 }
 
@@ -585,7 +538,6 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
         }
       />
       <ProfileForm
-        key={profile.data?.updatedAt ?? "new"}
         profile={profile.data}
         nodes={nodes}
         clients={using}

@@ -1,14 +1,7 @@
+import { type AnyFormApi, useStore } from "@tanstack/react-form";
 import { useBlocker } from "@tanstack/react-router";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -20,18 +13,18 @@ const dirtyBars: object[] = [];
 
 /** Props of `FormActionBar`. */
 type FormActionBarProps = {
-  /** True while the form differs from the saved values. */
-  dirty: boolean;
-  /** True while a save request runs. */
-  saving: boolean;
-  /** Resets the form to the saved values. */
-  onCancel: () => void;
+  /** TanStack form of the bar: its default-value and submit state drive the buttons. */
+  form: AnyFormApi;
   /** Text of the submit button; defaults to "Save". */
   submitLabel?: string;
-  /** True when the submit button stays enabled without changes, for a form that creates an item. */
+  /** True when the submit button acts without changes, for a form that creates an item. */
   allowPristineSubmit?: boolean;
   /** Extra buttons between Cancel and the submit button, for example "Save and restart". */
   extraActions?: ReactNode;
+  /** Short summary of the edit before "Unsaved changes"; screen readers do not announce it. */
+  status?: ReactNode;
+  /** Runs on Cancel; defaults to a reset of the form to its saved values. */
+  onCancel?: () => void;
   /** Extra classes, for example a negative margin that lines the bar up with a padded parent. */
   className?: string;
 };
@@ -41,7 +34,8 @@ type FormActionBarProps = {
  * to the bottom of the viewport, so Save stays in reach on a long form, and it states when the
  * form has unsaved changes. On a narrow screen the buttons wrap, so the bar never widens the form.
  * Place it as the last child of the `<form>`, outside any inset group, so its top hairline is the
- * only rule above the buttons.
+ * only rule above the buttons. Save and Cancel use `aria-disabled`, never `disabled`, so they keep
+ * the focus after a save, and Save is busy while the form submits.
  *
  * While the form is dirty, the bar holds every in-app navigation until the admin answers the leave
  * dialog, and a reload or a tab close shows the browser's leave prompt. A navigation that must not
@@ -49,14 +43,18 @@ type FormActionBarProps = {
  * `ignoreBlocker: true`.
  */
 export function FormActionBar({
-  dirty,
-  saving,
-  onCancel,
+  form,
   submitLabel = "Save",
   allowPristineSubmit = false,
   extraActions,
+  status,
+  onCancel,
   className,
 }: FormActionBarProps) {
+  /** True while the form differs from its saved values. */
+  const dirty = useStore(form.store, (state) => !state.isDefaultValue);
+  /** True while the form submits. */
+  const busy = useStore(form.store, (state) => state.isSubmitting);
   /** Identity of this bar in `dirtyBars`. */
   const [bar] = useState(() => ({}));
   // A dirty form guards navigation until it is clean or unmounts.
@@ -80,38 +78,31 @@ export function FormActionBar({
         className,
       )}
     >
-      <span aria-live="polite" className="mr-auto text-xs text-muted-foreground">
-        {dirty ? "Unsaved changes" : ""}
+      <span className="mr-auto flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+        {status}
+        <span aria-live="polite">{dirty ? "Unsaved changes" : ""}</span>
       </span>
-      <Button type="button" variant="outline" disabled={!dirty || saving} onClick={onCancel}>
+      <Button
+        type="button"
+        variant="outline"
+        aria-disabled={!dirty || busy}
+        onClick={onCancel ?? (() => form.reset())}
+      >
         Cancel
       </Button>
       {extraActions}
-      <Button type="submit" disabled={saving || (!dirty && !allowPristineSubmit)}>
+      <Button type="submit" busy={busy} aria-disabled={!dirty && !allowPristineSubmit}>
         {submitLabel}
       </Button>
-      <AlertDialog
+      <ConfirmDialog
         open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open) {
-            blocker.reset?.();
-          }
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
-            <AlertDialogDescription>Unsaved changes on this page are lost.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            {/* Not a dialog close button: the dialog closes when the blocker settles. */}
-            <Button variant="destroy" onClick={() => blocker.proceed?.()}>
-              Discard changes
-            </Button>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onOpenChange={(open) => !open && blocker.reset?.()}
+        title="Leave without saving?"
+        description="Unsaved changes on this page are lost."
+        confirmLabel="Discard changes"
+        // The dialog closes when the blocker settles; the reset after the proceed does nothing.
+        onConfirm={() => blocker.proceed?.()}
+      />
     </div>
   );
 }

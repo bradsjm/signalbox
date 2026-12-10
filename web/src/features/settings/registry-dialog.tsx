@@ -1,10 +1,9 @@
 import { useForm } from "@tanstack/react-form";
-import { useState } from "react";
 import type { RegistryCredentialBody } from "@/api/gen/signalbox";
 import { CreateRegistryCredentialBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
-import { errorText, FieldShell } from "@/components/field-shell";
-import { submitForm } from "@/components/submit-form";
+import { ControlField, TextField } from "@/components/form-fields";
+import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,12 +12,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { SecretSelect } from "@/features/wizard/secret-select";
 import { zodCheck } from "@/lib/zod-check";
-
-/** Form fields that the dialog renders; an API error for another field shows as a toast. */
-const SHOWN_FIELDS = ["registry", "username", "secretId"] as const;
 
 /** Message for a registry host that does not match the API pattern. */
 const REGISTRY_FORMAT = "Use lowercase letters, digits, dots, and hyphens, then an optional port.";
@@ -62,18 +57,15 @@ export function RegistryDialog({
   onSubmit,
   onClose,
 }: RegistryDialogProps) {
-  /** Field errors that the API returned for the last submit, by field name. */
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   /** Form state with the three credential fields. */
   const form = useForm({
     defaultValues: initial,
     onSubmit: async ({ value }) => {
-      setServerErrors({});
       try {
         await onSubmit(value);
         onClose();
       } catch (error) {
-        reportSubmitError(error, "Save", setServerErrors, SHOWN_FIELDS);
+        reportSubmitError(error, "Save", form);
       }
     },
   });
@@ -83,103 +75,55 @@ export function RegistryDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <form noValidate className="grid gap-4" onSubmit={(event) => submitForm(event, form)}>
+        <FormRoot form={form} className="grid gap-4">
           <form.Field name="registry" validators={{ onChange: checkRegistry }}>
             {(field) => (
-              <FieldShell
+              <TextField
+                field={field}
                 id="registry-host"
                 label="Registry"
                 hint="Host name with an optional port, for example ghcr.io. Docker Hub images use docker.io."
-                error={
-                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                  serverErrors.registry
-                }
-              >
-                {(props) => (
-                  <Input
-                    {...props}
-                    name="registry"
-                    autoCapitalize="none"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => {
-                      setServerErrors({});
-                      field.handleChange(event.target.value);
-                    }}
-                  />
-                )}
-              </FieldShell>
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+              />
             )}
           </form.Field>
           <form.Field name="username" validators={{ onChange: checkUsername }}>
             {(field) => (
-              <FieldShell
+              <TextField
+                field={field}
                 id="registry-username"
                 label="Username"
-                error={
-                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                  serverErrors.username
-                }
-              >
-                {(props) => (
-                  <Input
-                    {...props}
-                    name="username"
-                    autoCapitalize="none"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={field.state.value}
-                    onBlur={field.handleBlur}
-                    onChange={(event) => {
-                      setServerErrors({});
-                      field.handleChange(event.target.value);
-                    }}
-                  />
-                )}
-              </FieldShell>
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+              />
             )}
           </form.Field>
           <form.Field name="secretId" validators={{ onChange: checkSecret }}>
             {(field) => (
-              <FieldShell
-                id="registry-secret"
-                label="Password"
-                error={
-                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                  serverErrors.secretId
-                }
-              >
-                {(props) => (
+              <ControlField field={field} id="registry-secret" label="Password">
+                {(control) => (
                   <SecretSelect
                     label="registry password"
-                    id={props.id}
-                    invalid={props["aria-invalid"]}
-                    describedBy={props["aria-describedby"]}
+                    id={control.id}
+                    invalid={control["aria-invalid"]}
+                    describedBy={control["aria-describedby"]}
                     value={field.state.value}
-                    onChange={(secretId) => {
-                      setServerErrors({});
-                      field.handleChange(secretId);
-                    }}
+                    onChange={field.handleChange}
                   />
                 )}
-              </FieldShell>
+              </ControlField>
             )}
           </form.Field>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <form.Subscribe selector={(state) => state.isSubmitting}>
-              {(isSubmitting) => (
-                <Button type="submit" disabled={isSubmitting}>
-                  {submitLabel}
-                </Button>
-              )}
-            </form.Subscribe>
+            <SubmitButton form={form}>{submitLabel}</SubmitButton>
           </DialogFooter>
-        </form>
+        </FormRoot>
       </DialogContent>
     </Dialog>
   );

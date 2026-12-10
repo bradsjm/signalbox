@@ -13,6 +13,7 @@ import {
 } from "@/api/gen/signalbox";
 import { reportFailure, reportSubmitError } from "@/api/submit-error";
 import { FormActionBar } from "@/components/form-action-bar";
+import { FormRoot } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import { ConfigurationFields } from "@/features/wizard/configuration-fields";
 import { IdentityFields } from "@/features/wizard/identity-fields";
@@ -49,12 +50,10 @@ export function SettingsTab({ server }: ServerTabProps) {
   const update = useUpdateServer();
   /** Mutation that restarts the server after a save. */
   const restart = useRestartServer();
-  /** Form state, started from the stored server. */
-  const form = useServerForm(formFromServer(server));
+  /** Form state, started from the stored server; a submit saves, and restarts on request. */
+  const form = useServerForm(formFromServer(server), (values, restart) => save(values, restart));
   /** Error messages by form field. */
   const { errors, setErrors, clear } = useFieldErrors();
-  /** True while a save runs. */
-  const [saving, setSaving] = useState(false);
   /** Settings with the tool name separator for the long-name check of the test. */
   const settings = useGetSettings();
   /** Connection test run of the current field values. */
@@ -127,59 +126,45 @@ export function SettingsTab({ server }: ServerTabProps) {
    * Validates, saves, and optionally restarts the server. A failed restart after a good save
    * reports the restart failure and keeps the saved values as the new form state.
    */
-  const save = async (restartAfter: boolean) => {
-    /** Values of every field. */
-    const values = form.state.values;
+  const save = async (values: ServerFormValues, restartAfter: boolean) => {
     if (!validate(values)) {
       return;
     }
-    setSaving(true);
     try {
+      /** Server that the API returns after the change. */
+      const saved = await update.mutateAsync({
+        id: server.id,
+        data: buildUpdateBody(values, server.enabled),
+      });
+      form.reset(formFromServer(saved));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: getGetServerQueryKey(server.id) }),
+        queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
+      ]);
+    } catch (error) {
+      reportSubmitError(error, "Save", (mapped) => {
+        setErrors(
+          Object.fromEntries(
+            Object.entries(mapped).map(([key, message]) => [formFieldName(key), message]),
+          ),
+        );
+        focusFirstInvalid("main");
+      });
+      return;
+    }
+    if (restartAfter && server.enabled) {
       try {
-        /** Server that the API returns after the change. */
-        const saved = await update.mutateAsync({
-          id: server.id,
-          data: buildUpdateBody(values, server.enabled),
-        });
-        form.reset(formFromServer(saved));
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: getGetServerQueryKey(server.id) }),
-          queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
-        ]);
+        await restart.mutateAsync({ id: server.id });
       } catch (error) {
-        reportSubmitError(error, "Save", (mapped) => {
-          setErrors(
-            Object.fromEntries(
-              Object.entries(mapped).map(([key, message]) => [formFieldName(key), message]),
-            ),
-          );
-          focusFirstInvalid("main");
-        });
+        reportFailure(error, "Server saved. Restart");
         return;
       }
-      if (restartAfter && server.enabled) {
-        try {
-          await restart.mutateAsync({ id: server.id });
-        } catch (error) {
-          reportFailure(error, "Server saved. Restart");
-          return;
-        }
-      }
-      toast.success(restartAfter ? "Server saved and restarted." : "Server saved.");
-    } finally {
-      setSaving(false);
     }
+    toast.success(restartAfter ? "Server saved and restarted." : "Server saved.");
   };
 
   return (
-    <form
-      noValidate
-      className="grid max-w-3xl gap-8"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save(false);
-      }}
-    >
+    <FormRoot form={form} className="grid max-w-3xl gap-8">
       <section className="grid gap-4" aria-labelledby="settings-config-heading">
         <h2 id="settings-config-heading" className="sb-heading">
           Configuration
@@ -221,16 +206,15 @@ export function SettingsTab({ server }: ServerTabProps) {
           }
         </form.Subscribe>
       )}
-      <form.Subscribe selector={(state) => state.isDefaultValue}>
-        {(pristine) => (
-          <FormActionBar
-            dirty={!pristine}
-            saving={saving}
-            onCancel={() => {
-              form.reset();
-              setErrors({});
-            }}
-            extraActions={
+      <FormActionBar
+        form={form}
+        onCancel={() => {
+          form.reset();
+          setErrors({});
+        }}
+        extraActions={
+          <form.Subscribe selector={(state) => [state.isDefaultValue, state.isSubmitting] as const}>
+            {([pristine, saving]) => (
               <>
                 <Button type="button" variant="outline" disabled={saving} onClick={runTest}>
                   Test connection
@@ -239,15 +223,15 @@ export function SettingsTab({ server }: ServerTabProps) {
                   type="button"
                   variant="outline"
                   disabled={pristine || saving || !server.enabled}
-                  onClick={() => void save(true)}
+                  onClick={() => void form.handleSubmit({ restart: true })}
                 >
                   Save and restart
                 </Button>
               </>
-            }
-          />
-        )}
-      </form.Subscribe>
-    </form>
+            )}
+          </form.Subscribe>
+        }
+      />
+    </FormRoot>
   );
 }

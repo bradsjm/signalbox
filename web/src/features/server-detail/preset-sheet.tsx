@@ -1,6 +1,6 @@
 import { useForm } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   getListToolPresetsQueryKey,
@@ -11,11 +11,10 @@ import {
   useUpdateToolPreset,
 } from "@/api/gen/signalbox";
 import { CreateToolPresetBody } from "@/api/gen/signalbox.zod";
-import { reportSubmitError } from "@/api/submit-error";
-import { errorText, FieldShell } from "@/components/field-shell";
-import { submitForm } from "@/components/submit-form";
+import { applyFieldErrors, reportSubmitError } from "@/api/submit-error";
+import { TextareaField, TextField } from "@/components/form-fields";
+import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Sheet,
   SheetContent,
@@ -24,7 +23,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { Textarea } from "@/components/ui/textarea";
 import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
 import { buildArguments, type FieldError, type FormValues } from "@/features/try/schema-form";
 import { SchemaFormFields } from "@/features/try/schema-form-fields";
@@ -71,12 +69,8 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
   );
   /** Errors of the fixed values from the last submit, by field path. */
   const [valueErrors, setValueErrors] = useState<Record<string, FieldError>>({});
-  /** Field errors that the API returned for the last save, by field name. */
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
-  /** API errors of fixed arguments, for example a parameter that the server removed. */
-  const argumentErrors = Object.entries(serverErrors).filter(([name]) =>
-    name.startsWith(ARGUMENTS_PREFIX),
-  );
+  /** API errors without a field, by API name: fixed arguments, such as a removed parameter. */
+  const [argumentErrors, setArgumentErrors] = useState<Record<string, string>>({});
   /** Builds the fixed arguments from the field values and the errors of invalid values. */
   const build = () => (fields ? buildArguments(fields, values) : { args: {}, errors: {} });
   /** Form state with the name and the description. */
@@ -88,7 +82,7 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
       if (Object.keys(built.errors).length > 0) {
         return;
       }
-      setServerErrors({});
+      setArgumentErrors({});
       /** Body of the save request. */
       const data = {
         toolName: tool.name,
@@ -104,13 +98,9 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
         }
       } catch (error) {
         if (isNameConflict(error)) {
-          setServerErrors({ name: NAME_TAKEN });
+          applyFieldErrors(form, { name: NAME_TAKEN });
         } else {
-          reportSubmitError(error, "Saving the preset", setServerErrors, [
-            "name",
-            "description",
-            ARGUMENTS_PREFIX,
-          ]);
+          reportSubmitError(error, "Saving the preset", form, { onUnmatched: setArgumentErrors });
         }
         return;
       }
@@ -123,11 +113,6 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
       onClose();
     },
   });
-  /** Checks the fixed values first, so their errors show together with the name errors. */
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    setValueErrors(build().errors);
-    submitForm(event, form);
-  };
   return (
     <Sheet open onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="data-[side=right]:sm:max-w-xl">
@@ -137,11 +122,12 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
             Base tool <span className="font-mono wrap-anywhere text-foreground">{tool.name}</span>
           </SheetDescription>
         </SheetHeader>
-        <form
-          noValidate
+        <FormRoot
+          form={form}
           aria-label={preset ? `Preset ${preset.name}` : `New preset of ${tool.name}`}
           className="flex flex-1 flex-col"
-          onSubmit={submit}
+          // The fixed values are checked first, so their errors show together with the name errors.
+          onSubmitCapture={() => setValueErrors(build().errors)}
         >
           <div className="grid gap-5 px-5 pb-5">
             <form.Field
@@ -151,7 +137,8 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
               }}
             >
               {(field) => (
-                <FieldShell
+                <TextField
+                  field={field}
                   id={`${baseId}-name`}
                   label="Name"
                   hint={
@@ -163,29 +150,12 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
                       />
                     ) : undefined
                   }
-                  error={
-                    (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                    serverErrors.name
-                  }
-                >
-                  {(props) => (
-                    <Input
-                      {...props}
-                      name="name"
-                      data-testid="preset-name"
-                      className="font-mono"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(event) => {
-                        setServerErrors({});
-                        field.handleChange(event.target.value);
-                      }}
-                    />
-                  )}
-                </FieldShell>
+                  data-testid="preset-name"
+                  className="font-mono"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
               )}
             </form.Field>
             <form.Field
@@ -195,24 +165,15 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
               }}
             >
               {(field) => (
-                <FieldShell
+                <TextareaField
+                  field={field}
                   id={`${baseId}-description`}
                   label="Description"
                   hint="When empty, clients see the base tool description."
-                  error={errorText(field.state.meta.errors) ?? serverErrors.description}
-                >
-                  {(props) => (
-                    <Textarea
-                      {...props}
-                      name="description"
-                      rows={2}
-                      className="max-h-60"
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(event) => field.handleChange(event.target.value)}
-                    />
-                  )}
-                </FieldShell>
+                  optional
+                  rows={2}
+                  className="max-h-60"
+                />
               )}
             </form.Field>
             {/* The rule separates the preset fields from the parameters of the base tool. */}
@@ -226,11 +187,11 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
                 Clients cannot see or change filled values. Empty fields stay parameters of the
                 preset tool.
               </p>
-              {argumentErrors.length > 0 ? (
+              {Object.keys(argumentErrors).length > 0 ? (
                 <ul role="alert" className="m-0 grid list-none gap-1 p-0 text-xs text-destructive">
-                  {argumentErrors.map(([name, message]) => (
+                  {Object.entries(argumentErrors).map(([name, message]) => (
                     <li key={name}>
-                      <span className="font-mono">{name.slice(ARGUMENTS_PREFIX.length)}</span>:{" "}
+                      <span className="font-mono">{name.replace(ARGUMENTS_PREFIX, "")}</span>:{" "}
                       {message}
                     </li>
                   ))}
@@ -243,7 +204,7 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
                   errors={valueErrors}
                   onChange={(next) => {
                     setValues(next);
-                    setServerErrors({});
+                    setArgumentErrors({});
                   }}
                   idPrefix={`${baseId}-arg`}
                 />
@@ -256,15 +217,11 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <form.Subscribe selector={(state) => state.isSubmitting}>
-              {(saving) => (
-                <Button type="submit" data-testid="preset-save" disabled={saving}>
-                  {preset ? "Save preset" : "Create preset"}
-                </Button>
-              )}
-            </form.Subscribe>
+            <SubmitButton form={form} data-testid="preset-save">
+              {preset ? "Save preset" : "Create preset"}
+            </SubmitButton>
           </SheetFooter>
-        </form>
+        </FormRoot>
       </SheetContent>
     </Sheet>
   );

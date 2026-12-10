@@ -6,7 +6,7 @@ import { reportFailure } from "@/api/submit-error";
 import { CopyButton } from "@/components/copy-button";
 import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
-import { submitForm } from "@/components/submit-form";
+import { FormRoot } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -114,8 +114,8 @@ function ConfigRows() {
  * group, then the save bar. Export and Import act at once; the save bar saves only the switches.
  */
 function DataForm({ settings }: SettingsFormProps) {
-  /** Save function and pending state of the settings update. */
-  const { save, saving } = useSaveSettings();
+  /** Save function of the settings update. */
+  const { save } = useSaveSettings();
   /** Form state; the values start from the saved flags. */
   const form = useForm({
     defaultValues: {
@@ -123,16 +123,17 @@ function DataForm({ settings }: SettingsFormProps) {
       metricsEnabled: settings.metricsEnabled,
     },
     onSubmit: async ({ value }) => {
-      await save(
-        { payloadCapture: value.payloadCapture, metricsEnabled: value.metricsEnabled },
-        () => undefined,
-      );
+      /** Settings after the save, or undefined when it failed. */
+      const saved = await save(value, form);
+      if (saved) {
+        form.reset({ payloadCapture: saved.payloadCapture, metricsEnabled: saved.metricsEnabled });
+      }
     },
   });
   /** Metrics endpoint URL; the gateway serves it while the saved setting is on. */
   const metricsURL = `${settings.publicURL.replace(/\/+$/, "")}/metrics`;
   return (
-    <form noValidate className="grid max-w-2xl gap-4" onSubmit={(event) => submitForm(event, form)}>
+    <FormRoot form={form} className="grid max-w-2xl gap-4">
       <div className="sb-inset-group">
         <form.Field name="payloadCapture">
           {(field) => (
@@ -188,10 +189,8 @@ function DataForm({ settings }: SettingsFormProps) {
           </p>
         </div>
       </div>
-      <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <FormActionBar dirty={dirty} saving={saving} onCancel={() => form.reset()} />}
-      </form.Subscribe>
-    </form>
+      <FormActionBar form={form} />
+    </FormRoot>
   );
 }
 
@@ -206,5 +205,5 @@ export function DataTab() {
       <Skeleton className="h-32 max-w-2xl" />
     );
   }
-  return <DataForm key={JSON.stringify(settings.data)} settings={settings.data} />;
+  return <DataForm settings={settings.data} />;
 }

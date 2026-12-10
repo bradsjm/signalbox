@@ -2,9 +2,19 @@ import { useForm } from "@tanstack/react-form";
 import { useCallback, useState } from "react";
 import type { ServerFormValues } from "./server-form";
 
-/** Creates the TanStack Form instance that holds the wizard and Settings values. */
-export function useServerForm(defaultValues: ServerFormValues) {
-  return useForm({ defaultValues });
+/**
+ * Creates the TanStack Form instance that holds the wizard and Settings values. `onSubmit` runs on
+ * a submit; `restart` is true when the submit came from "Save and restart".
+ */
+export function useServerForm(
+  defaultValues: ServerFormValues,
+  onSubmit?: (values: ServerFormValues, restart: boolean) => Promise<void>,
+) {
+  return useForm({
+    defaultValues,
+    onSubmitMeta: { restart: false },
+    onSubmit: ({ value, meta }) => onSubmit?.(value, meta.restart),
+  });
 }
 
 /** Form instance of the server form; the field components receive it as a prop. */

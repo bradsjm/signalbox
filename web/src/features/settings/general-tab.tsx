@@ -1,6 +1,9 @@
 import { useForm } from "@tanstack/react-form";
-import { useState } from "react";
-import { type SettingsPatchToolSeparator, useGetSettings } from "@/api/gen/signalbox";
+import {
+  type Settings,
+  type SettingsPatchToolSeparator,
+  useGetSettings,
+} from "@/api/gen/signalbox";
 import {
   UpdateSettingsBody,
   updateSettingsBodyDefaultCallTimeoutMsMax,
@@ -9,7 +12,7 @@ import {
 import { errorText, FieldShell } from "@/components/field-shell";
 import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
-import { submitForm } from "@/components/submit-form";
+import { FormRoot } from "@/components/submit-form";
 import { Input } from "@/components/ui/input";
 import { NumberStepper } from "@/components/ui/number-field";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
@@ -68,54 +71,61 @@ export function hostLineNumber(text: string, index: number): number {
 }
 
 /**
- * Picks the error text of the hosts field: the whole-field error, or the first per-line error
- * (`extraAllowedHosts[2]`) prefixed with its line number. The API index counts the non-blank
- * lines that `parseHosts` keeps, so it is mapped back to the line number in the raw text.
+ * Maps an API error location to its form field: the call timeout to the seconds field, and a host
+ * (`extraAllowedHosts[2]`) to the hosts field with the line number in `hosts`, the raw text. The
+ * API index counts the non-blank lines that `parseHosts` keeps.
  */
-function hostsError(errors: Record<string, string>, text: string): string | undefined {
-  if (errors.extraAllowedHosts) {
-    return errors.extraAllowedHosts;
-  }
-  /** First per-line error key. */
-  const key = Object.keys(errors).find((name) => name.startsWith("extraAllowedHosts["));
-  if (key === undefined) {
-    return undefined;
-  }
-  /** Zero-based line index inside the key. */
-  const index = Number(key.slice("extraAllowedHosts[".length, -1));
-  return `Line ${hostLineNumber(text, index)}: ${errors[key]}`;
+function errorField(hosts: string) {
+  return (key: string, message: string): [string, string] => {
+    if (key === "defaultCallTimeoutMs") {
+      return ["timeoutSeconds", message];
+    }
+    if (key.startsWith("extraAllowedHosts[")) {
+      /** Zero-based index of the host inside the key. */
+      const index = Number(key.slice("extraAllowedHosts[".length, -1));
+      return ["extraAllowedHosts", `Line ${hostLineNumber(hosts, index)}: ${message}`];
+    }
+    return [key, message];
+  };
+}
+
+/** Returns the form values of the saved settings. */
+function generalValues(settings: Settings) {
+  return {
+    publicURL: settings.publicURL,
+    toolSeparator: settings.toolSeparator as string,
+    extraAllowedHosts: (settings.extraAllowedHosts ?? []).join("\n"),
+    timeoutSeconds: String(settings.defaultCallTimeoutMs / 1000),
+  };
 }
 
 /** General settings form: public URL, tool name separator, extra allowed hosts, call timeout. */
 function GeneralForm({ settings }: SettingsFormProps) {
-  /** Save function and pending state of the settings update. */
-  const { save, saving } = useSaveSettings();
-  /** Field errors that the API returned for the last save, by field name. */
-  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  /** Save function of the settings update. */
+  const { save } = useSaveSettings();
   /** Form state; the values start from the saved settings. */
   const form = useForm({
-    defaultValues: {
-      publicURL: settings.publicURL,
-      toolSeparator: settings.toolSeparator as string,
-      extraAllowedHosts: (settings.extraAllowedHosts ?? []).join("\n"),
-      timeoutSeconds: String(settings.defaultCallTimeoutMs / 1000),
-    },
+    defaultValues: generalValues(settings),
     onSubmit: async ({ value }) => {
-      setServerErrors({});
-      await save(
+      /** Settings after the save, or undefined when it failed. */
+      const saved = await save(
         {
           publicURL: value.publicURL,
           toolSeparator: value.toolSeparator as SettingsPatchToolSeparator,
           extraAllowedHosts: parseHosts(value.extraAllowedHosts),
           defaultCallTimeoutMs: Number(value.timeoutSeconds) * 1000,
         },
-        setServerErrors,
+        form,
+        { rename: errorField(value.extraAllowedHosts) },
       );
+      if (saved) {
+        form.reset(generalValues(saved));
+      }
     },
   });
 
   return (
-    <form noValidate className="grid max-w-2xl gap-4" onSubmit={(event) => submitForm(event, form)}>
+    <FormRoot form={form} className="grid max-w-2xl gap-4">
       <div className="sb-inset-group">
         <InsetBlock>
           <form.Field
@@ -128,10 +138,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
               <FieldShell
                 id="general-public-url"
                 label="Public URL"
-                error={
-                  (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                  serverErrors.publicURL
-                }
+                error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
               >
                 {(props) => (
                   <Input
@@ -142,10 +149,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
                     spellCheck={false}
                     value={field.state.value}
                     onBlur={field.handleBlur}
-                    onChange={(event) => {
-                      setServerErrors({});
-                      field.handleChange(event.target.value);
-                    }}
+                    onChange={(event) => field.handleChange(event.target.value)}
                   />
                 )}
               </FieldShell>
@@ -158,7 +162,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
               id="general-separator"
               label="Tool name separator"
               hint="Changes every exposed tool name. Connected clients get the new names after they reconnect."
-              error={serverErrors.toolSeparator}
+              error={errorText(field.state.meta.errors)}
             >
               {(props) => (
                 <SegmentedControl
@@ -168,10 +172,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
                   aria-invalid={props["aria-invalid"]}
                   options={SEPARATOR_OPTIONS}
                   value={field.state.value as "__" | "-"}
-                  onValueChange={(next) => {
-                    setServerErrors({});
-                    field.handleChange(next);
-                  }}
+                  onValueChange={field.handleChange}
                 />
               )}
             </InsetField>
@@ -184,7 +185,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
                 id="general-hosts"
                 label="Extra allowed hosts"
                 hint="Host names or IP addresses that may serve the UI and the API, without scheme or port."
-                error={hostsError(serverErrors, field.state.value)}
+                error={errorText(field.state.meta.errors)}
               >
                 {(props) => (
                   <Textarea
@@ -196,10 +197,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
                     className="font-mono"
                     value={field.state.value}
                     onBlur={field.handleBlur}
-                    onChange={(event) => {
-                      setServerErrors({});
-                      field.handleChange(event.target.value);
-                    }}
+                    onChange={(event) => field.handleChange(event.target.value)}
                   />
                 )}
               </FieldShell>
@@ -212,10 +210,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
               id="general-timeout"
               label="Default call timeout"
               hint="Applies to servers without their own call timeout."
-              error={
-                (field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined) ??
-                serverErrors.defaultCallTimeoutMs
-              }
+              error={field.state.meta.isTouched ? errorText(field.state.meta.errors) : undefined}
             >
               {(props) => (
                 <NumberStepper
@@ -235,33 +230,19 @@ function GeneralForm({ settings }: SettingsFormProps) {
                         ? Number(field.state.value)
                         : null
                   }
-                  onValueChange={(next) => {
-                    setServerErrors({});
-                    field.handleChange(next === null ? "" : String(next));
-                  }}
+                  onValueChange={(next) => field.handleChange(next === null ? "" : String(next))}
                 />
               )}
             </InsetField>
           )}
         </form.Field>
       </div>
-      <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => (
-          <FormActionBar
-            dirty={dirty}
-            saving={saving}
-            onCancel={() => {
-              setServerErrors({});
-              form.reset();
-            }}
-          />
-        )}
-      </form.Subscribe>
-    </form>
+      <FormActionBar form={form} />
+    </FormRoot>
   );
 }
 
-/** General tab: loads the settings and renders the form; it remounts the form after a save. */
+/** General tab: loads the settings and renders the form. */
 export function GeneralTab() {
   /** Current settings. */
   const settings = useGetSettings();
@@ -272,5 +253,5 @@ export function GeneralTab() {
       <Skeleton className="h-96 max-w-2xl" />
     );
   }
-  return <GeneralForm key={JSON.stringify(settings.data)} settings={settings.data} />;
+  return <GeneralForm settings={settings.data} />;
 }

@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -198,8 +199,7 @@ export function VarEditor({
                   />
                 )}
               </div>
-              {/* biome-ignore lint/a11y/noLabelWithoutControl: the label wraps a Radix switch button */}
-              <label className="flex items-center gap-1.5 text-sm">
+              <Label className="gap-1.5 font-normal">
                 <Switch
                   size="sm"
                   checked={row.secret}
@@ -207,7 +207,7 @@ export function VarEditor({
                   aria-label={`${noun} ${index + 1} from a secret`}
                 />
                 Secret
-              </label>
+              </Label>
               <StatusLabel {...status} />
               <Button
                 type="button"

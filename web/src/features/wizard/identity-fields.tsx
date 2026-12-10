@@ -186,8 +186,7 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
                   /** True when the API rejected this profile. */
                   const invalid = rejected.has(row.id);
                   return (
-                    // biome-ignore lint/a11y/noLabelWithoutControl: the label wraps a Radix checkbox button
-                    <label key={row.id} className="flex items-center gap-2 text-sm">
+                    <Label key={row.id} className="font-normal">
                       <Checkbox
                         checked={row.includesAll || selected.includes(row.id)}
                         disabled={row.includesAll}
@@ -206,7 +205,7 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
                       {row.includesAll ? (
                         <span className="text-xs text-muted-foreground">Includes all servers</span>
                       ) : null}
-                    </label>
+                    </Label>
                   );
                 })}
                 <p
