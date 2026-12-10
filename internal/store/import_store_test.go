@@ -1,16 +1,20 @@
 // Contract: ApplyImport writes a whole import plan in one transaction: when
 // one item fails, no secret, server, tool setting, profile, client, or
 // setting of the plan stays, and the settings cache keeps its old values. A
-// server update increases the revision only when the spec changes.
+// server update increases the revision only when the spec changes. A profile
+// or client name or a referenced secret that changed after the plan gives
+// ErrImportConflict with no write.
 // Defect: writes outside the transaction, or a cache update before the
 // commit, leave a half-imported configuration or settings that the database
 // does not hold; a revision that does not grow keeps a container on its old
-// spec.
+// spec; a missing conflict check creates duplicate profiles or clients (their
+// names have no unique index) or stores a spec whose secret is gone.
 // No stronger test covers this: the API import tests cannot make a single
 // write fail after the plan passed validation.
 package store
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -116,5 +120,62 @@ func TestApplyImportWritesPlanAndBumpsRevisionOnSpecChange(t *testing.T) {
 	// A plan that updates a missing row is a conflict.
 	if err := st.ApplyImport(ctx, ImportPlan{Clients: []ImportClient{{ID: "gone", Name: "x", ProfileID: "default"}}}); !errors.Is(err, ErrImportConflict) {
 		t.Fatalf("ApplyImport(missing client) = %v, want ErrImportConflict", err)
+	}
+}
+
+func TestApplyImportDetectsChangesAfterThePlan(t *testing.T) {
+	// cases holds one change that another request makes between the plan and
+	// the commit, and the plan edit that makes the change matter.
+	cases := map[string]struct {
+		change func(t *testing.T, st *Store, ctx context.Context) string
+		plan   func(p *ImportPlan, changed string)
+	}{
+		"profile created with the same name": {
+			change: func(t *testing.T, st *Store, ctx context.Context) string {
+				if err := st.CreateProfile(ctx, "other", "Team"); err != nil {
+					t.Fatal(err)
+				}
+				return ""
+			},
+			plan: func(*ImportPlan, string) {},
+		},
+		"client created with the same name": {
+			change: func(t *testing.T, st *Store, ctx context.Context) string {
+				if err := st.CreateClientWithoutToken(ctx, "other", "laptop", "", "default"); err != nil {
+					t.Fatal(err)
+				}
+				return ""
+			},
+			plan: func(*ImportPlan, string) {},
+		},
+		"referenced secret deleted": {
+			change: func(t *testing.T, st *Store, ctx context.Context) string {
+				// id holds a secret that the plan found and then lost.
+				id, err := st.CreateSecret(ctx, "old", "v")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.writes.DeleteSecret(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+				return id
+			},
+			plan: func(p *ImportPlan, gone string) { p.Servers[0].SecretIDs = []string{"sec1", gone} },
+		},
+	}
+	// name and c hold one case.
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			st, ctx := openTestStore(t)
+			// p holds a plan that is valid without the change.
+			p := importFixture("pro1")
+			c.plan(&p, c.change(t, st, ctx))
+			if err := st.ApplyImport(ctx, p); !errors.Is(err, ErrImportConflict) {
+				t.Fatalf("ApplyImport() = %v, want ErrImportConflict", err)
+			}
+			if servers, _ := st.ListServers(ctx); len(servers) != 0 {
+				t.Fatalf("servers after conflict = %+v, want none", servers)
+			}
+		})
 	}
 }

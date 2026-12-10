@@ -6,6 +6,9 @@ SELECT id, name, built_in, created_at, updated_at, description, signalbox_tools 
 -- name: GetProfileByID :one
 SELECT id, name, built_in, created_at, updated_at, description, signalbox_tools FROM profiles WHERE id = ?;
 
+-- name: CountProfilesByName :one
+SELECT COUNT(*) FROM profiles WHERE name = ?;
+
 -- name: CreateProfile :exec
 INSERT INTO profiles (id, name, description, signalbox_tools, built_in, created_at, updated_at)
 VALUES (?, ?, ?, ?, 0, ?, ?);

@@ -16,6 +16,9 @@ FROM clients WHERE id = ?;
 SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
 FROM clients WHERE token_hash = ?;
 
+-- name: CountClientsByName :one
+SELECT COUNT(*) FROM clients WHERE name = ?;
+
 -- name: CreateClient :exec
 INSERT INTO clients (id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?);

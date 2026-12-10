@@ -68,6 +68,10 @@ type ImportServer struct {
 	ID string
 	// Slug is the server slug; an update keeps the stored slug.
 	Slug string
+	// SecretIDs lists the secrets that the spec references, with empty
+	// entries for unset fields; each set ID must exist when the transaction
+	// writes the server.
+	SecretIDs []string
 	// Create selects an insert with revision 1; false updates the row with ID.
 	Create bool
 	// UpdateServerParams holds the server fields; a changed spec increases the revision.
@@ -118,7 +122,9 @@ type ImportClient struct {
 // secrets, registry credentials, servers, tool settings, presets, profiles,
 // clients, and settings. Any failed write rolls back every write of the
 // plan. An update of a missing row or an insert that collides with a row
-// created after the plan returns ErrImportConflict. The settings cache
+// created after the plan returns ErrImportConflict, and so does a new
+// profile or client whose name a row created after the plan holds, or a
+// spec that references a secret deleted after the plan. The settings cache
 // changes only after the commit.
 func (s *Store) ApplyImport(ctx context.Context, p ImportPlan) error {
 	if len(p.Secrets) > 0 && s.KeyMismatch() {
@@ -185,6 +191,20 @@ func (s *Store) ApplyImport(ctx context.Context, p ImportPlan) error {
 	}
 	done = true
 	s.cacheSettings(p.Settings)
+	return nil
+}
+
+// nameFree returns ErrImportConflict when count finds a row with the name of
+// an item that the plan creates.
+func nameFree(item string, count func() (int64, error)) error {
+	// n holds the rows with the name.
+	n, err := count()
+	if err != nil {
+		return fmt.Errorf("import %s: %w", item, err)
+	}
+	if n > 0 {
+		return fmt.Errorf("%w: %s", ErrImportConflict, item)
+	}
 	return nil
 }
 
@@ -262,6 +282,15 @@ func importServers(ctx context.Context, q *db.Queries, servers []ImportServer, n
 	for _, sv := range servers {
 		// item names the server in errors.
 		item := "server " + sv.Slug
+		// id holds one referenced secret, which a delete after the plan can remove.
+		for _, id := range sv.SecretIDs {
+			if id == "" {
+				continue
+			}
+			if _, err := q.GetSecretByID(ctx, id); err != nil {
+				return importWriteError(item+" secret", err)
+			}
+		}
 		// enabled holds the SQLite integer flag.
 		var enabled int64
 		if sv.Enabled {
@@ -336,6 +365,10 @@ func importProfiles(ctx context.Context, q *db.Queries, profiles []ImportProfile
 		// item names the profile in errors.
 		item := "profile " + p.Name
 		if p.Create {
+			// Profile names have no unique index, so a profile created after the plan is found by name.
+			if err := nameFree(item, func() (int64, error) { return q.CountProfilesByName(ctx, p.Name) }); err != nil {
+				return err
+			}
 			if err := q.CreateProfile(ctx, db.CreateProfileParams{
 				ID: p.ID, Name: p.Name, Description: p.Description, SignalboxTools: p.SignalboxTools, CreatedAt: now, UpdatedAt: now,
 			}); err != nil {
@@ -364,6 +397,10 @@ func importClients(ctx context.Context, q *db.Queries, clients []ImportClient, n
 		// item names the client in errors.
 		item := "client " + c.Name
 		if c.Create {
+			// Client names have no unique index, so a client created after the plan is found by name.
+			if err := nameFree(item, func() (int64, error) { return q.CountClientsByName(ctx, c.Name) }); err != nil {
+				return err
+			}
 			if err := q.CreateClient(ctx, db.CreateClientParams{
 				ID: c.ID, Name: c.Name, Description: c.Description, ProfileID: c.ProfileID, CreatedAt: now, UpdatedAt: now,
 			}); err != nil {

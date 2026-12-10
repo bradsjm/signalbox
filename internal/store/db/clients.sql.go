@@ -10,6 +10,17 @@ import (
 	"database/sql"
 )
 
+const countClientsByName = `-- name: CountClientsByName :one
+SELECT COUNT(*) FROM clients WHERE name = ?
+`
+
+func (q *Queries) CountClientsByName(ctx context.Context, name string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countClientsByName, name)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createClient = `-- name: CreateClient :exec
 INSERT INTO clients (id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)

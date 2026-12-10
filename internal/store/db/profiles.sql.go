@@ -10,6 +10,17 @@ import (
 	"database/sql"
 )
 
+const countProfilesByName = `-- name: CountProfilesByName :one
+SELECT COUNT(*) FROM profiles WHERE name = ?
+`
+
+func (q *Queries) CountProfilesByName(ctx context.Context, name string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countProfilesByName, name)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createProfile = `-- name: CreateProfile :exec
 INSERT INTO profiles (id, name, description, signalbox_tools, built_in, created_at, updated_at)
 VALUES (?, ?, ?, ?, 0, ?, ?)

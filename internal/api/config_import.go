@@ -468,7 +468,7 @@ func (s *service) planServers(ctx context.Context, p *importPlan, doc ConfigDocu
 			continue
 		}
 		p.writes.Servers = append(p.writes.Servers, store.ImportServer{
-			ID: id, Slug: cs.Slug, Create: !exists,
+			ID: id, Slug: cs.Slug, Create: !exists, SecretIDs: specSecretIDs(raw),
 			UpdateServerParams: store.UpdateServerParams{
 				DisplayName: cs.DisplayName, Description: cs.Description, Icon: cs.Icon, Kind: spec.Kind,
 				Enabled: cs.Enabled, Spec: raw, CallTimeoutMs: int64(cs.CallTimeoutMs),
