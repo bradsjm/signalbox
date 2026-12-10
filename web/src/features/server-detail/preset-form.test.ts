@@ -26,6 +26,7 @@ const SCHEMA = {
       required: ["state", "closed"],
     },
     extra: { oneOf: [{ type: "string" }, { type: "object" }] },
+    level: { type: "integer", enum: [1, 2, 3], default: 1 },
   },
   required: ["owner", "limit", "draft", "filter"],
 };
@@ -48,6 +49,7 @@ describe("presetFields and presetValues", () => {
       ids: [7, 12],
       filter: { state: "open", closed: false },
       extra: { any: [1, "two"] },
+      level: 2,
     };
     const built = buildArguments(fields, presetValues(fields, args));
     expect(built.errors).toEqual({});

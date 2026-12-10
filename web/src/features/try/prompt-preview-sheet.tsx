@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import {
   type PromptInfo,
   type PromptPreviewBody,
@@ -7,23 +7,9 @@ import {
 } from "@/api/gen/signalbox";
 import { Chip } from "@/components/ui/badge";
 import { ContentView, type McpPromptMessage } from "./mcp-content";
-import {
-  buildArguments,
-  type FieldError,
-  type FormValues,
-  fieldsOf,
-  initialValues,
-  stringsSchema,
-} from "./schema-form";
-import { SchemaFormFields } from "./schema-form-fields";
-import {
-  disabledReason,
-  ResultPanel,
-  RunBar,
-  submitOnModEnter,
-  TrySheet,
-  useConsoleRequest,
-} from "./try-sheet";
+import { fieldsOf, stringsSchema } from "./schema-form";
+import { TryForm } from "./try-form";
+import { ResultPanel, TrySheet, useConsoleRequest } from "./try-sheet";
 
 /** Props of `PromptPreviewSheet`. */
 type PromptPreviewSheetProps = {
@@ -42,10 +28,6 @@ export function PromptPreviewSheet({ server, prompt, onClose }: PromptPreviewShe
     () => fieldsOf(stringsSchema(prompt.arguments ?? [])) ?? [],
     [prompt.arguments],
   );
-  /** Entered argument values. */
-  const [values, setValues] = useState<FormValues>(() => initialValues(fields));
-  /** Errors of the last Preview. */
-  const [errors, setErrors] = useState<Record<string, FieldError>>({});
   /** Sends one prompt request. */
   const send = useCallback(
     (body: PromptPreviewBody, signal: AbortSignal) =>
@@ -61,56 +43,36 @@ export function PromptPreviewSheet({ server, prompt, onClose }: PromptPreviewShe
 
   return (
     <TrySheet title={prompt.name} description={prompt.description} onClose={onClose}>
-      <form
-        className="grid gap-4"
-        aria-label={`Arguments of ${prompt.name}`}
-        onKeyDown={submitOnModEnter}
-        onSubmit={(event) => {
-          event.preventDefault();
-          /** Built arguments and their errors. */
-          const built = buildArguments(fields, values);
-          setErrors(built.errors);
-          if (Object.keys(built.errors).length === 0) {
-            void runner.run({
-              name: prompt.name,
-              arguments: built.args as Record<string, string>,
-            });
-          }
-        }}
-      >
-        {fields.length > 0 ? (
-          <SchemaFormFields
-            fields={fields}
-            values={values}
-            errors={errors}
-            onChange={setValues}
-            idPrefix="try-prompt"
-          />
-        ) : null}
-        <RunBar
-          running={runner.running}
-          disabledReason={disabledReason(server)}
-          onCancel={runner.cancel}
-          label="Preview"
-        />
-      </form>
-      {runner.response ? (
-        <ResultPanel request={runner.request} response={runner.response}>
-          {typeof result?.description === "string" && result.description !== "" ? (
-            <p className="text-muted-foreground">{result.description}</p>
-          ) : null}
-          {messages.map((message, index) => (
-            // Messages have no identity; their order is the prompt order.
-            // biome-ignore lint/suspicious/noArrayIndexKey: prompt messages are positional
-            <div key={index} className="grid gap-1.5">
-              <div>
-                <Chip>{message.role}</Chip>
-              </div>
-              <ContentView block={message.content} />
-            </div>
-          ))}
-        </ResultPanel>
-      ) : null}
+      <TryForm
+        fields={fields}
+        label={`Arguments of ${prompt.name}`}
+        server={server}
+        storage={`prompt:${prompt.name}`}
+        runner={runner}
+        runLabel="Preview"
+        onRun={(args) =>
+          void runner.run({ name: prompt.name, arguments: args as Record<string, string> })
+        }
+        result={
+          runner.response ? (
+            <ResultPanel request={runner.request} response={runner.response}>
+              {typeof result?.description === "string" && result.description !== "" ? (
+                <p className="text-muted-foreground">{result.description}</p>
+              ) : null}
+              {messages.map((message, index) => (
+                // Messages have no identity; their order is the prompt order.
+                // biome-ignore lint/suspicious/noArrayIndexKey: prompt messages are positional
+                <div key={index} className="grid gap-1.5">
+                  <div>
+                    <Chip>{message.role}</Chip>
+                  </div>
+                  <ContentView block={message.content} />
+                </div>
+              ))}
+            </ResultPanel>
+          ) : null
+        }
+      />
     </TrySheet>
   );
 }

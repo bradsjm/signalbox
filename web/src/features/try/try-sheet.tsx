@@ -5,7 +5,6 @@ import type { ConsoleResult, Server } from "@/api/gen/signalbox";
 import { bannerClass } from "@/components/banner";
 import { CodeBlock } from "@/components/code-block";
 import { Outcome } from "@/components/outcome";
-import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
@@ -56,45 +55,6 @@ export function disabledReason(server: Server): string | undefined {
     return "Server is not ready.";
   }
   return undefined;
-}
-
-/** Submits the enclosing form on Ctrl+Enter or Cmd+Enter; attach to a form's `onKeyDown`. */
-export function submitOnModEnter(event: React.KeyboardEvent<HTMLFormElement>) {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-    event.preventDefault();
-    event.currentTarget.requestSubmit();
-  }
-}
-
-/** Props of `RunBar`. */
-type RunBarProps = {
-  /** True while a request runs. */
-  running: boolean;
-  /** Why the request cannot run; disables Run when set. */
-  disabledReason?: string;
-  /** Aborts the running request. */
-  onCancel: () => void;
-  /** Label of the submit button. */
-  label?: string;
-};
-
-/** Submit button with Cancel while a request runs, and the reason when requests cannot run. */
-export function RunBar({ running, disabledReason, onCancel, label = "Run" }: RunBarProps) {
-  return (
-    <div className="grid gap-1.5">
-      <div className="flex items-center gap-2">
-        <Button type="submit" data-testid="try-run" disabled={running || Boolean(disabledReason)}>
-          {running ? "Running..." : label}
-        </Button>
-        {running ? (
-          <Button type="button" variant="outline" onClick={onCancel}>
-            Cancel
-          </Button>
-        ) : null}
-      </div>
-      {disabledReason ? <p className="text-xs text-muted-foreground">{disabledReason}</p> : null}
-    </div>
-  );
 }
 
 /** Props of `ResultPanel`. */
@@ -170,7 +130,7 @@ export function ResultPanel({ request, response, children, structured }: ResultP
 }
 
 /** Last request and response of one runner. */
-export type ConsoleState<TBody> = {
+type ConsoleState<TBody> = {
   /** Body of the last request. */
   request?: TBody;
   /** Response of the last request. */
@@ -183,10 +143,9 @@ export type ConsoleState<TBody> = {
  */
 export function useConsoleRequest<TBody>(
   send: (body: TBody, signal: AbortSignal) => Promise<ConsoleResult>,
-  initial: ConsoleState<TBody> = {},
 ) {
   /** Last request and response. */
-  const [state, setState] = useState<ConsoleState<TBody>>(initial);
+  const [state, setState] = useState<ConsoleState<TBody>>({});
   /** True while a request runs. */
   const [running, setRunning] = useState(false);
   /** Controller of the running request. */
@@ -222,5 +181,5 @@ export function useConsoleRequest<TBody>(
   );
   /** Aborts the running request. */
   const cancel = useCallback(() => controller.current?.abort(), []);
-  return { run, cancel, running, ...state, setState };
+  return { run, cancel, running, ...state };
 }

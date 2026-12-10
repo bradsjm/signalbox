@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import {
   type ResourceReadBody,
   readServerResource,
@@ -6,23 +6,9 @@ import {
   type TemplateInfo,
 } from "@/api/gen/signalbox";
 import { type McpResourceContents, ResourceContentsView } from "./mcp-content";
-import {
-  buildArguments,
-  type FieldError,
-  type FormValues,
-  fieldsOf,
-  initialValues,
-  stringsSchema,
-} from "./schema-form";
-import { SchemaFormFields } from "./schema-form-fields";
-import {
-  disabledReason,
-  ResultPanel,
-  RunBar,
-  submitOnModEnter,
-  TrySheet,
-  useConsoleRequest,
-} from "./try-sheet";
+import { fieldsOf, stringsSchema } from "./schema-form";
+import { TryForm } from "./try-form";
+import { disabledReason, ResultPanel, TrySheet, useConsoleRequest } from "./try-sheet";
 import { expandTemplate, templateVariables } from "./uri-template";
 
 /** What the sheet reads: one resource URI, or a template that asks for its variables. */
@@ -51,14 +37,11 @@ export function ReadResourceSheet({ server, target, onClose }: ReadResourceSheet
       template ? (fieldsOf(stringsSchema(templateVariables(template.uriTemplate))) ?? []) : [],
     [template],
   );
-  /** Entered variable values. */
-  const [values, setValues] = useState<FormValues>(() => initialValues(fields));
-  /** Errors of the last Read. */
-  const [errors, setErrors] = useState<Record<string, FieldError>>({});
-  /** URI that Read sends: the target URI, or the expanded template. */
-  const uri = template
-    ? expandTemplate(template.uriTemplate, values as Record<string, string>)
-    : (target as { uri: string }).uri;
+  /** Returns the URI that Read sends: the target URI, or the template expanded with the values. */
+  const uriOf = (values: Record<string, unknown>) =>
+    template
+      ? expandTemplate(template.uriTemplate, values as Record<string, string>)
+      : (target as { uri: string }).uri;
   /** Sends one read. */
   const send = useCallback(
     (body: ResourceReadBody, signal: AbortSignal) =>
@@ -72,7 +55,7 @@ export function ReadResourceSheet({ server, target, onClose }: ReadResourceSheet
   /** First read of a plain URI, once per opened sheet. */
   const { run } = runner;
   /** URI of a plain target, read when the sheet opens. */
-  const plainUri = template ? undefined : uri;
+  const plainUri = template ? undefined : (target as { uri: string }).uri;
   useEffect(() => {
     if (plainUri !== undefined && !blocked) {
       void run({ uri: plainUri });
@@ -83,48 +66,31 @@ export function ReadResourceSheet({ server, target, onClose }: ReadResourceSheet
 
   return (
     <TrySheet
-      title={template ? template.uriTemplate : uri}
+      title={template ? template.uriTemplate : uriOf({})}
       description={template?.description}
       onClose={onClose}
     >
-      <form
-        className="grid gap-4"
-        aria-label="Resource URI"
-        onKeyDown={submitOnModEnter}
-        onSubmit={(event) => {
-          event.preventDefault();
-          /** Errors of the variable values. */
-          const built = buildArguments(fields, values);
-          setErrors(built.errors);
-          if (Object.keys(built.errors).length === 0) {
-            void runner.run({ uri });
-          }
-        }}
-      >
-        {template ? (
-          <>
-            <SchemaFormFields
-              fields={fields}
-              values={values}
-              errors={errors}
-              onChange={setValues}
-              idPrefix="try-var"
-            />
-            <p className="font-mono text-xs break-all text-muted-foreground">{uri}</p>
-          </>
-        ) : null}
-        <RunBar
-          running={runner.running}
-          disabledReason={blocked}
-          onCancel={runner.cancel}
-          label={runner.response ? "Read again" : "Read"}
-        />
-      </form>
-      {runner.response ? (
-        <ResultPanel request={runner.request} response={runner.response}>
-          <ResourceContentsView contents={contents} />
-        </ResultPanel>
-      ) : null}
+      <TryForm
+        fields={fields}
+        label="Resource URI"
+        server={server}
+        storage={template ? `template:${template.uriTemplate}` : undefined}
+        runner={runner}
+        runLabel={runner.response ? "Read again" : "Read"}
+        onRun={(args) => void runner.run({ uri: uriOf(args) })}
+        preview={(values) =>
+          template ? (
+            <p className="font-mono text-xs break-all text-muted-foreground">{uriOf(values)}</p>
+          ) : null
+        }
+        result={
+          runner.response ? (
+            <ResultPanel request={runner.request} response={runner.response}>
+              <ResourceContentsView contents={contents} />
+            </ResultPanel>
+          ) : null
+        }
+      />
     </TrySheet>
   );
 }

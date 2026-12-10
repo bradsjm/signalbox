@@ -1,9 +1,13 @@
 // Contract: the Try runner on the server page calls a tool of a real upstream with the entered
-// arguments and shows its result, and reads a resource and shows its contents.
+// arguments and shows its result, and reads a resource and shows its contents. A Run with an invalid
+// value marks the field and moves focus to it, the fix clears the error at once, and Run keeps the
+// focus while the call runs and after it ends.
 // Defect it catches: a sheet that sends no or wrong arguments, a result panel that does not render
-// the upstream content, or a broken route between the UI, the admin API, and the supervisor session.
+// the upstream content, a broken route between the UI, the admin API, and the supervisor session,
+// an error that stays after the fix, or a Run button that drops the focus to the page.
 // Why no stronger test covers it: Go tests cover the console operations without a browser, and
-// Vitest covers the form model without the API; only this test runs the whole path.
+// Vitest covers the form model without the API, the DOM, and the focus; only this test runs the
+// whole path.
 // Contract: with payload capture turned on in Settings, Data, a tool call through /mcp stores its
 // arguments and result, and the call details drawer on the Activity page shows both.
 // Defect it catches: a switch that does not save the setting, a gateway that stores no payload, or
@@ -41,9 +45,18 @@ test("the Try runner calls a tool and reads a resource of the remote echo server
   await page.goto(`/servers/${server?.id}?tab=tools`);
   await page.getByTestId("try-tool-echo").click();
   // The echo schema declares no properties, so the sheet shows one JSON field for all arguments.
-  await page.getByTestId("try-arguments-json").fill(JSON.stringify({ text: ECHO_TEXT }));
-  await page.getByTestId("try-run").click();
+  const sheet = page.getByRole("dialog");
+  const json = sheet.getByRole("textbox");
+  const run = sheet.getByTestId("try-run");
+  await json.fill("{bad");
+  await run.click();
+  await expect(json).toHaveAttribute("aria-invalid", "true");
+  await expect(json).toBeFocused();
+  await json.fill(JSON.stringify({ text: ECHO_TEXT }));
+  await expect(json).toHaveAttribute("aria-invalid", "false");
+  await run.click();
   await expect(page.getByTestId("try-result")).toContainText(ECHO_TEXT);
+  await expect(run).toBeFocused();
   await page.keyboard.press("Escape");
 
   await page.goto(`/servers/${server?.id}?tab=resources`);

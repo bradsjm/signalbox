@@ -15,17 +15,25 @@ type FieldBase = {
   description: string;
   /** True when the parent schema lists the property under `required`. */
   required: boolean;
-  /** Property schema. */
+  /** Property schema after `normalize`. */
   schema: Record<string, unknown>;
+};
+
+/** One option of an enum field: its JSON value and its visible label. */
+export type EnumOption = {
+  /** Value that the arguments hold when the option is chosen. */
+  value: string | number | boolean;
+  /** Title of the option, or the value as text. */
+  label: string;
 };
 
 /** One form field derived from one property schema. */
 export type FieldModel =
   | (FieldBase & {
-      /** Text input, or a select when `enumValues` is set. */
+      /** Text field: a text area for free text, or the native input of a `format`. */
       kind: "string";
-      /** Allowed values of a string enum. */
-      enumValues?: string[];
+      /** Native input type of the `format`, for example `url`; undefined for free text. */
+      inputType?: string;
       /** Minimum length in code points. */
       minLength?: number;
       /** Maximum length in code points. */
@@ -48,16 +56,26 @@ export type FieldModel =
       exclusiveMaximum?: number;
     })
   | (FieldBase & {
-      /** Switch for a required boolean, three-state select for an optional one. */
+      /** Switch for a required boolean, Not set, True, and False for an optional one. */
       kind: "boolean";
     })
   | (FieldBase & {
-      /** List of simple values with one input per item. */
+      /** Pick list of fixed values; the form value is the text of the chosen value. */
+      kind: "enum";
+      /** Allowed values with their labels. */
+      options: EnumOption[];
+    })
+  | (FieldBase & {
+      /** Read-only value that the arguments always hold. */
+      kind: "const";
+      /** The `const` value. */
+      value: unknown;
+    })
+  | (FieldBase & {
+      /** List of simple values with one control per item. */
       kind: "list";
-      /** Kind of each item. */
-      item: "string" | "number" | "integer";
-      /** Allowed values of string enum items. */
-      enumValues?: string[];
+      /** Field of one item; its path is the list path. */
+      item: FieldModel & { kind: "string" | "number" | "enum" };
     })
   | (FieldBase & {
       /** Nested group of fields. */
@@ -76,22 +94,32 @@ export type FormValue = string | boolean | undefined | string[] | FormValues;
 /** Values of one level of fields by property name. */
 export type FormValues = { [name: string]: FormValue };
 
-/** Schema keywords that the form cannot render as controls. */
-const UNSUPPORTED_KEYWORDS = ["oneOf", "anyOf", "allOf", "$ref", "not", "if", "const"];
+/** Schema keywords that remain after `normalize` and that the form cannot render as controls. */
+const UNSUPPORTED_KEYWORDS = ["oneOf", "anyOf", "allOf", "$ref", "not", "if"];
+
+/** Native input types of the string formats that MCP elicitation allows, plus `time`. */
+const FORMAT_INPUTS: Record<string, string> = {
+  uri: "url",
+  email: "email",
+  date: "date",
+  time: "time",
+  "date-time": "datetime-local",
+};
+
+/**
+ * Longest chain of references and unions that `normalize` follows, and deepest object nesting that
+ * the form renders as fieldsets. A recursive schema stops there and becomes a JSON field.
+ */
+const MAX_DEPTH = 8;
 
 /** Returns true for a plain JSON object. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Returns the value when it is a finite number. */
 function finite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-/** Returns true when the schema uses a keyword that the form cannot render. */
-function unsupported(schema: Record<string, unknown>): boolean {
-  return UNSUPPORTED_KEYWORDS.some((keyword) => keyword in schema);
 }
 
 /**
@@ -112,20 +140,79 @@ function singleType(schema: Record<string, unknown>): string | undefined | null 
   return type === undefined ? undefined : null;
 }
 
-/** Returns the enum values when they are all strings, or undefined. */
-function stringEnum(schema: Record<string, unknown>): string[] | undefined {
-  return Array.isArray(schema.enum) && schema.enum.every((value) => typeof value === "string")
-    ? (schema.enum as string[])
+/**
+ * Returns the options of an enum whose values are all strings, numbers, or booleans, labeled by
+ * the legacy `enumNames` when present; undefined for any other `enum`.
+ */
+function enumOptions(schema: Record<string, unknown>): EnumOption[] | undefined {
+  /** Labels by option position. */
+  const names = Array.isArray(schema.enumNames) ? schema.enumNames : [];
+  /** Allowed values. */
+  const values: unknown[] = Array.isArray(schema.enum) ? schema.enum : [];
+  return values.length > 0 &&
+    values.every((value) => ["string", "number", "boolean"].includes(typeof value))
+    ? (values as EnumOption["value"][]).map((value, index) => ({
+        value,
+        label: typeof names[index] === "string" ? names[index] : String(value),
+      }))
     : undefined;
 }
 
-/** Builds the field of one property. */
+/**
+ * Returns the schema in a shape that the form can map: a local `#/$defs/` or `#/definitions/`
+ * reference is resolved, one `allOf` entry and the one non-null branch of an `anyOf` or `oneOf` are
+ * merged in, and branches that are all `const` become an `enum` with their titles as `enumNames`.
+ * Keywords next to the reference or union, such as the title, description, and default, win over
+ * the merged schema. Other shapes stay as they are.
+ */
+export function normalize(
+  schema: Record<string, unknown>,
+  root: Record<string, unknown>,
+  depth = 0,
+): Record<string, unknown> {
+  const { $ref, allOf, anyOf, oneOf, ...outer } = schema;
+  /** Merges one resolved part under the outer keywords and normalizes the result. */
+  const merge = (part: unknown) =>
+    isRecord(part) ? normalize({ ...part, ...outer }, root, depth + 1) : schema;
+  if (depth >= MAX_DEPTH) {
+    return schema;
+  }
+  if (typeof $ref === "string") {
+    /** Definitions group and name of a local reference; empty for any other reference. */
+    const [, group = "", name = ""] = /^#\/(\$defs|definitions)\/([^/]+)$/.exec($ref) ?? [];
+    return merge((root[group] as Record<string, unknown> | undefined)?.[name]);
+  }
+  /** Branches of a union, when the schema has exactly one combinator. */
+  const branches = [allOf, anyOf, oneOf].filter(Array.isArray);
+  if (branches.length !== 1) {
+    return schema;
+  }
+  /** Branches with their own references and unions normalized. */
+  const parts = (branches[0] as unknown[]).map((part) =>
+    isRecord(part) ? normalize(part, root, depth + 1) : {},
+  );
+  if (allOf === undefined && parts.length > 0 && parts.every((part) => "const" in part)) {
+    return {
+      ...outer,
+      enum: parts.map((part) => part.const),
+      enumNames: parts.map((part) => (typeof part.title === "string" ? part.title : undefined)),
+    };
+  }
+  /** Branches that allow more than `null`; a single one is merged in. */
+  const values = parts.filter((part) => part.type !== "null");
+  return values.length === 1 ? merge(values[0]) : schema;
+}
+
+/** Builds the field of one property; `root` holds the definitions that references point to. */
 function fieldOf(
   name: string,
-  schema: Record<string, unknown>,
+  property: Record<string, unknown>,
   path: string,
   required: boolean,
+  root: Record<string, unknown>,
 ): FieldModel {
+  /** Property schema with references and single-branch unions resolved. */
+  const schema = normalize(property, root);
   /** Fields that every kind shares. */
   const base: FieldBase = {
     path,
@@ -137,28 +224,29 @@ function fieldOf(
   };
   /** JSON fallback field. */
   const json: FieldModel = { ...base, kind: "json" };
-  if (unsupported(schema)) {
-    return json;
+  /** Options of a simple enum. */
+  const options = enumOptions(schema);
+  if ("const" in schema) {
+    return { ...base, kind: "const", value: schema.const };
+  }
+  if (options) {
+    return { ...base, kind: "enum", options };
   }
   /** Single declared type, undefined without one, null for a mixed type. */
   const declared = singleType(schema);
-  if (declared === null) {
+  if (
+    schema.enum !== undefined ||
+    declared === null ||
+    UNSUPPORTED_KEYWORDS.some((keyword) => keyword in schema)
+  ) {
     return json;
   }
-  /** String enum values, when the enum holds only strings. */
-  const enumValues = stringEnum(schema);
-  /** Effective type: the declared one, or one inferred from `enum` or `properties`. */
-  const type =
-    declared ?? (enumValues ? "string" : isRecord(schema.properties) ? "object" : undefined);
-  switch (type) {
+  switch (declared ?? (isRecord(schema.properties) ? "object" : undefined)) {
     case "string":
-      if (schema.enum !== undefined && !enumValues) {
-        return json;
-      }
       return {
         ...base,
         kind: "string",
-        enumValues,
+        inputType: FORMAT_INPUTS[String(schema.format)],
         minLength: finite(schema.minLength),
         maxLength: finite(schema.maxLength),
         pattern: typeof schema.pattern === "string" ? schema.pattern : undefined,
@@ -168,7 +256,7 @@ function fieldOf(
       return {
         ...base,
         kind: "number",
-        integer: type === "integer",
+        integer: declared === "integer",
         minimum: finite(schema.minimum),
         maximum: finite(schema.maximum),
         exclusiveMinimum: finite(schema.exclusiveMinimum),
@@ -177,29 +265,15 @@ function fieldOf(
     case "boolean":
       return { ...base, kind: "boolean" };
     case "array": {
-      /** Item schema. */
-      const items = schema.items;
-      if (!isRecord(items) || unsupported(items)) {
-        return json;
-      }
-      /** Single item type. */
-      const itemType = singleType(items);
-      /** String enum values of the items. */
-      const itemEnum = stringEnum(items);
-      if (itemEnum && (itemType === undefined || itemType === "string")) {
-        return { ...base, kind: "list", item: "string", enumValues: itemEnum };
-      }
-      if (
-        items.enum === undefined &&
-        (itemType === "string" || itemType === "number" || itemType === "integer")
-      ) {
-        return { ...base, kind: "list", item: itemType };
-      }
-      return json;
+      /** Field of one item, with the list path. */
+      const item = isRecord(schema.items) ? fieldOf("", schema.items, path, true, root) : json;
+      return item.kind === "string" || item.kind === "number" || item.kind === "enum"
+        ? { ...base, kind: "list", item }
+        : json;
     }
     case "object": {
-      /** Nested fields, or undefined for an object without properties. */
-      const fields = fieldsOf(schema, path);
+      /** Nested fields, or undefined for an object without properties or nested too deep. */
+      const fields = path.split(".").length < MAX_DEPTH ? fieldsOf(schema, path, root) : undefined;
       return fields ? { ...base, kind: "object", fields } : json;
     }
     default:
@@ -209,11 +283,13 @@ function fieldOf(
 
 /**
  * Returns the fields of an object schema in property order, or undefined when the schema has no
- * non-empty `properties` object. The caller then shows one JSON field for all arguments.
+ * non-empty `properties` object. The caller then shows one JSON field for all arguments. `root` is
+ * the whole input schema, which holds the `$defs` that references point to.
  */
 export function fieldsOf(
   schema: Record<string, unknown>,
   parentPath = "",
+  root = schema,
 ): FieldModel[] | undefined {
   /** Property schemas by name. */
   const properties = schema.properties;
@@ -228,6 +304,7 @@ export function fieldsOf(
       isRecord(property) ? property : {},
       parentPath ? `${parentPath}.${name}` : name,
       required.includes(name),
+      root,
     ),
   );
 }
@@ -243,6 +320,10 @@ function initialValue(field: FieldModel): FormValue {
       return typeof value === "number" ? String(value) : "";
     case "boolean":
       return typeof value === "boolean" ? value : field.required ? false : undefined;
+    case "enum":
+      return field.options.some((option) => option.value === value) ? String(value) : "";
+    case "const":
+      return undefined;
     case "list":
       return Array.isArray(value)
         ? value.filter((item) => typeof item === "string" || typeof item === "number").map(String)
@@ -277,57 +358,79 @@ function hasValue(fields: FieldModel[], values: FormValues): boolean {
   });
 }
 
-/** Stable code of one invalid value; `errorMessage` turns it into display text. */
-export type FieldErrorCode =
-  | "required"
-  | "number"
-  | "integer"
-  | "minimum"
-  | "maximum"
-  | "exclusiveMinimum"
-  | "exclusiveMaximum"
-  | "minLength"
-  | "maxLength"
-  | "pattern"
-  | "json"
-  | "object";
+/** Display text of each error code; `{limit}` stands for the schema limit that the value breaks. */
+const MESSAGES = {
+  required: "Required.",
+  number: "Enter a number.",
+  integer: "Enter a whole number.",
+  minimum: "Minimum is {limit}.",
+  maximum: "Maximum is {limit}.",
+  exclusiveMinimum: "Must be greater than {limit}.",
+  exclusiveMaximum: "Must be less than {limit}.",
+  minLength: "Minimum length is {limit}.",
+  maxLength: "Maximum length is {limit}.",
+  pattern: "Does not match the required pattern.",
+  json: "Enter valid JSON.",
+  object: "Enter a JSON object.",
+};
 
 /** One invalid value: its code and, for a bound, the schema limit. */
 export type FieldError = {
-  /** Kind of problem. */
-  code: FieldErrorCode;
+  /** Stable kind of problem; `errorMessage` turns it into display text. */
+  code: keyof typeof MESSAGES;
   /** Schema limit that the value breaks, for bound and length codes. */
   limit?: number;
+  /** Message of the JSON parser, for the `json` code. */
+  detail?: string;
 };
 
-/** Returns the display text of one field error. */
+/** Returns the display text of one field error; invalid JSON adds the parser message. */
 export function errorMessage(error: FieldError): string {
-  switch (error.code) {
-    case "required":
-      return "Required.";
-    case "number":
-      return "Enter a number.";
-    case "integer":
-      return "Enter a whole number.";
-    case "minimum":
-      return `Minimum is ${error.limit}.`;
-    case "maximum":
-      return `Maximum is ${error.limit}.`;
-    case "exclusiveMinimum":
-      return `Must be greater than ${error.limit}.`;
-    case "exclusiveMaximum":
-      return `Must be less than ${error.limit}.`;
-    case "minLength":
-      return `Minimum length is ${error.limit}.`;
-    case "maxLength":
-      return `Maximum length is ${error.limit}.`;
-    case "pattern":
-      return "Does not match the required pattern.";
-    case "json":
-      return "Enter valid JSON.";
-    case "object":
-      return "Enter a JSON object.";
+  return `${MESSAGES[error.code].replace("{limit}", String(error.limit))} ${error.detail ?? ""}`.trim();
+}
+
+/**
+ * Parses JSON text. Curly double quotes, which phone keyboards type, become straight quotes first.
+ * A parse error keeps the parser message, which names the position.
+ */
+export function parseJson(text: string): { value?: unknown; error?: FieldError } {
+  try {
+    return { value: JSON.parse(text.replace(/[\u201C\u201D\u201E]/g, '"')) };
+  } catch (error) {
+    return { error: { code: "json", detail: (error as SyntaxError).message } };
   }
+}
+
+/** Returns the local wall-clock time of a date as `YYYY-MM-DDTHH:mm:ss`. */
+function wallClock(date: Date): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+}
+
+/**
+ * Returns the `datetime-local` input text of a date-time in local time, without zero seconds, or
+ * an empty string when the text is not a date-time.
+ */
+export function localDateTime(text: string): string {
+  /** Parsed date-time. */
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? "" : wallClock(date).replace(/:00$/, "");
+}
+
+/**
+ * Returns the RFC 3339 date-time of a `datetime-local` input text, with the local offset of that
+ * time, for example `2026-03-01T09:30:00+01:00`; an empty or partial input gives an empty string.
+ */
+export function rfc3339(local: string): string {
+  /** Input time, which the browser reads as local time. */
+  const date = new Date(local);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  /** Minutes east of UTC. */
+  const offset = -date.getTimezoneOffset();
+  /** Offset as `HH:mm`: the time of day that many minutes after midnight. */
+  const hours = new Date(Math.abs(offset) * 60_000).toISOString().slice(11, 16);
+  return `${wallClock(date)}${offset < 0 ? "-" : "+"}${hours}`;
 }
 
 /** Returns the first bound that the number breaks, or undefined. */
@@ -388,55 +491,45 @@ function buildField(
     }
     return undefined;
   };
-  switch (field.kind) {
-    case "string": {
-      /** Entered text. */
-      const text = typeof value === "string" ? value : "";
-      if (text === "") {
-        return missing();
-      }
-      /** Error of the value. */
-      const error = stringError(field, text);
-      if (error) {
-        errors[field.path] = error;
-      }
-      return text;
+  /** Records the error of the value, if any, and returns the value. */
+  const check = (built: unknown, error: FieldError | undefined) => {
+    if (error) {
+      errors[field.path] = error;
     }
+    return built;
+  };
+  /** Entered text; numbers and JSON ignore surrounding spaces. */
+  const text = typeof value === "string" ? value : "";
+  switch (field.kind) {
+    case "string":
+      return text === "" ? missing() : check(text, stringError(field, text));
     case "number": {
-      /** Entered text without surrounding spaces. */
-      const text = typeof value === "string" ? value.trim() : "";
-      if (text === "") {
-        return missing();
-      }
       /** Parsed number. */
-      const number = Number(text);
-      /** Error of the value. */
-      const error: FieldError | undefined = !Number.isFinite(number)
-        ? { code: "number" }
-        : field.integer && !Number.isInteger(number)
-          ? { code: "integer" }
-          : boundError(field, number);
-      if (error) {
-        errors[field.path] = error;
-      }
-      return number;
+      const number = Number(text.trim());
+      return text.trim() === ""
+        ? missing()
+        : check(
+            number,
+            !Number.isFinite(number)
+              ? { code: "number" }
+              : field.integer && !Number.isInteger(number)
+                ? { code: "integer" }
+                : boundError(field, number),
+          );
     }
     case "boolean":
       return typeof value === "boolean" ? value : missing();
+    case "enum":
+      return field.options.find((option) => String(option.value) === text)?.value ?? missing();
+    case "const":
+      return field.value;
     case "list": {
-      /** Item texts. */
-      const items = Array.isArray(value) ? value : [];
-      /** Item schema for the item checks. */
-      const itemSchema = isRecord(field.schema.items) ? field.schema.items : {};
       /** Built items; empty items are dropped. */
       const built: unknown[] = [];
-      items.forEach((item, index) => {
-        if (item.trim() === "") {
-          return;
+      (Array.isArray(value) ? value : []).forEach((item, index) => {
+        if (item.trim() !== "") {
+          built.push(buildField({ ...field.item, path: `${field.path}[${index}]` }, item, errors));
         }
-        built.push(
-          buildField(fieldOf("", itemSchema, `${field.path}[${index}]`, true), item, errors),
-        );
       });
       return built.length === 0 ? missing() : built;
     }
@@ -449,17 +542,13 @@ function buildField(
       return buildLevel(field.fields, nested, errors);
     }
     case "json": {
-      /** Entered text without surrounding spaces. */
-      const text = typeof value === "string" ? value.trim() : "";
-      if (text === "") {
-        return missing();
-      }
-      try {
-        return JSON.parse(text);
-      } catch {
-        errors[field.path] = { code: "json" };
-        return undefined;
-      }
+      /** Parsed value or its error. */
+      const parsed = parseJson(text);
+      /** True when the schema needs an object and the text holds another value. */
+      const notObject = field.schema.type === "object" && !isRecord(parsed.value);
+      return text.trim() === ""
+        ? missing()
+        : check(parsed.value, parsed.error ?? (notObject ? { code: "object" } : undefined));
     }
   }
 }
@@ -495,23 +584,16 @@ export function buildArguments(
   return { args: buildLevel(fields, values, errors), errors };
 }
 
-/** Parses the text of the root JSON field: empty text is `{}`, other text must be a JSON object. */
-export function rootJsonArguments(text: string): {
-  args?: Record<string, unknown>;
-  error?: FieldError;
-} {
-  if (text.trim() === "") {
-    return { args: {} };
-  }
-  /** Parsed value. */
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return { error: { code: "json" } };
-  }
-  return isRecord(parsed) ? { args: parsed } : { error: { code: "object" } };
-}
+/** Field of a schema without declared properties: one JSON object that holds all arguments. */
+export const ROOT_JSON_FIELD: FieldModel = {
+  kind: "json",
+  path: "",
+  name: "",
+  label: "Arguments",
+  description: "",
+  required: false,
+  schema: { type: "object" },
+};
 
 /** Builds an object schema of string properties, for prompt arguments and template variables. */
 export function stringsSchema(

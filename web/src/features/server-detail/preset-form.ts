@@ -1,19 +1,17 @@
 /**
  * Form model of a parameter preset: the base tool parameters as optional fields, and the stored
  * fixed arguments as form values. `buildArguments` of the Try form builds the fixed arguments back,
- * so numbers stay JSON numbers and empty fields are omitted.
+ * so numbers stay JSON numbers and empty fields are omitted. It also holds the names that a new
+ * alias or preset name must not take.
  */
+import { useGetServerCapabilities, useListToolPresets } from "@/api/gen/signalbox";
 import {
   type FieldModel,
   type FormValue,
   type FormValues,
   fieldsOf,
+  isRecord,
 } from "@/features/try/schema-form";
-
-/** Returns true for a plain JSON object. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /**
  * Returns the fields of a base tool input schema for the preset form, or undefined when the schema
@@ -35,6 +33,10 @@ function fieldValue(field: FieldModel, value: unknown): FormValue {
     case "boolean":
       // A required nested switch starts off, as in the Try form; off does not count as a value.
       return typeof value === "boolean" ? value : field.required ? false : undefined;
+    case "enum":
+      return value === undefined ? "" : String(value);
+    case "const":
+      return undefined;
     case "list":
       return Array.isArray(value)
         ? value.map((item) => (typeof item === "string" ? item : JSON.stringify(item)))
@@ -53,5 +55,25 @@ function fieldValue(field: FieldModel, value: unknown): FormValue {
 export function presetValues(fields: FieldModel[], args: Record<string, unknown>): FormValues {
   return Object.fromEntries(
     fields.map((field) => [field.name, fieldValue(field, args[field.name])]),
+  );
+}
+
+/**
+ * Returns the names that another tool, alias, or preset of the server uses, from the cached tool
+ * and preset queries, as the API checks them: the names of the tool `exceptTool` and the preset
+ * with the ID `exceptPreset` do not count.
+ */
+export function useTakenNames(serverId: string, exceptTool = "", exceptPreset = ""): Set<string> {
+  /** Cached tools with their aliases. */
+  const tools = useGetServerCapabilities(serverId).data?.tools ?? [];
+  /** Cached presets of the server. */
+  const presets = useListToolPresets(serverId).data ?? [];
+  return new Set(
+    [
+      ...tools
+        .filter((tool) => tool.name !== exceptTool)
+        .flatMap((tool) => [tool.name, tool.alias]),
+      ...presets.filter((preset) => preset.id !== exceptPreset).map((preset) => preset.name),
+    ].filter((name) => name !== ""),
   );
 }
