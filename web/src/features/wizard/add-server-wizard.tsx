@@ -496,26 +496,31 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
             ) : null}
             {step === 1 ? (
               <div className="mt-2.5 rounded-lg border bg-card">
-                <button
-                  type="button"
-                  aria-expanded={snippetOpen}
-                  aria-controls={`${snippetId}-panel`}
-                  className="flex w-full cursor-pointer items-start gap-2 rounded-lg p-3.5 text-left outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_3%)] focus-visible:ring-3 focus-visible:ring-ring/45 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
-                  onClick={() => setSnippetOpen((open) => !open)}
-                >
+                {/* The button holds only the title, so its name is its visible text; its overlay
+                    makes the whole header clickable, and the description stays outside it. */}
+                <div className="relative flex items-start gap-2 rounded-lg p-3.5 transition-colors hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_3%)] has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/45 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
                   <ClipboardPaste aria-hidden="true" className="mt-0.5" />
-                  <span className="grid flex-1 gap-1">
-                    <span className="font-medium">Paste a snippet</span>
-                    <span className="text-xs text-muted-foreground">
+                  <div className="grid flex-1 gap-1">
+                    <button
+                      type="button"
+                      aria-expanded={snippetOpen}
+                      aria-controls={`${snippetId}-panel`}
+                      aria-describedby={`${snippetId}-description`}
+                      className="cursor-pointer text-left font-medium outline-none after:absolute after:inset-0 after:rounded-lg"
+                      onClick={() => setSnippetOpen((open) => !open)}
+                    >
+                      Paste a snippet
+                    </button>
+                    <p id={`${snippetId}-description`} className="text-xs text-muted-foreground">
                       Fills the next steps from a docker run, npx, or uvx command, a URL, or an MCP
                       JSON config.
-                    </span>
-                  </span>
+                    </p>
+                  </div>
                   <ChevronDown
                     aria-hidden="true"
                     className={cn("mt-0.5 transition-transform", snippetOpen && "rotate-180")}
                   />
-                </button>
+                </div>
                 {snippetOpen ? (
                   <div id={`${snippetId}-panel`} className="grid gap-1.5 border-t p-3.5">
                     <Label htmlFor={`${snippetId}-text`}>Command or config</Label>
