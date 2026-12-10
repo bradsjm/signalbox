@@ -69,7 +69,8 @@ function FieldMessages({ id, hint, error }: Pick<FieldShellProps, "id" | "hint" 
  * Labeled form field: the Label strong label above the control, then the hint and the error. With
  * `inset`, it is a settings row for a compact control: the label and hint on the left and the
  * control on the right, which wraps under the label on a narrow screen. Use the default layout in
- * an `InsetBlock` for a wide input, such as a URL or a list.
+ * an `InsetBlock` for a wide input, such as a URL or a list. Side by side in a grid, the inputs
+ * of fields with and without a hint line up.
  */
 export function FieldShell(props: FieldShellProps) {
   const { id, label, hint, error, optional, group, inset, className, children } = props;
@@ -105,7 +106,9 @@ export function FieldShell(props: FieldShellProps) {
       <div className="shrink-0">{control}</div>
     </div>
   ) : (
-    <div className={cn("grid gap-1.5", className)}>
+    // content-start keeps the rows at their own height when a grid row stretches the field to a
+    // taller neighbor, so side-by-side inputs line up.
+    <div className={cn("grid content-start gap-1.5", className)}>
       {labelElement}
       {control}
       <FieldMessages id={id} hint={hint} error={error} />
