@@ -8,20 +8,23 @@ const FOCUSABLE =
  * ancestor that still is. A control can leave the page while the dialog is open, for example a
  * Create token button once the client has a token, or Sign in once the server is ready; without
  * this the focus would fall to the page body. A menu item stands for the button of its menu, which
- * names it in `aria-labelledby`. Any other control outside `main`, such as a confirmation, keeps
- * the default.
+ * names it in `aria-labelledby`. The search stays inside the nearest `main` or dialog (such as the
+ * inspector sheet on narrow screens), so the focus never moves behind an open modal. Any other
+ * control, such as one in a confirmation, keeps the default.
  */
 export function returnFocusOf(focused: Element | null): () => HTMLElement | true {
   /** Open menu of a focused menu item. */
   const menu = focused?.closest('[role="menu"]');
-  /** Control on the page that requested the token. */
+  /** Control on the page that opened the dialog. */
   const origin = menu
     ? document.getElementById(menu.getAttribute("aria-labelledby") ?? "")
     : focused;
-  /** Ancestors of the origin up to `main`, nearest first, recorded while the origin is on the page. */
+  /** Nearest `main` or dialog around the origin; the search for a target stays inside it. */
+  const container = origin?.closest('main, [role="dialog"]');
+  /** Ancestors of the origin up to the container, nearest first, recorded while the origin is on the page. */
   const chain: Element[] = [];
-  if (origin?.closest("main")) {
-    for (let node: Element | null = origin; node && node.tagName !== "MAIN"; ) {
+  if (container) {
+    for (let node: Element | null = origin ?? null; node && node !== container; ) {
       chain.push(node);
       node = node.parentElement;
     }
