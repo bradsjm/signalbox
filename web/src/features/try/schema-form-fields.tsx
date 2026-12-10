@@ -58,18 +58,19 @@ function shown(value: unknown): string {
 function FieldLabel({ field }: { field: FieldModel }) {
   /** True when the schema has a title, so the property name follows it in Ink 3. */
   const titled = field.label !== field.name;
+  // The leading spaces separate the parts in the accessible name; the flex gap spaces them visually.
   return (
     <>
-      {titled ? field.label : null}
+      {titled ? `${field.label} ` : null}
       {field.name ? (
         <span className={cn("font-mono", titled && "font-normal text-muted-foreground")}>
           {field.name}
         </span>
       ) : null}
       {field.required ? (
-        <span className="text-2xs font-normal text-muted-foreground">Required</span>
+        <span className="text-2xs font-normal text-muted-foreground"> Required</span>
       ) : null}
-      {field.kind === "json" ? <Chip>JSON</Chip> : null}
+      {field.kind === "json" ? <Chip> JSON</Chip> : null}
     </>
   );
 }
