@@ -1,7 +1,7 @@
 import { ChevronRight } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import type { ToolInfo } from "@/api/gen/signalbox";
-import { Badge } from "@/components/ui/badge";
+import { Chip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -343,7 +343,7 @@ function ServerRow({
           aria-controls={expandable && open ? listId : undefined}
           disabled={!expandable}
           onClick={onToggleOpen}
-          className="-m-1 flex min-w-[13rem] flex-1 items-center gap-3 rounded-sm p-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/45 enabled:cursor-pointer disabled:cursor-default"
+          className="-m-1 flex min-w-[13rem] flex-1 items-center gap-3 rounded-sm p-1 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring enabled:cursor-pointer disabled:cursor-default"
         >
           <span className="grid size-4 shrink-0 place-items-center text-muted-foreground">
             {expandable ? (
@@ -382,7 +382,7 @@ function ServerRow({
         <ul
           id={listId}
           aria-label={`Tools of ${node.displayName}`}
-          className="m-0 list-none border-t bg-[color-mix(in_oklab,var(--foreground)_2%,transparent)] p-0"
+          className="m-0 list-none border-t bg-muted p-0"
         >
           {items.map((item) => (
             <ToolRow
@@ -437,10 +437,10 @@ function ToolRow({ id, item, checked, disabled, onChange }: ToolRowProps) {
   return (
     <li className="flex min-h-10 items-center gap-2 border-t py-1.5 pr-3 pl-15 first:border-t-0">
       <span className="grid w-3 shrink-0 place-items-center" aria-hidden="true">
-        {destructive ? <span className="size-1.5 rounded-full bg-warning" /> : null}
+        {destructive ? <span className="size-1.5 rounded-full bg-signal-amber" /> : null}
       </span>
       <span className="grid min-w-0 flex-1">
-        <span id={`${id}-name`} className="truncate font-mono text-[0.8125rem]">
+        <span id={`${id}-name`} className="truncate font-mono text-xs">
           {item.name}
         </span>
         {item.tool?.description ? (
@@ -460,9 +460,7 @@ function ToolRow({ id, item, checked, disabled, onChange }: ToolRowProps) {
           ))}
         </span>
       ) : (
-        <Badge id={`${id}-notes`} variant="outline">
-          Not listed by the server
-        </Badge>
+        <Chip id={`${id}-notes`}>Not listed by the server</Chip>
       )}
       <Switch
         size="sm"

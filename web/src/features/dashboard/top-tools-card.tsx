@@ -32,7 +32,7 @@ export function TopToolsCard({ window }: TopToolsCardProps) {
         <h2 id="top-tools-heading" className="sb-heading text-foreground">
           Top tools
         </h2>
-        <span className="font-mono text-xs text-muted-foreground">{window}</span>
+        <span className="text-xs text-muted-foreground">{window}</span>
       </div>
       <div className="p-4">
         {!summary.data ? (
@@ -49,13 +49,13 @@ export function TopToolsCard({ window }: TopToolsCardProps) {
               <li key={`${item.serverId}|${item.name}`} className="grid gap-1">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="truncate font-mono text-xs text-foreground">{item.name}</span>
-                  <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
+                  <span className="text-xs font-medium text-muted-foreground tabular-nums">
                     {item.calls}
                   </span>
                 </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                <div className="h-1 overflow-hidden rounded-full bg-pressed" aria-hidden="true">
                   <div
-                    className="h-full rounded-full bg-primary/85 motion-safe:transition-[width] motion-safe:duration-200"
+                    className="h-full rounded-full bg-series motion-safe:transition-[width] motion-safe:duration-200"
                     style={{ width: `${(item.calls / max) * 100}%` }}
                   />
                 </div>

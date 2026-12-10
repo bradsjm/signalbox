@@ -125,7 +125,7 @@ Dockhand uses the Business Source License 1.1. Its README asks AI tools not to p
 
 Patterns to adopt:
 
-1. Dark-first, dense layout. Charcoal surfaces, 1 px borders, blue accent for primary actions, and green, amber, red, and violet as semantic colors.
+1. Dark-first, dense layout. Charcoal surfaces, 1 px borders, blue accent for primary actions, and green, amber, and red as semantic colors.
 2. Fixed left sidebar with icon and label for each item, a collapse button, and the version in the footer.
 3. Top status bar with environment facts (host, engine version, connection type, resources, uptime, clock), a "Live" indicator, `⌘K` search, and a theme toggle.
 4. Page header: icon, title, count badge, live dot, filter chips, and an icon toolbar on the right.
@@ -134,7 +134,7 @@ Patterns to adopt:
 7. Dialog forms with tabs, select options with icons, inline help, and a footer with "Test connection" on the left and Cancel and the primary action on the right.
 8. Split editor: content on the left, key-value environment editor on the right with a status icon and secret toggle on each row, and an "Unsaved changes" footer with Save and "Save & redeploy".
 9. Graph view with typed node colors, a legend, and zoom controls.
-10. Activity log: streaming table with monospace timestamps, colored action icons, filters, a paging count, a "Stream" toggle, and a details button on each row.
+10. Activity log: streaming table with tabular timestamps, colored action icons, filters, a paging count, a "Stream" toggle, and a details button on each row.
 
 ### 3.4 MCP `2026-07-28` changes that shape this design
 
@@ -1098,39 +1098,23 @@ Profile editor (UI): a section "Signalbox tools" below the server list with a se
 
 ### 6.2 Visual language
 
-`DESIGN.md` in the repository root holds the target visual system. For a visual decision, it wins over this section. Its section "Migration from Quiet Precision" lists the changes that the UI still needs.
+`DESIGN.md` in the repository root holds the visual system: colors, type, shapes, depth, motion, and the look of each component and status. For a visual decision, it wins over this section. `web/src/styles.css` holds the token values.
 
-| Token | Dark | Light | Use |
-| --- | --- | --- | --- |
-| Background | zinc 950 | zinc 50 | App background |
-| Surface | zinc 900 | white | Cards, tables, dialogs |
-| Border | zinc 800 | zinc 200 | 1 px borders |
-| Text, muted text | zinc 100, zinc 400 | zinc 900, zinc 500 | Body, secondary text |
-| Accent | blue 600 fill, blue 500 links and focus ring | blue 600 | Primary buttons, links, focus ring. Filled buttons use blue 600 in both themes, because white text on blue 500 is 3.7:1, below WCAG AA for 14 px text. |
-| Success | emerald 500 | emerald 600 | `Ready`, `ok` |
-| Warning | amber 500 | amber 600 | `unhealthy` badge, `NeedsConfig`, `NeedsAuth` |
-| Danger | red 500 | red 600 | `Failed`, errors, destructive actions |
-| Gateway | violet 500 | violet 600 | Gateway node and profile chips |
-
-- Type: Inter Variable for UI text. JetBrains Mono for identifiers, tool names, timestamps, and numbers in tables. Base size 14 px. Table row height 36 px.
-- Shape: 8 px radius on controls, 12 px radius on cards.
-- Icons: Lucide, 16 px in tables, 20 px in headers.
-- Motion: 150 ms CSS transitions. Edge pulses for calls use CSS animation on SVG paths. All motion stops when `prefers-reduced-motion` is set.
 - Themes: System (default), Light, and Dark. `<meta name="color-scheme">` holds the choice: `light dark` follows the operating system; a stored override pins `light` or `dark`. CSS maps the meta to `color-scheme`, and color tokens use `light-dark()`. A small inline script in `index.html` applies the stored override before the first paint.
 
-Server state display:
+Server state display (the look of each state is in `DESIGN.md`, Status semantics):
 
-| State | Pill | Icon |
+| State | Label | Icon |
 | --- | --- | --- |
-| `Ready` | green | circle-check |
-| `Ready` with `unhealthy` flag | green pill plus amber "Unhealthy" badge | triangle-alert on the badge |
-| `Starting`, `Connecting` | blue | loader (animated) |
-| `NeedsConfig` | amber | key-round |
-| `NeedsAuth` | amber | log-in |
-| `Failed` | red | circle-x |
-| `Disabled`, `Stopping` | gray | circle-pause |
+| `Ready` | Ready | circle-check |
+| `Ready` with `unhealthy` flag | Ready, plus "Unhealthy" | triangle-alert on "Unhealthy" |
+| `Starting`, `Connecting` | Starting, Connecting | loader (animated) |
+| `NeedsConfig` | Needs config | key-round |
+| `NeedsAuth` | Needs auth | log-in |
+| `Failed` | Failed | circle-x |
+| `Disabled`, `Stopping` | Disabled, Stopping | circle-pause |
 
-The pill always shows the state label, so color is never the only signal.
+The state always shows its label, so color is never the only signal.
 
 ### 6.3 App shell
 
@@ -1299,7 +1283,7 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 #### 6.4.8 Activity
 
 - Two tabs: "Tool calls" (from `/calls`) and "System events" (from `/activity`). Each tab reads one table, so paging stays simple.
-- Streaming table (Dockhand pattern): time (monospace), type icon, actor, subject, summary, outcome.
+- Streaming table (Dockhand pattern): time (tabular numerals), type icon, actor, subject, summary, outcome.
 - Filters: client, server, outcome, and time range on "Tool calls"; type and time range on "System events". The type "Configuration" lists actors `admin` and `client` (changes through the Signalbox tools), and "Lifecycle" lists actor `system` (server state events). The server filter ends with "Signalbox" for calls of the built-in Signalbox tools (server ID `signalbox`).
 - The Server column and the call drawer show the server ID `signalbox` as "Signalbox", as plain text with no server link and no "Server logs" link. The Actor column shows actor `client` (a change through the Signalbox tools) as "Client".
 - "Stream" toggle. When the user scrolls away from the top, the table pauses and shows "N new events".

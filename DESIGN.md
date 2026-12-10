@@ -484,7 +484,7 @@ components:
 
 This file is the visual system of the Signalbox web UI (`web/`): tokens, themes, type, layout look, depth, shapes, motion, and the look of each component. `docs/TDS.md` section 6 holds the screens, their content, and their behavior. For a question about how something looks, this file wins. For a question about what a screen shows or does, the TDS wins.
 
-**Status:** this is the target design. The UI still uses the older "Quiet Precision" tokens in `web/src/styles.css`. The section "Migration from Quiet Precision" lists the changes. When the migration is done, `web/src/styles.css` holds the verified token values. If this file and the CSS then disagree, the CSS records the last verified state, and this file must be updated to match.
+**Status:** the UI implements this design. `web/src/styles.css` holds the verified token values. If this file and the CSS disagree, the CSS records the last verified state, and this file must be updated to match.
 
 **Token groups:** the tokens that do not change with the theme are at the top level of `colors`. Each themed token has one value in `colors.light` and one in `colors.dark`. The component tokens name the light value. In the dark theme, use the token with the same name from `colors.dark`. In CSS, each pair becomes one custom property with `light-dark(<light>, <dark>)`.
 
@@ -688,7 +688,7 @@ The app is a sidebar and a header around a scrolling page of cards. The Topology
 ### Forms
 
 - Settings forms sit in inset groups at most 672px wide. A compact control (switch, segmented control, number field, button) sits at the right of its label and hint. A text field or a text area sits under its label at the full row width. Below 640px every control moves under its label.
-- The save bar sits under the form with a hairline above it. It shows "Unsaved changes" in Ink 3 when the form is dirty, then Cancel and the primary Save. On a long form (the profile editor) it sticks to the bottom of the viewport. Below 640px its buttons wrap.
+- The save bar sits under the form with a hairline above it. It shows "Unsaved changes" in Ink 3 when the form is dirty, then Cancel and the primary Save. It sticks to the bottom of the viewport on opaque Canvas, so Save stays in reach on a long form. Below 640px its buttons wrap.
 - The Add server wizard is a dialog up to 896px wide. From 640px the step list sits in a 208px (13rem) column at the left. Below 640px the step list hides.
 
 ### Topology canvas
@@ -705,7 +705,7 @@ Depth is layered. Surfaces separate by tone and hairlines first, and small soft 
 ### Shadow vocabulary
 
 - **Resting** (`--shadow-1`: `0 1px 2px light-dark(rgba(16,24,40,.05), rgba(0,0,0,.30)), 0 1px 1px light-dark(rgba(16,24,40,.03), rgba(0,0,0,.20))`): cards, inputs, secondary buttons, the segmented thumb, and topology nodes.
-- **Floating** (`--shadow-2`: `0 8px 24px light-dark(rgba(16,24,40,.08), rgba(0,0,0,.40)), 0 2px 6px light-dark(rgba(16,24,40,.05), rgba(0,0,0,.25))`): the controls over the topology diagram and the sticky save bar.
+- **Floating** (`--shadow-2`: `0 8px 24px light-dark(rgba(16,24,40,.08), rgba(0,0,0,.40)), 0 2px 6px light-dark(rgba(16,24,40,.05), rgba(0,0,0,.25))`): the controls over the topology diagram.
 - **Popover** (`--shadow-pop`: `0 16px 40px light-dark(rgba(16,24,40,.14), rgba(0,0,0,.50)), 0 2px 8px light-dark(rgba(16,24,40,.06), rgba(0,0,0,.30))`): menus, popovers, tooltips, toasts, the command palette, dialogs, and sheets.
 - The header, the sidebar, and table headers use a hairline and no shadow.
 
@@ -942,24 +942,3 @@ The signature screen: the track diagram of the signal box.
 | `rounded.xs` to `rounded.lg` | `--radius-xs`, `--radius-sm`, `--radius-md`, `--radius-lg` | `rounded-xs` to `rounded-lg` |
 | Typography sizes | `--text-xs: 12px`, `--text-sm: 13px`, `--text-2xs: 11px`, and line heights | `text-xs`, `text-sm`, `text-2xs` |
 | Shadows | `--shadow-1`, `--shadow-2`, `--shadow-pop` | `shadow-1`, `shadow-2`, `shadow-pop` |
-
-### Migration from Quiet Precision
-
-Delete this section when the migration is complete. Each item names the change and where it applies.
-
-1. **Tokens:** replace the color values in `web/src/styles.css` with the token mapping. Remove `--chrome`, `--gateway`, `--specular`, and `--code-bg`, and move their users to Panel, Inset Fill, or the new tokens. `--success`, `--warning`, and `--destructive` take the `-text` values. Move each `bg-success`, `bg-warning`, and `bg-destructive` dot or bar to `bg-signal-*`.
-2. **Radius:** set `--radius-xs` 6px, `--radius-sm` 8px, `--radius-md` 12px, and `--radius-lg` 16px, and remove `--radius-xl`. Then check each use: today `rounded-lg` is 12px (cards, menus, nodes), so it becomes `rounded-md`, and `rounded-xl` (dialogs and `.sb-surface`) becomes `rounded-lg` for dialogs and `rounded-md` for cards.
-3. **Type:** set the body to 13px. Map `text-sm` to 13px and add `text-2xs` (11px) for captions. Set `sb-title` to 20px and `sb-heading` to 15px, both without letter-spacing. Add 16px text for fields below 640px.
-4. **Mono:** move numbers and times from `font-mono` to the UI face with `tabular-nums`. Examples are the time columns of Activity and Recent calls, durations, percents, and KPI units. Tool names, URLs, slugs, and the version string stay mono, because they are machine text.
-5. **Buttons** (`web/src/components/ui/button.tsx`): heights 34px to 32px, 30px to 28px, and icon 34px to 32px. The `outline` variant becomes the secondary look. Replace the gray `secondary` variant with `outline`. The disabled look replaces `opacity-50`. The current `destructive` variant becomes Danger, and a new `destroy` variant takes the Stop Red Deep fill for delete and rotate confirmations. Focus uses `ring-ring` with the alpha in the token.
-6. **Badges and status** (`web/src/components/ui/badge.tsx`, and `state-pill.tsx`, `outcome.tsx`, `presence-dot.tsx`, and `era-badge.tsx` in `web/src/components/`): split `Badge` into Chip and Pill, and remove the `info`, `success`, and `gateway` variants. `StatePill` renders a stamp, or a state pill when the state needs attention. Idle presence changes from amber to Ink 3.
-7. **Violet:** remove it. The brand mark (`web/src/features/shell/brand-mark.tsx`) becomes the Primary tile with a white diamond. The gateway node in `topology-graph.tsx` becomes the Panel pill. The log viewer maps magenta to `ansi-magenta`.
-8. **Shell** (`web/src/features/shell/sidebar.tsx`, `top-bar.tsx`): the sidebar moves from Chrome to Panel. The header drops its 85% translucent Card with `backdrop-blur-md` and becomes opaque Panel. The header and the brand row grow from 48px to 52px. The current item takes Selection Blue Soft. The attention badge loses its border and mono face.
-9. **Charts and topology:** the `ok` series and the Top tools bars (6px `bg-primary/85` today) change to Series Gray, and the Top tools bars become 4px. The sparkline (`text-link` in `web/src/components/sparkline.tsx`) changes to Series Gray. The p95 line changes from `--success` to Ink 2. The pulse dot changes from `fill-primary` to Ink 1. The `.edge-glow` halo changes from the ring color to Hairline Hover. Active edges use Ink 3, and the selected edge uses Selection Blue.
-10. **Meters** (`web/src/components/ui/meter.tsx`): the track becomes 4px (6px in summary cards) without a border, and the default fill becomes Ink 3.
-11. **Context budget** (`web/src/features/profiles/profile-editor.tsx`): "Optimal" becomes a neutral pill with an Ink 3 fill, and "Heavy" uses amber like "Moderate".
-12. **Live rows:** the `row-new` keyframe changes from 22% Primary to Pressed Fill.
-13. **Surfaces:** `.sb-surface` and `.sb-inset-group` use 12px corners and `--shadow-1`. Dialogs use 16px corners and `--shadow-pop`. Tooltips, menus, and toasts use `--shadow-pop`.
-14. **Icons:** set the Lucide stroke to 1.75px for every icon.
-15. **Docs:** in `docs/TDS.md` section 6.2, replace the Visual language table, its bullets, and the pill colors of Server state display with a reference to this file. In TDS 6.4.8, change "time (monospace)" to tabular numerals.
-16. **Checks:** run `scripts/check.sh`, then `scripts/e2e.sh` for the axe check in both themes, and compare the screens in `bun run dev:mock` at 390px and 1440px in both themes.

@@ -19,14 +19,14 @@ function Tabs({
   );
 }
 
-/** Tab list container variants: pill track (default) or clean hairline bar (line). */
+/** Tab list variants: a segmented track (default) or text tabs over a hairline with a blue underline (line). */
 const tabsListVariants = cva(
   "group/tabs-list relative inline-flex w-fit items-center text-muted-foreground group-data-vertical/tabs:flex-col",
   {
     variants: {
       variant: {
-        default: "gap-0.5 rounded-sm border border-border bg-muted/75 p-0.5",
-        line: "w-full gap-1 border-b border-border bg-transparent pb-0",
+        default: "gap-0.5 rounded-sm bg-pressed p-0.5",
+        line: "w-full gap-3 border-b border-border bg-transparent pb-0",
       },
     },
     defaultVariants: {
@@ -55,8 +55,8 @@ function TabsList({
         className={cn(
           "pointer-events-none absolute motion-safe:transition-[translate,width,height] motion-safe:duration-200 motion-safe:ease-out",
           variant === "line"
-            ? "bottom-[-1px] left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-primary"
-            : "top-0.5 left-0 z-0 h-[calc(100%-4px)] w-(--active-tab-width) translate-x-(--active-tab-left) rounded-xs border border-border bg-card shadow-xs",
+            ? "bottom-[-1px] left-0 h-0.5 w-(--active-tab-width) translate-x-(--active-tab-left) rounded-full bg-selection"
+            : "top-0.5 left-0 z-0 h-[calc(100%-4px)] w-(--active-tab-width) translate-x-(--active-tab-left) rounded-xs bg-card shadow-1",
         )}
       />
     </TabsPrimitive.List>
@@ -72,7 +72,7 @@ function TabsTrigger({
     <TabsPrimitive.Tab
       data-slot="tabs-trigger"
       className={cn(
-        "relative z-1 inline-flex min-h-8 items-center justify-center gap-1.5 rounded-xs px-3 py-1.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45 disabled:pointer-events-none disabled:opacity-50 data-active:text-foreground group-data-[variant=line]/tabs-list:rounded-none group-data-[variant=line]/tabs-list:px-3 group-data-[variant=line]/tabs-list:pb-2.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "relative z-1 inline-flex min-h-7 items-center justify-center gap-1.5 rounded-xs px-3 py-1 text-sm leading-none font-medium whitespace-nowrap text-ink-2 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring disabled:pointer-events-none disabled:text-ink-4 data-active:text-foreground group-data-[variant=line]/tabs-list:min-h-9 group-data-[variant=line]/tabs-list:rounded-xs group-data-[variant=line]/tabs-list:px-0 group-data-[variant=line]/tabs-list:py-0 group-data-[variant=line]/tabs-list:data-active:text-link [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       {...props}

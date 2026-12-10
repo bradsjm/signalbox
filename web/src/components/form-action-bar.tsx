@@ -39,7 +39,7 @@ export function FormActionBar({
   return (
     <div
       className={cn(
-        "sticky bottom-0 z-10 flex min-h-14 flex-wrap items-center justify-end gap-2 border-t border-border bg-background/85 py-3 backdrop-blur-md",
+        "sticky bottom-0 z-10 flex min-h-14 flex-wrap items-center justify-end gap-2 border-t border-border bg-background py-3",
         className,
       )}
     >

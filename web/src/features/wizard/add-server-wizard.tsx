@@ -3,8 +3,8 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   Box,
   Boxes,
-  Check,
   ChevronDown,
+  CircleCheck,
   ClipboardPaste,
   Globe,
   Package,
@@ -23,6 +23,7 @@ import {
   useParseServerSnippet,
 } from "@/api/gen/signalbox";
 import { reportSubmitError } from "@/api/submit-error";
+import { bannerClass } from "@/components/banner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -368,7 +369,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
           </DialogDescription>
         </DialogHeader>
         <div className="grid min-h-0 sm:grid-cols-[13rem_minmax(0,1fr)]">
-          <nav aria-label="Wizard steps" className="hidden border-r bg-muted/30 p-3 sm:block">
+          <nav aria-label="Wizard steps" className="hidden border-r p-3 sm:block">
             <ol className="grid gap-0.5">
               {STEP_NAMES.map((name, index) => {
                 /** Number of the step, from 1. */
@@ -377,18 +378,18 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                 const done = number < step;
                 /** True for the current step. */
                 const current = number === step;
-                /** Circle with the check of a done step or the number of another step. */
-                const marker = (
+                /** Pass stamp glyph of a done step, or the number circle of another step. */
+                const marker = done ? (
+                  <CircleCheck aria-hidden="true" className="size-5 shrink-0 text-success" />
+                ) : (
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[0.6875rem] font-semibold tabular-nums",
-                      done && "bg-primary text-primary-foreground",
-                      current && "border border-link text-link",
-                      !done && !current && "border text-muted-foreground",
+                      "inline-flex size-5 shrink-0 items-center justify-center rounded-full border text-2xs font-semibold tabular-nums",
+                      current ? "border-selection text-link" : "border-input text-muted-foreground",
                     )}
                   >
-                    {done ? <Check className="size-3" strokeWidth={3} /> : number}
+                    {number}
                   </span>
                 );
                 return (
@@ -397,7 +398,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                       <button
                         type="button"
                         disabled={creating}
-                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-left text-sm text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/45 disabled:cursor-default disabled:opacity-60"
+                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-left text-sm text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:text-ink-4"
                         onClick={() => setStep(number)}
                       >
                         {marker}
@@ -408,9 +409,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                       <div
                         className={cn(
                           "flex items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm",
-                          current
-                            ? "bg-card font-medium text-foreground shadow-xs"
-                            : "text-muted-foreground",
+                          current ? "font-medium text-link" : "text-muted-foreground",
                         )}
                       >
                         {marker}
@@ -434,7 +433,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
             }}
           >
             <p className="mb-1 text-xs text-muted-foreground sm:hidden">Step {step} of 4</p>
-            <h3 ref={heading} tabIndex={-1} className="sb-heading mb-4 text-base outline-none">
+            <h3 ref={heading} tabIndex={-1} className="sb-heading mb-4 outline-none">
               {STEP_NAMES[step - 1]}
             </h3>
             {step === 1 ? (
@@ -454,10 +453,8 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                         <label
                           key={card.key}
                           className={cn(
-                            "flex cursor-pointer flex-col gap-1 rounded-lg border bg-card p-3.5 transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/45",
-                            selected
-                              ? "border-primary bg-[color-mix(in_oklab,var(--primary)_6%,var(--card))]"
-                              : "hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_3%)]",
+                            "flex cursor-pointer flex-col gap-1 rounded-md border bg-card p-3.5 shadow-1 transition-colors duration-150 has-focus-visible:ring-3 has-focus-visible:ring-ring",
+                            selected ? "border-selection bg-selection-soft" : "hover:bg-muted",
                             disabled && "cursor-not-allowed opacity-60",
                           )}
                         >
@@ -495,10 +492,10 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
               </form.Subscribe>
             ) : null}
             {step === 1 ? (
-              <div className="mt-2.5 rounded-lg border bg-card">
+              <div className="mt-2.5 rounded-md border bg-card shadow-1">
                 {/* The button holds only the title, so its name is its visible text; its overlay
                     makes the whole header clickable, and the description stays outside it. */}
-                <div className="relative flex items-start gap-2 rounded-lg p-3.5 transition-colors hover:bg-[color-mix(in_oklab,var(--card),var(--foreground)_3%)] has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/45 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+                <div className="relative flex items-start gap-2 rounded-md p-3.5 transition-colors hover:bg-muted has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
                   <ClipboardPaste aria-hidden="true" className="mt-0.5" />
                   <div className="grid flex-1 gap-1">
                     <button
@@ -506,7 +503,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                       aria-expanded={snippetOpen}
                       aria-controls={`${snippetId}-panel`}
                       aria-describedby={`${snippetId}-description`}
-                      className="cursor-pointer text-left font-medium outline-none after:absolute after:inset-0 after:rounded-lg"
+                      className="cursor-pointer text-left font-medium outline-none after:absolute after:inset-0 after:rounded-md"
                       onClick={() => setSnippetOpen((open) => !open)}
                     >
                       Paste a snippet
@@ -559,11 +556,8 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
               </div>
             ) : null}
             {step === 2 && snippetWarnings.length > 0 ? (
-              <div
-                role="status"
-                className="mb-4 grid gap-1 rounded-lg border border-[color-mix(in_oklab,var(--warning)_30%,transparent)] bg-[color-mix(in_oklab,var(--warning)_8%,var(--card))] p-3 text-sm"
-              >
-                <p className="font-medium">Snippet warnings</p>
+              <div role="status" className={bannerClass("caution", "mb-4 grid gap-1")}>
+                <p className="font-medium text-warning">Snippet warnings</p>
                 <ul className="grid list-disc gap-0.5 pl-5 text-xs">
                   {snippetWarnings.map((warning) => (
                     <li key={warning}>{warning}</li>

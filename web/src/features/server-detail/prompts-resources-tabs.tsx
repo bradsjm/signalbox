@@ -50,7 +50,7 @@ const PROMPT_COLUMNS: DataColumn<PromptRow>[] = [
     accessorFn: (row) => row.calls ?? 0,
     sortFn: "basic",
     meta: { align: "end" },
-    cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.calls ?? "-"}</span>,
+    cell: ({ row }) => <span className="tabular-nums">{row.original.calls ?? "-"}</span>,
   },
 ];
 

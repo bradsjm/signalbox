@@ -123,13 +123,13 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
                       <span
                         aria-hidden="true"
                         className={cn(
-                          "inline-flex size-7 shrink-0 items-center justify-center rounded-sm border",
+                          "inline-flex size-6 shrink-0 items-center justify-center rounded-xs",
                           needsAttention(server)
-                            ? "border-[color-mix(in_oklab,var(--warning)_30%,transparent)] bg-[color-mix(in_oklab,var(--warning)_13%,transparent)] text-warning"
-                            : "border-border bg-muted/60 text-foreground",
+                            ? "bg-warning-soft text-warning"
+                            : "border border-border bg-muted text-ink-2",
                         )}
                       >
-                        <ServerIcon name={server.icon} className="size-3.5" />
+                        <ServerIcon name={server.icon} className="size-4" />
                       </span>
                       <Link
                         to="/servers/$serverId"
@@ -147,13 +147,13 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
                   <TableCell>
                     <StatePill state={server.status.state} healthy={server.status.healthy} />
                   </TableCell>
-                  <TableCell className="text-right font-mono">{loaded ? calls : "-"}</TableCell>
-                  <TableCell className="hidden text-right font-mono sm:table-cell">
+                  <TableCell className="text-right">{loaded ? calls : "-"}</TableCell>
+                  <TableCell className="hidden text-right sm:table-cell">
                     {loaded ? <ErrorRate calls={calls} errors={row?.errors ?? 0} /> : "-"}
                   </TableCell>
                   <TableCell
                     className={cn(
-                      "hidden text-right font-mono text-muted-foreground sm:table-cell",
+                      "hidden text-right text-muted-foreground sm:table-cell",
                       containers ? "@max-[40rem]:pr-4" : "pr-4",
                     )}
                   >

@@ -14,12 +14,12 @@ import { formatDateTime, formatLatency } from "@/lib/format";
 
 /** Series of the call chart: successful calls and errors share the stacked bars, so the bar height is the total. */
 const CALLS_CONFIG = {
-  ok: { label: "Successful", color: "var(--primary)" },
-  errors: { label: "Errors", color: "var(--destructive)" },
+  ok: { label: "Successful", color: "var(--series)" },
+  errors: { label: "Errors", color: "var(--signal-red)" },
 } satisfies ChartConfig;
 
 /** Series of the duration chart. */
-const P95_CONFIG = { p95Ms: { label: "p95 (ms)", color: "var(--success)" } } satisfies ChartConfig;
+const P95_CONFIG = { p95Ms: { label: "p95 (ms)", color: "var(--ink-2)" } } satisfies ChartConfig;
 
 /** Props of `CallsChart`. */
 type CallsChartProps = {
@@ -71,7 +71,7 @@ export function CallsChart({ query }: CallsChartProps) {
     return query.isError ? (
       <LoadError queries={[query]} className="min-h-48" />
     ) : (
-      <div className="h-48 rounded-md bg-muted motion-safe:animate-pulse" />
+      <div className="h-48 rounded-xs bg-pressed" />
     );
   }
   if (!stats.buckets?.some((bucket) => bucket.calls > 0)) {
@@ -114,6 +114,7 @@ export function CallsChart({ query }: CallsChartProps) {
               dataKey="p95Ms"
               type="monotone"
               stroke="var(--color-p95Ms)"
+              strokeWidth={1.5}
               dot={false}
               isAnimationActive={false}
             />

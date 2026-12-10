@@ -38,11 +38,13 @@ export function errorText(errors: unknown[]): string | undefined {
   return undefined;
 }
 
-/** Labeled form field: label above the control, then the hint, then the error text. */
+/** Labeled form field: the Label strong label above the control, then the hint, then the error text. */
 export function FieldShell({ id, label, hint, error, children }: FieldShellProps) {
   return (
     <div className="grid gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
+      <Label htmlFor={id} className="text-xs">
+        {label}
+      </Label>
       {children({
         id,
         "aria-describedby": `${id}-hint ${id}-error`,

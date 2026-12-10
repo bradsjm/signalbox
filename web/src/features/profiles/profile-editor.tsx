@@ -29,7 +29,7 @@ import { errorText, FieldShell } from "@/components/field-shell";
 import { FormActionBar } from "@/components/form-action-bar";
 import { LoadError } from "@/components/load-error";
 import { submitForm } from "@/components/submit-form";
-import { Badge } from "@/components/ui/badge";
+import { Chip, Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
@@ -116,7 +116,7 @@ function InstructionsDialog({ instructions, onClose }: InstructionsDialogProps) 
             Clients of this profile receive this text as MCP server instructions.
           </DialogDescription>
         </DialogHeader>
-        <pre className="sb-scroll m-0 max-h-[65svh] overflow-auto rounded-lg border border-border p-3 font-mono text-xs whitespace-pre-wrap break-words">
+        <pre className="sb-scroll m-0 max-h-[65svh] overflow-auto rounded-sm border border-border bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
           {instructions}
         </pre>
       </DialogContent>
@@ -146,30 +146,35 @@ function SummaryCard({ profileId, rules, signalboxTools, clients }: SummaryCardP
   const [viewing, setViewing] = useState(false);
   /** Number of tools that the rules expose. */
   const toolCount = preview.data?.tools?.length ?? 0;
-  /** Budget status from the estimated token footprint; neutral while the rules expose no tool. */
-  const health: {
-    label: string;
-    tone: MeterTone;
-    badge: "neutral" | "success" | "warning" | "destructive";
-  } =
+  /**
+   * Budget status from the estimated token footprint. The budget is an estimate, so it is never
+   * green or red: No tools and Optimal are neutral, Moderate and Heavy are amber.
+   */
+  const health: { label: string; tone: MeterTone } =
     toolCount === 0
-      ? { label: "No tools", tone: "default", badge: "neutral" }
+      ? { label: "No tools", tone: "default" }
       : tokens <= 8_000
-        ? { label: "Optimal", tone: "success", badge: "success" }
+        ? { label: "Optimal", tone: "default" }
         : tokens <= 16_000
-          ? { label: "Moderate", tone: "warning", badge: "warning" }
-          : { label: "Heavy", tone: "danger", badge: "destructive" };
+          ? { label: "Moderate", tone: "warning" }
+          : { label: "Heavy", tone: "warning" };
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border pb-3">
         <h2 className="sb-heading">Context budget</h2>
-        {preview.data ? <Badge variant={health.badge}>{health.label}</Badge> : null}
+        {preview.data ? (
+          health.tone === "warning" ? (
+            <Chip tone="caution">{health.label}</Chip>
+          ) : (
+            <Pill>{health.label}</Pill>
+          )
+        ) : null}
       </CardHeader>
       <CardContent className="grid gap-3.5 text-sm">
         {preview.data ? (
           <div className="grid gap-2">
             <div className="flex items-baseline justify-between gap-2 tabular-nums">
-              <span className="text-xl font-semibold tracking-[-0.02em]">
+              <span className="sb-metric">
                 ≈ {compactCount(tokens)}{" "}
                 <span className="text-xs font-normal text-muted-foreground">tokens</span>
               </span>
@@ -186,6 +191,7 @@ function SummaryCard({ profileId, rules, signalboxTools, clients }: SummaryCardP
               max={TOKEN_BUDGET_REF}
               label="Estimated context tokens"
               tone={health.tone}
+              size="summary"
             />
           </div>
         ) : preview.isError ? (
@@ -565,7 +571,7 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
         backTo="/profiles"
         backLabel="Profiles"
         title={stored ? stored.name : "New profile"}
-        status={stored?.builtIn ? <Badge variant="secondary">Built-in</Badge> : undefined}
+        status={stored?.builtIn ? <Pill>Built-in</Pill> : undefined}
         menuLabel={stored ? `More actions for ${stored.name}` : undefined}
         menu={
           stored && !stored.builtIn ? (

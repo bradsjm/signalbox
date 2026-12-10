@@ -77,9 +77,9 @@ export function SegmentedControl<T extends string>({
       }}
       style={anchorStyle}
       className={cn(
-        "sb-segmented inline-flex w-fit max-w-full flex-wrap items-center gap-0.5 justify-self-start rounded-sm border border-border bg-muted/80 p-0.5",
-        ariaInvalid && "border-destructive",
-        disabled && "opacity-60",
+        "sb-segmented inline-flex w-fit max-w-full flex-wrap items-center gap-0.5 justify-self-start rounded-sm bg-pressed p-0.5",
+        ariaInvalid && "ring-1 ring-destructive",
+        disabled && "[&>*]:text-ink-4",
         className,
       )}
     >
@@ -88,13 +88,13 @@ export function SegmentedControl<T extends string>({
           key={option.value}
           value={option.value}
           className={cn(
-            "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xs border border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none select-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45 data-checked:text-foreground data-disabled:cursor-default",
-            size === "sm" ? "min-h-6.5 px-2.5 py-0.5 text-xs" : "min-h-7.5 px-3 py-1 text-xs",
+            "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xs font-medium whitespace-nowrap text-ink-2 transition-colors outline-none select-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring data-checked:text-foreground data-disabled:cursor-default",
+            size === "sm" ? "min-h-6 px-2.5 py-0.5 text-xs" : "min-h-7 px-3 py-1 text-sm",
           )}
         >
           {option.label}
           {option.count !== undefined ? (
-            <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+            <span className="text-2xs text-muted-foreground tabular-nums">
               {option.count}
             </span>
           ) : null}

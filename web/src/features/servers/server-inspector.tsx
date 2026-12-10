@@ -21,7 +21,7 @@ import {
 } from "@/api/gen/signalbox";
 import { LoadError } from "@/components/load-error";
 import { StatePill } from "@/components/state-pill";
-import { Badge } from "@/components/ui/badge";
+import { Chip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -93,9 +93,9 @@ function ToolList({ server }: ToolListProps) {
             {annotationChips(tool).length > 0 ? (
               <div className="mt-1 flex flex-wrap gap-1">
                 {annotationChips(tool).map((chip) => (
-                  <Badge key={chip} variant={chip === "destructive" ? "warning" : "secondary"}>
+                  <Chip key={chip} tone={chip === "Destructive" ? "caution" : "neutral"}>
                     {chip}
-                  </Badge>
+                  </Chip>
                 ))}
               </div>
             ) : null}
@@ -202,7 +202,7 @@ export function ServerInspector({ server, actions, onClose, className }: ServerI
       <div className="flex items-start gap-3 border-b px-4 py-3">
         <span
           aria-hidden="true"
-          className="inline-flex size-8 shrink-0 items-center justify-center rounded-sm border bg-muted/60 text-foreground"
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm border bg-muted text-ink-2"
         >
           <ServerIcon name={server.icon} className="size-4" />
         </span>
@@ -226,15 +226,13 @@ export function ServerInspector({ server, actions, onClose, className }: ServerI
         <div
           className={cn(
             "flex items-start gap-2 border-b px-4 py-2.5 text-xs",
-            danger
-              ? "bg-[color-mix(in_oklab,var(--destructive)_9%,var(--card))] text-destructive"
-              : "bg-[color-mix(in_oklab,var(--warning)_10%,var(--card))] text-warning",
+            danger ? "bg-destructive-soft text-destructive" : "bg-warning-soft text-warning",
           )}
         >
           {danger ? (
-            <CircleX className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <CircleX className="size-4 shrink-0" aria-hidden="true" />
           ) : (
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
           )}
           <span className="min-w-0 break-words">{server.status.reason}</span>
         </div>

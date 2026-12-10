@@ -11,9 +11,10 @@ import {
   useApplyConfigImport,
   usePreviewConfigImport,
 } from "@/api/gen/signalbox";
+import { bannerClass } from "@/components/banner";
 import { FieldShell } from "@/components/field-shell";
 import { PasswordInput } from "@/components/password-input";
-import { Badge } from "@/components/ui/badge";
+import { Chip } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -48,11 +49,11 @@ const GROUP_TEXT: Record<ImportGroupKey, { title: string; item: string }> = {
   secrets: { title: "Secrets", item: "Secret" },
 };
 
-/** Text, badge variant, and icon of each import action. */
+/** Text and icon of each import action; every action is a neutral chip, because none reports an observed state. */
 const ACTIONS = {
-  create: { label: "Create", variant: "success", icon: Plus },
-  update: { label: "Update", variant: "info", icon: Pencil },
-  unchanged: { label: "Unchanged", variant: "neutral", icon: Equal },
+  create: { label: "Create", icon: Plus },
+  update: { label: "Update", icon: Pencil },
+  unchanged: { label: "Unchanged", icon: Equal },
 } as const satisfies Record<ConfigImportItemAction, unknown>;
 
 /** Returns the item label of an error, for example "Server github" or "Profile #3". */
@@ -327,10 +328,7 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
           </p>
 
           {changed && !checking ? (
-            <p
-              role="alert"
-              className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm"
-            >
+            <p role="alert" className={bannerClass("caution")}>
               The configuration changed after the preview. Check the updated preview.
             </p>
           ) : null}
@@ -347,13 +345,13 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
               </div>
               <ul
                 data-testid="import-errors"
-                className="grid rounded-lg border border-destructive/40 bg-destructive/10"
+                className="grid rounded-sm bg-destructive-soft text-xs"
               >
                 {errorRows.map((row, index) => (
                   <li
                     // biome-ignore lint/suspicious/noArrayIndexKey: errors have no ID; the API returns them in a stable order
                     key={index}
-                    className="grid gap-0.5 px-3 py-2 not-last:border-b not-last:border-destructive/20"
+                    className="grid gap-0.5 px-3 py-2 not-last:border-b not-last:border-border"
                   >
                     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
                       <span className="font-medium break-words">{errorItemLabel(row)}</span>
@@ -419,7 +417,7 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
                   </TableHeader>
                   {groups.map((group) => (
                     <TableBody key={group.key}>
-                      <TableRow className="bg-muted/30 hover:bg-muted/30">
+                      <TableRow className="bg-muted hover:bg-muted">
                         <TableHead scope="rowgroup" colSpan={2} className="h-8 text-foreground">
                           {GROUP_TEXT[group.key].title}
                         </TableHead>
@@ -466,7 +464,7 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
               type="submit"
               data-testid="apply-import"
               aria-disabled={!ready || apply.isPending}
-              className="aria-disabled:cursor-default aria-disabled:opacity-50"
+              aria-busy={apply.isPending}
             >
               {apply.isPending ? (
                 <Loader className="motion-safe:animate-spin" aria-hidden="true" />
@@ -486,16 +484,16 @@ type ActionBadgeProps = {
   action: ConfigImportItemAction;
 };
 
-/** Badge with the icon and text of an import action. */
+/** Neutral chip with the icon and text of an import action. */
 function ActionBadge({ action }: ActionBadgeProps) {
-  /** Text, variant, and icon of the action. */
+  /** Text and icon of the action. */
   const display = ACTIONS[action];
   /** Icon component of the action. */
   const Icon = display.icon;
   return (
-    <Badge variant={display.variant}>
+    <Chip>
       <Icon aria-hidden="true" />
       {display.label}
-    </Badge>
+    </Chip>
   );
 }

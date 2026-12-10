@@ -52,7 +52,7 @@ function AlertDialogContent({
         data-slot="alert-dialog-content"
         data-size={size}
         className={cn(
-          "sb-pop-motion group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-modal outline-none data-[size=default]:sm:max-w-md data-[size=sm]:max-w-xs",
+          "sb-pop-motion group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-lg border border-border bg-popover p-6 text-popover-foreground shadow-pop outline-none data-[size=default]:sm:max-w-md data-[size=sm]:max-w-xs",
           className,
         )}
         {...props}
@@ -91,7 +91,7 @@ function AlertDialogTitle({
   return (
     <AlertDialogPrimitive.Title
       data-slot="alert-dialog-title"
-      className={cn("text-base font-semibold tracking-[-0.015em]", className)}
+      className={cn("sb-heading", className)}
       {...props}
     />
   );
@@ -111,10 +111,10 @@ function AlertDialogDescription({
   );
 }
 
-/** Confirm action button that executes its callback and closes the dialog. */
+/** Confirm action button that executes its callback and closes the dialog; it is a Destroy button by default. */
 function AlertDialogAction({
   className,
-  variant = "destructive",
+  variant = "destroy",
   size = "default",
   ...props
 }: Omit<React.ComponentProps<typeof AlertDialogPrimitive.Close>, "className"> &

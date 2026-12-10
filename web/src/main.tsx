@@ -5,6 +5,7 @@ import "./styles.css";
 
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
+import { LucideProvider } from "lucide-react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError } from "@/api/errors";
@@ -87,8 +88,11 @@ if (!rootElement) {
 }
 createRoot(rootElement).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    {/* Every Lucide icon uses the 1.75px stroke of the design system. */}
+    <LucideProvider strokeWidth={1.75}>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </LucideProvider>
   </StrictMode>,
 );

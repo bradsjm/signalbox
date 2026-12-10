@@ -16,10 +16,10 @@ import { useLive } from "@/live/live-store";
 
 /** Classes of one cell of the strip: a link on the card colour; the grid gap draws the hairlines. */
 const CELL =
-  "grid content-start gap-1 bg-card px-4 py-3.5 outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3%,var(--card))] focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset";
+  "grid content-start gap-1 bg-card p-4 outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset";
 
-/** Classes of the large figure of a cell. */
-const FIGURE = "text-2xl font-semibold tracking-[-0.025em]";
+/** Classes of the large figure of a cell: the Metric style. */
+const FIGURE = "sb-metric";
 
 /** Props of `KpiCards`. */
 type KpiCardsProps = {
@@ -139,7 +139,7 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
             <>
               <div className="flex items-baseline gap-2 tabular-nums">
                 <ErrorRate calls={calls} errors={errors} className={FIGURE} />
-                <span className="font-mono text-xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {calls === 0 ? "-" : formatLatency(totals?.p95Ms ?? 0)}
                 </span>
               </div>

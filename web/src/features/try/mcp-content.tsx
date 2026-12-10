@@ -119,7 +119,7 @@ export function BinaryView({ data, mimeType, name }: BinaryViewProps) {
   /** File name: the last URI segment, or a generic name. */
   const fileName = name?.split("/").filter(Boolean).pop() || "download";
   return (
-    <a href={url} download={fileName} className="text-primary underline underline-offset-4">
+    <a href={url} download={fileName} className="text-link underline underline-offset-4">
       Download ({Math.ceil(size / 1024)} KB)
     </a>
   );

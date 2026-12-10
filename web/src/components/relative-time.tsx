@@ -23,7 +23,7 @@ export function RelativeTime({ iso, never = "Never" }: RelativeTimeProps) {
             dateTime={iso}
             // biome-ignore lint/a11y/noNoninteractiveTabindex: focus reveals the absolute-time tooltip
             tabIndex={0}
-            className="rounded-xs tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-ring/45"
+            className="rounded-xs tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-ring"
           />
         }
       >

@@ -62,8 +62,32 @@ const GLOW_WINDOW_MS = 1000;
  */
 const FIT_OPTIONS = { padding: { top: 24, x: 32, bottom: 56 }, maxZoom: 1 } as const;
 
-/** Select handler that the node cards and edge labels call; the graph provides it. */
-const SelectContext = createContext<(selection: TopologySelection) => void>(() => {});
+/** Selection state that the node cards and edges read; the graph provides it. */
+type SelectState = {
+  /** Select handler that the node cards and edge labels call. */
+  onSelect: (selection: TopologySelection) => void;
+  /** Item that the side panel shows, or undefined when the panel is closed. */
+  selected?: TopologySelection;
+};
+
+/** Selection state of the graph; the default is a graph without a panel. */
+const SelectContext = createContext<SelectState>({ onSelect: () => {} });
+
+/** True when two selections name the same client, server, or route. */
+function sameSelection(a: TopologySelection, b: TopologySelection | undefined): boolean {
+  if (!b || a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === "client" && b.kind === "client") {
+    return a.clientId === b.clientId;
+  }
+  if (a.kind === "server" && b.kind === "server") {
+    return a.serverId === b.serverId;
+  }
+  return (
+    a.kind === "edge" && b.kind === "edge" && a.clientId === b.clientId && a.serverId === b.serverId
+  );
+}
 
 /** Icon of each server source kind. */
 const KIND_ICONS: Record<string, typeof Cloud> = {
@@ -168,8 +192,8 @@ function RouteEdge({
   data,
   interactionWidth,
 }: EdgeProps<TopologyEdge>) {
-  /** Select handler of the graph; undefined in a read-only graph. */
-  const onSelect = useContext(SelectContext);
+  /** Select handler and the selected item of the graph. */
+  const { onSelect, selected } = useContext(SelectContext);
   /** Pulse animation state of this edge. */
   const { dots, glow } = useEdgePulses(data?.pulses ?? []);
   /** SVG path and the label spot. */
@@ -179,14 +203,31 @@ function RouteEdge({
   }
   /** Place of the label on the line. */
   const at = data.labelAt;
+  /** Selection that a click on the label makes; a tool edge selects nothing. */
+  const selection: TopologySelection | undefined = data.clientId
+    ? { kind: "edge", clientId: data.clientId, serverId: data.serverId }
+    : undefined;
+  /** Class of the line: Selection Blue while the side panel shows this route. */
+  const lineClass = cn(
+    selection && sameSelection(selection, selected) && "sb-edge-selected",
+    glow && "edge-glow",
+  );
   if (data.calls === 0) {
     // An idle edge is only its line: a click on it still opens the route, and the Table view lists
     // every route with its count.
-    return <BaseEdge id={id} path={path} style={style} interactionWidth={interactionWidth} />;
+    return (
+      <BaseEdge
+        id={id}
+        path={path}
+        style={style}
+        interactionWidth={interactionWidth}
+        className={lineClass}
+      />
+    );
   }
-  /** Label text and style, shared by the button and the plain variant. */
+  /** Label text and style, shared by the button and the plain variant: a Panel chip with Caption text. */
   const labelClass =
-    "inline-flex min-h-6 items-center rounded-md border border-border bg-card px-1.5 py-0.5 text-xs text-card-foreground shadow-xs tabular-nums";
+    "inline-flex min-h-5 items-center rounded-xs border border-border bg-card px-1.5 text-2xs font-medium text-ink-2 tabular-nums";
   /** Label position in the viewport. */
   const labelStyle = {
     transform: `translate(-50%, -50%) translate(${sourceX + (targetX - sourceX) * at}px, ${sourceY + (targetY - sourceY) * at}px)`,
@@ -195,10 +236,6 @@ function RouteEdge({
   const testId = data.clientId
     ? `edge-label-${data.clientId}-${data.serverId}`
     : `edge-label-${data.serverId}-${data.tool}`;
-  /** Selection that a click on the label makes; a tool edge selects nothing. */
-  const selection: TopologySelection | undefined = data.clientId
-    ? { kind: "edge", clientId: data.clientId, serverId: data.serverId }
-    : undefined;
   return (
     <>
       <BaseEdge
@@ -206,10 +243,10 @@ function RouteEdge({
         path={path}
         style={style}
         interactionWidth={interactionWidth}
-        className={cn(glow && "edge-glow")}
+        className={lineClass}
       />
       {dots.map((start) => (
-        <circle key={start} r={4} className="fill-primary">
+        <circle key={start} r={4} className="fill-foreground">
           <animateMotion dur={`${DOT_MS}ms`} repeatCount="1" path={path} />
         </circle>
       ))}
@@ -224,7 +261,7 @@ function RouteEdge({
                     data-testid={testId}
                     className={cn(
                       labelClass,
-                      "cursor-pointer outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                      "cursor-pointer outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring",
                     )}
                     aria-label={`${callsLabel(data.calls)}, ${data.clientName} to ${data.serverName}`}
                     onClick={() => onSelect(selection)}
@@ -261,18 +298,13 @@ type NodeCardProps = {
  * with Tab and opens the details with Enter or Space, as a click does.
  */
 function NodeCard({ selection, children }: NodeCardProps) {
-  /** Select handler of the graph. */
-  const onSelect = useContext(SelectContext);
-  /** Classes of the card. */
-  const className =
-    "block min-h-14 w-60 rounded-lg border border-border bg-card px-3 py-2 text-left text-card-foreground shadow-[inset_0_1px_0_var(--specular),0_1px_2px_rgb(0_0_0/0.06)]";
+  /** Select handler and the selected item of the graph. */
+  const { onSelect, selected } = useContext(SelectContext);
   return (
     <button
       type="button"
-      className={cn(
-        className,
-        "cursor-pointer hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 outline-none",
-      )}
+      aria-current={sameSelection(selection, selected) || undefined}
+      className="block min-h-14 w-60 cursor-pointer rounded-md border border-border bg-card px-3 py-2 text-left text-card-foreground shadow-1 outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring aria-[current=true]:border-selection aria-[current=true]:bg-selection-soft"
       onClick={() => onSelect(selection)}
     >
       {children}
@@ -318,7 +350,7 @@ function ServerNode({ data }: NodeProps<TopologyNode>) {
         {server.builtIn ? (
           <>
             <span className="flex items-center gap-2">
-              <BrandMark className="size-4" />
+              <BrandMark className="size-4 rounded-[4px]" />
               <span className="truncate font-medium">{server.name}</span>
             </span>
             <span className="flex min-h-5.5 items-center text-xs text-muted-foreground">
@@ -352,18 +384,19 @@ function ToolNode({ data }: NodeProps<TopologyNode>) {
   /** Typed data of the node. */
   const tool = data as ToolNodeData;
   return (
-    <div className="flex min-h-14 w-60 items-center rounded-lg border border-border bg-card px-3 text-card-foreground shadow-xs">
+    <div className="flex min-h-14 w-60 items-center rounded-md border border-border bg-card px-3 text-card-foreground shadow-1">
       <Handle type="target" position={Position.Left} isConnectable={false} className="opacity-0" />
       <span className="truncate font-mono text-xs">{tool.tool}</span>
     </div>
   );
 }
 
-/** Gateway node: a chip above the gap that the client-to-server edges span. */
+/** Gateway node: a Panel pill with the brand tile above the gap that the client-to-server edges span. */
 function GatewayNode() {
   return (
-    <div className="flex h-full w-full items-center justify-center rounded-full border border-gateway/40 bg-gateway/10 text-xs font-medium text-gateway">
-      Signalbox
+    <div className="flex h-full w-full items-center justify-center gap-2 rounded-full border border-border bg-card shadow-1">
+      <BrandMark className="size-5 rounded-xs" />
+      <span className="sb-heading text-foreground">Signalbox</span>
     </div>
   );
 }
@@ -403,7 +436,7 @@ const edgeTypes = { route: RouteEdge };
 /** Legend of the line styles; it sits under the graph so it never covers an edge label. */
 function Legend() {
   return (
-    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-2xs font-medium text-muted-foreground">
       <li>Line width: call rate</li>
       <li>Dashed line: call in flight</li>
       <li>Red line: errors in the last minute</li>
@@ -415,11 +448,14 @@ function Legend() {
 export type TopologyGraphProps = TopologyInput & {
   /** Called when the user selects a client, server, or edge. */
   onSelect: (selection: TopologySelection) => void;
+  /** Item that the side panel shows; its node or route takes the selected look. */
+  selected?: TopologySelection;
 };
 
 /** React Flow view of the topology: clients, the gateway, servers, and optionally tools. */
 export function TopologyGraph({
   onSelect,
+  selected,
   clients,
   servers,
   profiles,
@@ -456,11 +492,13 @@ export function TopologyGraph({
     .filter((node) => node.type !== "tool")
     .map((node) => node.id)
     .join(",")}`;
+  /** Selection state for the node cards and edges; a new object only when an input changes. */
+  const selectState = useMemo(() => ({ onSelect, selected }), [onSelect, selected]);
   return (
-    <SelectContext.Provider value={onSelect}>
+    <SelectContext.Provider value={selectState}>
       {/* The graph fills the height that the parent flex column leaves. */}
       <div className="flex min-h-0 flex-1 flex-col gap-2">
-        <div className="relative min-h-80 w-full flex-1 overflow-hidden rounded-lg border border-border">
+        <div className="sb-diagram-well relative min-h-80 w-full flex-1 overflow-hidden">
           {/* The flow fills the box; absolute positioning gives it a definite height. */}
           <div className="absolute inset-0">
             <ReactFlow

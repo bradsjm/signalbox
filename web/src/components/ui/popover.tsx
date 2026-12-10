@@ -27,7 +27,7 @@ function PopoverContent({
         <PopoverPrimitive.Popup
           data-slot="popover-content"
           className={cn(
-            "sb-pop-motion z-50 flex w-80 flex-col gap-3 rounded-xl border border-border bg-popover p-4 text-sm text-popover-foreground shadow-popover outline-none",
+            "sb-pop-motion z-50 flex w-80 flex-col gap-3 rounded-md border border-border bg-popover p-4 text-sm text-popover-foreground shadow-pop outline-none",
             className,
           )}
           {...props}
@@ -49,7 +49,7 @@ function PopoverTitle({ className, ...props }: React.ComponentProps<"h2">) {
   return (
     <h2
       data-slot="popover-title"
-      className={cn("text-sm font-semibold tracking-[-0.01em]", className)}
+      className={cn("text-sm font-semibold", className)}
       {...props}
     />
   );

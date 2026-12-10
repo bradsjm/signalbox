@@ -40,19 +40,16 @@ function CallRows({ calls, names }: CallRowsProps) {
       {calls.map((call) => (
         <li
           key={call.id}
-          className={`sb-inset-row grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2 text-xs transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3%,transparent)] ${initial.has(call.id) ? "" : "row-new"}`}
+          className={`sb-inset-row grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2 text-xs transition-colors hover:bg-muted ${initial.has(call.id) ? "" : "row-new"}`}
         >
-          <time
-            dateTime={call.startedAt}
-            className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums"
-          >
+          <time dateTime={call.startedAt} className="text-xs text-ink-2 tabular-nums">
             {formatClock(call.startedAt)}
           </time>
           <div className="min-w-0">
             <div className="truncate font-mono text-xs font-medium text-foreground">
               {call.name}
             </div>
-            <div className="truncate text-[0.6875rem] text-muted-foreground">
+            <div className="truncate text-xs text-muted-foreground">
               {names.get(call.clientId) ?? call.clientId}
             </div>
           </div>

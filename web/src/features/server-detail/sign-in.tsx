@@ -133,7 +133,7 @@ function CompleteSignInDialog({
           href={authorizationUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex w-fit items-center gap-1.5 rounded-xs text-sm font-medium text-link outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/45"
+          className="inline-flex w-fit items-center gap-1.5 rounded-xs text-sm font-medium text-link outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
         >
           Open sign-in page
           <ExternalLink className="size-3.5" aria-hidden="true" />
@@ -171,7 +171,7 @@ function CompleteSignInDialog({
             <Button
               type="submit"
               aria-disabled={complete.isPending || completed}
-              className="aria-disabled:cursor-default aria-disabled:opacity-50"
+              aria-busy={complete.isPending}
             >
               Submit
             </Button>
@@ -233,7 +233,8 @@ export function SignInAction({ server, size = "default" }: SignInActionProps) {
         <Button
           size={size}
           aria-disabled={start.isPending}
-          className="justify-self-start aria-disabled:cursor-default aria-disabled:opacity-50"
+          aria-busy={start.isPending}
+          className="justify-self-start"
           onClick={() => void begin()}
         >
           {start.isPending ? (
@@ -308,7 +309,7 @@ export function SignInSection({ server }: SignInSectionProps) {
         <p
           ref={statusRef}
           tabIndex={-1}
-          className="mr-auto rounded-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/45"
+          className="mr-auto rounded-xs outline-none focus-visible:ring-3 focus-visible:ring-ring"
         >
           {oauth?.signedIn ? (
             <>

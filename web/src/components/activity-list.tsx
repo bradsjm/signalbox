@@ -54,7 +54,7 @@ export function ActivityTable({
           id: "time",
           header: "Time",
           cell: (event) => (
-            <time dateTime={event.at} className="font-mono text-xs whitespace-nowrap">
+            <time dateTime={event.at} className="whitespace-nowrap text-ink-2 tabular-nums">
               {timeFormat === "clock" ? formatClock(event.at) : formatDateTime(event.at)}
             </time>
           ),

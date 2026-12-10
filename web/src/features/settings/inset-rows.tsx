@@ -23,7 +23,7 @@ type InsetFieldProps = {
  */
 export function InsetField({ id, label, hint, error, children }: InsetFieldProps) {
   return (
-    <div className="sb-inset-row flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
+    <div className="sb-inset-row flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
       <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
         <Label htmlFor={id}>{label}</Label>
         <p id={`${id}-hint`} className="text-xs text-muted-foreground empty:hidden">
@@ -52,7 +52,8 @@ type InsetBlockProps = {
 
 /** Settings row whose content spans the row, for a wide input with its label above it. */
 export function InsetBlock({ children }: InsetBlockProps) {
-  return <div className="sb-inset-row px-4 py-3">{children}</div>;
+  // A field label in an inset row uses Body at 500 weight, like the labels of the compact rows.
+  return <div className="sb-inset-row px-4 py-3 [&_[data-slot=label]]:text-sm">{children}</div>;
 }
 
 /** Props of `InsetFacts`. */
@@ -68,7 +69,7 @@ export function InsetFacts({ rows }: InsetFactsProps) {
       {rows.map(([label, value]) => (
         <div
           key={label}
-          className="sb-inset-row flex min-h-11 items-center justify-between gap-4 px-4 py-2.5 text-sm"
+          className="sb-inset-row flex min-h-11 items-center justify-between gap-4 px-4 py-3 text-sm"
         >
           <dt className="shrink-0 text-muted-foreground">{label}</dt>
           <dd className="min-w-0 text-right break-words">{value}</dd>

@@ -52,15 +52,16 @@ export function DetailHeader({
 }: DetailHeaderProps) {
   return (
     <header className="grid gap-3">
-      <Link
-        to={backTo}
-        className="inline-flex w-fit items-center gap-1 rounded-xs text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45"
-      >
-        <ArrowLeft className="size-4" aria-hidden="true" />
+      <Button variant="ghost" size="sm" className="-ml-2.5 w-fit" render={<Link to={backTo} />}>
+        <ArrowLeft aria-hidden="true" />
         {backLabel}
-      </Link>
+      </Button>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        {icon ? <span className="flex size-6 items-center justify-center">{icon}</span> : null}
+        {icon ? (
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-sm border bg-muted text-ink-2">
+            {icon}
+          </span>
+        ) : null}
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h1 className="sb-title max-w-full truncate">{title}</h1>
@@ -94,9 +95,9 @@ export function DetailHeader({
 export function DetailHeaderSkeleton() {
   return (
     <div className="grid gap-3" aria-busy="true">
-      <Skeleton className="h-4 w-20" />
+      <Skeleton className="h-7 w-20" />
       <div className="flex items-center gap-3">
-        <Skeleton className="size-6 rounded-full" />
+        <Skeleton className="size-7 rounded-sm" />
         <div className="grid gap-1.5">
           <Skeleton className="h-6 w-48" />
           <Skeleton className="h-3 w-28" />

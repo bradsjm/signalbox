@@ -1,4 +1,3 @@
-import { useId } from "react";
 import { cn } from "@/lib/utils";
 
 /** Width of the sparkline drawing in viewBox units. */
@@ -40,31 +39,23 @@ function sparkPaths(values: number[]): { line: string; area: string } {
   };
 }
 
-/** Subtle area-tinted SVG sparkline; surrounding numerals convey the accessible value. */
+/** Series Gray sparkline with an 8% area under the line; surrounding numerals convey the accessible value. */
 export function Sparkline({ values, className }: SparklineProps) {
-  /** Unique gradient ID so multiple sparklines on a page never collide. */
-  const gradId = useId();
   /** Line and soft-fill SVG paths. */
   const { line, area } = sparkPaths(values);
   return (
     <svg
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
       preserveAspectRatio="none"
-      className={cn("block h-6.5 w-full text-link", className)}
+      className={cn("block h-6.5 w-full text-series", className)}
       aria-hidden="true"
     >
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.22" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={area} fill={`url(#${gradId})`} />
+      <path d={area} fill="currentColor" fillOpacity={0.08} />
       <path
         d={line}
         fill="none"
         stroke="currentColor"
-        strokeWidth={1.6}
+        strokeWidth={1.5}
         strokeLinecap="round"
         strokeLinejoin="round"
         vectorEffect="non-scaling-stroke"

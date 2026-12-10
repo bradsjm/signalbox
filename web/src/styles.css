@@ -79,77 +79,146 @@
   }
 }
 
-/* Quiet Precision design tokens: Apple-calibrated surfaces and WCAG 2.2 AA semantic signals. */
+/*
+ * Signalbox design tokens (DESIGN.md "The Quiet Signal Box"). Each themed token is one
+ * `light-dark()` pair; the shadcn names stay where their meaning matches the design token.
+ */
 :root {
-  --background: light-dark(#f5f5f7, #121316);
-  --chrome: light-dark(#ececef, #17181c);
-  --foreground: light-dark(#1d1d1f, #f5f5f7);
-  --card: light-dark(#ffffff, #1c1e23);
-  --card-foreground: light-dark(#1d1d1f, #f5f5f7);
-  --popover: light-dark(#ffffff, #23262e);
-  --popover-foreground: light-dark(#1d1d1f, #f5f5f7);
-  --muted: light-dark(#ebebf0, #252830);
-  --muted-foreground: light-dark(#5a5a5f, #a1a1aa);
-  --secondary: light-dark(#ebebf0, #252830);
-  --secondary-foreground: light-dark(#1d1d1f, #f5f5f7);
-  --accent: light-dark(#e5e5ea, #2b2f3a);
-  --accent-foreground: light-dark(#1d1d1f, #f5f5f7);
-  --code-bg: light-dark(#f0f1f4, #14161b);
-  --border: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.09));
-  --input: light-dark(rgb(0 0 0 / 0.16), rgb(255 255 255 / 0.17));
-  --specular: light-dark(rgb(255 255 255 / 0), rgb(255 255 255 / 0.05));
-  --primary: light-dark(#0066cc, #0071e3);
+  /* Canvas: the page background and the topology diagram well. */
+  --background: light-dark(#f5f6f8, #141518);
+  /* Ink 1: primary text. */
+  --foreground: light-dark(#1d1f23, #ecedef);
+  /* Panel: header, sidebar, cards, tables, inputs, and floating surfaces. */
+  --card: light-dark(#ffffff, #1c1e22);
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  /* Glass: 90% Panel, only for controls over the topology diagram. */
+  --glass: light-dark(rgb(255 255 255 / 0.9), rgb(28 30 34 / 0.9));
+  /* Inset Fill: hover rows, highlighted menu rows, code blocks, and empty states. */
+  --muted: light-dark(#f3f5f8, #25282d);
+  --accent: var(--muted);
+  --accent-foreground: var(--foreground);
+  /* Pressed Fill: pressed buttons, tracks, chips, neutral pills, and skeletons. */
+  --pressed: light-dark(#ebeef2, #2d3137);
+  --secondary: var(--pressed);
+  --secondary-foreground: var(--foreground);
+  /* Ink 2: secondary text. */
+  --ink-2: light-dark(#4b5059, #b9bdc4);
+  /* Ink 3: labels, metadata, placeholders, and hints. */
+  --muted-foreground: light-dark(#666c75, #959ba4);
+  /* Ink 4: disabled text and decoration only. */
+  --ink-4: light-dark(#a9aeb6, #5e646d);
+  /* Hairline: dividers and card edges. */
+  --border: light-dark(rgb(17 24 39 / 0.08), rgb(255 255 255 / 0.08));
+  /* Hairline Strong: input and button borders. */
+  --input: light-dark(rgb(17 24 39 / 0.14), rgb(255 255 255 / 0.14));
+  /* Hairline Hover: the hover border of a field. */
+  --input-hover: light-dark(rgb(17 24 39 / 0.22), rgb(255 255 255 / 0.24));
+  /* Primary (Selection Blue Deep): the fill of the one primary button and the brand tile. */
+  --primary: #1f63e6;
+  --primary-press: #1a54c4;
   --primary-foreground: #ffffff;
-  --ring: light-dark(#0066cc, #4da3ff);
-  --link: light-dark(#0066cc, #4da3ff);
-  --destructive: light-dark(#c41e1e, #ff6b6b);
-  --success: light-dark(#166534, #34d399);
-  --warning: light-dark(#92400e, #fbbf24);
-  --gateway: light-dark(#6d28d9, #c084fc);
-  --radius: 0.5rem;
+  /* Selection Blue: the operator's hand; never a fill under white text. */
+  --selection: #2f74f5;
+  --selection-soft: light-dark(rgb(47 116 245 / 0.1), rgb(47 116 245 / 0.2));
+  /* Selection Blue Ring: the 3px focus ring; the alpha is in the token. */
+  --ring: light-dark(rgb(47 116 245 / 0.35), rgb(47 116 245 / 0.5));
+  /* Selection Blue Text: links and the selected tab label. */
+  --link: light-dark(#1f63e6, #6e9ef8);
+  /* Signal lamps: base colors for dots, meter fills, chart marks, and edges only. */
+  --signal-green: #2fa35a;
+  --signal-amber: #e59a0b;
+  --signal-red: #e0453a;
+  /* Signal text: words and glyphs next to words. */
+  --success: light-dark(#23743f, #4cc47a);
+  --warning: light-dark(#8a5a00, #f0b44c);
+  --destructive: light-dark(#c0362c, #f07167);
+  /* Signal soft fills: only for what the admin must act on. */
+  --success-soft: light-dark(rgb(47 163 90 / 0.1), rgb(47 163 90 / 0.16));
+  --warning-soft: light-dark(rgb(229 154 11 / 0.12), rgb(229 154 11 / 0.16));
+  --destructive-soft: light-dark(rgb(224 69 58 / 0.1), rgb(224 69 58 / 0.16));
+  /* Stop Red Deep and Press: the Destroy button fill and its hover. */
+  --destructive-fill: #c8372d;
+  --destructive-press: #ae2e25;
+  /* Series Gray: call volume in charts and sparklines. */
+  --series: light-dark(#8e939a, #7d838c);
+  /* ANSI magenta in the log viewer. */
+  --ansi-magenta: light-dark(#8a3fd1, #b78bf0);
   --scrollbar-thumb: light-dark(rgb(0 0 0 / 0.28), rgb(255 255 255 / 0.28));
   --scrollbar-track: transparent;
-  accent-color: var(--primary);
+  accent-color: var(--selection);
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-/* Maps every semantic token to Tailwind utilities, concentric radii, and typography stacks. */
+/* Maps every token to Tailwind utilities: colors, the four-step radius scale, type, and shadows. */
 @theme inline {
   --color-background: var(--background);
-  --color-chrome: var(--chrome);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
+  --color-glass: var(--glass);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
+  --color-pressed: var(--pressed);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
-  --color-code-bg: var(--code-bg);
+  --color-ink-2: var(--ink-2);
+  --color-ink-4: var(--ink-4);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-hover: var(--input-hover);
   --color-primary: var(--primary);
+  --color-primary-press: var(--primary-press);
   --color-primary-foreground: var(--primary-foreground);
+  --color-selection: var(--selection);
+  --color-selection-soft: var(--selection-soft);
   --color-ring: var(--ring);
   --color-link: var(--link);
-  --color-destructive: var(--destructive);
+  --color-signal-green: var(--signal-green);
+  --color-signal-amber: var(--signal-amber);
+  --color-signal-red: var(--signal-red);
   --color-success: var(--success);
   --color-warning: var(--warning);
-  --color-gateway: var(--gateway);
-  --radius-xs: 0.375rem;
-  --radius-sm: 0.5rem;
-  --radius-md: 0.625rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 0.875rem;
-  --shadow-popover: inset 0 1px 0 var(--specular), 0 12px 32px rgb(0 0 0 / 0.2);
-  --shadow-modal: inset 0 1px 0 var(--specular), 0 20px 48px rgb(0 0 0 / 0.24);
+  --color-destructive: var(--destructive);
+  --color-success-soft: var(--success-soft);
+  --color-warning-soft: var(--warning-soft);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-fill: var(--destructive-fill);
+  --color-destructive-press: var(--destructive-press);
+  --color-series: var(--series);
+  --color-ansi-magenta: var(--ansi-magenta);
+  /* Only the four design radii exist; `rounded-full` stays for pills and circles. */
+  --radius-*: initial;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  /* Caption, Label, and Body sizes; `text-base` (16px) stays for phone fields. */
+  --text-2xs: 11px;
+  --text-2xs--line-height: 16px;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.45;
+  /* Resting, Floating, and Popover shadows. */
+  --shadow-1:
+    0 1px 2px light-dark(rgb(16 24 40 / 0.05), rgb(0 0 0 / 0.3)),
+    0 1px 1px light-dark(rgb(16 24 40 / 0.03), rgb(0 0 0 / 0.2));
+  --shadow-2:
+    0 8px 24px light-dark(rgb(16 24 40 / 0.08), rgb(0 0 0 / 0.4)),
+    0 2px 6px light-dark(rgb(16 24 40 / 0.05), rgb(0 0 0 / 0.25));
+  --shadow-pop:
+    0 16px 40px light-dark(rgb(16 24 40 / 0.14), rgb(0 0 0 / 0.5)),
+    0 2px 8px light-dark(rgb(16 24 40 / 0.06), rgb(0 0 0 / 0.3));
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", ui-sans-serif, system-ui,
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", "Segoe UI", system-ui,
     sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono Variable", ui-monospace, monospace;
+  --font-mono: "SF Mono", "JetBrains Mono Variable", ui-monospace, Menlo, monospace;
 }
 
 @layer base {
@@ -165,7 +234,7 @@
     background-color: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
-    font-size: 0.875rem;
+    font-size: 13px;
     line-height: 1.45;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
@@ -180,26 +249,49 @@
 
   code,
   pre,
-  kbd,
   samp {
     font-family: var(--font-mono);
   }
+
+  /* Text selection uses the soft accent of the operator's hand. */
+  ::selection {
+    background-color: var(--selection-soft);
+  }
 }
 
-/* Page title: one size for every top-level and detail page heading. */
+/*
+ * Below 640px, text fields use 16px text so iOS Safari does not zoom the page on focus. The rule is
+ * unlayered, so it wins over the `text-sm` utility of each field.
+ */
+@media (width < 40rem) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  select,
+  textarea,
+  [data-slot="select-trigger"] {
+    font-size: 16px;
+  }
+}
+
+/* Headline: page titles and the entity name on a detail page. */
 @utility sb-title {
-  font-size: 1.375rem;
-  line-height: 1.25;
+  font-size: 20px;
+  line-height: 26px;
   font-weight: 600;
-  letter-spacing: -0.022em;
 }
 
-/* Section heading inside a page, card, or tab. */
+/* Title: card titles, section headings, dialog and sheet titles, and empty-state titles. */
 @utility sb-heading {
-  font-size: 0.875rem;
-  line-height: 1.4;
+  font-size: 15px;
+  line-height: 20px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+}
+
+/* Metric: the values of the Dashboard KPI strip, with tabular numerals. */
+@utility sb-metric {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 /*
@@ -209,8 +301,8 @@
 @utility sb-pop-motion {
   transform-origin: var(--transform-origin, center);
   transition-property: opacity;
-  transition-duration: 140ms;
-  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   &[data-starting-style],
   &[data-ending-style] {
@@ -231,7 +323,7 @@
 @utility sb-sheet-motion {
   transition-property: opacity;
   transition-duration: 200ms;
-  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   &[data-starting-style],
   &[data-ending-style] {
@@ -248,29 +340,27 @@
 
     &[data-side="left"][data-starting-style],
     &[data-side="left"][data-ending-style] {
-      translate: -100% 0;
+      translate: -2rem 0;
     }
   }
 }
 
 /* Reusable surfaces; utilities in markup override them because they sit in the components layer. */
 @layer components {
-  /* Elevated Apple-style panel surface with dark-mode top specular hairline. */
+  /* Card: Panel, a hairline, the resting shadow, and 12px corners. */
   .sb-surface {
     background-color: var(--card);
     border: 1px solid var(--border);
-    border-radius: var(--radius-xl);
-    box-shadow:
-      inset 0 1px 0 var(--specular),
-      0 1px 2px rgb(0 0 0 / 0.04);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-1);
   }
 
-  /* Inset grouped container for macOS System Settings style rows. */
+  /* Inset group: a card whose rows are divided by hairlines. */
   .sb-inset-group {
     background-color: var(--card);
     border: 1px solid var(--border);
-    border-radius: var(--radius-xl);
-    box-shadow: inset 0 1px 0 var(--specular);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-1);
     overflow: clip;
   }
 
@@ -284,20 +374,31 @@
     overscroll-behavior: contain;
   }
 
-  /* Keyboard shortcut cap matching macOS command surfaces. */
+  /* Keyboard key: 20px high, 6px corners, Panel with a hairline, and Caption text in Ink 3. */
   .sb-kbd {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-inline-size: 1.25rem;
-    padding: 0.0625rem 0.375rem;
-    border-radius: 0.3125rem;
+    min-inline-size: 20px;
+    block-size: 20px;
+    padding: 0 5px;
+    border-radius: var(--radius-xs);
     border: 1px solid var(--border);
     background-color: var(--card);
     color: var(--muted-foreground);
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    line-height: 1.3;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 16px;
+  }
+
+  /* Diagram well: Canvas with a 1px dot grid every 16px, a hairline frame, and 12px corners. */
+  .sb-diagram-well {
+    background-color: var(--background);
+    background-image: radial-gradient(circle, var(--input) 1px, transparent 1px);
+    background-size: 16px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
   }
 
   /* Shiki dual-theme token colors adapt automatically through CSS color-scheme and light-dark(). */
@@ -332,15 +433,12 @@
       inset-block-end: anchor(bottom);
       inset-inline-start: anchor(self-start);
       inset-inline-end: anchor(self-end);
-      border: 1px solid var(--border);
       border-radius: var(--radius-xs);
       background-color: var(--card);
-      box-shadow:
-        inset 0 1px 0 var(--specular),
-        0 1px 2px rgb(0 0 0 / 0.08);
+      box-shadow: var(--shadow-1);
 
       @media (prefers-reduced-motion: no-preference) {
-        transition: inset 180ms cubic-bezier(0.2, 0, 0, 1);
+        transition: inset 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
       }
 
       @media (forced-colors: active) {
@@ -366,15 +464,45 @@
     }
 
     & > [data-checked] {
-      border: 1px solid var(--border);
       background-color: var(--card);
+      box-shadow: var(--shadow-1);
     }
   }
 }
 
-/* Topology graph: transparent canvas and a glow on a busy edge. */
+/*
+ * Topology graph: a transparent canvas over the diagram well, zoom controls in one Glass group, and
+ * the hover and selected route colors. The edge colors use `!important`, because each edge sets its
+ * call-rate stroke inline.
+ */
 .react-flow {
   --xy-background-color: transparent;
+  --xy-controls-box-shadow: var(--shadow-2);
+  --xy-controls-button-background-color: transparent;
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--ink-2);
+  --xy-controls-button-color-hover: var(--foreground);
+  --xy-controls-button-border-color: var(--border);
+}
+
+.react-flow__controls {
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--glass);
+  backdrop-filter: blur(12px);
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__edge:hover .react-flow__edge-path {
+  stroke: var(--ink-2) !important;
+}
+
+.react-flow__edge .react-flow__edge-path.sb-edge-selected {
+  stroke: var(--selection) !important;
 }
 
 /* Opt into non-essential animations only when the user allows motion. */
@@ -384,20 +512,22 @@
   }
 
   .react-flow__edge-path.edge-glow {
-    filter: drop-shadow(0 0 4px var(--ring));
+    filter: drop-shadow(0 0 4px var(--input-hover));
   }
 }
 
+/* Row highlight: Pressed Fill fades to transparent once when a live row arrives. */
 @keyframes row-new {
   from {
-    background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+    background-color: var(--pressed);
   }
 }
 
 /* Reinforce boundaries in Forced Colors Mode where box shadows are removed. */
 @media (forced-colors: active) {
   .sb-surface,
-  .sb-inset-group {
+  .sb-inset-group,
+  .sb-segmented::before {
     border: 1px solid CanvasText;
   }
 

@@ -20,10 +20,10 @@ export const NODE_HEIGHT = 56;
 export const NODE_WIDTH = 240;
 
 /** Width of the gateway node. */
-export const GATEWAY_WIDTH = 120;
+export const GATEWAY_WIDTH = 136;
 
 /** Height of the gateway node. */
-export const GATEWAY_HEIGHT = 28;
+export const GATEWAY_HEIGHT = 36;
 
 /**
  * Top-left corner of the gateway node: centered over the gap between the client and server
@@ -199,7 +199,10 @@ export function counters(
   return { calls: live.calls60m, errors: live.errors60m };
 }
 
-/** Returns the style of an edge from its counters: red with errors in the last minute, wider with more calls. */
+/**
+ * Returns the style of an edge from its counters: a 1px Hairline Strong line while idle, Ink 3 and
+ * wider with more calls, and Stop Red with errors in the last minute.
+ */
 function edgeStyle(
   calls: number,
   errors60s: number,
@@ -207,7 +210,8 @@ function edgeStyle(
 ): TopologyEdge["style"] {
   return {
     strokeWidth: strokeWidth(calls / WINDOW_MINUTES[window]),
-    stroke: errors60s > 0 ? "var(--destructive)" : "var(--muted-foreground)",
+    stroke:
+      errors60s > 0 ? "var(--signal-red)" : calls > 0 ? "var(--muted-foreground)" : "var(--input)",
   };
 }
 

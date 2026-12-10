@@ -67,7 +67,6 @@ function StepButton({ label, shortcut, onClick, children }: StepButtonProps) {
             // aria-disabled keeps focus on the button at the first or last call; disabled would drop
             // focus to the page and stop the arrow keys of the sheet.
             aria-disabled={!onClick}
-            className="aria-disabled:cursor-default aria-disabled:opacity-50"
             onClick={onClick}
           />
         }
@@ -154,8 +153,8 @@ function CallPayload({ callId }: CallPayloadProps) {
     // sheet background.
     return (
       <div className="grid gap-4">
-        <Skeleton className="h-28 rounded-lg border border-border bg-code-bg" />
-        <Skeleton className="h-28 rounded-lg border border-border bg-code-bg" />
+        <Skeleton className="h-28" />
+        <Skeleton className="h-28" />
       </div>
     );
   }
@@ -260,13 +259,13 @@ export function CallDetailsSheet({
         ],
         [
           "Started",
-          <span key="started" className="font-mono text-xs tabular-nums">
+          <span key="started" className="tabular-nums">
             {formatDateTime(call.startedAt)}
           </span>,
         ],
         [
           "Duration",
-          <span key="dur" className="font-mono text-xs tabular-nums">
+          <span key="dur" className="tabular-nums">
             {formatLatency(call.durationMs)}
           </span>,
         ],
@@ -352,7 +351,7 @@ export function CallDetailsSheet({
                   <div className="text-xs font-medium text-destructive">Error</div>
                   {logsLink}
                 </div>
-                <pre className="m-0 overflow-x-auto rounded-lg border border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_9%,var(--card))] p-3 font-mono text-xs whitespace-pre-wrap break-words text-destructive">
+                <pre className="m-0 overflow-x-auto rounded-sm bg-destructive-soft p-3 font-mono text-xs whitespace-pre-wrap break-words text-destructive">
                   {call.error}
                 </pre>
               </div>

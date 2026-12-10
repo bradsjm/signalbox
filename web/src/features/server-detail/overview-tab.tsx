@@ -107,10 +107,8 @@ export function OverviewTab({ server }: ServerTabProps) {
             <h3 className="sb-heading">Reason</h3>
             <pre
               className={cn(
-                "m-0 max-h-64 overflow-auto rounded-lg border p-3 font-mono text-xs whitespace-pre-wrap break-words",
-                danger
-                  ? "border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_9%,var(--card))] text-destructive"
-                  : "border-[color-mix(in_oklab,var(--warning)_30%,transparent)] bg-[color-mix(in_oklab,var(--warning)_9%,var(--card))] text-warning",
+                "m-0 max-h-64 overflow-auto rounded-sm p-3 font-mono text-xs whitespace-pre-wrap break-words",
+                danger ? "bg-destructive-soft text-destructive" : "bg-warning-soft text-warning",
               )}
             >
               {status.reason}

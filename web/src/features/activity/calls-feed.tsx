@@ -145,7 +145,7 @@ export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeed
             cell: (call) => (
               <button
                 type="button"
-                className="font-mono text-xs hover:underline"
+                className="text-ink-2 tabular-nums hover:underline"
                 onClick={() => setSelected(call)}
               >
                 <time dateTime={call.startedAt}>{startText(call.startedAt)}</time>

@@ -38,7 +38,7 @@ function TooltipContent({
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"
           className={cn(
-            "sb-pop-motion z-50 inline-flex w-fit max-w-xs items-center gap-1.5 rounded-sm border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-[0_8px_20px_rgb(0_0_0/0.18)]",
+            "sb-pop-motion z-50 inline-flex w-fit max-w-xs items-center gap-1.5 rounded-xs border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-pop",
             className,
           )}
           {...props}

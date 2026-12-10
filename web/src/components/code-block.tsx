@@ -106,14 +106,9 @@ export function CodeBlock({
   }, [code, language]);
 
   return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-lg border border-border bg-code-bg shadow-[inset_0_1px_0_var(--specular)]",
-        className,
-      )}
-    >
+    <div className={cn("overflow-hidden rounded-sm border border-border bg-muted", className)}>
       {title || copyLabel ? (
-        <div className="flex min-h-9 items-center justify-between gap-2 border-b border-border bg-muted/45 px-3 py-1.5">
+        <div className="flex min-h-9 items-center justify-between gap-2 border-b border-border px-3 py-1.5">
           {title && titleId ? (
             <h3 id={titleId} className="font-mono text-xs font-medium text-muted-foreground">
               {title}
@@ -132,7 +127,7 @@ export function CodeBlock({
         // The slot lets a parent with its own arrow-key shortcuts leave the keys to this region.
         data-slot="code-scroll"
         className={cn(
-          "sb-scroll overflow-x-auto p-3.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset",
+          "sb-scroll overflow-x-auto p-3 outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset",
           scrollClassName,
         )}
       >

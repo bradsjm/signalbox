@@ -1,4 +1,5 @@
 import { CircleX, RotateCw } from "lucide-react";
+import { bannerClass } from "@/components/banner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -39,10 +40,7 @@ export function LoadError({ queries, className }: LoadErrorProps) {
     <div
       data-testid="load-error"
       role="alert"
-      className={cn(
-        "flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2",
-        className,
-      )}
+      className={bannerClass("fail", cn("flex flex-wrap items-center gap-3", className))}
     >
       <CircleX className="size-4 shrink-0 text-destructive" aria-hidden="true" />
       <span className="min-w-0 flex-1 break-words">Loading failed. {reason}</span>

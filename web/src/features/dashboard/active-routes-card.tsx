@@ -69,7 +69,7 @@ export function ActiveRoutesCard({ clients, servers }: ActiveRoutesCardProps) {
           <h2 id="active-routes-heading" className="sb-heading text-foreground">
             Active routes
           </h2>
-          <span className="font-mono text-xs text-muted-foreground">5m</span>
+          <span className="text-xs text-muted-foreground">5m</span>
         </div>
         <Link to="/topology" className="text-xs font-medium text-link hover:underline">
           Open topology
@@ -112,7 +112,7 @@ export function ActiveRoutesCard({ clients, servers }: ActiveRoutesCardProps) {
                   ) : null}
                 </p>
               </div>
-              <div className="grid justify-items-end font-mono text-xs tabular-nums">
+              <div className="grid justify-items-end text-xs tabular-nums">
                 <span
                   data-testid={`edge-label-${edge.clientId}-${edge.serverId}`}
                   className="text-foreground"

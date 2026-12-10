@@ -2,21 +2,13 @@ import { Link } from "@tanstack/react-router";
 import { AlertTriangle, ChevronRight, CircleX, ShieldAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import type { DockerStatus, Server, Settings } from "@/api/gen/signalbox";
+import { BANNER_TITLE, bannerClass } from "@/components/banner";
 import { Button } from "@/components/ui/button";
 import { usesOAuth } from "@/features/server-detail/sign-in";
 import { needsAttention } from "@/lib/state-display";
-import { cn } from "@/lib/utils";
 
 /** Most server rows that the strip lists; the rest are behind a link to the Servers filter. */
 const MAX_SERVER_ROWS = 3;
-
-/** Tinted icon tile classes for each severity. */
-const TILE = {
-  danger:
-    "bg-[color-mix(in_oklab,var(--destructive)_14%,transparent)] text-destructive border-[color-mix(in_oklab,var(--destructive)_28%,transparent)]",
-  warning:
-    "bg-[color-mix(in_oklab,var(--warning)_14%,transparent)] text-warning border-[color-mix(in_oklab,var(--warning)_28%,transparent)]",
-} as const;
 
 /** Text after the server name that states its problem. */
 const PROBLEM: Record<string, string> = {
@@ -28,8 +20,8 @@ const PROBLEM: Record<string, string> = {
 
 /** Props of `IssueRow`. */
 type IssueRowProps = {
-  /** Severity that colours the icon tile. */
-  tone: keyof typeof TILE;
+  /** Severity of the banner: `fail` for a failure, `caution` for a state that still works. */
+  tone: "caution" | "fail";
   /** Icon of the row. */
   icon: ReactNode;
   /** Bold subject, for example the server name. */
@@ -43,28 +35,27 @@ type IssueRowProps = {
 };
 
 /**
- * One row of the strip: icon tile, subject and problem, one detail line, and actions. Below `sm`
- * the actions move under the text, aligned with it.
+ * One banner of the strip: icon, title with the subject and its problem, one detail line, and small
+ * secondary buttons. Below `sm` the actions move under the text, aligned with it.
  */
 function IssueRow({ tone, icon, subject, problem, detail, actions }: IssueRowProps) {
   return (
-    <li className="sb-inset-row grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-      <span
-        aria-hidden="true"
-        className={cn(
-          "inline-flex size-7 shrink-0 items-center justify-center rounded-sm border [&_svg]:size-3.5",
-          TILE[tone],
-        )}
-      >
+    <li
+      className={bannerClass(
+        tone,
+        "grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]",
+      )}
+    >
+      <span aria-hidden="true" className={`inline-flex [&_svg]:size-4 ${BANNER_TITLE[tone]}`}>
         {icon}
       </span>
       <div className="min-w-0">
-        <p className="text-sm font-semibold text-foreground">
+        <p className={`font-medium ${BANNER_TITLE[tone]}`}>
           {subject}
-          {problem ? <span className="font-normal text-muted-foreground"> {problem}</span> : null}
+          {problem ? ` ${problem}` : null}
         </p>
         {detail ? (
-          <p className="truncate text-xs text-muted-foreground" title={detail}>
+          <p className="truncate text-ink-2" title={detail}>
             {detail}
           </p>
         ) : null}
@@ -122,11 +113,11 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
   }
 
   return (
-    <section aria-label="Needs attention" className="sb-inset-group">
-      <ul className="m-0 list-none p-0">
+    <section aria-label="Needs attention">
+      <ul className="m-0 grid list-none gap-2 p-0">
         {dockerDown ? (
           <IssueRow
-            tone="danger"
+            tone="fail"
             icon={<CircleX />}
             subject="Docker offline"
             problem={
@@ -159,7 +150,7 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
           return (
             <IssueRow
               key={server.id}
-              tone={server.status.state === "Failed" ? "danger" : "warning"}
+              tone={server.status.state === "Failed" ? "fail" : "caution"}
               icon={<AlertTriangle />}
               subject={server.displayName}
               problem={PROBLEM[server.status.state] ?? server.status.state}
@@ -210,11 +201,11 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
         })}
 
         {hidden > 0 ? (
-          <li className="sb-inset-row">
+          <li>
             <Link
               to="/servers"
               search={{ state: "attention" }}
-              className="flex min-h-10 items-center justify-between gap-2 px-4 py-2 text-sm font-medium text-link outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_3%,transparent)] focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset"
+              className="inline-flex items-center gap-1 rounded-xs text-sm font-medium text-link outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
             >
               {/* The link opens every server that needs attention, so it counts all of them. */}
               Show all {attention.length} servers that need attention
@@ -225,7 +216,7 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
 
         {authOff ? (
           <IssueRow
-            tone="warning"
+            tone="caution"
             icon={<ShieldAlert />}
             subject="Client authentication is off"
             detail="Requests to /mcp run as the Anonymous client with the Default profile."

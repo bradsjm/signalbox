@@ -496,7 +496,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                   <div
                     id={headingId}
                     role="presentation"
-                    className="px-2.5 pt-1.5 pb-1 text-[0.6875rem] font-medium text-muted-foreground"
+                    className="px-2.5 pt-1.5 pb-1 text-2xs font-medium text-muted-foreground"
                   >
                     {group.name}
                   </div>
@@ -522,16 +522,16 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
                         }}
                         onClick={() => closeAndRun(entry.run)}
                         className={cn(
-                          "flex min-h-9 w-full cursor-pointer items-center gap-3 rounded-sm px-2.5 py-1.5 text-left outline-none",
+                          "flex min-h-9 w-full cursor-pointer items-center gap-3 rounded-xs px-2.5 py-1.5 text-left outline-none",
                           active ? "bg-accent text-accent-foreground" : "text-foreground",
                         )}
                       >
                         <span
                           className={cn(
-                            "inline-flex size-6 shrink-0 items-center justify-center rounded-xs border",
+                            "inline-flex size-6 shrink-0 items-center justify-center rounded-xs",
                             entry.group === "Attention"
-                              ? "border-[color-mix(in_oklab,var(--warning)_32%,transparent)] bg-[color-mix(in_oklab,var(--warning)_14%,transparent)] text-warning"
-                              : "border-border bg-muted/60 text-muted-foreground",
+                              ? "bg-warning-soft text-warning"
+                              : "border border-border bg-muted text-ink-2",
                           )}
                         >
                           <Icon className="size-3.5" aria-hidden="true" />

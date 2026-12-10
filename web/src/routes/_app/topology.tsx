@@ -10,6 +10,7 @@ import {
   useListProfiles,
   useListServers,
 } from "@/api/gen/signalbox";
+import { bannerClass } from "@/components/banner";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -253,11 +254,10 @@ function TopologyPage() {
         </div>
       </div>
       {status === "offline" ? (
-        <div
-          role="alert"
-          className="flex items-center gap-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2"
-        >
-          <span>Live data stopped. Reconnecting...</span>
+        <div role="alert" className={bannerClass("caution", "flex flex-wrap items-center gap-3")}>
+          <span className="flex-1 font-medium text-warning">
+            Live data stopped. Reconnecting...
+          </span>
           <Button variant="outline" size="sm" onClick={reconnectLive}>
             Reconnect
           </Button>
@@ -267,7 +267,7 @@ function TopologyPage() {
         <p className="text-sm text-muted-foreground">Select a server to show its tools.</p>
       ) : null}
       {search.view === "graph" ? (
-        <TopologyGraph {...input} onSelect={select} />
+        <TopologyGraph {...input} onSelect={select} selected={selection} />
       ) : (
         <TopologyTable {...input} onSelect={select} />
       )}

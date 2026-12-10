@@ -1,6 +1,7 @@
 import { CircleCheck, CircleDashed, CircleX, Loader, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import type { TestErrorEvent } from "@/api/gen/signalbox";
+import { bannerClass } from "@/components/banner";
 import { CodeBlock } from "@/components/code-block";
 import { Button } from "@/components/ui/button";
 import { longToolNames } from "./server-form";
@@ -63,9 +64,8 @@ function StepStatusLabel({ status }: StepStatusLabelProps) {
   );
 }
 
-/** Classes of a failure notice: a tinted danger surface, as in the call details sheet. */
-const FAILURE_NOTICE =
-  "grid gap-2 rounded-lg border border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_7%,var(--card))] p-3";
+/** Classes of a failure notice: a fail banner with the reason and the last stderr lines. */
+const FAILURE_NOTICE = bannerClass("fail", "grid gap-2");
 
 /** Reason phrases of the HTTP statuses that MCP servers and proxies commonly return. */
 const HTTP_REASONS: Record<number, string> = {
@@ -363,7 +363,7 @@ export function TestPanel({ state, slug, separator, remote, onFix }: TestPanelPr
               // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
               tabIndex={0}
               aria-label="Discovered tools"
-              className="sb-inset-group m-0 max-h-56 list-none overflow-auto overscroll-contain p-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/45"
+              className="sb-inset-group m-0 max-h-56 list-none overflow-auto overscroll-contain p-0 outline-none focus-visible:ring-3 focus-visible:ring-ring"
             >
               {(state.result.tools ?? []).map((tool) => (
                 <li key={tool.name} className="sb-inset-row px-3 py-1.5">

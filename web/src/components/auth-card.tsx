@@ -17,12 +17,10 @@ export function AuthCard({ title, children }: AuthCardProps) {
       <Card className="w-full max-w-sm">
         <CardHeader className="gap-4">
           <div className="flex items-center gap-2.5">
-            <BrandMark className="size-8" />
-            <span className="text-base font-semibold tracking-[-0.015em] text-foreground">
-              Signalbox
-            </span>
+            <BrandMark />
+            <span className="sb-heading text-foreground">Signalbox</span>
           </div>
-          <h1 className="text-lg font-semibold tracking-[-0.018em]">{title}</h1>
+          <h1 className="sb-title">{title}</h1>
         </CardHeader>
         <CardContent>{children}</CardContent>
       </Card>

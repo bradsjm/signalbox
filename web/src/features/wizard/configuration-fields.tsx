@@ -560,7 +560,7 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                 onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
                 className="group/advanced border-t pt-3"
               >
-                <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-xs text-sm font-medium outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/45 [&::-webkit-details-marker]:hidden">
+                <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-xs text-sm font-medium outline-none select-none focus-visible:ring-3 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                   <ChevronRight
                     className="size-4 text-muted-foreground group-open/advanced:rotate-90 motion-safe:transition-transform motion-safe:duration-150"
                     aria-hidden="true"

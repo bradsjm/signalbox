@@ -37,7 +37,7 @@ export function UsageMeter({ label, reading, variant }: UsageMeterProps) {
       <span
         aria-hidden="true"
         className={cn(
-          "font-mono text-xs whitespace-nowrap tabular-nums",
+          "text-xs whitespace-nowrap tabular-nums",
           // Fixed text widths keep the bars of stacked rows in one column; 20ch fits
           // "1023 MiB of 16.0 GiB", the longest memory value.
           variant === "compact" ? "w-[4ch] text-right" : "min-w-[20ch] text-right",
@@ -72,7 +72,7 @@ export function UsageBars({ serverName, usage }: UsageBarsProps) {
     <div className="grid gap-0.5">
       {bars.map(([short, label, reading]) => (
         <div key={short} className="flex items-center gap-1.5 leading-4">
-          <span aria-hidden="true" className="w-11 text-[0.6875rem] text-muted-foreground">
+          <span aria-hidden="true" className="w-11 text-2xs text-muted-foreground">
             {short}
           </span>
           <UsageMeter label={label} reading={reading} variant="compact" />

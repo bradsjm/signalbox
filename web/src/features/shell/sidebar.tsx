@@ -107,21 +107,20 @@ function SidebarNav({ rail, onNavigate }: SidebarNavProps) {
               onClick={onNavigate}
               activeOptions={{ exact: item.to === "/" }}
               activeProps={{
-                className:
-                  "border-border bg-card text-foreground shadow-[inset_0_1px_0_var(--specular),0_1px_2px_rgb(0_0_0/0.06)]",
+                className: "bg-selection-soft text-link hover:bg-selection-soft hover:text-link",
               }}
               className={cn(
-                "flex min-h-9 items-center gap-2.5 rounded-sm border border-transparent px-2.5 py-1.5 text-sm font-medium text-muted-foreground outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--foreground)_5%,transparent)] hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45",
-                rail && "justify-center px-0",
+                "flex min-h-8 items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-sm leading-none font-medium text-ink-2 outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring",
+                rail && "mx-auto size-10 justify-center px-0",
                 !rail && badge !== undefined && "pr-11",
               )}
             >
               <span className="relative inline-flex">
-                <item.icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <item.icon className="size-4 shrink-0" aria-hidden="true" />
                 {rail && badge !== undefined ? (
                   <span
                     aria-hidden="true"
-                    className="absolute -top-1 -right-1 size-2 rounded-full bg-warning ring-2 ring-chrome"
+                    className="absolute -top-1 -right-1 size-1.5 rounded-full bg-signal-amber"
                   />
                 ) : null}
               </span>
@@ -149,7 +148,7 @@ function SidebarNav({ rail, onNavigate }: SidebarNavProps) {
                   search={{ state: "attention" }}
                   onClick={onNavigate}
                   aria-label={attentionText(badge)}
-                  className="absolute top-1/2 right-1.5 inline-flex min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full border border-[color-mix(in_oklab,var(--warning)_28%,transparent)] bg-[color-mix(in_oklab,var(--warning)_14%,transparent)] px-1.5 font-mono text-[0.6875rem] font-semibold text-warning tabular-nums outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--warning)_24%,transparent)] focus-visible:ring-3 focus-visible:ring-ring/45"
+                  className="absolute top-1/2 right-1.5 inline-flex min-h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded-full bg-warning-soft px-1.5 text-2xs font-medium text-warning tabular-nums outline-none focus-visible:ring-3 focus-visible:ring-ring"
                 >
                   {badge}
                 </Link>
@@ -163,7 +162,7 @@ function SidebarNav({ rail, onNavigate }: SidebarNavProps) {
 }
 
 /**
- * Recessed macOS-style sidebar from the `md` breakpoint. It stays in view on long pages. From `md`
+ * Panel sidebar from the `md` breakpoint. It stays in view on long pages. From `md`
  * to `xl` it is an icon rail; from `xl` it is the full sidebar with a stored collapse toggle.
  */
 export function Sidebar() {
@@ -191,23 +190,18 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        "sticky top-0 hidden h-svh shrink-0 flex-col self-start border-r border-border bg-chrome motion-safe:transition-[width] motion-safe:duration-150 md:flex",
+        "sticky top-0 hidden h-svh shrink-0 flex-col self-start border-r border-border bg-card motion-safe:transition-[width] motion-safe:duration-150 md:flex",
         rail ? "w-14" : "w-56",
       )}
     >
       <div
         className={cn(
-          "flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-3.5",
+          "flex h-13 shrink-0 items-center gap-2.5 border-b border-border px-3.5",
           rail && "justify-center px-0",
         )}
       >
         <BrandMark />
-        <span
-          className={cn(
-            "truncate text-sm font-semibold tracking-[-0.015em] text-foreground",
-            rail && "sr-only",
-          )}
-        >
+        <span className={cn("sb-heading truncate text-foreground", rail && "sr-only")}>
           Signalbox
         </span>
       </div>
@@ -220,7 +214,7 @@ export function Sidebar() {
           )}
         >
           {rail ? null : (
-            <span className="px-2 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+            <span className="px-2 font-mono text-xs text-muted-foreground">
               {system.data ? `v${system.data.version}` : ""}
             </span>
           )}
@@ -268,11 +262,11 @@ export function MobileNav() {
       <SheetContent
         side="left"
         showCloseButton={false}
-        className="max-w-[85vw] gap-0 bg-chrome p-0 data-[side=left]:w-64"
+        className="max-w-[85vw] gap-0 bg-card p-0 data-[side=left]:w-64"
       >
-        <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border pr-2 pl-3.5">
+        <div className="flex h-13 shrink-0 items-center gap-2.5 border-b border-border pr-2 pl-3.5">
           <BrandMark />
-          <SheetTitle className="flex-1 truncate text-sm">Signalbox</SheetTitle>
+          <SheetTitle className="flex-1 truncate">Signalbox</SheetTitle>
           <SheetClose
             render={<Button variant="ghost" size="icon-sm" aria-label="Close navigation" />}
           >

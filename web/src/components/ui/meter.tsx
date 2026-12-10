@@ -1,15 +1,14 @@
 import { Meter as MeterPrimitive } from "@base-ui/react/meter";
 import { cn } from "@/lib/utils";
 
-/** Semantic fill tone of a Meter bar. */
-export type MeterTone = "default" | "success" | "warning" | "danger";
+/** Fill tone of a Meter bar: neutral Ink 3, Caution Amber, or Stop Red. */
+export type MeterTone = "default" | "warning" | "danger";
 
 /** Fill color classes mapped to each meter tone. */
 const TONE_FILL: Record<MeterTone, string> = {
-  default: "bg-primary",
-  success: "bg-success",
-  warning: "bg-warning",
-  danger: "bg-destructive",
+  default: "bg-muted-foreground",
+  warning: "bg-signal-amber",
+  danger: "bg-signal-red",
 };
 
 /** Props of `BudgetMeter`. */
@@ -26,6 +25,8 @@ type BudgetMeterProps = {
   valueText?: string;
   /** Semantic color tone of the fill bar. */
   tone?: MeterTone;
+  /** `summary` draws the 6px track of a summary card, such as the context budget; rows use 4px. */
+  size?: "default" | "summary";
   /** Optional extra classes on the root wrapper. */
   className?: string;
 };
@@ -38,6 +39,7 @@ export function BudgetMeter({
   label,
   valueText,
   tone = "default",
+  size = "default",
   className,
 }: BudgetMeterProps) {
   /** Clamped meter value so ARIA attributes remain inside `[min, max]`. */
@@ -51,7 +53,12 @@ export function BudgetMeter({
       getAriaValueText={valueText === undefined ? undefined : () => valueText}
       className={cn("grid gap-1.5", className)}
     >
-      <MeterPrimitive.Track className="h-2 w-full overflow-hidden rounded-full border border-border bg-muted">
+      <MeterPrimitive.Track
+        className={cn(
+          "w-full overflow-hidden rounded-full bg-pressed",
+          size === "summary" ? "h-1.5" : "h-1",
+        )}
+      >
         <MeterPrimitive.Indicator
           className={cn(
             "h-full rounded-full transition-[background-color] duration-200 ease-out motion-safe:transition-[width,background-color]",

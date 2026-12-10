@@ -62,15 +62,15 @@ const ANSI_COLORS = cn(
   "[&_:is(.ansi-green-fg,.ansi-bright-green-fg)]:text-success",
   "[&_:is(.ansi-yellow-fg,.ansi-bright-yellow-fg)]:text-warning",
   "[&_:is(.ansi-blue-fg,.ansi-bright-blue-fg,.ansi-cyan-fg,.ansi-bright-cyan-fg)]:text-link",
-  "[&_:is(.ansi-magenta-fg,.ansi-bright-magenta-fg)]:text-gateway",
+  "[&_:is(.ansi-magenta-fg,.ansi-bright-magenta-fg)]:text-ansi-magenta",
   "[&_:is(.ansi-black-fg,.ansi-bright-black-fg)]:text-muted-foreground",
   "[&_:is(.ansi-white-fg,.ansi-bright-white-fg)]:text-foreground",
-  "[&_:is(.ansi-red-bg,.ansi-bright-red-bg)]:bg-destructive/20",
-  "[&_:is(.ansi-green-bg,.ansi-bright-green-bg)]:bg-success/20",
-  "[&_:is(.ansi-yellow-bg,.ansi-bright-yellow-bg)]:bg-warning/20",
-  "[&_:is(.ansi-blue-bg,.ansi-bright-blue-bg,.ansi-cyan-bg,.ansi-bright-cyan-bg)]:bg-link/20",
-  "[&_:is(.ansi-magenta-bg,.ansi-bright-magenta-bg)]:bg-gateway/20",
-  "[&_:is(.ansi-black-bg,.ansi-bright-black-bg)]:bg-muted",
+  "[&_:is(.ansi-red-bg,.ansi-bright-red-bg)]:bg-destructive-soft",
+  "[&_:is(.ansi-green-bg,.ansi-bright-green-bg)]:bg-success-soft",
+  "[&_:is(.ansi-yellow-bg,.ansi-bright-yellow-bg)]:bg-warning-soft",
+  "[&_:is(.ansi-blue-bg,.ansi-bright-blue-bg,.ansi-cyan-bg,.ansi-bright-cyan-bg)]:bg-selection-soft",
+  "[&_:is(.ansi-magenta-bg,.ansi-bright-magenta-bg)]:bg-ansi-magenta/15",
+  "[&_:is(.ansi-black-bg,.ansi-bright-black-bg)]:bg-pressed",
   "[&_:is(.ansi-white-bg,.ansi-bright-white-bg)]:bg-foreground/15",
 );
 
@@ -360,7 +360,7 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
           tabIndex={0}
           className={cn(
-            "sb-scroll overflow-auto rounded-lg border bg-code-bg py-1.5 font-mono text-xs text-foreground shadow-[inset_0_1px_0_var(--specular)] outline-none focus-visible:ring-3 focus-visible:ring-ring/45",
+            "sb-scroll overflow-auto rounded-sm border bg-muted py-1.5 font-mono text-xs text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring",
             compact ? "h-80" : "h-[28rem]",
             ANSI_COLORS,
           )}

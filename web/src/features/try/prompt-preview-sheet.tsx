@@ -5,7 +5,7 @@ import {
   previewServerPrompt,
   type Server,
 } from "@/api/gen/signalbox";
-import { Badge } from "@/components/ui/badge";
+import { Chip } from "@/components/ui/badge";
 import { ContentView, type McpPromptMessage } from "./mcp-content";
 import {
   buildArguments,
@@ -104,7 +104,7 @@ export function PromptPreviewSheet({ server, prompt, onClose }: PromptPreviewShe
             // biome-ignore lint/suspicious/noArrayIndexKey: prompt messages are positional
             <div key={index} className="grid gap-1.5">
               <div>
-                <Badge variant="secondary">{message.role}</Badge>
+                <Chip>{message.role}</Chip>
               </div>
               <ContentView block={message.content} />
             </div>

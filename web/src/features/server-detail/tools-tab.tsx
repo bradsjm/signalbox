@@ -15,7 +15,7 @@ import {
 import { CodeBlock } from "@/components/code-block";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
-import { Badge } from "@/components/ui/badge";
+import { Chip, Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -177,7 +177,7 @@ function ToolDetail({ tool, onViewJson, onTry, presets }: ToolDetailProps) {
   /** Parameters of the input schema. */
   const params = schemaParams(tool.inputSchema);
   return (
-    <div className="grid gap-3 py-2 whitespace-normal">
+    <div className="grid gap-3 whitespace-normal">
       {tool.description ? <p className="max-w-prose">{tool.description}</p> : null}
       {params.length === 0 ? (
         <p className="text-muted-foreground">No parameters.</p>
@@ -285,11 +285,11 @@ export function ToolsTab({ server }: ServerTabProps) {
             <span className="flex items-center gap-2">
               <span className="font-mono">{row.original.name}</span>
               {row.original.presets?.length ? (
-                <Badge variant="neutral">
+                <Pill>
                   {row.original.presets.length === 1
                     ? "1 preset"
                     : `${row.original.presets.length} presets`}
-                </Badge>
+                </Pill>
               ) : null}
             </span>
             {row.original.alias ? (
@@ -319,9 +319,9 @@ export function ToolsTab({ server }: ServerTabProps) {
           ) : (
             <div className="flex flex-wrap gap-1">
               {annotationChips(row.original).map((chip) => (
-                <Badge key={chip} variant={chip === "destructive" ? "warning" : "secondary"}>
+                <Chip key={chip} tone={chip === "Destructive" ? "caution" : "neutral"}>
                   {chip}
-                </Badge>
+                </Chip>
               ))}
             </div>
           ),
@@ -347,9 +347,7 @@ export function ToolsTab({ server }: ServerTabProps) {
         accessorFn: (row) => row.calls ?? 0,
         sortFn: "basic",
         meta: { align: "end", hideBelow: "sm" },
-        cell: ({ row }) => (
-          <span className="font-mono tabular-nums">{row.original.calls ?? "-"}</span>
-        ),
+        cell: ({ row }) => <span className="tabular-nums">{row.original.calls ?? "-"}</span>,
       },
       {
         id: "try",

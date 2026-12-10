@@ -1,5 +1,5 @@
 import type { ToolInfo } from "@/api/gen/signalbox";
-import { Badge } from "@/components/ui/badge";
+import { Chip } from "@/components/ui/badge";
 import { annotationChips } from "@/features/server-detail/annotation-chips";
 
 /** Props of `ToolChips`. */
@@ -14,9 +14,9 @@ type ToolChipsProps = {
  */
 export function ToolChips({ tool }: ToolChipsProps) {
   return annotationChips(tool).map((chip) => (
-    <Badge key={chip} variant={chip === "Destructive" ? "warning" : "outline"}>
+    <Chip key={chip} tone={chip === "Destructive" ? "caution" : "neutral"}>
       {chip}
-    </Badge>
+    </Chip>
   ));
 }
 

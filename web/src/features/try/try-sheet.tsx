@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
 import type { ConsoleResult, Server } from "@/api/gen/signalbox";
+import { bannerClass } from "@/components/banner";
 import { CodeBlock } from "@/components/code-block";
 import { Outcome } from "@/components/outcome";
 import { Button } from "@/components/ui/button";
@@ -114,15 +115,10 @@ export function ResultPanel({ request, response, children, structured }: ResultP
     <section className="grid gap-3" data-testid="try-result" aria-label="Result">
       <div className="flex items-center gap-3 text-sm">
         <Outcome outcome={response.outcome} />
-        <span className="font-mono text-xs tabular-nums text-muted-foreground">
-          {response.durationMs} ms
-        </span>
+        <span className="text-xs tabular-nums text-muted-foreground">{response.durationMs} ms</span>
       </div>
       {response.error ? (
-        <div
-          role="alert"
-          className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3"
-        >
+        <div role="alert" className={bannerClass("fail", "grid gap-2")}>
           <p className="break-words">
             {response.error.code ? `Error ${response.error.code}: ` : ""}
             {response.error.message}

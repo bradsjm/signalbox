@@ -33,7 +33,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
+import { Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -323,22 +323,20 @@ export function ServersPage() {
           <div className="flex min-w-0 items-center gap-2.5">
             <span
               aria-hidden="true"
-              className="inline-flex size-7 shrink-0 items-center justify-center rounded-xs border bg-muted/60 text-foreground"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-xs border bg-muted text-ink-2"
             >
-              <ServerIcon name={row.original.icon} className="size-3.5" />
+              <ServerIcon name={row.original.icon} className="size-4" />
             </span>
             <div className="min-w-0">
               <Link
                 to="/servers/$serverId"
                 params={{ serverId: row.original.id }}
                 search={{ tab: "overview" }}
-                className="rounded-xs font-semibold text-foreground outline-none hover:text-link hover:underline focus-visible:ring-3 focus-visible:ring-ring/45"
+                className="rounded-xs font-medium text-foreground outline-none hover:text-link hover:underline focus-visible:ring-3 focus-visible:ring-ring"
               >
                 {row.original.displayName}
               </Link>
-              <div className="font-mono text-[0.6875rem] text-muted-foreground">
-                {row.original.slug}
-              </div>
+              <div className="font-mono text-xs text-muted-foreground">{row.original.slug}</div>
             </div>
           </div>
         ),
@@ -373,7 +371,7 @@ export function ServersPage() {
         cell: ({ row }) =>
           row.original.capabilities.fetchedAt ? (
             <span
-              className="font-mono tabular-nums"
+              className="tabular-nums"
               title={`${row.original.capabilities.enabledTools} of ${row.original.capabilities.tools} enabled`}
             >
               {row.original.capabilities.enabledTools}/{row.original.capabilities.tools}
@@ -389,7 +387,7 @@ export function ServersPage() {
         sortFn: "basic",
         meta: { align: "end", hideBelow: "sm" },
         cell: ({ row }) => (
-          <span className="font-mono tabular-nums">
+          <span className="tabular-nums">
             {row.original.hasTotals ? row.original.totals.calls : "-"}
           </span>
         ),
@@ -402,13 +400,9 @@ export function ServersPage() {
         meta: { align: "end", hideBelow: "sm" },
         cell: ({ row }) =>
           row.original.hasTotals ? (
-            <ErrorRate
-              calls={row.original.totals.calls}
-              errors={row.original.totals.errors}
-              className="font-mono"
-            />
+            <ErrorRate calls={row.original.totals.calls} errors={row.original.totals.errors} />
           ) : (
-            <span className="font-mono">-</span>
+            <span className="text-muted-foreground">-</span>
           ),
       },
       {
@@ -418,7 +412,7 @@ export function ServersPage() {
         sortFn: "basic",
         meta: { align: "end", hideBelow: "lg" },
         cell: ({ row }) => (
-          <span className="font-mono whitespace-nowrap tabular-nums">
+          <span className="whitespace-nowrap tabular-nums">
             {row.original.hasTotals && row.original.totals.calls > 0
               ? formatLatency(row.original.totals.p95Ms)
               : "-"}
@@ -528,9 +522,7 @@ export function ServersPage() {
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <h1 className="sb-title">Servers</h1>
-            <Badge variant="secondary" aria-label={`${servers.data.length} servers`}>
-              {servers.data.length}
-            </Badge>
+            <Pill aria-label={`${servers.data.length} servers`}>{servers.data.length}</Pill>
           </div>
           <div className="ml-auto flex items-center gap-2">
             <Button
@@ -599,7 +591,7 @@ export function ServersPage() {
             <>
               <Separator
                 aria-label="Resize inspector pane"
-                className="mx-1 w-1.5 self-stretch rounded-full bg-transparent outline-none transition-colors hover:bg-primary/25 focus-visible:bg-primary/40"
+                className="relative mx-0.5 w-2 self-stretch outline-none before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-border before:transition-colors hover:before:w-0.5 hover:before:bg-selection focus-visible:before:w-0.5 focus-visible:before:bg-selection data-[separator=active]:before:w-0.5 data-[separator=active]:before:bg-selection"
               />
               <Panel id="servers-inspector" defaultSize="40%" minSize="28%">
                 <div className="pl-2">

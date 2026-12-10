@@ -14,7 +14,7 @@ import { LoadError } from "@/components/load-error";
 import { PresenceDot } from "@/components/presence-dot";
 import { RelativeTime } from "@/components/relative-time";
 import { RowActionsMenu } from "@/components/row-actions-menu";
-import { Badge } from "@/components/ui/badge";
+import { Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -308,9 +308,7 @@ export function ClientsPage() {
     <div className="grid grid-cols-1 gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="sb-title">Clients</h1>
-        <Badge variant="secondary" aria-label={`${rows.length} clients`}>
-          {rows.length}
-        </Badge>
+        <Pill aria-label={`${rows.length} clients`}>{rows.length}</Pill>
         <div className="ml-auto flex items-center gap-2">
           <Button
             variant="outline"

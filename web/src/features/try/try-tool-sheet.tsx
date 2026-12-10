@@ -10,7 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
+import { Chip, Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { annotationChips } from "@/features/server-detail/annotation-chips";
 import { ContentView, type McpContent } from "./mcp-content";
@@ -237,11 +237,11 @@ export function TryToolSheet({
         annotationChips(tool).length > 0 || !tool.enabled ? (
           <>
             {annotationChips(tool).map((chip) => (
-              <Badge key={chip} variant={chip === "destructive" ? "warning" : "secondary"}>
+              <Chip key={chip} tone={chip === "Destructive" ? "caution" : "neutral"}>
                 {chip}
-              </Badge>
+              </Chip>
             ))}
-            {tool.enabled ? null : <Badge variant="outline">Disabled</Badge>}
+            {tool.enabled ? null : <Pill>Disabled</Pill>}
           </>
         ) : undefined
       }
@@ -338,7 +338,9 @@ export function TryToolSheet({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
+            {/* Running a tool is not a delete or a rotate, so it uses the primary look. */}
             <AlertDialogAction
+              variant="default"
               onClick={() => {
                 if (confirming) {
                   start(confirming);

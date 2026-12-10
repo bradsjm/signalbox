@@ -96,7 +96,7 @@ function SortIcon({ direction }: SortIconProps) {
   if (direction === "desc") {
     return <ChevronDown className="size-3.5" aria-hidden="true" />;
   }
-  return <ChevronsUpDown className="size-3.5 opacity-50" aria-hidden="true" />;
+  return <ChevronsUpDown className="size-3.5 text-ink-4" aria-hidden="true" />;
 }
 
 /**
@@ -136,7 +136,7 @@ export function DataTable<TData extends RowData>({
           "aria-label": caption,
           tabIndex: 0,
           className:
-            "outline-none focus-visible:ring-3 focus-visible:ring-ring/45 focus-visible:ring-inset",
+            "outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset",
         }}
       >
         <caption className="sr-only">{caption}</caption>
@@ -255,7 +255,7 @@ export function DataTable<TData extends RowData>({
                 </TableRow>
                 {renderExpanded && open ? (
                   <TableRow>
-                    <TableCell id={panelId} colSpan={columnCount} className="bg-muted/30">
+                    <TableCell id={panelId} colSpan={columnCount} className="bg-muted p-4">
                       {renderExpanded(row.original)}
                     </TableCell>
                   </TableRow>

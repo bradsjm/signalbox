@@ -1,59 +1,46 @@
-import { mergeProps } from "@base-ui/react/merge-props";
-import { useRender } from "@base-ui/react/use-render";
-import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
 
-/** Pill badge variants with minimum block sizing for WCAG text-spacing safety. */
-const badgeVariants = cva(
-  "group/badge inline-flex min-h-5.5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/45 [&>svg]:pointer-events-none [&>svg]:size-3!",
-  {
-    variants: {
-      variant: {
-        default: "bg-primary text-primary-foreground",
-        secondary: "bg-secondary text-secondary-foreground border-border",
-        destructive:
-          "bg-[color-mix(in_oklab,var(--destructive)_12%,transparent)] text-destructive border-[color-mix(in_oklab,var(--destructive)_24%,transparent)]",
-        warning:
-          "bg-[color-mix(in_oklab,var(--warning)_14%,transparent)] text-warning border-[color-mix(in_oklab,var(--warning)_26%,transparent)]",
-        success:
-          "bg-[color-mix(in_oklab,var(--success)_13%,transparent)] text-success border-[color-mix(in_oklab,var(--success)_24%,transparent)]",
-        info: "bg-[color-mix(in_oklab,var(--primary)_13%,transparent)] text-link border-[color-mix(in_oklab,var(--primary)_24%,transparent)]",
-        neutral: "bg-muted text-muted-foreground border-border",
-        gateway:
-          "bg-[color-mix(in_oklab,var(--gateway)_14%,transparent)] text-gateway border-[color-mix(in_oklab,var(--gateway)_26%,transparent)]",
-        outline: "border-border text-foreground",
-        ghost: "text-muted-foreground hover:bg-muted",
-        link: "text-link underline-offset-4 hover:underline",
-      },
-    },
-    defaultVariants: {
-      variant: "default",
-    },
-  },
-);
+/** Props of `Chip`. */
+type ChipProps = React.ComponentProps<"span"> & {
+  /** `caution` marks advice that needs care, such as the destructive annotation or a missing token. */
+  tone?: "neutral" | "caution";
+};
 
-/** Compact pill badge supporting optional Base UI `render` composition. */
-function Badge({
-  className,
-  variant = "default",
-  render,
-  ...props
-}: useRender.ComponentProps<"span"> & VariantProps<typeof badgeVariants>) {
-  return useRender({
-    defaultTagName: "span",
-    render,
-    props: mergeProps<"span">(
-      {
-        "data-slot": "badge",
-        "data-variant": variant,
-        className: cn(badgeVariants({ variant }), className),
-      } as React.ComponentProps<"span">,
-      props,
-    ),
-  });
+/**
+ * Chip: a 20px label with 6px corners and Caption text, for annotations, profile names, and short
+ * facts in rows. The neutral chip is Pressed Fill with Ink 2; the caution chip is Caution Amber.
+ */
+function Chip({ className, tone = "neutral", ...props }: ChipProps) {
+  return (
+    <span
+      data-slot="chip"
+      data-tone={tone}
+      className={cn(
+        "inline-flex min-h-5 w-fit shrink-0 items-center gap-1 rounded-xs px-[7px] text-2xs font-medium whitespace-nowrap [&>svg]:pointer-events-none [&>svg]:size-3.5",
+        tone === "caution" ? "bg-warning-soft text-warning" : "bg-pressed text-ink-2",
+        className,
+      )}
+      {...props}
+    />
+  );
 }
 
-export {
-  Badge,
-};
+/**
+ * Pill: a 22px fully round neutral label with Caption text in Ink 3, for counts beside a page
+ * title, the protocol era, and neutral labels such as "Optimal".
+ */
+function Pill({ className, ...props }: React.ComponentProps<"span">) {
+  return (
+    <span
+      data-slot="pill"
+      className={cn(
+        "inline-flex min-h-5.5 w-fit shrink-0 items-center gap-1 rounded-full bg-pressed px-2 text-2xs font-medium whitespace-nowrap text-muted-foreground tabular-nums [&>svg]:pointer-events-none [&>svg]:size-3.5",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export { Chip, Pill };

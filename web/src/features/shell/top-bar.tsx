@@ -30,7 +30,7 @@ import { ThemeMenu } from "./theme-menu";
 /** Protocol label of the gateway. */
 export const MCP_LABEL = "MCP 2026-07-28 + legacy";
 
-/** Compact endpoint URL pill with inline copy confirmation. */
+/** Endpoint chip: the MCP endpoint URL in Mono on Inset Fill, with a ghost copy button. */
 function EndpointCopy() {
   /** Settings that hold the public URL. */
   const settings = useGetSettings();
@@ -44,8 +44,8 @@ function EndpointCopy() {
   /** Shortened display URL without the protocol scheme. */
   const display = endpoint.replace(/^https?:\/\//, "");
   return (
-    <div className="hidden min-h-7.5 max-w-64 items-center gap-1 rounded-sm border border-border bg-muted/60 py-0.5 pr-1 pl-2.5 lg:inline-flex">
-      <code title={endpoint} className="truncate font-mono text-xs text-muted-foreground">
+    <div className="hidden min-h-7 max-w-64 items-center gap-1 rounded-sm bg-muted py-0.5 pr-0.5 pl-2.5 lg:inline-flex">
+      <code title={endpoint} className="truncate font-mono text-xs text-ink-2">
         {display}
       </code>
       <Button
@@ -66,7 +66,7 @@ function EndpointCopy() {
         {copied ? (
           <Check className="size-3.5 text-success" aria-hidden="true" />
         ) : (
-          <Copy className="size-3.5 text-link" aria-hidden="true" />
+          <Copy className="size-3.5" aria-hidden="true" />
         )}
       </Button>
     </div>
@@ -109,16 +109,14 @@ function RuntimeStatusPopover() {
           <button
             type="button"
             className={cn(
-              "inline-flex min-h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-3 focus-visible:ring-ring/45 outline-none",
-              failed
-                ? "border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_12%,transparent)] text-destructive"
-                : "border-border bg-muted/60 text-foreground hover:bg-muted",
+              "inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-3 focus-visible:ring-ring outline-none cursor-pointer hover:bg-muted aria-expanded:bg-muted",
+              failed ? "text-destructive" : "text-ink-2 hover:text-foreground",
             )}
           />
         }
       >
         <Icon
-          className={cn("size-3.5 shrink-0", !failed && enabled && "text-success")}
+          className={cn("size-4 shrink-0", !failed && enabled && "text-success")}
           aria-hidden="true"
         />
         <span className="sr-only">Gateway runtime: </span>
@@ -143,7 +141,7 @@ function RuntimeStatusPopover() {
           <dt className="text-muted-foreground">Protocol</dt>
           <dd className="text-right font-medium">{MCP_LABEL}</dd>
           <dt className="text-muted-foreground">Uptime</dt>
-          <dd className="text-right font-mono tabular-nums">{uptime}</dd>
+          <dd className="text-right tabular-nums">{uptime}</dd>
           {docker.data ? (
             <>
               <dt className="text-muted-foreground">Docker mode</dt>
@@ -151,7 +149,13 @@ function RuntimeStatusPopover() {
               {enabled ? (
                 <>
                   <dt className="text-muted-foreground">Engine</dt>
-                  <dd className="text-right font-mono">
+                  <dd
+                    className={
+                      docker.data.connected && docker.data.engineVersion
+                        ? "text-right font-mono"
+                        : "text-right"
+                    }
+                  >
                     {docker.data.connected
                       ? docker.data.engineVersion || "Connected"
                       : "Not connected"}
@@ -168,10 +172,10 @@ function RuntimeStatusPopover() {
 
 /** Dot color and label of each stream status. */
 const LIVE_DISPLAY: Record<LiveStatus, { label: string; dot: string }> = {
-  live: { label: "Live", dot: "bg-success" },
-  connecting: { label: "Connecting", dot: "bg-warning" },
-  reconnecting: { label: "Reconnecting", dot: "bg-warning" },
-  offline: { label: "Offline", dot: "bg-destructive" },
+  live: { label: "Live", dot: "bg-signal-green" },
+  connecting: { label: "Connecting", dot: "bg-signal-amber" },
+  reconnecting: { label: "Reconnecting", dot: "bg-signal-amber" },
+  offline: { label: "Offline", dot: "bg-signal-red" },
 };
 
 /** Text that the screen reader region announces for each status after the first connect. */
@@ -215,10 +219,11 @@ function LiveChip() {
         data-status={status}
         onClick={offline ? reconnectLive : undefined}
         className={cn(
-          "inline-flex min-h-7.5 shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-3 focus-visible:ring-ring/45 outline-none",
+          "inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:ring-3 focus-visible:ring-ring outline-none",
+          // Only the Offline chip has a fill: it is the reconnect button and needs the admin.
           offline
-            ? "cursor-pointer border-[color-mix(in_oklab,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklab,var(--destructive)_12%,transparent)] text-destructive hover:bg-[color-mix(in_oklab,var(--destructive)_18%,transparent)]"
-            : "cursor-default border-border bg-muted/60 text-foreground",
+            ? "cursor-pointer rounded-full bg-destructive-soft ps-2 pe-2.5 text-destructive"
+            : "cursor-default text-ink-2",
         )}
       >
         <span aria-hidden="true" className={cn("size-2 rounded-full", display.dot)} />
@@ -274,20 +279,20 @@ type TopBarProps = {
 };
 
 /**
- * Top utility bar, 48 px high like the sidebar brand row: navigation menu below `md`, palette
+ * Top utility bar on opaque Panel, 52 px high like the sidebar brand row: navigation menu below `md`, palette
  * search, endpoint copy, runtime popover, live chip, theme, and user menu.
  */
 export function TopBar({ onOpenCommand }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/85 px-3 backdrop-blur-md sm:gap-2.5 sm:px-4">
+    <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center gap-2 border-b border-border bg-card px-3 sm:gap-2.5 sm:px-4">
       <MobileNav />
       <button
         type="button"
         onClick={onOpenCommand}
         aria-keyshortcuts={PALETTE_KEYS}
-        className="flex min-h-8 w-full max-w-xs min-w-0 cursor-pointer items-center gap-2 rounded-sm border border-border bg-muted/65 px-2.5 text-left text-xs text-muted-foreground transition-colors hover:border-input hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45 outline-none"
+        className="flex min-h-8 w-full max-w-xs min-w-0 cursor-pointer items-center gap-2 rounded-sm bg-muted ps-2.5 pe-1.5 text-left text-sm text-muted-foreground transition-colors duration-150 hover:bg-pressed focus-visible:ring-3 focus-visible:ring-ring outline-none"
       >
-        <Search className="size-3.5 shrink-0" aria-hidden="true" />
+        <Search className="size-4 shrink-0" aria-hidden="true" />
         <span className="truncate">{PALETTE_PLACEHOLDER}</span>
         <span
           aria-hidden="true"

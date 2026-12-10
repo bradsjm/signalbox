@@ -6,7 +6,7 @@ import { type Profile, useGetSettings, useListClients, useListProfiles } from "@
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { RowActionsMenu } from "@/components/row-actions-menu";
-import { Badge } from "@/components/ui/badge";
+import { Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -88,7 +88,7 @@ export function ProfilesPage() {
             >
               {row.original.name}
             </Link>
-            {row.original.builtIn ? <Badge variant="secondary">Built-in</Badge> : null}
+            {row.original.builtIn ? <Pill>Built-in</Pill> : null}
           </div>
         ),
       },
@@ -175,9 +175,7 @@ export function ProfilesPage() {
     <div className="grid grid-cols-1 gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="sb-title">Profiles</h1>
-        <Badge variant="secondary" aria-label={`${profiles.data.length} profiles`}>
-          {profiles.data.length}
-        </Badge>
+        <Pill aria-label={`${profiles.data.length} profiles`}>{profiles.data.length}</Pill>
         <div className="ml-auto flex items-center gap-2">
           <Button
             variant="outline"

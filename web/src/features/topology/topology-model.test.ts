@@ -157,9 +157,9 @@ describe("buildTopology", () => {
     expect(at("server:s1")).toEqual({ x: 640, y: 72 });
     // The gateway sits above the first row, centered over the 240..640 gap, so no edge crosses it.
     const gateway = nodes.find((n) => n.id === "gateway");
-    expect(gateway?.position).toEqual({ x: 380, y: -48 });
-    expect(gateway?.width).toBe(120);
-    expect(gateway?.height).toBe(28);
+    expect(gateway?.position).toEqual({ x: 372, y: -56 });
+    expect(gateway?.width).toBe(136);
+    expect(gateway?.height).toBe(36);
   });
 
   it("reports the counters of the selected window and the live facts of the edge", () => {
@@ -206,10 +206,11 @@ describe("buildTopology", () => {
       edge("c-all", "s2", { calls5m: 3, calls60s: 1, errors5m: 3, errors60s: 1 }),
     ]);
     const edges = buildTopology(input({ live })).edges;
-    expect(edges.find((e) => e.id === "route:c-all|s1")?.style?.stroke).not.toBe(
-      "var(--destructive)",
+    // Active without errors in the last minute is Ink 3; with errors it is the Stop Red base.
+    expect(edges.find((e) => e.id === "route:c-all|s1")?.style?.stroke).toBe(
+      "var(--muted-foreground)",
     );
-    expect(edges.find((e) => e.id === "route:c-all|s2")?.style?.stroke).toBe("var(--destructive)");
+    expect(edges.find((e) => e.id === "route:c-all|s2")?.style?.stroke).toBe("var(--signal-red)");
   });
 
   it("draws a live edge with calls although the profile no longer allows it, and skips one without calls in the window", () => {

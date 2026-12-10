@@ -193,7 +193,7 @@ export function TopologyPanel({
               <ul className="grid gap-0.5">
                 {calls.map((call) => (
                   <li key={call.id} className="flex items-center gap-2 text-xs">
-                    <time dateTime={call.startedAt} className="font-mono">
+                    <time dateTime={call.startedAt} className="text-ink-2 tabular-nums">
                       {formatClock(call.startedAt)}
                     </time>
                     <span className="truncate font-mono">{call.name}</span>

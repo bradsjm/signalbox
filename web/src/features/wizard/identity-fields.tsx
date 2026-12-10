@@ -55,9 +55,9 @@ function IconPicker({ value, onChange }: IconPickerProps) {
                 aria-pressed={value === name}
                 title={iconName(name)}
                 className={cn(
-                  "inline-flex size-8 cursor-pointer items-center justify-center rounded-xs text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/45",
+                  "inline-flex size-8 cursor-pointer items-center justify-center rounded-xs text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring",
                   value === name &&
-                    "bg-primary/12 text-primary hover:bg-primary/12 hover:text-primary",
+                    "bg-selection-soft text-link hover:bg-selection-soft hover:text-link",
                 )}
                 onClick={() => {
                   onChange(name);

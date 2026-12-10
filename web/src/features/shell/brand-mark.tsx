@@ -6,13 +6,13 @@ type BrandMarkProps = {
   className?: string;
 };
 
-/** Decorative Signalbox mark: a gateway-violet tile with a diamond; the product name is beside it. */
+/** Decorative Signalbox mark: the 28px Primary tile with a white diamond; the product name is beside it. */
 export function BrandMark({ className }: BrandMarkProps) {
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "inline-flex size-6 shrink-0 items-center justify-center rounded-xs border border-[color-mix(in_oklab,var(--gateway)_32%,transparent)] bg-[color-mix(in_oklab,var(--gateway)_16%,var(--card))] text-gateway",
+        "inline-flex size-7 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground",
         className,
       )}
     >

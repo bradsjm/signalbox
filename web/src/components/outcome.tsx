@@ -1,5 +1,5 @@
 import { Ban, CircleCheck, CircleX } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { Stamp } from "@/components/state-pill";
 
 /** Props of `Outcome`. */
 type OutcomeProps = {
@@ -7,23 +7,20 @@ type OutcomeProps = {
   outcome: string;
 };
 
-/** Icon and text label of the outcome of a call; the label carries the meaning, the icon and color support it. */
+/**
+ * Stamp with the icon and text label of the outcome of a call: pass for `ok`, caution for `denied`,
+ * and fail for every other outcome. The label carries the meaning; the icon and color support it.
+ */
 export function Outcome({ outcome }: OutcomeProps) {
   /** Icon component of the outcome. */
   const Icon = outcome === "ok" ? CircleCheck : outcome === "denied" ? Ban : CircleX;
+  /** Text color of the stamp. */
+  const tone =
+    outcome === "ok" ? "text-success" : outcome === "denied" ? "text-warning" : "text-destructive";
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1",
-        outcome === "ok"
-          ? "text-success"
-          : outcome === "denied"
-            ? "text-warning"
-            : "text-destructive",
-      )}
-    >
-      <Icon className="size-3.5" aria-hidden="true" />
+    <Stamp className={tone}>
+      <Icon aria-hidden="true" />
       {outcome.replaceAll("_", " ")}
-    </span>
+    </Stamp>
   );
 }

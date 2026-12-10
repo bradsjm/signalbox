@@ -31,7 +31,7 @@ function DialogOverlay({
   );
 }
 
-/** Centered modal surface with subtle top specular hairline and optional close button. */
+/** Centered modal surface with 16px corners, the popover shadow, and an optional close button. */
 function DialogContent({
   className,
   children,
@@ -46,7 +46,7 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "sb-pop-motion fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 max-h-[calc(100svh-2rem)] gap-5 overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-6 text-sm text-popover-foreground shadow-modal outline-none sm:max-w-md",
+          "sb-pop-motion fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 max-h-[calc(100svh-2rem)] gap-5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-6 text-sm text-popover-foreground shadow-pop outline-none sm:max-w-md",
           className,
         )}
         {...props}
@@ -104,7 +104,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-base leading-snug font-semibold tracking-[-0.015em]", className)}
+      className={cn("sb-heading", className)}
       {...props}
     />
   );

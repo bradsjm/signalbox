@@ -18,7 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
+import { Chip } from "@/components/ui/badge";
 import { returnFocusOf } from "@/lib/return-focus";
 import { TokenDialog } from "./token-dialog";
 import { ANONYMOUS_CLIENT_ID } from "./visible-clients";
@@ -26,9 +26,9 @@ import { ANONYMOUS_CLIENT_ID } from "./visible-clients";
 /** Client action that needs a confirmation. */
 export type ClientAction = "rotate" | "delete";
 
-/** Amber "No token" badge: a client without a token cannot connect until the admin creates one. */
+/** Caution "No token" chip: a client without a token cannot connect until the admin creates one. */
 export function NoTokenBadge() {
-  return <Badge variant="warning">No token</Badge>;
+  return <Chip tone="caution">No token</Chip>;
 }
 
 /** True when a client has no token: the anonymous client never has one, so it does not count. */
