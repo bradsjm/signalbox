@@ -172,7 +172,7 @@ export function TryForm(props: TryFormProps) {
               data-testid="try-run"
               busy={runner.running}
               disabled={blocked !== undefined}
-              aria-describedby={blocked ? `${idPrefix}-reason` : undefined}
+              aria-describedby={blocked ? `${idPrefix}:reason` : undefined}
               aria-keyshortcuts={APPLE_PLATFORM ? "Meta+Enter" : "Control+Enter"}
             >
               {props.runLabel ?? "Run"}
@@ -204,7 +204,7 @@ export function TryForm(props: TryFormProps) {
             </div>
           </div>
           {blocked ? (
-            <p id={`${idPrefix}-reason`} className="text-xs text-muted-foreground">
+            <p id={`${idPrefix}:reason`} className="text-xs text-muted-foreground">
               {blocked}
             </p>
           ) : null}

@@ -83,11 +83,7 @@ export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolS
     /** Answers including this one. */
     const next = { ...answers, [id]: { action, content } };
     setAnswers(next);
-    /** Input requests of the current result. */
-    const pending = Object.keys(
-      (response?.result?.inputRequests as Record<string, unknown> | undefined) ?? {},
-    );
-    if (request && pending.every((key) => key in next)) {
+    if (request && inputRequests.every(([key]) => key in next)) {
       setAnswers({});
       void runner.run({
         name: tool.name,
