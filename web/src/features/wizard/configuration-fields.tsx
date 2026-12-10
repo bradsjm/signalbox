@@ -61,17 +61,57 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
       setAdvancedOpen(true);
     }
   }, [runtimeError]);
-  /** Arguments editor of a container or a package. */
-  const argsField = (name: "spec.container.args" | "spec.package.args") => (
+  /** Token list editor of the command override or the arguments. */
+  const tokenField = (
+    name: "spec.container.command" | "spec.container.args" | "spec.package.args",
+    label = "Arguments",
+    itemLabel = "Argument",
+    hint?: string,
+  ) => (
     <form.Field name={name}>
       {(field) => (
         <TokenListEditor
-          label="Arguments"
-          itemLabel="Argument"
+          label={label}
+          itemLabel={itemLabel}
+          hint={hint}
           error={errors[name]}
           value={field.state.value}
           onChange={field.handleChange}
         />
+      )}
+    </form.Field>
+  );
+  /**
+   * Secret picker of the bearer token or of the OAuth client secret; an optional secret has a
+   * Clear button. A `spec.remote.auth` error of the API shows under it.
+   */
+  const secretField = (
+    name: "spec.remote.auth.secretId" | "spec.remote.auth.clientSecretId",
+    label: string,
+    optional: boolean,
+  ) => (
+    <form.Field name={name}>
+      {(field) => (
+        <ControlField
+          field={field}
+          id={name === "spec.remote.auth.secretId" ? BEARER_SECRET_ID : undefined}
+          label={label}
+          optional={optional}
+          error={errors[name] ?? errors["spec.remote.auth"]}
+        >
+          {(control) => (
+            <SecretSelect
+              label={label.toLowerCase()}
+              id={control.id}
+              invalid={control["aria-invalid"]}
+              describedBy={control["aria-describedby"]}
+              required={!optional}
+              value={field.state.value}
+              onChange={field.handleChange}
+              onClear={optional ? () => field.handleChange("") : undefined}
+            />
+          )}
+        </ControlField>
       )}
     </form.Field>
   );
@@ -89,19 +129,13 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                 label="Image"
                 hint="Image reference, for example ghcr.io/acme/server:1.2."
               />
-              <form.Field name="spec.container.command">
-                {(field) => (
-                  <TokenListEditor
-                    label="Command override"
-                    itemLabel="Command token"
-                    hint="Leave empty to use the entrypoint of the image."
-                    error={errors[field.name]}
-                    value={field.state.value}
-                    onChange={field.handleChange}
-                  />
-                )}
-              </form.Field>
-              {argsField("spec.container.args")}
+              {tokenField(
+                "spec.container.command",
+                "Command override",
+                "Command token",
+                "Leave empty to use the entrypoint of the image.",
+              )}
+              {tokenField("spec.container.args")}
               {spec.kind === "container-http" ? (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <form.Field
@@ -167,7 +201,7 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                 hint="Default latest."
                 optional
               />
-              {argsField("spec.package.args")}
+              {tokenField("spec.package.args")}
             </>
           ) : null}
           {spec.kind === "remote" ? (
@@ -260,54 +294,12 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                     optional
                     autoComplete="off"
                   />
-                  <form.Field name="spec.remote.auth.clientSecretId">
-                    {(field) => (
-                      <ControlField
-                        field={field}
-                        label="Client secret"
-                        optional
-                        error={errors[field.name]}
-                      >
-                        {(control) => (
-                          <SecretSelect
-                            label="client secret"
-                            id={control.id}
-                            invalid={control["aria-invalid"]}
-                            describedBy={control["aria-describedby"]}
-                            value={field.state.value}
-                            onChange={field.handleChange}
-                            onClear={() => field.handleChange("")}
-                          />
-                        )}
-                      </ControlField>
-                    )}
-                  </form.Field>
+                  {secretField("spec.remote.auth.clientSecretId", "Client secret", true)}
                 </fieldset>
               ) : null}
-              {spec.remote.auth.type === "bearer" ? (
-                <form.Field name="spec.remote.auth.secretId">
-                  {(field) => (
-                    <ControlField
-                      field={field}
-                      id={BEARER_SECRET_ID}
-                      label="Bearer token secret"
-                      error={errors[field.name] ?? errors["spec.remote.auth"]}
-                    >
-                      {(control) => (
-                        <SecretSelect
-                          label="bearer token"
-                          id={control.id}
-                          invalid={control["aria-invalid"]}
-                          describedBy={control["aria-describedby"]}
-                          required
-                          value={field.state.value}
-                          onChange={field.handleChange}
-                        />
-                      )}
-                    </ControlField>
-                  )}
-                </form.Field>
-              ) : null}
+              {spec.remote.auth.type === "bearer"
+                ? secretField("spec.remote.auth.secretId", "Bearer token secret", false)
+                : null}
               <form.Field name="spec.remote.headers">
                 {(field) => (
                   <VarEditor
