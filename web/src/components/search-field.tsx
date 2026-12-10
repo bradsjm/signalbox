@@ -39,7 +39,8 @@ export function SearchField({ label, value, onChange, className }: SearchFieldPr
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
   return (
-    <search className={className}>
+    // The landmark takes the label too, so two search fields on one screen stay distinct.
+    <search aria-label={label} className={className}>
       <Input
         ref={field}
         type="search"
