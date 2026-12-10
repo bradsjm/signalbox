@@ -1863,6 +1863,7 @@ export const GetSettingsResponse = zod.object({
   "clientAuthMode": zod.enum(['token', 'none']),
   "defaultCallTimeoutMs": zod.int().min(getSettingsResponseDefaultCallTimeoutMsMin).max(getSettingsResponseDefaultCallTimeoutMsMax),
   "extraAllowedHosts": zod.array(zod.string()).nullable(),
+  "metricsEnabled": zod.boolean(),
   "payloadCapture": zod.boolean(),
   "publicURL": zod.string(),
   "toolSeparator": zod.enum(['__', '-'])
@@ -1882,6 +1883,7 @@ export const UpdateSettingsBody = zod.object({
   "clientAuthMode": zod.enum(['token', 'none']).optional(),
   "defaultCallTimeoutMs": zod.int().min(updateSettingsBodyDefaultCallTimeoutMsMin).max(updateSettingsBodyDefaultCallTimeoutMsMax).optional(),
   "extraAllowedHosts": zod.array(zod.string()).optional(),
+  "metricsEnabled": zod.boolean().optional(),
   "payloadCapture": zod.boolean().optional(),
   "publicURL": zod.url().regex(updateSettingsBodyPublicURLRegExp).optional(),
   "toolSeparator": zod.enum(['__', '-']).optional()
@@ -1896,6 +1898,7 @@ export const UpdateSettingsResponse = zod.object({
   "clientAuthMode": zod.enum(['token', 'none']),
   "defaultCallTimeoutMs": zod.int().min(updateSettingsResponseDefaultCallTimeoutMsMin).max(updateSettingsResponseDefaultCallTimeoutMsMax),
   "extraAllowedHosts": zod.array(zod.string()).nullable(),
+  "metricsEnabled": zod.boolean(),
   "payloadCapture": zod.boolean(),
   "publicURL": zod.string(),
   "toolSeparator": zod.enum(['__', '-'])

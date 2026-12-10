@@ -1120,6 +1120,7 @@ export function typicalInstall(now: number): MockSeed {
       publicURL: "http://localhost:8080",
       extraAllowedHosts: [],
       payloadCapture: false,
+      metricsEnabled: false,
       defaultCallTimeoutMs: 60_000,
     },
     docker: {

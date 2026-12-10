@@ -22,6 +22,8 @@ const (
 	SettingPublicURL = "public_url"
 	// SettingPayloadCapture holds "true" when call payload capture is on.
 	SettingPayloadCapture = "payload_capture"
+	// SettingMetricsEnabled holds "true" when the /metrics endpoint is on.
+	SettingMetricsEnabled = "metrics_enabled"
 )
 
 // ErrAdminExists reports that first-run setup already created an admin user.

@@ -407,7 +407,7 @@ func TestSettings_SeparatorChangeRenamesTools(t *testing.T) {
 		t.Fatalf("invalid separator = %d %s, want 422 at body.toolSeparator", r.status, r.body)
 	}
 	if r := e.do(http.MethodPatch, "/api/v1/settings", map[string]any{
-		"toolSeparator": "-", "payloadCapture": true, "extraAllowedHosts": []string{"box.lan"},
+		"toolSeparator": "-", "payloadCapture": true, "metricsEnabled": true, "extraAllowedHosts": []string{"box.lan"},
 	}, cookie); r.status != http.StatusOK {
 		t.Fatalf("patch settings = %d: %s", r.status, r.body)
 	}
@@ -416,10 +416,11 @@ func TestSettings_SeparatorChangeRenamesTools(t *testing.T) {
 		ToolSeparator     string   `json:"toolSeparator"`
 		ClientAuthMode    string   `json:"clientAuthMode"`
 		PayloadCapture    bool     `json:"payloadCapture"`
+		MetricsEnabled    bool     `json:"metricsEnabled"`
 		ExtraAllowedHosts []string `json:"extraAllowedHosts"`
 	}
 	e.do(http.MethodGet, "/api/v1/settings", nil, cookie).decode(t, &st)
-	if st.ToolSeparator != "-" || st.ClientAuthMode != "token" || !st.PayloadCapture || !reflect.DeepEqual(st.ExtraAllowedHosts, []string{"box.lan"}) {
+	if st.ToolSeparator != "-" || st.ClientAuthMode != "token" || !st.PayloadCapture || !st.MetricsEnabled || !reflect.DeepEqual(st.ExtraAllowedHosts, []string{"box.lan"}) {
 		t.Fatalf("settings = %+v, want separator - token auth capture on box.lan", st)
 	}
 	cs, err := e.dial(token, false)

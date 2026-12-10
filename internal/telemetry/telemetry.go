@@ -107,9 +107,12 @@ func WithTickers(t Tickers) Option {
 
 // Service is the recorder, live state, and retention job.
 type Service struct {
-	// live is the in-memory live state; its methods ServerState,
-	// Snapshot, and Subscribe are promoted to Service.
+	// live is the in-memory live state; its method Snapshot and Subscribe
+	// are promoted to Service. ServerState and InFlight wrap it, so the
+	// metrics see them too.
 	*live
+	// metrics keeps the Prometheus counters of section 5.6.5.
+	metrics *metrics
 	// store owns the database pools.
 	store *store.Store
 	// queue carries calls from Record to the flush loop.
@@ -145,6 +148,7 @@ func New(st *store.Store, opts ...Option) *Service {
 	// s holds the new service with the wall clock.
 	s := &Service{
 		live:     newLive(time.Now),
+		metrics:  newMetrics(),
 		store:    st,
 		queue:    make(chan Call, queueCapacity),
 		closing:  make(chan struct{}),
@@ -170,6 +174,7 @@ func (s *Service) Record(c Call) {
 	c.payload = payloadText(c.Arguments, c.Result)
 	c.Arguments, c.Result = nil, nil
 	s.live.recordCall(c)
+	s.metrics.observeCall(c)
 	select {
 	case s.queue <- c:
 	default:

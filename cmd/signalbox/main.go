@@ -226,6 +226,22 @@ func runServe() error {
 			return g.OpenSessions()
 		}
 		return nil
+	}), telemetry.WithNames(func(ctx context.Context) (map[string]string, map[string]string) {
+		// servers and clients map IDs to slugs and names; a failed lookup leaves the IDs as labels.
+		servers, clients := map[string]string{}, map[string]string{}
+		if rows, listErr := st.ListServers(ctx); listErr == nil {
+			// row holds one server row.
+			for _, row := range rows {
+				servers[row.ID] = row.Slug
+			}
+		}
+		if rows, listErr := st.ListClients(ctx); listErr == nil {
+			// row holds one client row.
+			for _, row := range rows {
+				clients[row.ID] = row.Name
+			}
+		}
+		return servers, clients
 	}))
 	// A failed load leaves every client unknown until its next request.
 	if loadErr := tel.Load(ctx); loadErr != nil {
@@ -424,6 +440,7 @@ func runServe() error {
 		httpserver.Deps{
 			Mount: func(mux *http.ServeMux) {
 				mux.Handle("/mcp", gw.Handler())
+				mux.Handle("GET /metrics", tel.MetricsHandler())
 				api.Mount(mux, api.Deps{
 					Store: st, Policy: policyCache, Gateway: gw, Upstream: upstreamMgr,
 					PublicURL: cfg.publicURL, Version: version, StartedAt: startedAt, OnSetup: func() { setupDone.Store(true) },

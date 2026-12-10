@@ -776,6 +776,7 @@ export interface Settings {
   defaultCallTimeoutMs: number;
   /** @nullable */
   extraAllowedHosts: string[] | null;
+  metricsEnabled: boolean;
   payloadCapture: boolean;
   publicURL: string;
   toolSeparator: SettingsToolSeparator;
@@ -805,6 +806,7 @@ export interface SettingsPatch {
      */
   defaultCallTimeoutMs?: number;
   extraAllowedHosts?: string[];
+  metricsEnabled?: boolean;
   payloadCapture?: boolean;
   /** @pattern ^https?:// */
   publicURL?: string;

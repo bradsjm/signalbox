@@ -2037,6 +2037,9 @@
               "null"
             ]
           },
+          "metricsEnabled": {
+            "type": "boolean"
+          },
           "payloadCapture": {
             "type": "boolean"
           },
@@ -2057,6 +2060,7 @@
           "publicURL",
           "extraAllowedHosts",
           "payloadCapture",
+          "metricsEnabled",
           "defaultCallTimeoutMs"
         ],
         "type": "object"
@@ -2082,6 +2086,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "metricsEnabled": {
+            "type": "boolean"
           },
           "payloadCapture": {
             "type": "boolean"

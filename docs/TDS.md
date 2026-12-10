@@ -268,7 +268,7 @@ flowchart TB
 
 | Component | Responsibility |
 | --- | --- |
-| HTTP server | One port. Routes `/mcp`, `/api/v1/*`, `/api/v1/live`, `/healthz`, `/readyz`, and the static UI. Hashed UI assets are cached for one year; text files (JavaScript, CSS, HTML, SVG) are sent gzip-compressed when the client accepts gzip. M2 adds `/metrics`. |
+| HTTP server | One port. Routes `/mcp`, `/api/v1/*`, `/api/v1/live`, `/healthz`, `/readyz`, `/metrics` (404 while the metrics setting is off), and the static UI. Hashed UI assets are cached for one year; text files (JavaScript, CSS, HTML, SVG) are sent gzip-compressed when the client accepts gzip. |
 | Era router | Sends each `/mcp` request to the modern handler or the legacy handler (section 5.2.1). |
 | Modern handler | go-sdk `StreamableHTTPHandler` with `Stateless: true`. Serves `2026-07-28`. Each request gets a temporary session. |
 | Legacy handler | go-sdk `StreamableHTTPHandler` with `Stateless: false`. Serves `2025-11-25` and earlier with `initialize` sessions. |
@@ -277,7 +277,7 @@ flowchart TB
 | Policy | Authenticates client tokens. Evaluates profiles and tool settings. |
 | Upstream manager | One connection per enabled server. Runs the state machine, health checks, and list refresh. |
 | Container runtime | Builds container specs, manages images, networks, and volumes, provides the attach transport, and reconciles orphans. |
-| Telemetry | In-process event bus, live state, and call recorder. M2 adds Prometheus metrics. |
+| Telemetry | In-process event bus, live state, and call recorder. Prometheus metrics (5.6.5). |
 | Admin API | REST endpoints with Huma (OpenAPI 3.1 from Go types). SSE stream for live state. |
 | Store | SQLite through `database/sql`, the pure-Go `modernc.org/sqlite` driver, and sqlc queries. Encrypted secret storage. |
 
@@ -686,8 +686,8 @@ SSE protocol (`GET /api/v1/live`):
 
 #### 5.6.5 Metrics and tracing
 
-- M2: `/metrics` returns Prometheus text when the metrics setting is on. An optional bearer token protects it.
-- Metrics: `signalbox_calls_total{client,server,outcome}`, `signalbox_call_duration_seconds{server}` (histogram), `signalbox_upstream_state{server,state}`, `signalbox_inflight_calls`. Tool names are not labels, to keep cardinality bounded. The UI has per-tool data.
+- `GET /metrics` returns Prometheus text when the `metricsEnabled` setting is on, and 404 when it is off (the default). The endpoint has no authentication, and the Host allow list applies like for every route except `/healthz` and `/readyz`. The registry holds only the Signalbox collector, with no Go runtime or process metrics. Counters live in memory and reset at restart.
+- Metrics: `signalbox_calls_total{client,server,outcome}`, `signalbox_call_duration_seconds{server}` (histogram), `signalbox_upstream_state{server,state}`, `signalbox_inflight_calls`. Label values are the server slug and the client name, read at scrape time; the built-in Signalbox tools use the server `signalbox`, and an unknown ID is used as its own label. Denied and unknown calls count with an empty `server`. The histogram uses the default Prometheus buckets and counts only calls with a server. `signalbox_upstream_state` is 1 for the current state of a server and 0 for each other state. Tool names are not labels, to keep cardinality bounded. The UI has per-tool data.
 - Tracing: the gateway passes `traceparent`, `tracestate`, and `baggage` `_meta` keys to upstreams unchanged. It does not export spans in M1.
 
 ### 5.7 Persistence
@@ -1118,7 +1118,7 @@ A test failure shows the failed step, the reason, and the last stderr lines, wit
 | Security | Admin password, client auth mode (`token` or `none`) |
 | Docker | Mode, engine version, and status (read-only), "Remove orphaned containers", "Registry credentials" (registry, user name, password secret) |
 | Secrets | Name, used by, updated time. Create, update value, rename, delete. |
-| Data | Payload capture (with the hint "Stores tool arguments and results in the database."). Backup note: copy the `/data` volume, and keep `SIGNALBOX_MASTER_KEY` separate. |
+| Data | Payload capture (with the hint "Stores tool arguments and results in the database."), Prometheus metrics switch (the `metricsEnabled` setting; the endpoint URL shows when on; no UI in this step). Backup note: copy the `/data` volume, and keep `SIGNALBOX_MASTER_KEY` separate. |
 | About | Version, build, SDK versions, license notices |
 
 Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min, 20 sessions for each client, list `ttlMs` 60 000, stdio line limit 16 MiB, retention (calls 14 d, events 90 d), runner images (pinned by digest in the build). Configuration export and import is M2.
@@ -1538,7 +1538,7 @@ M1 build order. Each slice ends in a working, tested state.
 - Configuration export and import (JSON, with a diff preview and prompts for missing secret values).
 - Completions (`completion/complete`) routing.
 - `⌘K` command palette (`cmdk`).
-- Prometheus `/metrics` endpoint (mcpx parity).
+- (done, backend) Prometheus `/metrics` endpoint (mcpx parity): `GET /metrics` behind the `metricsEnabled` setting. The Settings switch is open.
 - (done, backend) Payload capture storage: a payload column on `call_records` written when `payloadCapture` is on. The arguments and result view in the call details drawer is open.
 - (done, backend) Client source IP and protocol version: recorded in the `clients` table and the live state. The client Overview tab shows them in a later UI step.
 
