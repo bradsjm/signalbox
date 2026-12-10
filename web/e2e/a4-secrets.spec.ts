@@ -13,7 +13,7 @@ test("a created secret value appears in no API response and no screen", async ({
   await login(page);
 
   await page.goto("/settings?section=secrets");
-  const bodies = recordApiBodies(page);
+  const bodies = await recordApiBodies(page);
   await page.getByRole("button", { name: "New secret" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill(SECRET_NAME);

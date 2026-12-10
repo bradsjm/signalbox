@@ -1,6 +1,6 @@
 // Fixture data shared by the end-to-end specs. The specs run in one order against one
 // gateway (see playwright.config.ts), so later specs reuse what earlier specs created.
-import { expect, type Locator, type Page, type Response } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
 
 /** Admin password that the setup spec sets and every later spec logs in with. */
 export const ADMIN_PASSWORD = "e2e-admin-password-1";
@@ -22,27 +22,31 @@ export const PYPI_PACKAGE = { name: "mcp-server-time", version: "2026.12.5" };
 
 /**
  * Records the body of every non-streaming `/api/` response that the page receives from now on.
- * The returned function stops the recording, then waits for all bodies and returns them; a body
- * that cannot be read fails the caller, so an unread response never counts as free of a secret.
- * Start the recording after a navigation, so no response of the previous document is read.
+ * The returned function stops the recording and returns the bodies. Each request goes through a
+ * route that fetches the response itself, so every body is read in full before the page gets it;
+ * reading bodies from the browser's response buffer later can fail, because the browser may drop
+ * them. A failed fetch fails the request and the caller, so an unread response never counts as
+ * free of a secret. SSE requests (`Accept: text/event-stream`) pass through unread, because their
+ * bodies never end while the page is open.
  */
-export function recordApiBodies(page: Page): () => Promise<string[]> {
-  /** Pending body reads, one per recorded response. */
-  const bodies: Promise<string>[] = [];
-  /** Response listener that starts one body read per API response. */
-  const onResponse = (response: Response) => {
-    /** Path of the response URL. */
-    const path = new URL(response.url()).pathname;
-    /** True for an SSE response, whose body never ends while the page is open. */
-    const stream = response.headers()["content-type"]?.includes("text/event-stream");
-    if (path.startsWith("/api/") && !stream) {
-      bodies.push(response.text());
+export async function recordApiBodies(page: Page): Promise<() => Promise<string[]>> {
+  /** Bodies of the recorded responses, in arrival order. */
+  const bodies: string[] = [];
+  /** Route handler that fetches one API response, keeps its body, and fulfills the request. */
+  const handler = async (route: Route) => {
+    if (route.request().headers().accept?.includes("text/event-stream")) {
+      await route.fallback();
+      return;
     }
+    /** Response of the gateway for the request. */
+    const response = await route.fetch();
+    bodies.push(await response.text());
+    await route.fulfill({ response });
   };
-  page.on("response", onResponse);
-  return () => {
-    page.off("response", onResponse);
-    return Promise.all(bodies);
+  await page.route("**/api/**", handler);
+  return async () => {
+    await page.unroute("**/api/**", handler);
+    return bodies;
   };
 }
 
