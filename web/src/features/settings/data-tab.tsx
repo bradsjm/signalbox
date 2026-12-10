@@ -159,9 +159,7 @@ function DataForm({ settings }: SettingsFormProps) {
 export function DataTab() {
   return (
     <div className="grid gap-8">
-      <SettingsGate skeletonClassName="h-32">
-        {(settings) => <DataForm settings={settings} />}
-      </SettingsGate>
+      <SettingsGate skeletonClassName="h-32" form={DataForm} />
       <ConfigSection />
     </div>
   );

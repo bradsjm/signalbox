@@ -1,6 +1,6 @@
 import type { AnyFormApi } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import type { ComponentType } from "react";
 import { toast } from "sonner";
 import {
   getGetSettingsQueryKey,
@@ -24,16 +24,16 @@ export type SettingsFormProps = {
 type SettingsGateProps = {
   /** Height class of the skeleton that shows while the settings load, for example "h-32". */
   skeletonClassName: string;
-  /** Renders the content with the loaded settings. */
-  children: (settings: Settings) => ReactNode;
+  /** Settings form that renders with the loaded settings. */
+  form: ComponentType<SettingsFormProps>;
 };
 
 /** Loads the settings for a settings form: a skeleton while they load, the load error on failure. */
-export function SettingsGate({ skeletonClassName, children }: SettingsGateProps) {
+export function SettingsGate({ skeletonClassName, form: Form }: SettingsGateProps) {
   /** Current settings. */
   const settings = useGetSettings();
   if (settings.data) {
-    return children(settings.data);
+    return <Form settings={settings.data} />;
   }
   return settings.isError ? (
     <LoadError queries={[settings]} className="max-w-2xl" />

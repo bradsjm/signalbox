@@ -181,9 +181,7 @@ function PasswordForm() {
 export function SecurityTab() {
   return (
     <div className="grid gap-8">
-      <SettingsGate skeletonClassName="h-32">
-        {(settings) => <AuthModeForm settings={settings} />}
-      </SettingsGate>
+      <SettingsGate skeletonClassName="h-32" form={AuthModeForm} />
       <PasswordForm />
     </div>
   );

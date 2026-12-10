@@ -228,9 +228,5 @@ function GeneralForm({ settings }: SettingsFormProps) {
 
 /** General tab: the general settings form once the settings load. */
 export function GeneralTab() {
-  return (
-    <SettingsGate skeletonClassName="h-96">
-      {(settings) => <GeneralForm settings={settings} />}
-    </SettingsGate>
-  );
+  return <SettingsGate skeletonClassName="h-96" form={GeneralForm} />;
 }
