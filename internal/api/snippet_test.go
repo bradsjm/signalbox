@@ -79,15 +79,16 @@ func TestParseSnippet(t *testing.T) {
 		},
 		{
 			name: "docker run with home, variable, and relative mount sources and an unknown value option",
-			text: "docker run --gpus all -v ~/data:/data -v $HOME/x:/x:ro -v ./rel:/r img",
+			text: "docker run --gpus all -v ~/data:/data -v $HOME/x:/x:ro -v ./rel:/r -v /srv/$P:/p img",
 			kind: "container-stdio", slug: "img", displayName: "img",
 			spec: `{"kind":"container-stdio","container":{"image":"img","args":[]},"env":[],` +
-				rt("network", `[{"type":"bind","source":"~/data","target":"/data","readOnly":false},{"type":"bind","source":"${HOME}/x","target":"/x","readOnly":true},{"type":"bind","source":"./rel","target":"/r","readOnly":false}]`) + `}`,
+				rt("network", `[{"type":"bind","source":"~/data","target":"/data","readOnly":false},{"type":"bind","source":"${HOME}/x","target":"/x","readOnly":true},{"type":"bind","source":"./rel","target":"/r","readOnly":false},{"type":"bind","source":"/srv/${P}","target":"/p","readOnly":false}]`) + `}`,
 			warnings: []string{
 				`Ignored option "--gpus".`,
 				`The mount source "~/data" is not an absolute path. Enter the full host path.`,
 				`The mount source "${HOME}/x" is not an absolute path. Enter the full host path.`,
 				`The mount source "./rel" is not an absolute path. Enter the full host path.`,
+				`The value "/srv/${P}" holds a variable that Signalbox does not expand.`,
 			},
 		},
 		{

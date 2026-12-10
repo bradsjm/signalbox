@@ -454,6 +454,8 @@ func (b *snippetBuilder) dockerMount(option string) {
 		// Docker needs an absolute host path; ~, $HOME, and relative paths do not work.
 		if !strings.HasPrefix(parts[0], "/") {
 			b.warnf("The mount source %q is not an absolute path. Enter the full host path.", parts[0])
+		} else {
+			mount.Source = b.plain(parts[0])
 		}
 	}
 	if len(parts) == 3 {
