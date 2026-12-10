@@ -291,7 +291,8 @@ export function fieldsOf(
 
 /**
  * Returns the form value of one field from an argument value; undefined gives an empty field. A
- * value of the wrong type stays visible as text, so the next build reports it.
+ * text field shows a value of another type as its text; a pick list ignores a value that is not
+ * one of its options.
  */
 function formValue(field: FieldModel, value: unknown): FormValue {
   switch (field.kind) {
