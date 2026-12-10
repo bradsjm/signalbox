@@ -148,7 +148,6 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
               name="name"
               validators={{
                 onChange: ({ value }) => nameError(value, false),
-                onSubmit: ({ value }) => nameError(value, false),
               }}
             >
               {(field) => (
@@ -193,7 +192,6 @@ export function PresetSheet({ server, tool, preset, separator, onClose }: Preset
               name="description"
               validators={{
                 onChange: zodCheck(CreateToolPresetBody.shape.description),
-                onSubmit: zodCheck(CreateToolPresetBody.shape.description),
               }}
             >
               {(field) => (

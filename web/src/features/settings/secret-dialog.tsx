@@ -81,10 +81,7 @@ export function SecretDialog({
         </DialogHeader>
         <form noValidate className="grid gap-4" onSubmit={(event) => submitForm(event, form)}>
           {nameSchema ? (
-            <form.Field
-              name="name"
-              validators={{ onChange: zodCheck(nameSchema), onSubmit: zodCheck(nameSchema) }}
-            >
+            <form.Field name="name" validators={{ onChange: zodCheck(nameSchema) }}>
               {(field) => (
                 <FieldShell
                   id="secret-name"
@@ -113,10 +110,7 @@ export function SecretDialog({
             </form.Field>
           ) : null}
           {valueSchema ? (
-            <form.Field
-              name="value"
-              validators={{ onChange: zodCheck(valueSchema), onSubmit: zodCheck(valueSchema) }}
-            >
+            <form.Field name="value" validators={{ onChange: zodCheck(valueSchema) }}>
               {(field) => (
                 <FieldShell
                   id="secret-value"

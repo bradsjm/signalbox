@@ -131,7 +131,6 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
               name="alias"
               validators={{
                 onChange: ({ value }) => nameError(value, true),
-                onSubmit: ({ value }) => nameError(value, true),
               }}
             >
               {(field) => (
@@ -190,7 +189,6 @@ export function ToolSettingsSheet({ server, tool, separator, onClose }: ToolSett
                         name="description"
                         validators={{
                           onChange: zodCheck(UpdateToolSettingsBody.shape.description),
-                          onSubmit: zodCheck(UpdateToolSettingsBody.shape.description),
                         }}
                       >
                         {(field) => (

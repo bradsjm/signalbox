@@ -27,15 +27,9 @@ type FieldShellProps = {
 
 /** Turns the error values of a TanStack Form field into one message, or undefined without errors. */
 export function errorText(errors: unknown[]): string | undefined {
-  /** First error value of the field. */
+  /** First error value of the field; every validator in the app returns a string. */
   const first = errors[0];
-  if (typeof first === "string") {
-    return first;
-  }
-  if (typeof first === "object" && first !== null && "message" in first) {
-    return String((first as { message: unknown }).message);
-  }
-  return undefined;
+  return typeof first === "string" ? first : undefined;
 }
 
 /** Labeled form field: the Label strong label above the control, then the hint, then the error text. */

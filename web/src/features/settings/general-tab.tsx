@@ -122,7 +122,6 @@ function GeneralForm({ settings }: SettingsFormProps) {
             name="publicURL"
             validators={{
               onChange: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
-              onSubmit: zodCheck(UpdateSettingsBody.shape.publicURL, URL_MESSAGE),
             }}
           >
             {(field) => (
@@ -207,10 +206,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
             )}
           </form.Field>
         </InsetBlock>
-        <form.Field
-          name="timeoutSeconds"
-          validators={{ onChange: checkSeconds, onSubmit: checkSeconds }}
-        >
+        <form.Field name="timeoutSeconds" validators={{ onChange: checkSeconds }}>
           {(field) => (
             <InsetField
               id="general-timeout"

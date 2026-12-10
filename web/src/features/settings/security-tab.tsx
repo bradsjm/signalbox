@@ -118,7 +118,6 @@ function PasswordForm() {
             name="currentPassword"
             validators={{
               onChange: zodCheck(ChangePasswordBody.shape.currentPassword),
-              onSubmit: zodCheck(ChangePasswordBody.shape.currentPassword),
             }}
           >
             {(field) => (
@@ -152,7 +151,6 @@ function PasswordForm() {
             name="newPassword"
             validators={{
               onChange: zodCheck(ChangePasswordBody.shape.newPassword),
-              onSubmit: zodCheck(ChangePasswordBody.shape.newPassword),
             }}
           >
             {(field) => (
@@ -188,10 +186,6 @@ function PasswordForm() {
             validators={{
               onChangeListenTo: ["newPassword"],
               onChange: ({ value, fieldApi }) =>
-                value === fieldApi.form.getFieldValue("newPassword")
-                  ? undefined
-                  : "Passwords do not match.",
-              onSubmit: ({ value, fieldApi }) =>
                 value === fieldApi.form.getFieldValue("newPassword")
                   ? undefined
                   : "Passwords do not match.",

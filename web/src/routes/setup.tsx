@@ -66,7 +66,6 @@ function SetupPage() {
           name="password"
           validators={{
             onChange: zodCheck(SetupBody.shape.password),
-            onSubmit: zodCheck(SetupBody.shape.password),
           }}
         >
           {(field) => (
@@ -103,10 +102,6 @@ function SetupPage() {
               value === fieldApi.form.getFieldValue("password")
                 ? undefined
                 : "Passwords do not match.",
-            onSubmit: ({ value, fieldApi }) =>
-              value === fieldApi.form.getFieldValue("password")
-                ? undefined
-                : "Passwords do not match.",
           }}
         >
           {(field) => (
@@ -132,7 +127,6 @@ function SetupPage() {
           name="publicURL"
           validators={{
             onChange: zodCheck(SetupBody.shape.publicURL, URL_MESSAGE),
-            onSubmit: zodCheck(SetupBody.shape.publicURL, URL_MESSAGE),
           }}
         >
           {(field) => (

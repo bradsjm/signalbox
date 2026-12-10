@@ -84,10 +84,7 @@ export function RegistryDialog({
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <form noValidate className="grid gap-4" onSubmit={(event) => submitForm(event, form)}>
-          <form.Field
-            name="registry"
-            validators={{ onChange: checkRegistry, onSubmit: checkRegistry }}
-          >
+          <form.Field name="registry" validators={{ onChange: checkRegistry }}>
             {(field) => (
               <FieldShell
                 id="registry-host"
@@ -116,10 +113,7 @@ export function RegistryDialog({
               </FieldShell>
             )}
           </form.Field>
-          <form.Field
-            name="username"
-            validators={{ onChange: checkUsername, onSubmit: checkUsername }}
-          >
+          <form.Field name="username" validators={{ onChange: checkUsername }}>
             {(field) => (
               <FieldShell
                 id="registry-username"
@@ -147,7 +141,7 @@ export function RegistryDialog({
               </FieldShell>
             )}
           </form.Field>
-          <form.Field name="secretId" validators={{ onChange: checkSecret, onSubmit: checkSecret }}>
+          <form.Field name="secretId" validators={{ onChange: checkSecret }}>
             {(field) => (
               <FieldShell
                 id="registry-secret"

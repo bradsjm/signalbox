@@ -74,7 +74,6 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
         name="name"
         validators={{
           onChange: zodCheck(CreateClientBody.shape.name),
-          onSubmit: zodCheck(CreateClientBody.shape.name),
         }}
       >
         {(field) => (

@@ -309,7 +309,6 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
             name="name"
             validators={{
               onChange: zodCheck(CreateProfileBody.shape.name),
-              onSubmit: zodCheck(CreateProfileBody.shape.name),
             }}
           >
             {(field) => (
