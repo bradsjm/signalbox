@@ -1014,7 +1014,7 @@ export class MockDb {
       this.activity.filter(
         (e) =>
           (!type || e.type.startsWith(type)) &&
-          (!actor || e.actor === actor) &&
+          (!actor || actor.split(",").includes(e.actor)) &&
           (!subjectId || e.subjectId === subjectId) &&
           (!from || e.at >= new Date(from).toISOString()) &&
           (!to || e.at < new Date(to).toISOString()),
@@ -1760,7 +1760,7 @@ export class MockDb {
       .map((e) => e.server.id);
   }
 
-  /** Returns the API view of a secret, without its value; `usedBy` holds server slugs, as the real API returns. */
+  /** Returns the API view of a secret, without its value; `usedBy` holds server slugs and `usedByRegistries` registry hosts, as the real API returns. */
   private secretView(secret: MockSecret): Secret {
     return {
       id: secret.id,
@@ -1768,6 +1768,10 @@ export class MockDb {
       createdAt: secret.createdAt,
       updatedAt: secret.updatedAt,
       usedBy: this.secretUsers(secret.id).map((id) => this.servers.get(id)?.server.slug ?? id),
+      usedByRegistries: this.registries
+        .filter((r) => r.secretId === secret.id)
+        .map((r) => r.registry)
+        .toSorted(),
     };
   }
 

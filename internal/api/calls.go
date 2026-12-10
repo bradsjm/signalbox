@@ -241,8 +241,8 @@ type ActivityPage struct {
 type ListActivityInput struct {
 	// Type keeps the events whose type starts with this prefix.
 	Type string `query:"type"`
-	// Actor keeps the events of one actor.
-	Actor string `query:"actor"`
+	// Actor keeps the events of one actor or of a comma-separated list of actors.
+	Actor string `query:"actor" pattern:"^((admin|system|client)(,(admin|system|client))*)?$" doc:"One actor (admin, system, client) or a comma-separated list, for example admin,client."`
 	// SubjectID keeps the events of one subject row.
 	SubjectID string `query:"subjectId"`
 	// From keeps events at or after this time (RFC 3339).

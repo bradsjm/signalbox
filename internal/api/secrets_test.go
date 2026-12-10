@@ -1,9 +1,10 @@
 // Contract: no admin API response and no activity event ever contains a
-// secret value, and a secret that a server spec references cannot be
-// deleted.
+// secret value, and a secret that a server spec or a registry credential
+// references cannot be deleted; the list names both kinds of users.
 // Defect: a response type that echoes the value, an activity summary that
 // copies it, or a delete that ignores references would leak credentials or
-// break running servers.
+// break running servers; a list without the registry users offers a delete
+// that the API refuses.
 // No stronger existing test covers this: the vault tests stop at the store
 // and never see HTTP bodies or activity rows.
 package api
@@ -74,6 +75,26 @@ func TestSecrets_NeverReturnValues_DeleteWhileReferenced(t *testing.T) {
 	// The server goes away, so the secret is free to delete.
 	if r := e.do(http.MethodDelete, "/api/v1/servers/"+srv.ID, nil, cookie); r.status != http.StatusNoContent {
 		t.Fatalf("delete server status = %d", r.status)
+	}
+	// cred holds a registry credential that uses the secret as its password.
+	var cred struct {
+		ID string `json:"id"`
+	}
+	e.do(http.MethodPost, "/api/v1/registries", map[string]string{"registry": "ghcr.io", "username": "u", "secretId": sec.ID}, cookie).decode(t, &cred)
+	// regList holds the secret list with the registry users.
+	var regList []struct {
+		UsedBy           []string `json:"usedBy"`
+		UsedByRegistries []string `json:"usedByRegistries"`
+	}
+	e.do(http.MethodGet, "/api/v1/secrets", nil, cookie).decode(t, &regList)
+	if len(regList) != 1 || len(regList[0].UsedBy) != 0 || len(regList[0].UsedByRegistries) != 1 || regList[0].UsedByRegistries[0] != "ghcr.io" {
+		t.Fatalf("secret list = %+v, want no server and the registry ghcr.io", regList)
+	}
+	if r := e.do(http.MethodDelete, "/api/v1/secrets/"+sec.ID, nil, cookie); r.status != http.StatusConflict {
+		t.Fatalf("delete secret of a registry credential status = %d, want 409", r.status)
+	}
+	if r := e.do(http.MethodDelete, "/api/v1/registries/"+cred.ID, nil, cookie); r.status != http.StatusNoContent {
+		t.Fatalf("delete registry credential status = %d", r.status)
 	}
 	if r := e.do(http.MethodDelete, "/api/v1/secrets/"+sec.ID, nil, cookie); r.status != http.StatusNoContent {
 		t.Fatalf("delete free secret status = %d, want 204", r.status)

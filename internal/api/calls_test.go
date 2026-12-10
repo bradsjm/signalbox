@@ -303,6 +303,7 @@ func TestActivity_FiltersAndPages(t *testing.T) {
 		{"e3", sec(20), "system", "server.failed"},
 		{"e4", sec(30), "admin", "server.updated"},
 		{"e5", sec(5), "system", "docker.pruned"},
+		{"e6", sec(1), "client", "profile.updated"},
 	} {
 		if _, err := raw.Exec(`INSERT INTO activity_events (id, ts, actor, type) VALUES (?, ?, ?, ?)`, ev.id, ev.ts, ev.actor, ev.typ); err != nil {
 			t.Fatalf("insert activity %s = %v", ev.id, err)
@@ -315,6 +316,13 @@ func TestActivity_FiltersAndPages(t *testing.T) {
 			t.Fatalf("GET /activity?%s = %d: %s", query, r.status, r.body)
 		}
 		return callIDs(t, r.body), nextCursor(t, r.body)
+	}
+	// The Configuration filter of the UI keeps the changes of the admin and of clients.
+	if got, _ := ids("actor=admin,client"); !reflect.DeepEqual(got, []string{"e4", "e2", "e1", "e6"}) {
+		t.Errorf("actor admin,client = %v, want [e4 e2 e1 e6]", got)
+	}
+	if r := e.do(http.MethodGet, "/api/v1/activity?actor=admin,root", nil, cookie); r.status != http.StatusUnprocessableEntity {
+		t.Errorf("unknown actor in the list status = %d, want 422", r.status)
 	}
 	if got, _ := ids("type=server."); !reflect.DeepEqual(got, []string{"e4", "e3", "e1"}) {
 		t.Errorf("type prefix server. = %v, want [e4 e3 e1]", got)
@@ -337,7 +345,7 @@ func TestActivity_FiltersAndPages(t *testing.T) {
 			break
 		}
 	}
-	if want := [][]string{{"e4", "e3"}, {"e2", "e1"}, {"e5"}}; !reflect.DeepEqual(pages, want) {
+	if want := [][]string{{"e4", "e3"}, {"e2", "e1"}, {"e5", "e6"}}; !reflect.DeepEqual(pages, want) {
 		t.Fatalf("activity pages = %v, want %v", pages, want)
 	}
 }

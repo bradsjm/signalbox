@@ -2375,6 +2375,15 @@
               "array",
               "null"
             ]
+          },
+          "usedByRegistries": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2382,7 +2391,8 @@
           "name",
           "createdAt",
           "updatedAt",
-          "usedBy"
+          "usedBy",
+          "usedByRegistries"
         ],
         "type": "object"
       },
@@ -3560,10 +3570,13 @@
             }
           },
           {
+            "description": "One actor (admin, system, client) or a comma-separated list, for example admin,client.",
             "explode": false,
             "in": "query",
             "name": "actor",
             "schema": {
+              "description": "One actor (admin, system, client) or a comma-separated list, for example admin,client.",
+              "pattern": "^((admin|system|client)(,(admin|system|client))*)?$",
               "type": "string"
             }
           },

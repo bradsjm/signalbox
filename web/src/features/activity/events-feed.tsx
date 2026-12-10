@@ -13,8 +13,15 @@ import { useLiveFeed } from "./use-live-feed";
 /** Event types of the type filter. */
 export type EventType = "all" | "configuration" | "lifecycle";
 
-/** Actor that each type filter keeps: admin actions are configuration, gateway events are lifecycle. */
-const ACTOR_OF_TYPE = { all: undefined, configuration: "admin", lifecycle: "system" } as const;
+/**
+ * Actors that each type filter keeps, as the comma-separated `actor` query: changes by the admin
+ * and by clients through the Signalbox tools are configuration, gateway events are lifecycle.
+ */
+const ACTOR_OF_TYPE = {
+  all: undefined,
+  configuration: "admin,client",
+  lifecycle: "system",
+} as const;
 
 /** Props of `EventsFeed`. */
 type EventsFeedProps = {
@@ -35,7 +42,7 @@ const eventTime = (event: ActivityEvent): string => event.at;
  * top, under the same rules as the call feed.
  */
 export function EventsFeed({ type, range }: EventsFeedProps) {
-  /** Actor to keep, or undefined for all actors. */
+  /** Actors to keep as a comma-separated list, or undefined for all actors. */
   const actor = ACTOR_OF_TYPE[type];
   /** Start of the time range; it changes only when the range changes. */
   const from = useRangeStart(range);
@@ -59,7 +66,8 @@ export function EventsFeed({ type, range }: EventsFeedProps) {
   /** True for a live event that passes the type filter and the time range. */
   const matches = useCallback(
     (event: ActivityItem) =>
-      (actor === undefined || event.actor === actor) && Date.parse(event.at) >= Date.parse(from),
+      (actor === undefined || actor.split(",").includes(event.actor)) &&
+      Date.parse(event.at) >= Date.parse(from),
     [actor, from],
   );
   /** Merged list and the stream state. */

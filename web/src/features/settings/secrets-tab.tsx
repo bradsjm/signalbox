@@ -45,6 +45,8 @@ type Dialog =
 type SecretRow = Secret & {
   /** Servers that use the secret; a slug that no listed server has keeps the slug as its name. */
   users: { slug: string; server: Server | undefined }[];
+  /** Number of servers and registry credentials that use the secret; the API refuses a delete above 0. */
+  useCount: number;
 };
 
 /** Secrets tab: the secret grid and the dialogs for create, update value, rename, and delete. */
@@ -55,10 +57,10 @@ export function SecretsTab() {
   const secrets = useListSecrets();
   /** Servers, to show the display names of the servers that use a secret. */
   const servers = useListServers();
-  /** Mutation that creates a secret. */
-  const create = useCreateSecret();
-  /** Mutation that replaces a secret value. */
-  const updateValue = useUpdateSecretValue();
+  /** Mutation that creates a secret; gcTime 0 drops its variables, which hold the value, after the call. */
+  const create = useCreateSecret({ mutation: { gcTime: 0 } });
+  /** Mutation that replaces a secret value; gcTime 0 drops its variables, which hold the value, after the call. */
+  const updateValue = useUpdateSecretValue({ mutation: { gcTime: 0 } });
   /** Mutation that renames a secret. */
   const rename = useRenameSecret();
   /** Mutation that deletes a secret. */
@@ -77,6 +79,7 @@ export function SecretsTab() {
     return (secrets.data ?? []).map((secret) => ({
       ...secret,
       users: (secret.usedBy ?? []).map((slug) => ({ slug, server: bySlug.get(slug) })),
+      useCount: (secret.usedBy ?? []).length + (secret.usedByRegistries ?? []).length,
     }));
   }, [secrets.data, servers.data]);
 
@@ -93,10 +96,10 @@ export function SecretsTab() {
       {
         id: "usedBy",
         header: "Used by",
-        accessorFn: (row) => row.users.length,
+        accessorFn: (row) => row.useCount,
         sortFn: "basic",
         cell: ({ row }) =>
-          row.original.users.length === 0 ? (
+          row.original.useCount === 0 ? (
             <span className="text-muted-foreground">-</span>
           ) : (
             <span className="flex flex-wrap gap-x-1">
@@ -114,7 +117,19 @@ export function SecretsTab() {
                   ) : (
                     <span className="font-mono">{slug}</span>
                   )}
-                  {index < row.original.users.length - 1 ? "," : null}
+                  {index < row.original.useCount - 1 ? "," : null}
+                </span>
+              ))}
+              {(row.original.usedByRegistries ?? []).map((registry, index, list) => (
+                <span key={`registry:${registry}`}>
+                  <Link
+                    to="/settings"
+                    search={{ section: "docker" }}
+                    className="font-mono hover:underline"
+                  >
+                    {registry}
+                  </Link>
+                  {index < list.length - 1 ? "," : null}
                 </span>
               ))}
             </span>
@@ -144,10 +159,10 @@ export function SecretsTab() {
               Rename
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            {/* The API refuses to delete a secret that a server uses; the Used by column names them. */}
+            {/* The API refuses to delete a secret that a server or a registry credential uses; the Used by column names them. */}
             <DropdownMenuItem
               variant="destructive"
-              disabled={row.original.users.length > 0}
+              disabled={row.original.useCount > 0}
               onSelect={() => setDialog({ kind: "delete", secret: row.original })}
             >
               <Trash2 aria-hidden="true" />

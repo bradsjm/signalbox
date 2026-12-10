@@ -983,6 +983,8 @@ export interface Secret {
   updatedAt: string;
   /** @nullable */
   usedBy: string[] | null;
+  /** @nullable */
+  usedByRegistries: string[] | null;
 }
 
 export interface SecretRenameInputBody {
@@ -1367,6 +1369,10 @@ export interface UpdateServerRequest {
 
 export type ListActivityParams = {
   type?: string;
+  /**
+   * One actor (admin, system, client) or a comma-separated list, for example admin,client.
+   * @pattern ^((admin|system|client)(,(admin|system|client))*)?$
+   */
   actor?: string;
   subjectId?: string;
   from?: string;

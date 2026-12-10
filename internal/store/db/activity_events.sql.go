@@ -42,7 +42,8 @@ func (q *Queries) InsertActivityEvent(ctx context.Context, arg InsertActivityEve
 const listActivityEvents = `-- name: ListActivityEvents :many
 SELECT id, ts, actor, type, subject_type, subject_id, summary, details FROM activity_events
 WHERE (CAST(?1 AS TEXT) = '' OR substr(type, 1, length(CAST(?1 AS TEXT))) = CAST(?1 AS TEXT))
-  AND (CAST(?2 AS TEXT) = '' OR actor = ?2)
+  AND (CAST(?2 AS TEXT) = ''
+       OR instr(',' || CAST(?2 AS TEXT) || ',', ',' || actor || ',') > 0)
   AND (CAST(?3 AS TEXT) = '' OR subject_id = ?3)
   AND ts >= CAST(?4 AS INTEGER)
   AND ts <= CAST(?5 AS INTEGER)
@@ -65,7 +66,8 @@ type ListActivityEventsParams struct {
 }
 
 // Filters match when their argument is empty; type_prefix matches the start of type;
-// a negative after_ts disables the keyset cursor.
+// actor is one actor or a comma-separated list of actors; a negative after_ts disables
+// the keyset cursor.
 func (q *Queries) ListActivityEvents(ctx context.Context, arg ListActivityEventsParams) ([]ActivityEvent, error) {
 	rows, err := q.db.QueryContext(ctx, listActivityEvents,
 		arg.TypePrefix,

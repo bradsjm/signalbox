@@ -49,8 +49,8 @@ export function SecretSelect({
   const queryClient = useQueryClient();
   /** Stored secrets without their values. */
   const secrets = useListSecrets();
-  /** Mutation that creates a secret. */
-  const create = useCreateSecret();
+  /** Mutation that creates a secret; gcTime 0 drops its variables, which hold the value, after the call. */
+  const create = useCreateSecret({ mutation: { gcTime: 0 } });
   /** True while the create dialog is open. */
   const [creating, setCreating] = useState(false);
   if (secrets.isError && !secrets.data) {

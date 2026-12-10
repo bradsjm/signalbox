@@ -27,6 +27,8 @@ type Secret struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	// UsedBy lists the slugs of the servers that reference the secret.
 	UsedBy []string `json:"usedBy"`
+	// UsedByRegistries lists the registry hosts whose credential uses the secret as its password.
+	UsedByRegistries []string `json:"usedByRegistries"`
 }
 
 // SecretOutput wraps one secret.
@@ -133,13 +135,28 @@ func specSecretIDs(raw string) []string {
 	return ids
 }
 
-// secretUsers maps each secret ID to the sorted slugs of the servers whose
-// spec references it in env, headers, remote auth, or the OAuth client secret.
-func (s *service) secretUsers(ctx context.Context) (map[string][]string, error) {
+// secretRefs holds the users of each secret, by secret ID.
+type secretRefs struct {
+	// servers maps secret IDs to the sorted slugs of the servers that reference them.
+	servers map[string][]string
+	// registries maps secret IDs to the sorted hosts of the registry credentials that use them.
+	registries map[string][]string
+}
+
+// secretUsers returns the users of each secret: the servers whose spec
+// references it in env, headers, remote auth, or the OAuth client secret,
+// and the registry credentials that use it as their password. Both block a
+// delete of the secret.
+func (s *service) secretUsers(ctx context.Context) (secretRefs, error) {
 	// rows holds every server row.
 	rows, err := s.Store.ListServers(ctx)
 	if err != nil {
-		return nil, err
+		return secretRefs{}, err
+	}
+	// creds holds every registry credential.
+	creds, err := s.Store.ListRegistryCredentials(ctx)
+	if err != nil {
+		return secretRefs{}, err
 	}
 	// users maps secret IDs to referencing slugs.
 	users := map[string][]string{}
@@ -157,21 +174,37 @@ func (s *service) secretUsers(ctx context.Context) (map[string][]string, error) 
 			}
 		}
 	}
-	// list holds the slugs of one secret for sorting.
+	// registries maps secret IDs to the hosts of the credentials that use them.
+	registries := map[string][]string{}
+	// c holds one registry credential.
+	for _, c := range creds {
+		registries[c.SecretID] = append(registries[c.SecretID], c.Registry)
+	}
+	// list holds the users of one secret for sorting.
 	for _, list := range users {
 		sort.Strings(list)
 	}
-	return users, nil
+	// list holds the registry hosts of one secret for sorting.
+	for _, list := range registries {
+		sort.Strings(list)
+	}
+	return secretRefs{servers: users, registries: registries}, nil
 }
 
-// secretOf converts vault metadata and its users to the response type.
-func secretOf(m store.SecretMeta, users map[string][]string) Secret {
-	// usedBy keeps the JSON field an array when no server uses the secret.
-	usedBy := users[m.ID]
+// secretOf converts vault metadata and its users to the response type. Both
+// user lists stay JSON arrays when nothing uses the secret.
+func secretOf(m store.SecretMeta, users secretRefs) Secret {
+	// usedBy holds the server slugs.
+	usedBy := users.servers[m.ID]
 	if usedBy == nil {
 		usedBy = []string{}
 	}
-	return Secret{ID: m.ID, Name: m.Name, CreatedAt: unixTime(m.CreatedAt), UpdatedAt: unixTime(m.UpdatedAt), UsedBy: usedBy}
+	// registries holds the registry hosts.
+	registries := users.registries[m.ID]
+	if registries == nil {
+		registries = []string{}
+	}
+	return Secret{ID: m.ID, Name: m.Name, CreatedAt: unixTime(m.CreatedAt), UpdatedAt: unixTime(m.UpdatedAt), UsedBy: usedBy, UsedByRegistries: registries}
 }
 
 // secretByID returns the metadata of one secret, or a 404 problem.
@@ -181,7 +214,7 @@ func (s *service) secretByID(ctx context.Context, id string) (Secret, error) {
 	if err != nil {
 		return Secret{}, err
 	}
-	// users maps secret IDs to referencing slugs.
+	// users holds the users of each secret.
 	users, err := s.secretUsers(ctx)
 	if err != nil {
 		return Secret{}, err
@@ -219,7 +252,7 @@ func (s *service) listSecrets(ctx context.Context, _ *struct{}) (*SecretListOutp
 	if err != nil {
 		return nil, err
 	}
-	// users maps secret IDs to referencing slugs.
+	// users holds the users of each secret.
 	users, err := s.secretUsers(ctx)
 	if err != nil {
 		return nil, err

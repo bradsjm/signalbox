@@ -9,6 +9,7 @@ import * as zod from 'zod';
 /**
  * @summary List system events, newest first
  */
+export const listActivityQueryActorRegExp = new RegExp('^((admin|system|client)(,(admin|system|client))*)?$');
 export const listActivityQueryLimitDefault = 50;
 export const listActivityQueryLimitMin = 1;
 export const listActivityQueryLimitMax = 200;
@@ -17,7 +18,7 @@ export const listActivityQueryLimitMax = 200;
 
 export const ListActivityQueryParams = zod.object({
   "type": zod.string().optional(),
-  "actor": zod.string().optional(),
+  "actor": zod.string().regex(listActivityQueryActorRegExp).optional().describe('One actor (admin, system, client) or a comma-separated list, for example admin,client.'),
   "subjectId": zod.string().optional(),
   "from": zod.iso.datetime({"offset":true}).optional(),
   "to": zod.iso.datetime({"offset":true}).optional(),
@@ -1178,7 +1179,8 @@ export const ListSecretsResponseItem = zod.object({
   "id": zod.string(),
   "name": zod.string(),
   "updatedAt": zod.iso.datetime({"offset":true}),
-  "usedBy": zod.array(zod.string()).nullable()
+  "usedBy": zod.array(zod.string()).nullable(),
+  "usedByRegistries": zod.array(zod.string()).nullable()
 })
 export const ListSecretsResponse = zod.array(ListSecretsResponseItem)
 
@@ -1203,7 +1205,8 @@ export const CreateSecretResponse = zod.object({
   "id": zod.string(),
   "name": zod.string(),
   "updatedAt": zod.iso.datetime({"offset":true}),
-  "usedBy": zod.array(zod.string()).nullable()
+  "usedBy": zod.array(zod.string()).nullable(),
+  "usedByRegistries": zod.array(zod.string()).nullable()
 })
 
 
@@ -1238,7 +1241,8 @@ export const RenameSecretResponse = zod.object({
   "id": zod.string(),
   "name": zod.string(),
   "updatedAt": zod.iso.datetime({"offset":true}),
-  "usedBy": zod.array(zod.string()).nullable()
+  "usedBy": zod.array(zod.string()).nullable(),
+  "usedByRegistries": zod.array(zod.string()).nullable()
 })
 
 
@@ -1262,7 +1266,8 @@ export const UpdateSecretValueResponse = zod.object({
   "id": zod.string(),
   "name": zod.string(),
   "updatedAt": zod.iso.datetime({"offset":true}),
-  "usedBy": zod.array(zod.string()).nullable()
+  "usedBy": zod.array(zod.string()).nullable(),
+  "usedByRegistries": zod.array(zod.string()).nullable()
 })
 
 
