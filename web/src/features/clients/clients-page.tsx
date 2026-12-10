@@ -1,6 +1,6 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Activity, KeyRound, Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   type Client,
   useGetCallSummary,
@@ -15,7 +15,7 @@ import { LoadError } from "@/components/load-error";
 import { PresenceDot } from "@/components/presence-dot";
 import { RelativeTime } from "@/components/relative-time";
 import { RowActionsMenu } from "@/components/row-actions-menu";
-import { SearchField } from "@/components/search-field";
+import { SearchField, useSearchText } from "@/components/search-field";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -74,13 +74,9 @@ export function ClientsPage() {
   /** URL state: `add` opens the New client dialog, and `q` is the search text. */
   const { add: creating, q } = route.useSearch();
   /** Search text; it starts from the URL and writes back to it, as on the Servers page. */
-  const [search, setSearch] = useState(q ?? "");
-  // A search text change from outside replaces the typed text, as on the Servers page.
-  useEffect(() => {
-    if (document.activeElement?.getAttribute("type") !== "search") {
-      setSearch(q ?? "");
-    }
-  }, [q]);
+  const [search, setSearch] = useSearchText(q, (text) =>
+    navigate({ search: (prev) => ({ ...prev, q: text }), replace: true }),
+  );
   /** ID and token of the client just created, or undefined when the token dialog is closed. */
   const [created, setCreated] = useState<{ id: string; token: string }>();
   /** Client of the last row confirmation and its action; the client stays after close for the exit fade. */
@@ -315,10 +311,7 @@ export function ClientsPage() {
       <SearchField
         label="Search clients"
         value={search}
-        onChange={(text) => {
-          setSearch(text);
-          void navigate({ search: (prev) => ({ ...prev, q: text || undefined }), replace: true });
-        }}
+        onChange={setSearch}
         className="w-full justify-self-end sm:w-56"
       />
       <DataTable

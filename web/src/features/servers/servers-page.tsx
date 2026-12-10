@@ -1,6 +1,6 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { FileText, PanelRight, Pencil, Play, Plus, RotateCw, Square, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import {
   type CallSummaryItem,
@@ -14,7 +14,7 @@ import { ErrorRate } from "@/components/error-rate";
 import { ListHeader } from "@/components/list-header";
 import { LoadError } from "@/components/load-error";
 import { RowActionsMenu } from "@/components/row-actions-menu";
-import { ClearFilters, emptyText, SearchField } from "@/components/search-field";
+import { ClearFilters, emptyText, SearchField, useSearchText } from "@/components/search-field";
 import { StatePill } from "@/components/state-pill";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
@@ -195,18 +195,8 @@ export function ServersPage() {
   const actions = useServerActions();
   /** True when the inspector sits beside the grid; false when it opens as a sheet. */
   const split = useMediaQuery(SPLIT_QUERY);
-  /**
-   * Search text. It starts from the URL and each change writes it back, so Back restores it; the
-   * field reads this state, because the URL updates a moment later and would drop typed characters.
-   */
-  const [query, setQuery] = useState(search.q ?? "");
-  // A search text change from outside, such as a sidebar link that drops `q`, replaces the typed
-  // text; while a search field has the focus, the URL only follows the typing.
-  useEffect(() => {
-    if (document.activeElement?.getAttribute("type") !== "search") {
-      setQuery(search.q ?? "");
-    }
-  }, [search.q]);
+  /** Search text; each change writes it back to the URL, so Back restores it. */
+  const [query, setQuery] = useSearchText(search.q, (q) => setSearch({ q }));
   /** Kind filter from the URL; `all` shows every kind. */
   const kindFilter = search.kind ?? "all";
   /** Server that the delete confirmation is open for. */
@@ -228,7 +218,7 @@ export function ServersPage() {
   /** Resets the state, kind, and search filters. */
   const clearFilters = () => {
     setQuery("");
-    setSearch({ state: undefined, q: undefined, kind: undefined });
+    setSearch({ state: undefined, kind: undefined });
   };
 
   /** Removes the sign-in outcome of an unknown or expired sign-in from the URL in place. */
@@ -503,10 +493,7 @@ export function ServersPage() {
             <SearchField
               label="Search servers"
               value={query}
-              onChange={(text) => {
-                setQuery(text);
-                setSearch({ q: text || undefined });
-              }}
+              onChange={setQuery}
               className="min-w-40 flex-1 sm:w-52 sm:flex-none"
             />
             <Select

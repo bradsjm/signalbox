@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -52,6 +52,33 @@ export function SearchField({ label, value, onChange, className }: SearchFieldPr
       />
     </search>
   );
+}
+
+/**
+ * Returns the search text of a page that keeps it in the URL, and its setter, which also writes
+ * the URL. The field reads this state, because the URL lags and would drop typed characters. A
+ * URL text that the setter did not write, such as after a sidebar link drops it, replaces it.
+ */
+export function useSearchText(urlText: string | undefined, write: (text?: string) => void) {
+  /** Search text that the field shows. */
+  const [text, setText] = useState(urlText ?? "");
+  /** Texts that the setter wrote and the URL has not shown yet, oldest first. */
+  const written = useRef<(string | undefined)[]>([]);
+  useEffect(() => {
+    /** Position of the URL text among the written texts; -1 for a change from outside. */
+    const at = written.current.indexOf(urlText);
+    if (at === -1) {
+      setText(urlText ?? "");
+    }
+    written.current = at === -1 ? [] : written.current.slice(at + 1);
+  }, [urlText]);
+  /** Shows a typed text and writes it to the URL. */
+  const change = (next: string) => {
+    setText(next);
+    written.current.push(next || undefined);
+    write(next || undefined);
+  };
+  return [text, change] as const;
 }
 
 /**
