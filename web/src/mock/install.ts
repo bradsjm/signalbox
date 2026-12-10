@@ -7,6 +7,7 @@
 import type { ToolPresetBody, ToolSettingsInputBody } from "@/api/gen/signalbox";
 import { HttpError, MockDb } from "./db";
 import { typicalInstall } from "./fixtures";
+import { parseSnippet } from "./snippet";
 import { liveStream, logStream, testStream } from "./streams";
 
 /** Request data that a route handler reads. */
@@ -160,6 +161,11 @@ function routes(db: MockDb): Route[] {
     // Servers.
     ["GET", path("/servers"), () => db.listServers()],
     ["POST", path("/servers"), ({ body }) => new Created(db.createServer(body as never))],
+    [
+      "POST",
+      path("/servers/parse-snippet"),
+      ({ body }) => parseSnippet((body as { text: string }).text),
+    ],
     ["POST", path("/servers/test"), ({ body, signal }) => testStream(db, body as never, signal)],
     ["GET", path("/servers/{id}"), ({ params: [id = ""] }) => db.serverEntry(id).server],
     [

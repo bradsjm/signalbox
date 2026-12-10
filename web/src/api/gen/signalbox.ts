@@ -537,6 +537,14 @@ export interface OAuthStatus {
   updatedAt?: string;
 }
 
+export interface ParseSnippetBody {
+  /**
+     * @minLength 1
+     * @maxLength 20000
+     */
+  text: string;
+}
+
 export type RuleKind = typeof RuleKind[keyof typeof RuleKind];
 
 
@@ -825,6 +833,27 @@ export interface SetupInputBody {
 
 export interface SetupStatusOutputBody {
   required: boolean;
+}
+
+export type SnippetResultKind = typeof SnippetResultKind[keyof typeof SnippetResultKind];
+
+
+export const SnippetResultKind = {
+  'container-stdio': 'container-stdio',
+  'container-http': 'container-http',
+  package: 'package',
+  remote: 'remote',
+} as const;
+
+export interface SnippetResult {
+  displayName: string;
+  kind: SnippetResultKind;
+  /** @nullable */
+  secretEnv: string[] | null;
+  slug: string;
+  spec: ServerSpec;
+  /** @nullable */
+  warnings: string[] | null;
 }
 
 export interface StartSignInOutputBody {
@@ -4217,6 +4246,78 @@ export const useCreateServer = <TError = ErrorType<ErrorModel>,
         TContext
       > => {
       return useMutation(getCreateServerMutationOptions(options), queryClient);
+    }
+
+export const getParseServerSnippetUrl = () => {
+
+
+
+
+  return `/servers/parse-snippet`
+}
+
+/**
+ * @summary Read a pasted command or config into a server definition
+ */
+export const parseServerSnippet = async (parseSnippetBody: ParseSnippetBody, options?: Parameters<typeof apiFetch>[1]): Promise<SnippetResult> => {
+
+  return apiFetch<SnippetResult>(getParseServerSnippetUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(parseSnippetBody)
+  }
+);}
+
+
+
+
+
+export const getParseServerSnippetMutationKey = () => ['parseServerSnippet'] as const;
+
+export const getParseServerSnippetMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof parseServerSnippet>>, TError,ParseServerSnippetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof parseServerSnippet>>, TError,ParseServerSnippetMutationVariables, TContext> => {
+
+const mutationKey = getParseServerSnippetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof parseServerSnippet>>, ParseServerSnippetMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  parseServerSnippet(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ParseServerSnippetMutationResult = NonNullable<Awaited<ReturnType<typeof parseServerSnippet>>>
+    export type ParseServerSnippetMutationBody = ParseSnippetBody
+    export type ParseServerSnippetMutationError = ErrorType<ErrorModel>
+    export type ParseServerSnippetMutationVariables = {data: ParseSnippetBody}
+
+    /** @summary Read a pasted command or config into a server definition */
+export const useParseServerSnippet = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof parseServerSnippet>>, TError,ParseServerSnippetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof parseServerSnippet>>,
+        TError,
+        ParseServerSnippetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getParseServerSnippetMutationOptions(options), queryClient);
     }
 
 export const getDeleteServerUrl = (id: string,) => {

@@ -18,6 +18,7 @@ require (
 	golang.org/x/crypto v0.60.0
 	golang.org/x/oauth2 v0.37.0
 	modernc.org/sqlite v1.64.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (

@@ -978,6 +978,81 @@ export const CreateServerResponse = zod.object({
 
 
 /**
+ * @summary Read a pasted command or config into a server definition
+ */
+export const parseServerSnippetBodyTextMin = 1;
+export const parseServerSnippetBodyTextMax = 20000;
+
+
+
+export const ParseServerSnippetBody = zod.object({
+  "text": zod.string().min(parseServerSnippetBodyTextMin).max(parseServerSnippetBodyTextMax)
+})
+
+export const parseServerSnippetResponseSpecEnvItemNameRegExp = new RegExp('^[A-Za-z_][A-Za-z0-9_]*$');
+export const parseServerSnippetResponseSpecRemoteHeadersItemNameRegExp = new RegExp('^[A-Za-z0-9-]+$');
+
+
+export const ParseServerSnippetResponse = zod.object({
+  "displayName": zod.string(),
+  "kind": zod.enum(['container-stdio', 'container-http', 'package', 'remote']),
+  "secretEnv": zod.array(zod.string()).nullable(),
+  "slug": zod.string(),
+  "spec": zod.object({
+  "container": zod.object({
+  "args": zod.array(zod.string()).nullable(),
+  "command": zod.array(zod.string()).nullish(),
+  "image": zod.string(),
+  "path": zod.string().optional(),
+  "port": zod.int().optional()
+}).optional(),
+  "env": zod.array(zod.object({
+  "literal": zod.string().optional(),
+  "name": zod.string().regex(parseServerSnippetResponseSpecEnvItemNameRegExp),
+  "secretId": zod.string().optional()
+})).nullable(),
+  "kind": zod.enum(['container-stdio', 'container-http', 'package', 'remote']),
+  "package": zod.object({
+  "args": zod.array(zod.string()).nullable(),
+  "ecosystem": zod.enum(['npm', 'pypi']),
+  "name": zod.string(),
+  "version": zod.string()
+}).optional(),
+  "remote": zod.object({
+  "auth": zod.object({
+  "clientId": zod.string().optional(),
+  "clientSecretId": zod.string().optional(),
+  "secretId": zod.string().optional(),
+  "type": zod.enum(['none', 'bearer', 'oauth'])
+}),
+  "headers": zod.array(zod.object({
+  "literal": zod.string().optional(),
+  "name": zod.string().regex(parseServerSnippetResponseSpecRemoteHeadersItemNameRegExp),
+  "secretId": zod.string().optional()
+})).nullable(),
+  "transport": zod.enum(['auto', 'streamable-http', 'sse']),
+  "url": zod.url()
+}).optional(),
+  "runtime": zod.object({
+  "cpus": zod.number(),
+  "keepDefaultCapabilities": zod.boolean(),
+  "memoryMiB": zod.int(),
+  "mounts": zod.array(zod.object({
+  "readOnly": zod.boolean(),
+  "source": zod.string(),
+  "target": zod.string(),
+  "type": zod.enum(['bind', 'volume'])
+})).nullable(),
+  "network": zod.enum(['network', 'none']),
+  "readOnlyRootFs": zod.boolean(),
+  "user": zod.string().optional()
+}).optional()
+}),
+  "warnings": zod.array(zod.string()).nullable()
+})
+
+
+/**
  * @summary Delete a server
  */
 export const DeleteServerParams = zod.object({
