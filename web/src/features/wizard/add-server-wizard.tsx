@@ -22,7 +22,6 @@ import {
 import { reportSubmitError } from "@/api/submit-error";
 import { bannerClass } from "@/components/banner";
 import { useDiscardGuard } from "@/components/confirm-dialog";
-import { focusFirstInvalid } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -129,11 +128,15 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
   const test = useServerTest();
   /** Current step. */
   const [step, setStep] = useState<WizardStep>(1);
+  /** Step form, which holds the controls that can be invalid. */
+  const stepForm = useRef<HTMLFormElement>(null);
   /** Slugs of existing servers. */
   const takenSlugs = (servers.data ?? []).map((server) => server.slug);
   /** Form values, and the messages of the current step and of the last rejected request. */
-  const { values, errors, reveal, showApiErrors } = useStepErrors(form, (values) =>
-    step === 2 || step === 3 ? validateStep(values, step, takenSlugs) : {},
+  const { values, errors, reveal, showApiErrors } = useStepErrors(
+    form,
+    (values) => (step === 2 || step === 3 ? validateStep(values, step, takenSlugs) : {}),
+    stepForm,
   );
   /** Counter that a re-run bumps to restart the test effect. */
   const [runKey, setRunKey] = useState(0);
@@ -155,8 +158,6 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
   const snippetId = useId();
   /** Heading of the current step; focus moves here when the step changes. */
   const heading = useRef<HTMLHeadingElement>(null);
-  /** Step form, which holds the controls that can be invalid. */
-  const stepForm = useRef<HTMLFormElement>(null);
   /** ID of the step form, which the footer buttons submit through their `form` attribute. */
   const formId = useId();
   /** Docker mode, or an empty string while it loads. */
@@ -185,7 +186,6 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
     /** API location of the first error. */
     const first = Object.keys(fields)[0];
     setStep(first ? stepOfField(formFieldName(first)) : 2);
-    focusFirstInvalid(stepForm.current ?? document);
   };
 
   // Runs the test while step 4 is open; leaving the step or closing the dialog aborts the stream.
@@ -207,8 +207,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
       return;
     }
     if (step === 2 || step === 3) {
-      if (Object.keys(reveal()).length > 0) {
-        focusFirstInvalid(stepForm.current ?? document);
+      if (!reveal()) {
         return;
       }
       if (step === 2 && !slugEdited) {

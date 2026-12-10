@@ -1,5 +1,6 @@
 import { getBy, useForm, useStore } from "@tanstack/react-form";
-import { useState } from "react";
+import { type RefObject, useState } from "react";
+import { focusFirstInvalid } from "@/components/submit-form";
 import { formFieldName, type ServerFormValues } from "./server-form";
 
 /**
@@ -64,10 +65,12 @@ export function shownErrors(
  * of the fields that lost focus once and of the keys that Next or Save revealed, and the API
  * messages whose value did not change. So a fixed field clears at once, and an invalid one keeps
  * its message while the user edits it. List rows never blur, so their messages show after Next.
+ * Next, Save, and an API problem focus the first invalid control inside `scope`.
  */
 export function useStepErrors(
   form: ServerForm,
   validate: (values: ServerFormValues) => FieldErrors,
+  scope: RefObject<HTMLElement | null>,
 ) {
   /** Values and field meta; every change derives the messages again. */
   const { values, fieldMeta } = useStore(form.store, (state) => state);
@@ -84,21 +87,26 @@ export function useStepErrors(
     values,
     /** Messages to show by field name. */
     errors: shownErrors(validate(values), [...revealed, ...blurred], values, api),
-    /** Shows every current message of `validate` and returns them, for Next and Save. */
+    /** Shows every current message of `validate`, for Next and Save; returns true without one. */
     reveal: () => {
-      /** Messages of the current values. */
-      const found = validate(form.state.values);
-      setRevealed((keys) => [...keys, ...Object.keys(found)]);
-      return found;
+      /** Keys of the messages of the current values. */
+      const found = Object.keys(validate(form.state.values));
+      setRevealed((keys) => [...keys, ...found]);
+      if (found.length > 0) {
+        focusFirstInvalid(scope.current ?? document);
+      }
+      return found.length === 0;
     },
     /** Shows the field errors of an API problem, keyed by API location. */
-    showApiErrors: (errors: FieldErrors) =>
+    showApiErrors: (errors: FieldErrors) => {
       setApi({
         errors: Object.fromEntries(
           Object.entries(errors).map(([key, message]) => [formFieldName(key), message]),
         ),
         values: form.state.values,
-      }),
+      });
+      focusFirstInvalid(scope.current ?? document);
+    },
   };
 }
 

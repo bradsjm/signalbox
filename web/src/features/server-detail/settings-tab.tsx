@@ -12,7 +12,7 @@ import {
 } from "@/api/gen/signalbox";
 import { reportFailure, reportSubmitError } from "@/api/submit-error";
 import { FormActionBar } from "@/components/form-action-bar";
-import { FormRoot, focusFirstInvalid } from "@/components/submit-form";
+import { FormRoot } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import { ConfigurationFields } from "@/features/wizard/configuration-fields";
 import { IdentityFields } from "@/features/wizard/identity-fields";
@@ -46,17 +46,18 @@ export function SettingsTab({ server }: ServerTabProps) {
   const restart = useRestartServer();
   /** Form state, started from the stored server; a submit saves, and restarts on request. */
   const form = useServerForm(formFromServer(server), (values, restart) => save(values, restart));
+  /** Form element, which holds the controls that can be invalid. */
+  const formElement = useRef<HTMLFormElement>(null);
   /** Messages of both field groups after Save or Test, and of the last rejected request. */
-  const { errors, reveal, showApiErrors } = useStepErrors(form, (values) => ({
-    ...validateStep(values, 2, []),
-    ...validateStep(values, 3, []),
-  }));
+  const { errors, reveal, showApiErrors } = useStepErrors(
+    form,
+    (values) => ({ ...validateStep(values, 2, []), ...validateStep(values, 3, []) }),
+    formElement,
+  );
   /** Settings with the tool name separator for the long-name check of the test. */
   const settings = useGetSettings();
   /** Connection test run of the current field values. */
   const test = useServerTest();
-  /** Form element, which holds the controls that can be invalid. */
-  const formElement = useRef<HTMLFormElement>(null);
   /** Section with the test result, which a new run scrolls into view. */
   const testSection = useRef<HTMLElement>(null);
   /** JSON of the last test request; the result hides when the fields no longer match it. */
@@ -68,27 +69,15 @@ export function SettingsTab({ server }: ServerTabProps) {
   /** True while a save runs. */
   const saving = useStore(form.store, (state) => state.isSubmitting);
 
-  /** Shows the messages of both field groups and returns true when every field is valid. */
-  const validate = () => {
-    if (Object.keys(reveal()).length > 0) {
-      focusFirstInvalid(formElement.current ?? document);
-      return false;
-    }
-    return true;
-  };
-
   /** Validates the fields, starts a test of their current values, and shows its result. */
   const runTest = () => {
-    if (!validate()) {
+    if (!reveal()) {
       return;
     }
     /** Request of this run, kept to detect field changes after it. */
     const body = buildTestBody(form.state.values);
     setTestedBody(JSON.stringify(body));
-    test.start(body, (fields) => {
-      showApiErrors(fields);
-      focusFirstInvalid(formElement.current ?? document);
-    });
+    test.start(body, showApiErrors);
     requestAnimationFrame(() => testSection.current?.scrollIntoView({ block: "nearest" }));
   };
 
@@ -98,7 +87,7 @@ export function SettingsTab({ server }: ServerTabProps) {
    * save reports the restart failure and keeps the saved values as the new form state.
    */
   const save = async (values: ServerFormValues, restartAfter: boolean) => {
-    if (!validate()) {
+    if (!reveal()) {
       return;
     }
     /** Server that the API returns after the change. */
@@ -113,12 +102,7 @@ export function SettingsTab({ server }: ServerTabProps) {
         queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
       ]);
     } catch (error) {
-      reportSubmitError(error, "Save", undefined, {
-        onUnmatched: (fields) => {
-          showApiErrors(fields);
-          focusFirstInvalid(formElement.current ?? document);
-        },
-      });
+      reportSubmitError(error, "Save", undefined, { onUnmatched: showApiErrors });
       return;
     }
     try {
