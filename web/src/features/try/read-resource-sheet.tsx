@@ -8,7 +8,7 @@ import {
 import { type McpResourceContents, ResourceContentsView } from "./mcp-content";
 import { fieldsOf, stringsSchema } from "./schema-form";
 import { TryForm } from "./try-form";
-import { disabledReason, ResultPanel, TrySheet, useConsoleRequest } from "./try-sheet";
+import { disabledReason, TrySheet, useConsoleRequest } from "./try-sheet";
 import { expandTemplate, templateVariables } from "./uri-template";
 
 /** What the sheet reads: one resource URI, or a template that asks for its variables. */
@@ -37,11 +37,11 @@ export function ReadResourceSheet({ server, target, onClose }: ReadResourceSheet
       template ? (fieldsOf(stringsSchema(templateVariables(template.uriTemplate))) ?? []) : [],
     [template],
   );
+  /** URI of a plain target, read when the sheet opens. */
+  const plainUri = "uri" in target ? target.uri : undefined;
   /** Returns the URI that Read sends: the target URI, or the template expanded with the values. */
   const uriOf = (values: Record<string, unknown>) =>
-    template
-      ? expandTemplate(template.uriTemplate, values as Record<string, string>)
-      : (target as { uri: string }).uri;
+    template ? expandTemplate(template.uriTemplate, values as Record<string, string>) : plainUri;
   /** Sends one read. */
   const send = useCallback(
     (body: ResourceReadBody, signal: AbortSignal) =>
@@ -54,8 +54,6 @@ export function ReadResourceSheet({ server, target, onClose }: ReadResourceSheet
   const blocked = disabledReason(server);
   /** First read of a plain URI, once per opened sheet. */
   const { run } = runner;
-  /** URI of a plain target, read when the sheet opens. */
-  const plainUri = template ? undefined : (target as { uri: string }).uri;
   useEffect(() => {
     if (plainUri !== undefined && !blocked) {
       void run({ uri: plainUri });
@@ -66,7 +64,7 @@ export function ReadResourceSheet({ server, target, onClose }: ReadResourceSheet
 
   return (
     <TrySheet
-      title={template ? template.uriTemplate : uriOf({})}
+      title={template?.uriTemplate ?? plainUri ?? ""}
       description={template?.description}
       onClose={onClose}
     >
@@ -77,19 +75,13 @@ export function ReadResourceSheet({ server, target, onClose }: ReadResourceSheet
         storage={template ? `template:${template.uriTemplate}` : undefined}
         runner={runner}
         runLabel={runner.response ? "Read again" : "Read"}
-        onRun={(args) => void runner.run({ uri: uriOf(args) })}
+        onRun={(args) => void runner.run({ uri: uriOf(args) ?? "" })}
         preview={(values) =>
           template ? (
             <p className="font-mono text-xs break-all text-muted-foreground">{uriOf(values)}</p>
           ) : null
         }
-        result={
-          runner.response ? (
-            <ResultPanel request={runner.request} response={runner.response}>
-              <ResourceContentsView contents={contents} />
-            </ResultPanel>
-          ) : null
-        }
+        result={<ResourceContentsView contents={contents} />}
       />
     </TrySheet>
   );

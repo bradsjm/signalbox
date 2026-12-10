@@ -6,6 +6,7 @@
  */
 import { useGetServerCapabilities, useListToolPresets } from "@/api/gen/signalbox";
 import {
+  type EnumOption,
   type FieldModel,
   type FormValue,
   type FormValues,
@@ -17,10 +18,17 @@ import {
  * Returns the fields of a base tool input schema for the preset form, or undefined when the schema
  * has no properties. Every top-level field is optional, because a preset fixes only the parameters
  * that the admin fills. Nested fields keep their `required` flags: a filled object is one fixed
- * value, so it must be complete.
+ * value, so it must be complete. A top-level `const` becomes a pick list with its one value, so the
+ * preset fixes it only when the admin picks it.
  */
 export function presetFields(schema: Record<string, unknown>): FieldModel[] | undefined {
-  return fieldsOf(schema)?.map((field) => ({ ...field, required: false }));
+  return fieldsOf(schema)?.map((field): FieldModel => {
+    /** The value of a `const`, as the one option of its pick list. */
+    const value = field.kind === "const" ? (field.value as EnumOption["value"]) : undefined;
+    return value === undefined
+      ? { ...field, required: false }
+      : { ...field, required: false, kind: "enum", options: [{ value, label: String(value) }] };
+  });
 }
 
 /** Returns the form value of one field from a stored argument value; undefined gives an empty field. */

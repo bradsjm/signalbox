@@ -170,6 +170,7 @@ export function normalize(
   root: Record<string, unknown>,
   depth = 0,
 ): Record<string, unknown> {
+  /** Reference and combinators, and the outer keywords next to them. */
   const { $ref, allOf, anyOf, oneOf, ...outer } = schema;
   /** Merges one resolved part under the outer keywords and normalizes the result. */
   const merge = (part: unknown) =>
@@ -331,7 +332,8 @@ function initialValue(field: FieldModel): FormValue {
     case "object":
       return initialValues(field.fields);
     case "json":
-      return value === undefined ? "" : JSON.stringify(value, null, 2);
+      // Pydantic writes `default: null` for every optional parameter; null means no value.
+      return value === undefined || value === null ? "" : JSON.stringify(value, null, 2);
   }
 }
 
@@ -390,14 +392,19 @@ export function errorMessage(error: FieldError): string {
 }
 
 /**
- * Parses JSON text. Curly double quotes, which phone keyboards type, become straight quotes first.
- * A parse error keeps the parser message, which names the position.
+ * Parses JSON text. Text that does not parse is tried again with curly double quotes, which phone
+ * keyboards type, as straight quotes. A parse error keeps the parser message, which names the position.
  */
 export function parseJson(text: string): { value?: unknown; error?: FieldError } {
   try {
-    return { value: JSON.parse(text.replace(/[\u201C\u201D\u201E]/g, '"')) };
+    return { value: JSON.parse(text) };
   } catch (error) {
-    return { error: { code: "json", detail: (error as SyntaxError).message } };
+    try {
+      // Valid JSON can hold curly quotes inside its strings, so only invalid text is changed.
+      return { value: JSON.parse(text.replace(/[\u201C\u201D\u201E]/g, '"')) };
+    } catch {
+      return { error: { code: "json", detail: (error as SyntaxError).message } };
+    }
   }
 }
 
@@ -460,17 +467,12 @@ function stringError(field: FieldModel & { kind: "string" }, text: string): Fiel
   if (field.maxLength !== undefined && length > field.maxLength) {
     return { code: "maxLength", limit: field.maxLength };
   }
-  if (field.pattern !== undefined) {
-    /** Compiled pattern; an invalid pattern skips the check. */
-    let pattern: RegExp | undefined;
-    try {
-      pattern = new RegExp(field.pattern, "u");
-    } catch {
-      pattern = undefined;
-    }
-    if (pattern && !pattern.test(text)) {
+  try {
+    if (field.pattern !== undefined && !new RegExp(field.pattern, "u").test(text)) {
       return { code: "pattern" };
     }
+  } catch {
+    // An invalid pattern skips the check.
   }
   return undefined;
 }

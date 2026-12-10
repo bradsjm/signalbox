@@ -9,7 +9,7 @@ import { Chip } from "@/components/ui/badge";
 import { ContentView, type McpPromptMessage } from "./mcp-content";
 import { fieldsOf, stringsSchema } from "./schema-form";
 import { TryForm } from "./try-form";
-import { ResultPanel, TrySheet, useConsoleRequest } from "./try-sheet";
+import { TrySheet, useConsoleRequest } from "./try-sheet";
 
 /** Props of `PromptPreviewSheet`. */
 type PromptPreviewSheetProps = {
@@ -54,23 +54,21 @@ export function PromptPreviewSheet({ server, prompt, onClose }: PromptPreviewShe
           void runner.run({ name: prompt.name, arguments: args as Record<string, string> })
         }
         result={
-          runner.response ? (
-            <ResultPanel request={runner.request} response={runner.response}>
-              {typeof result?.description === "string" && result.description !== "" ? (
-                <p className="text-muted-foreground">{result.description}</p>
-              ) : null}
-              {messages.map((message, index) => (
-                // Messages have no identity; their order is the prompt order.
-                // biome-ignore lint/suspicious/noArrayIndexKey: prompt messages are positional
-                <div key={index} className="grid gap-1.5">
-                  <div>
-                    <Chip>{message.role}</Chip>
-                  </div>
-                  <ContentView block={message.content} />
+          <>
+            {typeof result?.description === "string" && result.description !== "" ? (
+              <p className="text-muted-foreground">{result.description}</p>
+            ) : null}
+            {messages.map((message, index) => (
+              // Messages have no identity; their order is the prompt order.
+              // biome-ignore lint/suspicious/noArrayIndexKey: prompt messages are positional
+              <div key={index} className="grid gap-1.5">
+                <div>
+                  <Chip>{message.role}</Chip>
                 </div>
-              ))}
-            </ResultPanel>
-          ) : null
+                <ContentView block={message.content} />
+              </div>
+            ))}
+          </>
         }
       />
     </TrySheet>

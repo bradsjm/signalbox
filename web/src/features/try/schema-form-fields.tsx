@@ -303,9 +303,14 @@ function ListField({ field, items, errors, control, onChange }: ListFieldProps) 
   const rows = items.length > 0 ? items : [""];
   /** Element id of an item; the first item takes the field id, which the label targets. */
   const itemId = (index: number) => (index === 0 ? control.id : `${control.id}-${index}`);
-  /** Replaces the item at `index` with `next`, then focuses the item at `focus` after the render. */
+  /**
+   * Replaces the item at `index` with `next`, then focuses the item at `focus` after the render. One
+   * empty item is stored as an empty list, the value that the list starts with.
+   */
   const splice = (index: number, next: string[], focus?: number) => {
-    onChange(rows.toSpliced(index, 1, ...next));
+    /** Items after the change. */
+    const changed = rows.toSpliced(index, 1, ...next);
+    onChange(changed.length === 1 && changed[0] === "" ? [] : changed);
     if (focus !== undefined) {
       requestAnimationFrame(() => document.getElementById(itemId(focus))?.focus());
     }
@@ -328,7 +333,8 @@ function ListField({ field, items, errors, control, onChange }: ListFieldProps) 
                   id: itemId(index),
                   "aria-label": index === 0 ? undefined : `${field.label} item ${index + 1}`,
                   "aria-describedby": `${index === 0 ? control["aria-describedby"] : ""} ${itemId(index)}-item-error`,
-                  "aria-invalid": Boolean(error),
+                  // The first item also carries the error of the whole list, such as Required.
+                  "aria-invalid": Boolean(error) || (index === 0 && control["aria-invalid"]),
                 }}
                 onChange={(next) => splice(index, [String(next ?? "")])}
                 onKeyDown={(event) => {

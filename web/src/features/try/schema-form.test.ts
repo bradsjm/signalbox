@@ -175,6 +175,7 @@ describe("initialValues", () => {
         rb: { type: "boolean" },
         l: { type: "array", items: { type: "number" }, default: [1, 2] },
         j: { anyOf: [{ type: "string" }, { type: "number" }], default: { k: 1 } },
+        pj: { anyOf: [{ type: "object" }, { type: "null" }], default: null },
         o: { type: "object", properties: { t: { type: "string" } } },
         e: { enum: [1, 2], default: 2 },
         u: { enum: ["a"], default: "z" },
@@ -189,6 +190,7 @@ describe("initialValues", () => {
       rb: false,
       l: ["1", "2"],
       j: '{\n  "k": 1\n}',
+      pj: "",
       o: { t: "" },
       e: "2",
       u: "",
@@ -333,6 +335,7 @@ describe("buildArguments", () => {
 describe("parseJson", () => {
   it("reads curly double quotes as straight ones and keeps the parser message", () => {
     expect(parseJson("{\u201Ca\u201D: \u201Cb\u201D}")).toEqual({ value: { a: "b" } });
+    expect(parseJson('["\u201C, \u201D"]')).toEqual({ value: ["\u201C, \u201D"] });
     expect(parseJson("{bad").error).toEqual({ code: "json", detail: expect.any(String) });
     expect(parseJson("{bad").error?.detail).not.toBe("");
   });
@@ -342,7 +345,11 @@ describe("date-time conversion", () => {
   /** Time zone of the test process before a test changes it. */
   const zone = process.env.TZ;
   afterEach(() => {
-    process.env.TZ = zone;
+    if (zone === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = zone;
+    }
   });
 
   it.each([

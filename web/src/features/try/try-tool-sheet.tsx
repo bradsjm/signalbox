@@ -13,7 +13,7 @@ import { annotationChips } from "@/features/server-detail/annotation-chips";
 import { ContentView, type McpContent } from "./mcp-content";
 import { fieldsOf } from "./schema-form";
 import { TryForm } from "./try-form";
-import { ResultPanel, TrySheet, useConsoleRequest } from "./try-sheet";
+import { TrySheet, useConsoleRequest } from "./try-sheet";
 
 /** Former draft of a tool: `TryForm` now keeps the values in session storage, so it is unused. */
 export type ToolDraft = Record<string, never>;
@@ -113,6 +113,8 @@ export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolS
       : [];
   /** Content blocks of the result. */
   const content = (response?.result?.content as McpContent[] | undefined) ?? [];
+  /** Annotation chips of the tool. */
+  const chips = annotationChips(tool);
 
   return (
     <TrySheet
@@ -120,9 +122,9 @@ export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolS
       description={tool.description}
       onClose={onClose}
       chips={
-        annotationChips(tool).length > 0 || !tool.enabled ? (
+        chips.length > 0 || !tool.enabled ? (
           <>
-            {annotationChips(tool).map((chip) => (
+            {chips.map((chip) => (
               <Chip key={chip} tone={chip === "Destructive" ? "caution" : "neutral"}>
                 {chip}
               </Chip>
@@ -140,68 +142,61 @@ export function TryToolSheet({ server, tool, onReadResource, onClose }: TryToolS
         runner={runner}
         presets={presets}
         onRun={(args) => (tool.destructive ? setConfirming(args) : start(args))}
+        structured={response?.result?.structuredContent}
         result={
-          response ? (
-            <ResultPanel
-              request={request}
-              response={response}
-              structured={response.result?.structuredContent}
-            >
-              {inputRequests.length > 0 ? (
-                inputRequests.map(([id, item]) =>
-                  item.method === "elicitation/create" ? (
-                    id in answers ? null : (
-                      <div key={id} className="grid gap-3">
-                        {item.params?.message ? (
-                          <p className="font-medium">{item.params.message}</p>
-                        ) : null}
-                        <TryForm
-                          // Elicitation schemas are flat objects.
-                          fields={fieldsOf(item.params?.requestedSchema ?? {}) ?? []}
-                          label={item.params?.message ?? "Requested input"}
-                          server={server}
-                          runner={runner}
-                          runLabel="Send"
-                          onRun={(content) => answer(id, { action: "accept", content })}
-                          // While the retry runs, Cancel of the Run bar stops it instead.
-                          actions={
-                            runner.running ? null : (
-                              <>
-                                <Button
-                                  variant="outline"
-                                  onClick={() => answer(id, { action: "decline" })}
-                                >
-                                  Decline
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  onClick={() => answer(id, { action: "cancel" })}
-                                >
-                                  Cancel
-                                </Button>
-                              </>
-                            )
-                          }
-                        />
-                      </div>
-                    )
-                  ) : (
-                    <p key={id} className="text-muted-foreground">
-                      Input request {item.method} is not supported.
-                    </p>
-                  ),
+          inputRequests.length > 0 ? (
+            inputRequests.map(([id, item]) =>
+              item.method === "elicitation/create" ? (
+                id in answers ? null : (
+                  <div key={id} className="grid gap-3">
+                    {item.params?.message ? (
+                      <p className="font-medium">{item.params.message}</p>
+                    ) : null}
+                    <TryForm
+                      // Elicitation schemas are flat objects.
+                      fields={fieldsOf(item.params?.requestedSchema ?? {}) ?? []}
+                      label={item.params?.message ?? "Requested input"}
+                      server={server}
+                      runner={runner}
+                      runLabel="Send"
+                      onRun={(content) => answer(id, { action: "accept", content })}
+                      // While the retry runs, Cancel of the Run bar stops it instead.
+                      actions={
+                        runner.running ? null : (
+                          <>
+                            <Button
+                              variant="outline"
+                              onClick={() => answer(id, { action: "decline" })}
+                            >
+                              Decline
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              onClick={() => answer(id, { action: "cancel" })}
+                            >
+                              Cancel
+                            </Button>
+                          </>
+                        )
+                      }
+                    />
+                  </div>
                 )
-              ) : content.length === 0 ? (
-                <p className="text-muted-foreground">No content.</p>
               ) : (
-                content.map((block, index) => (
-                  // Content blocks have no identity; their order is the result order.
-                  // biome-ignore lint/suspicious/noArrayIndexKey: result blocks are positional
-                  <ContentView key={index} block={block} onReadResource={onReadResource} />
-                ))
-              )}
-            </ResultPanel>
-          ) : null
+                <p key={id} className="text-muted-foreground">
+                  Input request {item.method} is not supported.
+                </p>
+              ),
+            )
+          ) : content.length === 0 ? (
+            <p className="text-muted-foreground">No content.</p>
+          ) : (
+            content.map((block, index) => (
+              // Content blocks have no identity; their order is the result order.
+              // biome-ignore lint/suspicious/noArrayIndexKey: result blocks are positional
+              <ContentView key={index} block={block} onReadResource={onReadResource} />
+            ))
+          )
         }
       />
       <ConfirmDialog

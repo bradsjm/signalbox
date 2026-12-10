@@ -20,7 +20,7 @@ import {
   ROOT_JSON_FIELD,
 } from "./schema-form";
 import { SchemaFormFields } from "./schema-form-fields";
-import { disabledReason } from "./try-sheet";
+import { disabledReason, ResultPanel } from "./try-sheet";
 
 /** True on macOS, iPadOS, and iOS, where the Run shortcut uses the Command key. */
 const APPLE_PLATFORM = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
@@ -35,8 +35,8 @@ type TryFormProps = {
   label: string;
   /** Kind and name, for example `tool:search`, under which the tab keeps the values; omit to keep none. */
   storage?: string;
-  /** Runner whose state the Run bar shows. */
-  runner: { running: boolean; cancel: () => void; response?: ConsoleResult };
+  /** Runner whose state the Run bar and the result panel show. */
+  runner: { running: boolean; cancel: () => void; request?: unknown; response?: ConsoleResult };
   /** Label of the Run button. */
   runLabel?: string;
   /** Receives the valid arguments of a Run. */
@@ -47,33 +47,37 @@ type TryFormProps = {
   actions?: ReactNode;
   /** Presets of the tool; their fixed values can fill the form. */
   presets?: ToolPreset[];
-  /** Result of the last run, after the form; the outcome in the Run bar scrolls to it. */
+  /**
+   * Formatted view of the last response for the Result tab; with it, the result panel follows the
+   * form, and the outcome in the Run bar scrolls to it.
+   */
   result?: ReactNode;
+  /** Structured content of a tool result; adds the Structured tab when defined. */
+  structured?: unknown;
 };
 
 /**
- * Argument form of a Try sheet. Errors show after the first Run and then update on each change; a
- * Run with errors moves focus to the first invalid field. The Run bar sticks to the bottom of the
+ * Argument form of a Try sheet. Errors show after the first failed Run and then update on each
+ * change; a Run with errors moves focus to the first invalid field. The Run bar sticks to the bottom of the
  * sheet, Ctrl+Enter or Cmd+Enter runs from any field, and the tab keeps the values in its session
  * storage under `sb:try:<serverId>:<storage>` until Reset.
  */
 export function TryForm(props: TryFormProps) {
+  /** Props that the form reads more than once. */
   const { server, fields, storage, runner, onRun, preview, presets, result } = props;
+  /** Response that the result panel shows; elicitation forms have no result panel. */
+  const response = result === undefined ? undefined : runner.response;
   /** Fields of the form, with the root JSON field for a schema without properties. */
   const model = fields ?? [ROOT_JSON_FIELD];
   /** Session storage key of the values. */
   const key = storage ? `sb:try:${server.id}:${storage}` : "";
-  /** Entered values; stored values of this tab win over the schema defaults. */
+  /** Entered values; values that this form stored in the tab win over the schema defaults. */
   const [values, setValues] = useState<FormValues>(() => {
-    try {
-      /** Values that the tab stored under the key. */
-      const stored: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
-      return { ...initialValues(model), ...(isRecord(stored) ? (stored as FormValues) : {}) };
-    } catch {
-      return initialValues(model);
-    }
+    /** Values that the tab stored under the key. */
+    const stored: unknown = JSON.parse(sessionStorage.getItem(key) ?? "null");
+    return { ...initialValues(model), ...(isRecord(stored) ? (stored as FormValues) : {}) };
   });
-  /** True after the first Run; from then on the errors show. */
+  /** True after the first failed Run; from then on the errors show. */
   const [checked, setChecked] = useState(false);
   // The values stay for the tab only, because arguments can hold secrets.
   useEffect(() => {
@@ -105,8 +109,8 @@ export function TryForm(props: TryFormProps) {
         }}
         onSubmit={(event) => {
           event.preventDefault();
-          setChecked(true);
           if (Object.keys(built.errors).length > 0) {
+            setChecked(true);
             focusFirstInvalid(event.currentTarget);
           } else if (!runner.running && !blocked) {
             // The root JSON field holds the whole arguments object.
@@ -186,16 +190,16 @@ export function TryForm(props: TryFormProps) {
               {APPLE_PLATFORM ? "⌘↵" : "Ctrl ↵"}
             </span>
             <div role="status" className="ml-auto">
-              {result && runner.response ? (
+              {response ? (
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => resultRef.current?.scrollIntoView({ block: "start" })}
                 >
                   <span className="sr-only">Result:</span>
-                  <Outcome outcome={runner.response.outcome} />
+                  <Outcome outcome={response.outcome} />
                   <span className="tabular-nums text-muted-foreground">
-                    {runner.response.durationMs} ms
+                    {response.durationMs} ms
                   </span>
                 </Button>
               ) : null}
@@ -208,9 +212,11 @@ export function TryForm(props: TryFormProps) {
           ) : null}
         </div>
       </form>
-      {result ? (
+      {response ? (
         <div ref={resultRef} className="scroll-mt-4">
-          {result}
+          <ResultPanel request={runner.request} response={response} structured={props.structured}>
+            {result}
+          </ResultPanel>
         </div>
       ) : null}
     </>
