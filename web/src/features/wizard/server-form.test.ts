@@ -2,17 +2,23 @@
 // (`buildSpec` sends `[]` for empty arrays and drops the fields of other kinds), propose a valid
 // slug from the source (`slugFromSource`), import `.env` text (`parseDotEnv`), flag exposed tool
 // names above 64 characters (`longToolNames`), and report step errors by form field
-// (`validateStep`, including the CPU and memory bounds), read a stored timeout of 0 as an
+// (`validateStep`, including the CPU and memory bounds and the gateway rules of `spec.go` that the
+// generated schema lacks: port, path, reserved and duplicate names, one value source, the bearer
+// secret), split a pasted argument line as a shell does (`splitTokens`), derive a readable display
+// name from a slug (`readableName`), read a stored timeout of 0 as an
 // empty field (`formFromServer`), and keep a pre-registered OAuth client through the Settings
 // round trip (`formFromServer` then `buildSpec`), and turn a parsed snippet into form values
 // whose secret-named env rows and headers ask for a secret (`formFromSnippet`).
 // A dropped OAuth client makes the gateway sign the server out on the next Settings save.
 // Defect: a `null` or missing array, a leftover field of another kind, or a wrong slug rule makes
 // the create request fail with a 422 or creates a server the user did not configure; a wrong
-// `.env` parse stores wrong values; a wrong length check hides a name that clients reject.
+// `.env` parse stores wrong values; a wrong length check hides a name that clients reject; a
+// missing gateway rule lets Next pass and the test fails later with a 422 (A2); a wrong split
+// turns a pasted argument line into wrong arguments (A11).
 // No stronger test covers it: the Go tests check the API rules, not the browser form mapping.
 import { describe, expect, it } from "vitest";
 import type { Server } from "@/api/gen/signalbox";
+import type { VarRow } from "./server-form";
 import {
   buildSpec,
   defaultFormValues,
@@ -20,7 +26,9 @@ import {
   formFromSnippet,
   longToolNames,
   parseDotEnv,
+  readableName,
   slugFromSource,
+  splitTokens,
   validateStep,
 } from "./server-form";
 
@@ -231,6 +239,11 @@ describe("longToolNames", () => {
   });
 });
 
+/** Returns a variable row with a literal value. */
+function row(name: string, literal: string): VarRow {
+  return { name, literal, secret: false, secretId: "" };
+}
+
 describe("validateStep", () => {
   it("reports step 2 and step 3 errors by field and checks the slug against taken slugs", () => {
     /** Form state with an invalid URL, an invalid variable name, and a taken slug. */
@@ -266,10 +279,90 @@ describe("validateStep", () => {
     expect(invalid("8", "16384")).toEqual([]);
   });
 
+  it("checks the gateway rules of port, path, variable rows, headers, and bearer auth", () => {
+    /** HTTP container with a valid image and the given port, path, and variable rows. */
+    const container = (port: string, path: string, env: VarRow[] = []) => {
+      const values = defaultFormValues("container-http");
+      values.spec.container = { ...values.spec.container, image: "img:1", port, path };
+      values.spec.env = env;
+      return Object.keys(validateStep(values, 2, [])).sort();
+    };
+    expect(container("70000", "/mcp")).toEqual(["spec.container.port"]);
+    expect(container("0", "/mcp")).toEqual(["spec.container.port"]);
+    expect(container("", "/mcp")).toEqual(["spec.container.port"]);
+    expect(container("65535", "")).toEqual([]);
+    expect(container("1", "mcp")).toEqual(["spec.container.path"]);
+    expect(container("1", "/mcp?x=1")).toEqual(["spec.container.path"]);
+    // An empty row has an invalid name and no value; a secret row needs a selected secret; the
+    // second of two equal names is a duplicate.
+    expect(
+      container("8080", "/mcp", [
+        row("", ""),
+        { ...row("TOKEN", ""), secret: true },
+        row("A", "1"),
+        row("A", "2"),
+        row("a", "3"),
+      ]),
+    ).toEqual(["spec.env[0]", "spec.env[0].name", "spec.env[1]", "spec.env[3].name"]);
+
+    /** Remote server with the given headers and auth type. */
+    const remote = (headers: VarRow[], auth: "none" | "bearer" = "none") => {
+      const values = defaultFormValues("remote");
+      values.spec.remote.url = "https://mcp.example.com/mcp";
+      values.spec.remote.headers = headers;
+      values.spec.remote.auth.type = auth;
+      return Object.keys(validateStep(values, 2, [])).sort();
+    };
+    expect(
+      remote([
+        row("Authorization", "Bearer x"),
+        row("host", "x"),
+        row("Mcp-Session-Id", "x"),
+        row("X-Api-Key", "1"),
+        row("x-api-key", "2"),
+      ]),
+    ).toEqual([
+      "spec.remote.headers[0].name",
+      "spec.remote.headers[1].name",
+      "spec.remote.headers[2].name",
+      "spec.remote.headers[4].name",
+    ]);
+    expect(remote([row("X-Trace", "1")])).toEqual([]);
+    expect(remote([], "bearer")).toEqual(["spec.remote.auth.secretId"]);
+  });
+
   it("requires the image of a container server although the generated schema allows an empty one", () => {
     expect(Object.keys(validateStep(defaultFormValues("container-stdio"), 2, []))).toEqual([
       "spec.container.image",
     ]);
+  });
+});
+
+describe("splitTokens", () => {
+  it("splits a pasted line into arguments with shell quoting", () => {
+    expect(splitTokens("--port 8080\t--verbose\n")).toEqual(["--port", "8080", "--verbose"]);
+    expect(splitTokens(`--name "hello world" 'a b' c\\ d`)).toEqual([
+      "--name",
+      "hello world",
+      "a b",
+      "c d",
+    ]);
+    expect(splitTokens(`--x="1 2" "say \\"hi\\"" "C:\\dir" ""`)).toEqual([
+      "--x=1 2",
+      'say "hi"',
+      "C:\\dir",
+      "",
+    ]);
+    expect(splitTokens("run \\\n  --rm")).toEqual(["run", "--rm"]);
+    expect(splitTokens("  ")).toEqual([]);
+  });
+});
+
+describe("readableName", () => {
+  it("turns a slug into a capitalized name with spaces", () => {
+    expect(readableName("server-everything")).toEqual("Server everything");
+    expect(readableName("my__cool-server")).toEqual("My cool server");
+    expect(readableName("")).toEqual("");
   });
 });
 

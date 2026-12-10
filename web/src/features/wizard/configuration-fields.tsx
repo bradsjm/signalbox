@@ -1,10 +1,8 @@
-import { ChevronRight, Plus, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { FieldShell } from "@/components/field-shell";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import type { DeepKeysOfType } from "@tanstack/react-form";
+import { ChevronRight } from "lucide-react";
+import { type ComponentProps, useEffect, useState } from "react";
+import { ControlField, SegmentedField, StepperField, TextField } from "@/components/form-fields";
 import { Label } from "@/components/ui/label";
-import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectContent,
@@ -13,225 +11,31 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { MACHINE_TEXT, MountsEditor, TokenListEditor, VarEditor } from "./list-editors";
 import { SecretSelect } from "./secret-select";
-import type { MountRow } from "./server-form";
-import { fieldId, StepperField, TextField } from "./text-field";
-import { TokenListEditor } from "./token-list-editor";
+import { ENV_NAME, HEADER_NAME, type ServerFormValues } from "./server-form";
 import type { FieldGroupProps } from "./use-server-form";
-import { VarEditor } from "./var-editor";
 
-/** Option of a `SelectField`. */
-type SelectOption = {
-  /** Value that the select reports when the option is chosen. */
-  value: string;
-  /** Visible option text. */
-  label: string;
-  /** True when the user cannot choose the option. */
-  disabled?: boolean;
-  /** Short text under the label in the list, for example why the option is disabled. */
-  hint?: string;
-};
+/** Labels of the authentication types. */
+const AUTH_LABELS = { none: "None", bearer: "Bearer token from a secret", oauth: "OAuth" };
 
-/** Props of `SelectField`. */
-type SelectFieldProps = {
-  /** Form field name; the control id derives from it. */
-  name: string;
-  /** Visible label. */
-  label: string;
-  /** Persistent help text under the control. */
-  hint?: string;
-  /** Error message of the field. */
-  error?: string;
-  /** Selected option value. */
-  value: string;
-  /** Options in display order. */
-  options: SelectOption[];
-  /** Receives the value of the chosen option. */
-  onChange: (value: string) => void;
-};
+/** Element id of the bearer secret picker, which takes the focus after "Use bearer authentication". */
+const BEARER_SECRET_ID = "server-bearer-secret";
 
-/**
- * Labeled select with a hint and an error message. An option hint shows under the option label in
- * the list only; the trigger shows the label alone.
- */
-function SelectField({ name, label, hint, error, value, options, onChange }: SelectFieldProps) {
-  /** Label of each option by value, so the trigger does not show the option hints. */
-  const labels = Object.fromEntries(options.map((option) => [option.value, option.label]));
-  return (
-    <FieldShell id={fieldId(name)} label={label} hint={hint} error={error}>
-      {(props) => (
-        <Select items={labels} value={value} onValueChange={onChange}>
-          <SelectTrigger {...props} className="w-full max-w-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {options.map((option) => (
-              <SelectItem
-                key={option.value}
-                value={option.value}
-                disabled={option.disabled}
-                // The hint explains the disabled state, so it keeps full opacity to stay readable.
-                className={option.hint ? "data-disabled:opacity-100" : undefined}
-              >
-                {option.hint ? (
-                  <span className="grid">
-                    <span className={option.disabled ? "text-muted-foreground" : undefined}>
-                      {option.label}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{option.hint}</span>
-                  </span>
-                ) : (
-                  option.label
-                )}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      )}
-    </FieldShell>
-  );
-}
-
-/** Props of `SegmentedField`. */
-type SegmentedFieldProps<T extends string> = {
-  /** Form field name; the control id derives from it. */
-  name: string;
-  /** Visible label; it is also the accessible name of the radio group. */
-  label: string;
-  /** Persistent help text under the control. */
-  hint?: string;
-  /** Error message of the field. */
-  error?: string;
-  /** Selected option value. */
-  value: T;
-  /** Two to four short options in display order. */
-  options: SegmentedOption<T>[];
-  /** Receives the value of the chosen option. */
-  onChange: (value: T) => void;
-};
-
-/** Labeled segmented control for a one-of-N choice with two to four short options. */
-function SegmentedField<T extends string>({
+/** Text field of the server form at `name`, with its message from `errors`. */
+export function ServerTextField({
+  form,
+  errors,
   name,
-  label,
-  hint,
-  error,
-  value,
-  options,
-  onChange,
-}: SegmentedFieldProps<T>) {
+  ...props
+}: FieldGroupProps & {
+  /** Name of a text field of the server form. */
+  name: DeepKeysOfType<ServerFormValues, string>;
+} & Omit<ComponentProps<typeof TextField>, "field" | "error" | "form">) {
   return (
-    <FieldShell id={fieldId(name)} label={label} hint={hint} error={error} group>
-      {(props) => (
-        <SegmentedControl {...props} options={options} value={value} onValueChange={onChange} />
-      )}
-    </FieldShell>
-  );
-}
-
-/** Pattern of a valid environment variable name. */
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-/** Pattern of a valid header name. */
-const HEADER_NAME = /^[A-Za-z0-9-]+$/;
-
-/** Mount path rule for each Docker mode (TDS 5.4.9). */
-function mountHint(mode: string): string {
-  return mode === "dind"
-    ? "A bind source is a path in the dind container. Mounts are read-only by default."
-    : "A bind source is a path on the Docker host, not in the gateway container. Mounts are read-only by default.";
-}
-
-/** Options of the mount type control. */
-const MOUNT_TYPES: SegmentedOption<MountRow["type"]>[] = [
-  { value: "bind", label: "Bind" },
-  { value: "volume", label: "Volume" },
-];
-
-/** Props of `MountsEditor`. */
-type MountsEditorProps = {
-  /** Current mount rows. */
-  value: MountRow[];
-  /** Receives the new rows after any change. */
-  onChange: (value: MountRow[]) => void;
-  /** Docker mode of the gateway; it decides the path hint. */
-  mode: string;
-  /** Current error messages by field name. */
-  errors: Record<string, string>;
-};
-
-/** Editor for the mount rows of the Advanced section. */
-function MountsEditor({ value, onChange, mode, errors }: MountsEditorProps) {
-  /** Returns a copy of the rows with one row changed. */
-  const patch = (index: number, change: Partial<MountRow>): MountRow[] =>
-    value.map((row, i) => (i === index ? { ...row, ...change } : row));
-  return (
-    <fieldset className="grid gap-2">
-      <legend className="text-sm font-medium">Mounts</legend>
-      {value.map((row, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: rows have no IDs and the API reports errors by index
-        <div key={index} className="flex flex-wrap items-center gap-1.5">
-          <SegmentedControl
-            aria-label={`Mount ${index + 1} type`}
-            options={MOUNT_TYPES}
-            value={row.type}
-            onValueChange={(type) => onChange(patch(index, { type }))}
-          />
-          <Input
-            aria-label={`Mount ${index + 1} source`}
-            aria-invalid={Boolean(errors["spec.runtime.mounts"])}
-            className="w-48 font-mono"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={row.source}
-            onChange={(event) => onChange(patch(index, { source: event.target.value }))}
-          />
-          <Input
-            aria-label={`Mount ${index + 1} target`}
-            className="w-48 font-mono"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={row.target}
-            onChange={(event) => onChange(patch(index, { target: event.target.value }))}
-          />
-          <Label className="gap-1.5 font-normal">
-            <Switch
-              size="sm"
-              checked={row.readOnly}
-              onCheckedChange={(readOnly) => onChange(patch(index, { readOnly }))}
-              aria-label={`Mount ${index + 1} read-only`}
-            />
-            Read-only
-          </Label>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`Remove mount ${index + 1}`}
-            onClick={() => onChange(value.filter((_, i) => i !== index))}
-          >
-            <X />
-          </Button>
-        </div>
-      ))}
-      <div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() =>
-            onChange([...value, { type: "bind", source: "", target: "", readOnly: true }])
-          }
-        >
-          <Plus />
-          Add mount
-        </Button>
-      </div>
-      <p className="text-xs text-muted-foreground">{mountHint(mode)}</p>
-      <p aria-live="polite" className="text-xs text-destructive empty:hidden">
-        {errors["spec.runtime.mounts"] ?? errors["spec.runtime"]}
-      </p>
-    </fieldset>
+    <form.Field name={name}>
+      {(field) => <TextField {...props} field={field} error={errors[name]} />}
+    </form.Field>
   );
 }
 
@@ -246,9 +50,7 @@ type ConfigurationFieldsProps = FieldGroupProps & {
  * kinds or the header editor for remote servers, and the Advanced section for container kinds.
  * The server Settings tab shows the same fields.
  */
-export function ConfigurationFields({ form, errors, clear, dockerMode }: ConfigurationFieldsProps) {
-  /** Shared props of the text fields. */
-  const group = { form, errors, clear };
+export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationFieldsProps) {
   /** True while any Advanced field has an error, so the section must be visible. */
   const runtimeError = Object.keys(errors).some((key) => key.startsWith("spec.runtime"));
   /** True while the Advanced section is open; it opens for an error and stays open until closed. */
@@ -259,18 +61,33 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
       setAdvancedOpen(true);
     }
   }, [runtimeError]);
+  /** Arguments editor of a container or a package. */
+  const argsField = (name: "spec.container.args" | "spec.package.args") => (
+    <form.Field name={name}>
+      {(field) => (
+        <TokenListEditor
+          label="Arguments"
+          itemLabel="Argument"
+          error={errors[name]}
+          value={field.state.value}
+          onChange={field.handleChange}
+        />
+      )}
+    </form.Field>
+  );
   return (
     <form.Subscribe selector={(state) => state.values.spec}>
       {(spec) => (
         <div className="grid gap-4">
           {spec.kind === "container-stdio" || spec.kind === "container-http" ? (
             <>
-              <TextField
-                {...group}
+              <ServerTextField
+                form={form}
+                errors={errors}
                 name="spec.container.image"
+                {...MACHINE_TEXT}
                 label="Image"
                 hint="Image reference, for example ghcr.io/acme/server:1.2."
-                inputProps={{ autoCapitalize: "none", spellCheck: false, className: "font-mono" }}
               />
               <form.Field name="spec.container.command">
                 {(field) => (
@@ -278,47 +95,41 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                     label="Command override"
                     itemLabel="Command token"
                     hint="Leave empty to use the entrypoint of the image."
-                    error={errors["spec.container.command"]}
+                    error={errors[field.name]}
                     value={field.state.value}
-                    onChange={(next) => {
-                      clear("spec.container.command");
-                      field.handleChange(next);
-                    }}
+                    onChange={field.handleChange}
                   />
                 )}
               </form.Field>
-              <form.Field name="spec.container.args">
-                {(field) => (
-                  <TokenListEditor
-                    label="Arguments"
-                    itemLabel="Argument"
-                    error={errors["spec.container.args"]}
-                    value={field.state.value}
-                    onChange={(next) => {
-                      clear("spec.container.args");
-                      field.handleChange(next);
-                    }}
-                  />
-                )}
-              </form.Field>
+              {argsField("spec.container.args")}
               {spec.kind === "container-http" ? (
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <TextField
-                    {...group}
+                  <form.Field
                     name="spec.container.port"
-                    label="Container port"
-                    inputProps={{ inputMode: "numeric" }}
-                  />
-                  <TextField
-                    {...group}
+                    listeners={{
+                      // The port keeps digits only, so a paste such as "8080/tcp" stays a number.
+                      onChange: ({ value, fieldApi }) =>
+                        /\D/.test(value) &&
+                        fieldApi.setValue(value.replace(/\D/g, ""), { dontRunListeners: true }),
+                    }}
+                  >
+                    {(field) => (
+                      <TextField
+                        field={field}
+                        label="Container port"
+                        error={errors[field.name]}
+                        inputMode="numeric"
+                      />
+                    )}
+                  </form.Field>
+                  <ServerTextField
+                    form={form}
+                    errors={errors}
                     name="spec.container.path"
+                    {...MACHINE_TEXT}
                     label="MCP path"
                     hint="Default /mcp."
-                    inputProps={{
-                      autoCapitalize: "none",
-                      spellCheck: false,
-                      className: "font-mono",
-                    }}
+                    optional
                   />
                 </div>
               ) : null}
@@ -329,157 +140,146 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
               <form.Field name="spec.package.ecosystem">
                 {(field) => (
                   <SegmentedField
-                    name="spec.package.ecosystem"
+                    field={field}
                     label="Ecosystem"
                     hint="npm packages run with npx. PyPI packages run with uvx."
-                    error={errors["spec.package.ecosystem"]}
-                    value={field.state.value}
+                    error={errors[field.name]}
                     options={[
                       { value: "npm", label: "npm" },
                       { value: "pypi", label: "PyPI" },
                     ]}
-                    onChange={(next) => {
-                      clear("spec.package.ecosystem");
-                      field.handleChange(next);
-                    }}
                   />
                 )}
               </form.Field>
-              <TextField
-                {...group}
+              <ServerTextField
+                form={form}
+                errors={errors}
                 name="spec.package.name"
+                {...MACHINE_TEXT}
                 label="Package name"
-                inputProps={{ autoCapitalize: "none", spellCheck: false, className: "font-mono" }}
               />
-              <TextField
-                {...group}
+              <ServerTextField
+                form={form}
+                errors={errors}
                 name="spec.package.version"
+                {...MACHINE_TEXT}
                 label="Version"
                 hint="Default latest."
-                inputProps={{ autoCapitalize: "none", spellCheck: false, className: "font-mono" }}
+                optional
               />
-              <form.Field name="spec.package.args">
-                {(field) => (
-                  <TokenListEditor
-                    label="Arguments"
-                    itemLabel="Argument"
-                    error={errors["spec.package.args"]}
-                    value={field.state.value}
-                    onChange={(next) => {
-                      clear("spec.package.args");
-                      field.handleChange(next);
-                    }}
-                  />
-                )}
-              </form.Field>
+              {argsField("spec.package.args")}
             </>
           ) : null}
           {spec.kind === "remote" ? (
             <>
-              <TextField
-                {...group}
+              <form.Field
                 name="spec.remote.url"
-                label="URL"
-                hint="Address of the MCP endpoint, for example https://mcp.example.com/mcp."
-                inputProps={{ type: "url", autoCapitalize: "none", spellCheck: false }}
-              />
+                listeners={{
+                  // A host without a scheme, such as mcp.example.com/mcp, gets https:// on blur.
+                  onBlur: ({ value, fieldApi }) =>
+                    /^[a-z0-9.-]+\.[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(value.trim()) &&
+                    fieldApi.setValue(`https://${value.trim()}`),
+                }}
+              >
+                {(field) => (
+                  <TextField
+                    {...MACHINE_TEXT}
+                    field={field}
+                    label="URL"
+                    hint="Address of the MCP endpoint, for example https://mcp.example.com/mcp."
+                    error={errors[field.name]}
+                    type="url"
+                  />
+                )}
+              </form.Field>
               <form.Field name="spec.remote.transport">
                 {(field) => (
                   <SegmentedField
-                    name="spec.remote.transport"
+                    field={field}
                     label="Transport"
-                    error={errors["spec.remote.transport"]}
-                    value={field.state.value}
+                    error={errors[field.name]}
                     options={[
                       { value: "auto", label: "Auto" },
                       { value: "streamable-http", label: "Streamable HTTP" },
                       { value: "sse", label: "Legacy SSE" },
                     ]}
-                    onChange={(next) => {
-                      clear("spec.remote.transport");
-                      field.handleChange(next);
-                    }}
                   />
                 )}
               </form.Field>
               <form.Field name="spec.remote.auth.type">
                 {(field) => (
-                  <SelectField
-                    name="spec.remote.auth.type"
-                    label="Authentication"
-                    error={errors["spec.remote.auth.type"]}
-                    value={field.state.value}
-                    options={[
-                      { value: "none", label: "None" },
-                      { value: "bearer", label: "Bearer token from a secret" },
-                      // The legacy SSE client cannot send an OAuth token (TDS 5.3.6).
-                      spec.remote.transport === "sse"
-                        ? {
-                            value: "oauth",
-                            label: "OAuth",
-                            disabled: true,
-                            hint: "Requires Streamable HTTP.",
-                          }
-                        : { value: "oauth", label: "OAuth" },
-                    ]}
-                    onChange={(next) => {
-                      clear("spec.remote.auth");
-                      // The transport error reports OAuth on Legacy SSE, so another type ends it.
-                      clear("spec.remote.transport");
-                      field.handleChange(next as "none" | "bearer" | "oauth");
-                    }}
-                  />
+                  <ControlField field={field} label="Authentication" error={errors[field.name]}>
+                    {(control) => (
+                      <Select
+                        items={AUTH_LABELS}
+                        value={field.state.value}
+                        onValueChange={(next) =>
+                          field.handleChange(next as typeof field.state.value)
+                        }
+                      >
+                        <SelectTrigger {...control} className="w-full max-w-sm">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">{AUTH_LABELS.none}</SelectItem>
+                          <SelectItem value="bearer">{AUTH_LABELS.bearer}</SelectItem>
+                          {/* The legacy SSE client cannot send an OAuth token (TDS 5.3.6); the
+                              hint keeps full opacity to stay readable. */}
+                          <SelectItem
+                            value="oauth"
+                            disabled={spec.remote.transport === "sse"}
+                            className="data-disabled:opacity-100"
+                          >
+                            <span className="grid in-data-disabled:text-muted-foreground">
+                              {AUTH_LABELS.oauth}
+                              {spec.remote.transport === "sse" ? (
+                                <span className="text-xs text-muted-foreground">
+                                  Requires Streamable HTTP.
+                                </span>
+                              ) : null}
+                            </span>
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  </ControlField>
                 )}
               </form.Field>
               {spec.remote.auth.type === "oauth" ? (
-                <fieldset
-                  className="grid gap-4"
-                  aria-describedby={fieldId("spec.remote.auth.client-hint")}
-                >
+                <fieldset className="grid gap-4" aria-describedby="server-oauth-client-hint">
                   <legend className="mb-1 text-sm font-medium">Pre-registered client</legend>
-                  <p
-                    id={fieldId("spec.remote.auth.client-hint")}
-                    className="text-xs text-muted-foreground"
-                  >
+                  <p id="server-oauth-client-hint" className="text-xs text-muted-foreground">
                     Leave empty to register Signalbox with the authorization server.
                   </p>
-                  <TextField
-                    {...group}
+                  <ServerTextField
+                    form={form}
+                    errors={errors}
                     name="spec.remote.auth.clientId"
+                    {...MACHINE_TEXT}
                     label="Client ID"
-                    inputProps={{
-                      autoCapitalize: "none",
-                      autoComplete: "off",
-                      spellCheck: false,
-                      className: "font-mono",
-                    }}
+                    optional
+                    autoComplete="off"
                   />
                   <form.Field name="spec.remote.auth.clientSecretId">
                     {(field) => (
-                      <FieldShell
-                        id={fieldId("spec.remote.auth.clientSecretId")}
+                      <ControlField
+                        field={field}
                         label="Client secret"
-                        error={errors["spec.remote.auth.clientSecretId"]}
+                        optional
+                        error={errors[field.name]}
                       >
-                        {(props) => (
+                        {(control) => (
                           <SecretSelect
                             label="client secret"
-                            id={props.id}
-                            invalid={props["aria-invalid"]}
-                            describedBy={props["aria-describedby"]}
+                            id={control.id}
+                            invalid={control["aria-invalid"]}
+                            describedBy={control["aria-describedby"]}
                             value={field.state.value}
-                            onChange={(secretId) => {
-                              // The client ID error reports a secret without a client ID.
-                              clear("spec.remote.auth");
-                              field.handleChange(secretId);
-                            }}
-                            onClear={() => {
-                              clear("spec.remote.auth");
-                              field.handleChange("");
-                            }}
+                            onChange={field.handleChange}
+                            onClear={() => field.handleChange("")}
                           />
                         )}
-                      </FieldShell>
+                      </ControlField>
                     )}
                   </form.Field>
                 </fieldset>
@@ -487,25 +287,24 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
               {spec.remote.auth.type === "bearer" ? (
                 <form.Field name="spec.remote.auth.secretId">
                   {(field) => (
-                    <FieldShell
-                      id={fieldId("spec.remote.auth.secretId")}
+                    <ControlField
+                      field={field}
+                      id={BEARER_SECRET_ID}
                       label="Bearer token secret"
-                      error={errors["spec.remote.auth.secretId"] ?? errors["spec.remote.auth"]}
+                      error={errors[field.name] ?? errors["spec.remote.auth"]}
                     >
-                      {(props) => (
+                      {(control) => (
                         <SecretSelect
                           label="bearer token"
-                          id={props.id}
-                          invalid={props["aria-invalid"]}
-                          describedBy={props["aria-describedby"]}
+                          id={control.id}
+                          invalid={control["aria-invalid"]}
+                          describedBy={control["aria-describedby"]}
+                          required
                           value={field.state.value}
-                          onChange={(secretId) => {
-                            clear("spec.remote.auth");
-                            field.handleChange(secretId);
-                          }}
+                          onChange={field.handleChange}
                         />
                       )}
-                    </FieldShell>
+                    </ControlField>
                   )}
                 </form.Field>
               ) : null}
@@ -519,9 +318,18 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                     hint="Sent with every request. Use Authentication for a bearer token."
                     errors={errors}
                     value={field.state.value}
-                    onChange={(next) => {
-                      clear("spec.remote.headers");
-                      field.handleChange(next);
+                    onChange={field.handleChange}
+                    onUseBearer={(index) => {
+                      // The header row moves to bearer authentication with its secret.
+                      form.setFieldValue("spec.remote.auth", {
+                        ...spec.remote.auth,
+                        type: "bearer",
+                        secretId: field.state.value[index]?.secretId ?? "",
+                      });
+                      field.handleChange(field.state.value.filter((_, i) => i !== index));
+                      requestAnimationFrame(() =>
+                        document.getElementById(BEARER_SECRET_ID)?.focus(),
+                      );
                     }}
                   />
                 )}
@@ -540,10 +348,7 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                     allowDotEnv
                     errors={errors}
                     value={field.state.value}
-                    onChange={(next) => {
-                      clear("spec.env");
-                      field.handleChange(next);
-                    }}
+                    onChange={field.handleChange}
                   />
                 )}
               </form.Field>
@@ -561,26 +366,36 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                 </summary>
                 <div className="mt-4 grid gap-4">
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <StepperField
-                      {...group}
-                      name="spec.runtime.cpus"
-                      label="CPU limit"
-                      hint="0.25 to 8 CPUs."
-                      unit="CPUs"
-                      min={0.25}
-                      max={8}
-                      step={0.25}
-                    />
-                    <StepperField
-                      {...group}
-                      name="spec.runtime.memoryMiB"
-                      label="Memory limit"
-                      hint="128 to 16384 MiB."
-                      unit="MiB"
-                      min={128}
-                      max={16384}
-                      step={128}
-                    />
+                    <form.Field name="spec.runtime.cpus">
+                      {(field) => (
+                        <StepperField
+                          field={field}
+                          label="CPU limit"
+                          hint="0.25 to 8 CPUs."
+                          error={errors[field.name]}
+                          unit="CPUs"
+                          min={0.25}
+                          max={8}
+                          step={0.25}
+                          format={{ useGrouping: false, maximumFractionDigits: 2 }}
+                        />
+                      )}
+                    </form.Field>
+                    <form.Field name="spec.runtime.memoryMiB">
+                      {(field) => (
+                        <StepperField
+                          field={field}
+                          label="Memory limit"
+                          hint="128 to 16384 MiB."
+                          error={errors[field.name]}
+                          unit="MiB"
+                          min={128}
+                          max={16384}
+                          step={128}
+                          format={{ useGrouping: false }}
+                        />
+                      )}
+                    </form.Field>
                   </div>
                   {spec.kind === "container-http" ? (
                     // HTTP containers always need the network, so the choice is fixed.
@@ -595,23 +410,18 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                     <form.Field name="spec.runtime.network">
                       {(field) => (
                         <SegmentedField
-                          name="spec.runtime.network"
+                          field={field}
                           label="Network"
                           hint={
                             spec.kind === "package" && field.state.value === "none"
                               ? "The runner cannot download the package without a network."
                               : undefined
                           }
-                          error={errors["spec.runtime.network"]}
-                          value={field.state.value}
+                          error={errors[field.name]}
                           options={[
                             { value: "network", label: "Network access" },
                             { value: "none", label: "No network" },
                           ]}
-                          onChange={(next) => {
-                            clear("spec.runtime.network");
-                            field.handleChange(next);
-                          }}
                         />
                       )}
                     </form.Field>
@@ -619,26 +429,25 @@ export function ConfigurationFields({ form, errors, clear, dockerMode }: Configu
                   <form.Field name="spec.runtime.mounts">
                     {(field) => (
                       <MountsEditor
-                        mode={dockerMode}
-                        errors={errors}
+                        hint={
+                          dockerMode === "dind"
+                            ? "A bind source is a path in the dind container. Mounts are read-only by default."
+                            : "A bind source is a path on the Docker host, not in the gateway container. Mounts are read-only by default."
+                        }
+                        error={errors[field.name] ?? errors["spec.runtime"]}
                         value={field.state.value}
-                        onChange={(next) => {
-                          clear("spec.runtime.mounts");
-                          field.handleChange(next);
-                        }}
+                        onChange={field.handleChange}
                       />
                     )}
                   </form.Field>
-                  <TextField
-                    {...group}
+                  <ServerTextField
+                    form={form}
+                    errors={errors}
                     name="spec.runtime.user"
+                    {...MACHINE_TEXT}
                     label="User"
                     hint="User or UID:GID inside the container. Empty uses the image default."
-                    inputProps={{
-                      autoCapitalize: "none",
-                      spellCheck: false,
-                      className: "font-mono",
-                    }}
+                    optional
                   />
                   <form.Field name="spec.runtime.readOnlyRootFs">
                     {(field) => (

@@ -1,35 +1,34 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, X } from "lucide-react";
-import { useState } from "react";
+import { X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { getListSecretsQueryKey, useCreateSecret, useListSecrets } from "@/api/gen/signalbox";
 import { CreateSecretBody } from "@/api/gen/signalbox.zod";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Combobox } from "@/components/ui/combobox";
 import { SecretDialog } from "@/features/settings/secret-dialog";
 
 /** Props of `SecretSelect`. */
 type SecretSelectProps = {
-  /** Accessible name of the select; it also names the Create secret button. */
+  /** Accessible name of the picker without a field label, for example "Variable 2". */
   label: string;
   /** ID of the selected secret, or an empty string. */
   value: string;
   /** Receives the ID of the newly selected secret. */
   onChange: (secretId: string) => void;
-  /** Element id of the select trigger, so a field label can point to it. */
+  /** Element id of the picker trigger, so a field label can point to it. */
   id?: string;
   /** True while the field shows an error. */
   invalid?: boolean;
-  /** Describes the select with the hint and error elements. */
+  /** Describes the picker with the hint and error elements. */
   describedBy?: string;
-  /** True when the form requires a secret; it sets `aria-required` on the select. */
+  /** True when the form requires a secret; it sets `aria-required` on the picker. */
   required?: boolean;
+  /**
+   * Name of the value, for example a variable row name: a picker without a selection takes the
+   * secret with this name, ignoring case, and "Create secret" proposes it for an empty search.
+   */
+  initialName?: string;
   /**
    * Removes the selection; set it for an optional secret. A Clear button then shows while a
    * secret is selected.
@@ -37,7 +36,11 @@ type SecretSelectProps = {
   onClear?: () => void;
 };
 
-/** Picker for a stored secret with an inline "Create secret" dialog, so the user stays in the wizard. */
+/**
+ * Picker for a stored secret with type-to-filter, the servers that use each secret, and a
+ * "Create secret" option that opens the create dialog with the search text as the name, so the
+ * user stays in the wizard.
+ */
 export function SecretSelect({
   label,
   value,
@@ -46,6 +49,7 @@ export function SecretSelect({
   invalid,
   describedBy,
   required,
+  initialName = "",
   onClear,
 }: SecretSelectProps) {
   /** Query client that refreshes the secret list after an inline create. */
@@ -54,34 +58,42 @@ export function SecretSelect({
   const secrets = useListSecrets();
   /** Mutation that creates a secret; gcTime 0 drops its variables, which hold the value, after the call. */
   const create = useCreateSecret({ mutation: { gcTime: 0 } });
-  /** True while the create dialog is open. */
-  const [creating, setCreating] = useState(false);
+  /** Name for the create dialog; the dialog is open while it is set. */
+  const [creating, setCreating] = useState<string>();
+  /** ID of the secret whose name is `initialName`, ignoring case. */
+  const match = secrets.data?.find((s) => s.name.toLowerCase() === initialName.toLowerCase())?.id;
+  // A picker without a selection takes the secret with the row name (A6).
+  useEffect(() => {
+    if (!value && match) {
+      onChange(match);
+    }
+  }, [value, match, onChange]);
   if (secrets.isError && !secrets.data) {
     return <LoadError queries={[secrets]} />;
   }
   return (
-    <div className="flex gap-1.5">
-      <Select value={value || undefined} onValueChange={onChange}>
-        <SelectTrigger
-          id={id}
-          aria-label={id ? undefined : label}
-          aria-invalid={invalid}
-          aria-describedby={describedBy}
-          aria-required={required}
-          // w-0 keeps a long secret name from widening the row; the name truncates with an
-          // ellipsis, which the flex display of the shared select value would prevent.
-          className="w-0 min-w-40 flex-1 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate"
-        >
-          <SelectValue placeholder="Select a secret" />
-        </SelectTrigger>
-        <SelectContent>
-          {(secrets.data ?? []).map((secret) => (
-            <SelectItem key={secret.id} value={secret.id}>
-              {secret.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <div className="flex min-w-0 gap-1.5">
+      <Combobox
+        id={id}
+        aria-label={id ? undefined : label}
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
+        // The shared picker does not list `aria-required` yet; the trigger receives it as is.
+        {...({ "aria-required": required } as object)}
+        className="w-0 min-w-40 flex-1"
+        items={(secrets.data ?? []).map((secret) => ({
+          value: secret.id,
+          label: secret.name,
+          hint: secret.usedBy?.length ? `Used by ${secret.usedBy.join(", ")}` : undefined,
+        }))}
+        value={value}
+        onValueChange={onChange}
+        placeholder="Select a secret"
+        searchLabel="Search secrets"
+        emptyText="No secrets match."
+        onCreate={(query) => setCreating(query || initialName)}
+        createLabel={(query) => (query ? `Create secret "${query}"` : "Create secret")}
+      />
       {onClear && value ? (
         <Button
           type="button"
@@ -93,21 +105,11 @@ export function SecretSelect({
           <X />
         </Button>
       ) : null}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="h-9"
-        aria-label={`Create secret for ${label}`}
-        onClick={() => setCreating(true)}
-      >
-        <Plus />
-        Create secret
-      </Button>
-      {creating ? (
+      {creating !== undefined ? (
         <SecretDialog
           title="New secret"
           submitLabel="Create secret"
+          initialName={creating}
           nameSchema={CreateSecretBody.shape.name}
           valueSchema={CreateSecretBody.shape.value}
           onSubmit={async (values) => {
@@ -116,7 +118,7 @@ export function SecretSelect({
             await queryClient.invalidateQueries({ queryKey: getListSecretsQueryKey() });
             onChange(created.id);
           }}
-          onClose={() => setCreating(false)}
+          onClose={() => setCreating(undefined)}
         />
       ) : null}
     </div>

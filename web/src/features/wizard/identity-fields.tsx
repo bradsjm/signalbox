@@ -1,13 +1,16 @@
-import { useState } from "react";
-import { useListProfiles } from "@/api/gen/signalbox";
+import { useId, useState } from "react";
+import { useGetSettings, useListProfiles } from "@/api/gen/signalbox";
+import { StepperField, TextareaField, TextField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SERVER_ICONS, ServerIcon } from "@/features/servers/server-icon";
 import { cn } from "@/lib/utils";
-import { fieldId, StepperField, TextField } from "./text-field";
+import { MACHINE_TEXT } from "./list-editors";
+import { SLUG_TAKEN } from "./server-form";
 import type { FieldGroupProps } from "./use-server-form";
 
 /** Returns the readable name of a stored icon name, for example "file text". */
@@ -23,18 +26,26 @@ type IconPickerProps = {
   onChange: (name: string) => void;
 };
 
-/** Icon field: one button that shows the current icon and opens a grid of the server icons. */
+/**
+ * Icon field: one button that shows the current icon and opens a grid of the server icons. The
+ * grid is a native radio group, so it is one Tab stop and the arrow keys move the choice (A23). A
+ * pointer click closes the grid; Escape closes it after a keyboard choice.
+ */
 function IconPicker({ value, onChange }: IconPickerProps) {
   /** True while the icon grid is open. */
   const [open, setOpen] = useState(false);
+  /** Ids of the trigger and of the radio group. */
+  const id = useId();
   return (
     <div className="grid gap-1.5">
-      <Label htmlFor={fieldId("icon")}>Icon</Label>
+      <Label htmlFor={id} className="text-xs">
+        Icon
+      </Label>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           render={
             <Button
-              id={fieldId("icon")}
+              id={id}
               type="button"
               variant="outline"
               size="icon"
@@ -48,24 +59,24 @@ function IconPicker({ value, onChange }: IconPickerProps) {
           <fieldset className="m-0 grid grid-cols-6 gap-1 border-0 p-0">
             <legend className="sr-only">Icons</legend>
             {Object.entries(SERVER_ICONS).map(([name, Icon]) => (
-              <button
+              // biome-ignore lint/a11y/useKeyWithClickEvents: the radio inside handles the keyboard
+              <label
                 key={name}
-                type="button"
-                aria-label={iconName(name)}
-                aria-pressed={value === name}
                 title={iconName(name)}
-                className={cn(
-                  "inline-flex size-8 cursor-pointer items-center justify-center rounded-xs text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring",
-                  value === name &&
-                    "bg-selection-soft text-link hover:bg-selection-soft hover:text-link",
-                )}
-                onClick={() => {
-                  onChange(name);
-                  setOpen(false);
-                }}
+                className="inline-flex size-8 cursor-pointer items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground has-checked:bg-selection-soft has-checked:text-link has-focus-visible:ring-3 has-focus-visible:ring-ring"
+                // A pointer click has a click count; the click of an arrow key has none.
+                onClick={(event) => event.detail > 0 && setOpen(false)}
               >
+                <input
+                  type="radio"
+                  name={`${id}-icons`}
+                  aria-label={iconName(name)}
+                  className="sr-only"
+                  checked={value === name}
+                  onChange={() => onChange(name)}
+                />
                 <Icon className="size-4" aria-hidden="true" />
-              </button>
+              </label>
             ))}
           </fieldset>
         </PopoverContent>
@@ -78,6 +89,8 @@ function IconPicker({ value, onChange }: IconPickerProps) {
 type IdentityFieldsProps = FieldGroupProps & {
   /** True in the Settings tab: the slug is read-only and the profile list is hidden. */
   existing?: boolean;
+  /** Slugs of the other servers; a taken slug shows its error while the user types. */
+  takenSlugs?: readonly string[];
   /** Called when the user edits the slug, so the wizard stops generating it from the source. */
   onSlugEdit?: () => void;
 };
@@ -98,47 +111,76 @@ type ProfileRow = {
  * Step 3 fields: slug, display name, icon, description, profiles that include the server, and
  * the call timeout. The Settings tab shows the same fields without the profile list.
  */
-export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: IdentityFieldsProps) {
-  /** Shared props of the text fields. */
-  const group = { form, errors, clear };
+export function IdentityFields({
+  form,
+  errors,
+  existing,
+  takenSlugs = [],
+  onSlugEdit,
+}: IdentityFieldsProps) {
   /** Profiles that can include the server. */
   const profiles = useListProfiles();
+  /** Settings with the tool name separator and the default call timeout. */
+  const settings = useGetSettings();
   return (
     <div className="grid gap-4">
-      <TextField
-        {...group}
+      <form.Field
         name="slug"
-        label="Slug"
-        hint={
-          existing
-            ? "Cannot change after create."
-            : "Cannot change after create. Tool names start with it."
-        }
-        readOnly={existing}
-        onEdit={onSlugEdit}
-        inputProps={{ autoCapitalize: "none", spellCheck: false, className: "font-mono" }}
-      />
+        listeners={{
+          // The slug follows the slug rule while the user types: lower case, dashes for spaces.
+          onChange: ({ value, fieldApi }) => {
+            /** Typed value in the slug form. */
+            const slug = value.toLowerCase().replace(/[\s_]/g, "-");
+            if (slug !== value) {
+              fieldApi.setValue(slug, { dontRunListeners: true });
+            }
+            onSlugEdit?.();
+          },
+        }}
+      >
+        {(field) => (
+          <TextField
+            {...MACHINE_TEXT}
+            field={field}
+            label="Slug"
+            hint={
+              <>
+                Cannot change after create. Tool names:{" "}
+                <span className="font-mono text-foreground">
+                  {field.state.value || "slug"}
+                  {settings.data?.toolSeparator ?? "__"}tool
+                </span>
+              </>
+            }
+            error={
+              errors.slug ??
+              (!existing && takenSlugs.includes(field.state.value.trim()) ? SLUG_TAKEN : undefined)
+            }
+            readOnly={existing}
+            maxLength={32}
+          />
+        )}
+      </form.Field>
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3">
         <form.Field name="icon">
-          {(field) => (
-            <IconPicker
-              value={field.state.value}
-              onChange={(name) => {
-                clear("icon");
-                field.handleChange(name);
-              }}
-            />
-          )}
+          {(field) => <IconPicker value={field.state.value} onChange={field.handleChange} />}
         </form.Field>
-        <TextField {...group} name="displayName" label="Display name" />
+        <form.Field name="displayName">
+          {(field) => <TextField field={field} label="Display name" error={errors[field.name]} />}
+        </form.Field>
       </div>
-      <TextField
-        {...group}
-        name="description"
-        label="Description"
-        hint="Clients receive this text in the gateway instructions. Name the tasks that the server handles."
-        multiline
-      />
+      <form.Field name="description">
+        {(field) => (
+          <TextareaField
+            field={field}
+            label="Description"
+            hint="Clients receive this text in the gateway instructions. Name the tasks that the server handles."
+            optional
+            error={errors[field.name]}
+            rows={3}
+          />
+        )}
+      </form.Field>
       {existing ? null : (
         <form.Field name="profileIds">
           {(field) => {
@@ -177,11 +219,20 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
               }),
             );
             /** Element id of the error text. */
-            const errorId = `${fieldId("profileIds")}-error`;
+            const errorId = "server-profiles-error";
             return (
               <fieldset className="grid gap-1.5">
                 <legend className="text-sm font-medium">Profiles</legend>
                 {profiles.isError ? <LoadError queries={[profiles]} /> : null}
+                {profiles.isPending ? (
+                  <div aria-busy="true" className="grid gap-2">
+                    <Skeleton className="h-5 w-40" />
+                    <Skeleton className="h-5 w-32" />
+                  </div>
+                ) : null}
+                {profiles.data && rows.length === 0 ? (
+                  <p className="text-muted-foreground">No profiles yet.</p>
+                ) : null}
                 {rows.map((row) => {
                   /** True when the API rejected this profile. */
                   const invalid = rejected.has(row.id);
@@ -192,14 +243,13 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
                         disabled={row.includesAll}
                         aria-invalid={invalid}
                         aria-describedby={invalid ? errorId : undefined}
-                        onCheckedChange={(next) => {
-                          clear("profileIds");
+                        onCheckedChange={(next) =>
                           field.handleChange(
                             next === true
                               ? [...selected, row.id]
                               : selected.filter((id) => id !== row.id),
-                          );
-                        }}
+                          )
+                        }
                       />
                       <span className={cn(row.unlisted && "font-mono")}>{row.name}</span>
                       {row.includesAll ? (
@@ -220,16 +270,25 @@ export function IdentityFields({ form, errors, clear, existing, onSlugEdit }: Id
           }}
         </form.Field>
       )}
-      <StepperField
-        {...group}
-        name="callTimeoutSec"
-        label="Call timeout"
-        hint="Leave empty to use the default call timeout from Settings."
-        unit="s"
-        min={1}
-        max={600}
-        step={1}
-      />
+      <form.Field name="callTimeoutSec">
+        {(field) => (
+          <StepperField
+            field={field}
+            label="Call timeout"
+            hint="Leave empty to use the default call timeout from Settings."
+            optional
+            error={errors[field.name]}
+            unit="s"
+            min={1}
+            max={600}
+            step={1}
+            format={{ useGrouping: false, maximumFractionDigits: 2 }}
+            placeholder={
+              settings.data ? String(settings.data.defaultCallTimeoutMs / 1000) : undefined
+            }
+          />
+        )}
+      </form.Field>
     </div>
   );
 }

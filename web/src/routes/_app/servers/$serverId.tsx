@@ -8,25 +8,17 @@ import {
   useGetServer,
 } from "@/api/gen/signalbox";
 import { SubjectActivity } from "@/components/activity-list";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DetailHeader, DetailHeaderSkeleton } from "@/components/detail-header";
 import { LoadError } from "@/components/load-error";
 import { StatePill } from "@/components/state-pill";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LogsTab } from "@/features/server-detail/logs-tab";
 import { OverviewTab } from "@/features/server-detail/overview-tab";
 import { PromptsTab, ResourcesTab } from "@/features/server-detail/prompts-resources-tabs";
+import type { ServerTabProps } from "@/features/server-detail/server-tab-props";
 import { SettingsTab } from "@/features/server-detail/settings-tab";
 import { useSignInResult } from "@/features/server-detail/sign-in";
 import { ToolsTab } from "@/features/server-detail/tools-tab";
@@ -34,15 +26,20 @@ import { ServerIcon } from "@/features/servers/server-icon";
 import { useServerActions } from "@/features/servers/use-server-actions";
 import { oneOf, optional, text } from "@/routes/-search";
 
-/** Tabs of the server page in display order. */
+/** Activity tab: the calls and events of the server. */
+function ActivityTab({ server }: ServerTabProps) {
+  return <SubjectActivity subjectId={server.id} />;
+}
+
+/** Tabs of the server page in display order, each with its panel. */
 const TABS = [
-  { id: "overview", label: "Overview" },
-  { id: "tools", label: "Tools" },
-  { id: "prompts", label: "Prompts" },
-  { id: "resources", label: "Resources" },
-  { id: "logs", label: "Logs" },
-  { id: "activity", label: "Activity" },
-  { id: "settings", label: "Settings" },
+  { id: "overview", label: "Overview", Panel: OverviewTab },
+  { id: "tools", label: "Tools", Panel: ToolsTab },
+  { id: "prompts", label: "Prompts", Panel: PromptsTab },
+  { id: "resources", label: "Resources", Panel: ResourcesTab },
+  { id: "logs", label: "Logs", Panel: LogsTab },
+  { id: "activity", label: "Activity", Panel: ActivityTab },
+  { id: "settings", label: "Settings", Panel: SettingsTab },
 ] as const;
 
 /**
@@ -52,6 +49,7 @@ const TABS = [
 export const Route = createFileRoute("/_app/servers/$serverId")({
   /** Search parameter `tab` defaults to Overview; `signin` and `message` are optional. */
   validateSearch: (search: Record<string, unknown>) => ({
+    // A literal list, so the tab panels stay in the code-split component chunk.
     tab:
       oneOf(search.tab, [
         "overview",
@@ -186,50 +184,26 @@ function ServerPage() {
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="overview">
-          <OverviewTab server={data} />
-        </TabsContent>
-        <TabsContent value="tools">
-          <ToolsTab server={data} />
-        </TabsContent>
-        <TabsContent value="prompts">
-          <PromptsTab server={data} />
-        </TabsContent>
-        <TabsContent value="resources">
-          <ResourcesTab server={data} />
-        </TabsContent>
-        <TabsContent value="logs">
-          <LogsTab server={data} />
-        </TabsContent>
-        <TabsContent value="activity">
-          <SubjectActivity subjectId={data.id} />
-        </TabsContent>
-        <TabsContent value="settings">
-          <SettingsTab key={data.id} server={data} />
-        </TabsContent>
+        {TABS.map(({ id, Panel }) => (
+          <TabsContent key={id} value={id}>
+            {/* The key remounts a panel for another server, so a form starts from its values. */}
+            <Panel key={data.id} server={data} />
+          </TabsContent>
+        ))}
       </Tabs>
-      <AlertDialog open={deleting} onOpenChange={setDeleting}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete server {data.displayName}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Its container stops and clients lose its tools.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={async () => {
-                if (await actions.remove(data)) {
-                  await navigate({ to: "/servers", ignoreBlocker: true });
-                }
-              }}
-            >
-              Delete server
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete server ${data.displayName}?`}
+        description="Its container stops and clients lose its tools."
+        confirmLabel="Delete server"
+        // The delete action reports its own failure in a toast and resolves false.
+        onConfirm={async () => {
+          if (await actions.remove(data)) {
+            await navigate({ to: "/servers", ignoreBlocker: true });
+          }
+        }}
+      />
     </div>
   );
 }

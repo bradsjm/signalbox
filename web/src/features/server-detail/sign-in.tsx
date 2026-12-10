@@ -1,29 +1,23 @@
+import { useForm } from "@tanstack/react-form";
 import { useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, Loader, LogIn } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { ExternalLink, LogIn } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   getGetServerQueryKey,
   getListServersQueryKey,
   type Server,
   useCompleteServerSignIn,
+  useGetSettings,
   useSignOutServer,
   useStartServerSignIn,
 } from "@/api/gen/signalbox";
 import { reportFailure, reportSubmitError } from "@/api/submit-error";
-import { FieldShell } from "@/components/field-shell";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { TextField } from "@/components/form-fields";
 import { RelativeTime } from "@/components/relative-time";
 import { StatePill } from "@/components/state-pill";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,7 +27,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { returnFocusOf } from "@/lib/return-focus";
 import { useLive } from "@/live/live-store";
 
@@ -69,8 +62,9 @@ type CompleteSignInDialogProps = {
 
 /**
  * Dialog that waits for a started sign-in. The callback route completes the sign-in when the
- * browser reaches the gateway; else the admin pastes the final address of the approval tab. The
- * dialog shows the live server state and closes when the server is ready.
+ * browser reaches the gateway; else the admin pastes the final address of the approval tab, and a
+ * pasted address with a `code` or `error` parameter submits at once (A18). The dialog shows the
+ * live server state and closes when the server is ready.
  */
 function CompleteSignInDialog({
   server,
@@ -82,12 +76,25 @@ function CompleteSignInDialog({
   const { state, healthy } = useServerState(server);
   /** Mutation that completes the sign-in with the pasted address. */
   const complete = useCompleteServerSignIn();
-  /** Pasted redirect URL. */
-  const [redirectUrl, setRedirectUrl] = useState("");
-  /** Error message of the redirect URL field. */
-  const [error, setError] = useState<string>();
+  /** Settings with the public URL that the callback address starts with. */
+  const settings = useGetSettings();
   /** True after the gateway accepted the pasted address; the server then restarts. */
   const [completed, setCompleted] = useState(false);
+  /** Form with the pasted address; a field problem shows under the field, any other failure in a toast. */
+  const form = useForm({
+    defaultValues: { redirectUrl: "" },
+    onSubmit: async ({ value }) => {
+      try {
+        await complete.mutateAsync({
+          id: server.id,
+          data: { redirectUrl: value.redirectUrl.trim() },
+        });
+        setCompleted(true);
+      } catch (error) {
+        reportSubmitError(error, "Sign-in", form);
+      }
+    },
+  });
 
   // A sign-in restarts the server, so the Ready state means the new token works.
   useEffect(() => {
@@ -97,28 +104,6 @@ function CompleteSignInDialog({
       onClose();
     }
   }, [state, server.displayName, server.id, onClose]);
-
-  /** Sends the pasted address; a field problem shows under the field, any other failure in a toast. */
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    // The dialog renders inside the Settings form in the React tree, so the submit stops here.
-    event.stopPropagation();
-    if (complete.isPending || completed) {
-      return;
-    }
-    /** Address without surrounding space. */
-    const address = redirectUrl.trim();
-    if (address === "") {
-      setError("Paste the full address from the browser address bar.");
-      return;
-    }
-    try {
-      await complete.mutateAsync({ id: server.id, data: { redirectUrl: address } });
-      setCompleted(true);
-    } catch (err) {
-      reportSubmitError(err, "Sign-in", (fields) => setError(fields.redirectUrl), ["redirectUrl"]);
-    }
-  };
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -138,27 +123,46 @@ function CompleteSignInDialog({
           Open sign-in page
           <ExternalLink className="size-3.5" aria-hidden="true" />
         </a>
-        <form noValidate className="grid gap-5" onSubmit={(event) => void submit(event)}>
-          <FieldShell id="signin-redirect-url" label="Redirect URL" error={error}>
-            {(props) => (
-              <Input
-                {...props}
+        {/* The dialog renders inside the Settings form in the React tree; FormRoot stops the submit. */}
+        <FormRoot form={form} className="grid gap-5">
+          <form.Field
+            name="redirectUrl"
+            validators={{
+              onChange: ({ value }) =>
+                value.trim() === ""
+                  ? "Paste the full address from the browser address bar."
+                  : undefined,
+            }}
+          >
+            {(field) => (
+              <TextField
+                field={field}
+                label="Redirect URL"
+                hint={
+                  settings.data ? (
+                    <>
+                      The address starts with{" "}
+                      <span className="font-mono">{settings.data.publicURL}/oauth/callback</span>.
+                    </>
+                  ) : undefined
+                }
                 type="url"
-                name="redirectUrl"
                 autoComplete="off"
                 autoCapitalize="none"
                 spellCheck={false}
                 className="font-mono"
                 // Read-only instead of disabled, so the focus stays in the field after Enter.
                 readOnly={completed}
-                value={redirectUrl}
-                onChange={(event) => {
-                  setError(undefined);
-                  setRedirectUrl(event.target.value);
+                onPaste={(event) => {
+                  /** Form of the field; the paste event ends before the value changes. */
+                  const element = event.currentTarget.form;
+                  if (!completed && /[?&](code|error)=/.test(event.clipboardData.getData("text"))) {
+                    requestAnimationFrame(() => element?.requestSubmit());
+                  }
                 }}
               />
             )}
-          </FieldShell>
+          </form.Field>
           <p role="status" className="flex items-center gap-2 text-muted-foreground">
             Server state
             <StatePill state={state} healthy={healthy} />
@@ -167,16 +171,11 @@ function CompleteSignInDialog({
             <Button variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            {/* aria-disabled keeps the focus on the button; disabled would drop it. */}
-            <Button
-              type="submit"
-              aria-disabled={complete.isPending || completed}
-              aria-busy={complete.isPending}
-            >
-              Submit
-            </Button>
+            <SubmitButton form={form} aria-disabled={completed}>
+              Complete sign-in
+            </SubmitButton>
           </DialogFooter>
-        </form>
+        </FormRoot>
       </DialogContent>
     </Dialog>
   );
@@ -210,9 +209,6 @@ export function SignInAction({ server, size = "default" }: SignInActionProps) {
 
   /** Starts the sign-in, opens the approval tab, and opens the dialog. */
   const begin = async () => {
-    if (start.isPending) {
-      return;
-    }
     /** Focus target after the dialog, recorded while Sign in is still on the page. */
     const finalFocus = returnFocusOf(document.activeElement);
     try {
@@ -229,19 +225,14 @@ export function SignInAction({ server, size = "default" }: SignInActionProps) {
   return (
     <>
       {state === "NeedsAuth" ? (
-        // aria-disabled keeps the focus on the button, so closing the dialog returns it here.
+        // A busy button keeps the focus, so closing the dialog returns it here.
         <Button
           size={size}
-          aria-disabled={start.isPending}
-          aria-busy={start.isPending}
+          busy={start.isPending}
           className="justify-self-start"
           onClick={() => void begin()}
         >
-          {start.isPending ? (
-            <Loader className="motion-safe:animate-spin" aria-hidden="true" />
-          ) : (
-            <LogIn aria-hidden="true" />
-          )}
+          <LogIn aria-hidden="true" />
           Sign in
         </Button>
       ) : null}
@@ -279,25 +270,21 @@ export function SignInSection({ server }: SignInSectionProps) {
   /** Stored token state; the gateway sets it for OAuth servers. */
   const oauth = server.status.oauth;
 
-  /** Deletes the stored token and reloads the server; a failure shows a toast. */
+  /** Deletes the stored token and reloads the server; a failure shows in the confirmation. */
   const confirmSignOut = async () => {
-    try {
-      await signOut.mutateAsync({ id: server.id });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: getGetServerQueryKey(server.id) }),
-        queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
-      ]);
-      // The confirmation closed before the sign-out, so its focus went back to Sign out, which
-      // the reload removed. After the next paint, a focus that fell to the body goes to the token
-      // state, which now reads "Not signed in".
-      requestAnimationFrame(() => {
-        if (document.activeElement === document.body) {
-          statusRef.current?.focus();
-        }
-      });
-    } catch (error) {
-      reportFailure(error, "Sign-out");
-    }
+    await signOut.mutateAsync({ id: server.id });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: getGetServerQueryKey(server.id) }),
+      queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
+    ]);
+    // The reload removed Sign out, where the closed confirmation returns the focus. After the
+    // next paint, a focus that fell to the body goes to the token state, which now reads "Not
+    // signed in".
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        statusRef.current?.focus();
+      }
+    });
   };
 
   return (
@@ -327,30 +314,20 @@ export function SignInSection({ server }: SignInSectionProps) {
         </p>
         <SignInAction server={server} size="sm" />
         {oauth?.signedIn ? (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={signOut.isPending}
-            onClick={() => setConfirming(true)}
-          >
+          <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
             Sign out
           </Button>
         ) : null}
       </div>
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Sign out of {server.displayName}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Signalbox deletes the stored token and the server needs sign-in again.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void confirmSignOut()}>Sign out</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={`Sign out of ${server.displayName}?`}
+        description="Signalbox deletes the stored token and the server needs sign-in again."
+        confirmLabel="Sign out"
+        variant="default"
+        onConfirm={confirmSignOut}
+      />
     </section>
   );
 }

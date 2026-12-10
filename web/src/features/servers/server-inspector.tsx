@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import {
+  type GetServerCapabilitiesQueryResult,
   getGetServerCapabilitiesQueryKey,
   getListServersQueryKey,
   type Server,
@@ -48,7 +49,10 @@ type ToolListProps = {
   server: Server;
 };
 
-/** Cached tools of one server as divided rows, each with its enabled switch. */
+/**
+ * Cached tools of one server as divided rows, each with its enabled switch. A switch changes at
+ * once and goes back when the save fails; only a switch whose save runs is read-only (A27).
+ */
 function ToolList({ server }: ToolListProps) {
   /** Query client that refreshes the tool counts after a change. */
   const queryClient = useQueryClient();
@@ -56,6 +60,22 @@ function ToolList({ server }: ToolListProps) {
   const capabilities = useGetServerCapabilities(server.id);
   /** Mutation that saves the enabled flag of a tool. */
   const updateTool = useUpdateToolSettings();
+  /** Names of the tools whose save runs. */
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
+  /** Query key of the cached capabilities. */
+  const key = getGetServerCapabilitiesQueryKey(server.id);
+  /** Sets the enabled flag of one cached tool. */
+  const setEnabled = (name: string, enabled: boolean) =>
+    queryClient.setQueryData<GetServerCapabilitiesQueryResult>(
+      key,
+      (old) =>
+        old && {
+          ...old,
+          tools: (old.tools ?? []).map((tool) =>
+            tool.name === name ? { ...tool, enabled } : tool,
+          ),
+        },
+    );
 
   if (!capabilities.data) {
     return capabilities.isError ? (
@@ -104,8 +124,13 @@ function ToolList({ server }: ToolListProps) {
             size="sm"
             aria-label={`Enable ${tool.name}`}
             checked={tool.enabled}
-            disabled={updateTool.isPending}
+            // Read-only instead of disabled, so the switch keeps the focus while it saves.
+            readOnly={saving.has(tool.name)}
             onCheckedChange={async (enabled) => {
+              setSaving((names) => new Set(names).add(tool.name));
+              // A refetch that is in flight would overwrite the new flag with the old one.
+              await queryClient.cancelQueries({ queryKey: key });
+              setEnabled(tool.name, enabled);
               try {
                 // The generated client puts the name into the path unescaped, so it is encoded here.
                 await updateTool.mutateAsync({
@@ -119,12 +144,12 @@ function ToolList({ server }: ToolListProps) {
                   },
                 });
               } catch (error) {
+                setEnabled(tool.name, !enabled);
                 reportFailure(error, `Saving ${tool.name}`);
               }
+              setSaving((names) => new Set([...names].filter((name) => name !== tool.name)));
               await Promise.all([
-                queryClient.invalidateQueries({
-                  queryKey: getGetServerCapabilitiesQueryKey(server.id),
-                }),
+                queryClient.invalidateQueries({ queryKey: key }),
                 // The grid shows the enabled tool count of each server.
                 queryClient.invalidateQueries({ queryKey: getListServersQueryKey() }),
                 queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] }),
@@ -181,15 +206,11 @@ export function ServerInspector({ server, actions, onClose, className }: ServerI
         ? `${server.capabilities.enabledTools} of ${server.capabilities.tools}`
         : "-",
     ],
-    ...(usage
-      ? ([
-          ["CPU", <UsageMeter key="cpu" label="CPU" reading={usage.cpu} variant="full" />],
-          [
-            "Memory",
-            <UsageMeter key="memory" label="Memory" reading={usage.memory} variant="full" />,
-          ],
-        ] satisfies [string, ReactNode][])
-      : []),
+    ["CPU", usage && <UsageMeter key="cpu" label="CPU" reading={usage.cpu} variant="full" />],
+    [
+      "Memory",
+      usage && <UsageMeter key="memory" label="Memory" reading={usage.memory} variant="full" />,
+    ],
   ];
 
   return (
@@ -291,17 +312,19 @@ export function ServerInspector({ server, actions, onClose, className }: ServerI
         </div>
 
         <dl className="m-0 border-t px-4 text-xs">
-          {facts.map(([label, value]) => (
-            <div
-              key={label}
-              className="sb-inset-row flex items-baseline justify-between gap-3 py-2"
-            >
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="m-0 min-w-0 truncate text-right font-medium text-foreground">
-                {value}
-              </dd>
-            </div>
-          ))}
+          {facts
+            .filter(([, value]) => value !== undefined)
+            .map(([label, value]) => (
+              <div
+                key={label}
+                className="sb-inset-row flex items-baseline justify-between gap-3 py-2"
+              >
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="m-0 min-w-0 truncate text-right font-medium text-foreground">
+                  {value}
+                </dd>
+              </div>
+            ))}
         </dl>
 
         {remote ? (

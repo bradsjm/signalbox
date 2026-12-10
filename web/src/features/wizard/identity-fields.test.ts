@@ -34,7 +34,7 @@ function profile(id: string, name: string): Profile {
 /** Wizard form with the selection and the field errors, as step 3 renders it. */
 function Step3({ profileIds, errors }: { profileIds: string[]; errors: FieldErrors }) {
   const form = useServerForm({ ...defaultFormValues(), profileIds });
-  return createElement(IdentityFields, { form, errors, clear: () => {} });
+  return createElement(IdentityFields, { form, errors });
 }
 
 /** Renders the identity fields with the selected profile IDs and the field errors. */

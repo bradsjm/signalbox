@@ -1,3 +1,4 @@
+import { core } from "zod";
 import type {
   CreateServerRequest,
   EnvVar,
@@ -365,7 +366,7 @@ export function formFromServer(
   values.spec.env = rowsFromApi(spec.env);
   if (spec.container) {
     values.spec.container = {
-      image: spec.container.image,
+      ...spec.container,
       command: spec.container.command ?? [],
       args: spec.container.args ?? [],
       port: spec.container.port ? String(spec.container.port) : "",
@@ -373,17 +374,11 @@ export function formFromServer(
     };
   }
   if (spec.package) {
-    values.spec.package = {
-      ecosystem: spec.package.ecosystem,
-      name: spec.package.name,
-      version: spec.package.version,
-      args: spec.package.args ?? [],
-    };
+    values.spec.package = { ...spec.package, args: spec.package.args ?? [] };
   }
   if (spec.remote) {
     values.spec.remote = {
-      url: spec.remote.url,
-      transport: spec.remote.transport,
+      ...spec.remote,
       auth: {
         type: spec.remote.auth.type,
         secretId: spec.remote.auth.secretId ?? "",
@@ -395,13 +390,11 @@ export function formFromServer(
   }
   if (spec.runtime) {
     values.spec.runtime = {
+      ...spec.runtime,
       cpus: String(spec.runtime.cpus),
       memoryMiB: String(spec.runtime.memoryMiB),
-      network: spec.runtime.network,
       mounts: (spec.runtime.mounts ?? []).map((m) => ({ ...m })),
-      readOnlyRootFs: spec.runtime.readOnlyRootFs,
       user: spec.runtime.user ?? "",
-      keepDefaultCapabilities: spec.runtime.keepDefaultCapabilities,
     };
   }
   return values;
@@ -432,6 +425,9 @@ export function formFromSnippet(result: SnippetResult): ServerFormValues {
   values.spec.remote.headers = markSecrets(values.spec.remote.headers);
   return values;
 }
+
+/** Error of a slug that another server uses. */
+export const SLUG_TAKEN = "Slug is already in use. Choose another slug.";
 
 /** Characters that a slug cannot contain. */
 const SLUG_INVALID = /[^a-z0-9-]+/g;
@@ -472,7 +468,45 @@ export type DotEnvResult = {
 };
 
 /** Pattern of a valid environment variable name. */
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Pattern of a header name that the gateway accepts: letters, digits, and dashes, except the
+ * headers that the gateway sets itself (`deniedHeaders` and the `Mcp-` prefix in `spec.go`).
+ */
+export const HEADER_NAME =
+  /^(?!(host|content-length|transfer-encoding|connection|authorization)$|mcp-)[a-z0-9-]+$/i;
+
+/** Name that holds a credential: the word token, key, secret, password, or pat (TDS 6.4.5). */
+export const SECRET_NAME = /(^|[_-])(token|key|secret|password|pat)([_-]|$)/i;
+
+/** One shell word: unquoted characters, escapes, and quoted parts without whitespace between them. */
+const SHELL_WORD = /(?:[^\s"'\\]|\\.|"(?:\\.|[^"\\])*"|'[^']*')+/g;
+
+/** One part of a shell word: an escape, a double-quoted part, or a single-quoted part. */
+const SHELL_PART = /\\(.)|"((?:\\.|[^"\\])*)"|'([^']*)'/g;
+
+/**
+ * Splits pasted text into arguments as a shell does: whitespace separates them, quotes keep
+ * whitespace inside one, a backslash keeps the next character (inside double quotes only `"`,
+ * `\`, `$`, and a backquote), and a backslash before a line break joins the lines.
+ */
+export function splitTokens(text: string): string[] {
+  return (text.replace(/\\\n/g, "").match(SHELL_WORD) ?? []).map((word) =>
+    word.replace(
+      SHELL_PART,
+      (_, escaped?: string, double?: string, single?: string) =>
+        escaped ?? single ?? double?.replace(/\\(["\\$`])/g, "$1") ?? "",
+    ),
+  );
+}
+
+/** Returns a readable display name from a slug: dashes and underscores become spaces, and the first letter a capital. */
+export function readableName(slug: string): string {
+  /** Words of the slug. */
+  const words = slug.replace(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 /**
  * Parses `.env` text. It ignores blank lines and lines that start with `#`, accepts an `export `
@@ -535,21 +569,6 @@ export function formFieldName(location: string): string {
   return location === "callTimeoutMs" ? "callTimeoutSec" : location;
 }
 
-/** Returns the form field name of a schema issue path, with array indexes in brackets. */
-function fieldName(path: readonly PropertyKey[]): string {
-  return formFieldName(
-    path.reduce<string>(
-      (acc, part) =>
-        typeof part === "number"
-          ? `${acc}[${part}]`
-          : acc === ""
-            ? String(part)
-            : `${acc}.${String(part)}`,
-      "",
-    ),
-  );
-}
-
 /** Returns the wizard step that owns a form field. */
 export function stepOfField(field: string): WizardStep {
   if (field === "spec.kind") {
@@ -588,67 +607,95 @@ const MIN_MEMORY_MIB = 128;
 const MAX_MEMORY_MIB = 16384;
 
 /**
- * Checks the CPU and memory limits of a container kind against the Go limits. The generated
- * schema has no bounds for them, and a blank field must not pass as 0.
+ * Checks the rows of an environment or header list at the API locations: a unique name (headers
+ * ignore case), a header name that Signalbox does not set, and exactly one value source
+ * (`spec.go`). A message that the schema already set for a key stays.
  */
-function runtimeErrors(values: ServerFormValues): Record<string, string> {
-  /** Messages under construction. */
-  const errors: Record<string, string> = {};
-  if (values.spec.kind === "remote") {
-    return errors;
+function rowErrors(rows: VarRow[], path: string, errors: Record<string, string>): void {
+  /** True for the header list. */
+  const headers = path === "spec.remote.headers";
+  /** Names of the rows above the current row. */
+  const seen = new Set<string>();
+  for (const [index, row] of rows.entries()) {
+    /** Location of the row. */
+    const at = `${path}[${index}]`;
+    /** Name as the gateway compares it. */
+    const name = headers ? row.name.toLowerCase() : row.name;
+    if (headers && row.name !== "" && !HEADER_NAME.test(row.name)) {
+      errors[`${at}.name`] ??=
+        name === "authorization"
+          ? "Signalbox sets this header. Use Authentication for a bearer token."
+          : "Signalbox sets this header.";
+    }
+    if (seen.has(name)) {
+      errors[`${at}.name`] ??= "Another row uses this name.";
+    }
+    seen.add(name);
+    if (row.secret ? !row.secretId : row.literal === "") {
+      errors[at] ??= row.secret ? "Select a secret." : "Enter a value or turn on Secret.";
+    }
+  }
+}
+
+/**
+ * Checks the step 2 rules that the generated schema cannot express, at the API locations (Go
+ * `spec.go` and `docker.Validate`): the required source field of the kind, the port and path of
+ * an HTTP container, the CPU and memory limits (a blank field must not pass as 0), the rows of
+ * the variable list, the bearer secret, and the OAuth rules. It adds to the schema messages in
+ * `errors`: a schema message of a required field or a row name stays, the other rules replace it.
+ */
+function specErrors(spec: SpecValues, errors: Record<string, string>): void {
+  /** Remote source fields of the form. */
+  const remote = spec.remote;
+  /** Required source field of the kind and its text. */
+  const [required, text] =
+    spec.kind === "package"
+      ? ["spec.package.name", spec.package.name]
+      : spec.kind === "remote"
+        ? ["spec.remote.url", remote.url]
+        : ["spec.container.image", spec.container.image];
+  if (text.trim() === "") {
+    errors[required] ??= "Enter a value.";
+  }
+  if (spec.kind === "remote") {
+    rowErrors(remote.headers, "spec.remote.headers", errors);
+    if (remote.auth.type === "bearer" && !remote.auth.secretId) {
+      errors["spec.remote.auth.secretId"] = "Select a secret.";
+    }
+    if (remote.auth.type === "oauth" && remote.transport === "sse") {
+      errors["spec.remote.transport"] = "OAuth requires Auto or Streamable HTTP.";
+    }
+    if (
+      remote.auth.type === "oauth" &&
+      remote.auth.clientSecretId &&
+      !remote.auth.clientId.trim()
+    ) {
+      errors["spec.remote.auth.clientId"] = "Enter the client ID of the client secret.";
+    }
+    return;
+  }
+  rowErrors(spec.env, "spec.env", errors);
+  if (spec.kind === "container-http") {
+    /** Port as typed; the field keeps digits only. */
+    const port = spec.container.port;
+    if (port === "" || !(Number(port) >= 1 && Number(port) <= 65535)) {
+      errors["spec.container.port"] =
+        port === "" ? "Enter a value." : "Enter a port from 1 to 65535.";
+    }
+    if (!/^(\/[^?#\\]*)?$/.test(spec.container.path.trim())) {
+      errors["spec.container.path"] = "Start the path with /. Leave out ?, #, and \\.";
+    }
   }
   /** Parsed CPU limit, NaN when blank or not a number. */
-  const cpus = numberField(values.spec.runtime.cpus);
+  const cpus = numberField(spec.runtime.cpus);
   if (!(cpus >= MIN_CPUS && cpus <= MAX_CPUS)) {
     errors["spec.runtime.cpus"] = `Enter ${MIN_CPUS} to ${MAX_CPUS}.`;
   }
   /** Parsed memory limit, NaN when blank or not a number. */
-  const memory = numberField(values.spec.runtime.memoryMiB);
+  const memory = numberField(spec.runtime.memoryMiB);
   if (!(Number.isInteger(memory) && memory >= MIN_MEMORY_MIB && memory <= MAX_MEMORY_MIB)) {
     errors["spec.runtime.memoryMiB"] =
       `Enter a whole number from ${MIN_MEMORY_MIB} to ${MAX_MEMORY_MIB}.`;
-  }
-  return errors;
-}
-
-/**
- * Checks the OAuth rules of a remote server that the generated schema cannot express, at the
- * field locations of the API: OAuth needs Auto or Streamable HTTP, and a client secret needs a
- * client ID.
- */
-function oauthErrors(values: ServerFormValues): Record<string, string> {
-  /** Messages under construction. */
-  const errors: Record<string, string> = {};
-  /** Remote source fields of the form. */
-  const remote = values.spec.remote;
-  if (values.spec.kind !== "remote" || remote.auth.type !== "oauth") {
-    return errors;
-  }
-  if (remote.transport === "sse") {
-    errors["spec.remote.transport"] = "OAuth requires Auto or Streamable HTTP.";
-  }
-  if (remote.auth.clientSecretId && remote.auth.clientId.trim() === "") {
-    errors["spec.remote.auth.clientId"] = "Enter the client ID of the client secret.";
-  }
-  return errors;
-}
-
-/** Required text fields of the selected kind that the generated schema leaves optional. */
-function requiredFields(values: ServerFormValues): [string, string][] {
-  /** Spec fields of the form. */
-  const spec = values.spec;
-  switch (spec.kind) {
-    case "container-stdio":
-      return [["spec.container.image", spec.container.image]];
-    case "container-http":
-      return [
-        ["spec.container.image", spec.container.image],
-        ["spec.container.port", spec.container.port],
-      ];
-    case "package":
-      return [["spec.package.name", spec.package.name]];
-    case "remote":
-      return [["spec.remote.url", spec.remote.url]];
   }
 }
 
@@ -670,7 +717,7 @@ export function validateStep(
     /** One schema issue. */
     for (const issue of parsed.error.issues) {
       /** Form field of the issue. */
-      const field = fieldName(issue.path);
+      const field = formFieldName(core.toDotPath(issue.path));
       if (stepOfField(field) === step && !(field in errors)) {
         // The schema bound is in milliseconds, so the seconds field names its own unit.
         errors[field] =
@@ -681,16 +728,10 @@ export function validateStep(
     }
   }
   if (step === 2) {
-    Object.assign(errors, runtimeErrors(values), oauthErrors(values));
-    /** Required field and its text. */
-    for (const [field, text] of requiredFields(values)) {
-      if (text.trim() === "" && !(field in errors)) {
-        errors[field] = "Enter a value.";
-      }
-    }
+    specErrors(values.spec, errors);
   } else {
     if (takenSlugs.includes(values.slug.trim())) {
-      errors.slug = "Slug is already in use. Choose another slug.";
+      errors.slug = SLUG_TAKEN;
     }
     if (values.slug.trim() === "" && !errors.slug) {
       errors.slug = "Enter a value.";

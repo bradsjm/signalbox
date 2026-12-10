@@ -4,6 +4,7 @@ import type { TestErrorEvent } from "@/api/gen/signalbox";
 import { bannerClass } from "@/components/banner";
 import { CodeBlock } from "@/components/code-block";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { longToolNames } from "./server-form";
 import { type StepStatus, TEST_STEPS, type TestState, type TestStepName } from "./use-server-test";
 
@@ -16,53 +17,13 @@ const STEP_LABELS: Record<TestStepName, string> = {
   list: "List tools, prompts, and resources",
 };
 
-/** Text label of each step status. */
-const STATUS_TEXT: Record<StepStatus, string> = {
-  pending: "Waiting",
-  running: "Running",
-  ok: "Done",
-  failed: "Failed",
+/** Icon, color, and text label of each step status; the text keeps it readable without color. */
+const STATUS_LOOK: Record<StepStatus, [typeof CircleCheck, string, string]> = {
+  pending: [CircleDashed, "text-muted-foreground", "Waiting"],
+  running: [Loader, "text-link [&>svg]:motion-safe:animate-spin", "Running"],
+  ok: [CircleCheck, "text-success", "Done"],
+  failed: [CircleX, "text-destructive", "Failed"],
 };
-
-/** Props of `StepStatusLabel`. */
-type StepStatusLabelProps = {
-  /** Status of the step. */
-  status: StepStatus;
-};
-
-/** Icon and text of one step status; the text keeps the status readable without color. */
-function StepStatusLabel({ status }: StepStatusLabelProps) {
-  if (status === "ok") {
-    return (
-      <span className="inline-flex items-center gap-1 text-success">
-        <CircleCheck className="size-4" aria-hidden="true" />
-        {STATUS_TEXT[status]}
-      </span>
-    );
-  }
-  if (status === "failed") {
-    return (
-      <span className="inline-flex items-center gap-1 text-destructive">
-        <CircleX className="size-4" aria-hidden="true" />
-        {STATUS_TEXT[status]}
-      </span>
-    );
-  }
-  if (status === "running") {
-    return (
-      <span className="inline-flex items-center gap-1 text-link">
-        <Loader className="size-4 motion-safe:animate-spin" aria-hidden="true" />
-        {STATUS_TEXT[status]}
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 text-muted-foreground">
-      <CircleDashed className="size-4" aria-hidden="true" />
-      {STATUS_TEXT[status]}
-    </span>
-  );
-}
 
 /** Classes of a failure notice: a fail banner with the reason and the last stderr lines. */
 const FAILURE_NOTICE = bannerClass("fail", "grid gap-2");
@@ -248,7 +209,29 @@ type TestPanelProps = {
   onFix?: () => void;
 };
 
-/** Test body: the step checklist, the pull progress, and the result or the failure. */
+/**
+ * Returns the one status line of a test phase for screen readers, for example "Test passed. 41
+ * tools, 2 prompts." (A16).
+ */
+function statusText(state: TestState, remote: boolean): string {
+  /** Returns a count with its noun in the singular or plural form. */
+  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  if (state.phase === "running") {
+    return "Test running.";
+  }
+  if (state.result) {
+    return `Test passed. ${count(state.result.tools?.length ?? 0, "tool")}, ${count(state.result.prompts, "prompt")}.`;
+  }
+  if (state.error) {
+    return `Test failed at ${STEP_LABELS[state.error.step]}. ${describeFailure(state.error, remote).title}`;
+  }
+  return state.phase === "failed" ? "The test could not finish." : "";
+}
+
+/**
+ * Test body: the step checklist, the pull progress, and the result or the failure. Only one
+ * hidden status line announces the phase, so screen readers do not read each step and tool.
+ */
 export function TestPanel({ state, slug, separator, remote, onFix }: TestPanelProps) {
   /** Steps that this kind runs. */
   const steps = TEST_STEPS.filter((name) => !(remote && (name === "pull" || name === "start")));
@@ -259,14 +242,27 @@ export function TestPanel({ state, slug, separator, remote, onFix }: TestPanelPr
   /** Exposed tool names above 64 characters. */
   const longNames = state.result ? longToolNames(slug, separator, state.result.tools ?? []) : [];
   return (
-    <div className="grid gap-4" aria-live="polite">
+    <div className="grid gap-4">
+      <p role="status" className="sr-only">
+        {statusText(state, remote)}
+      </p>
       <ol aria-label="Test steps" className="sb-inset-group m-0 list-none p-0">
-        {steps.map((name) => (
-          <li key={name} className="sb-inset-row flex items-center justify-between gap-4 px-3 py-2">
-            <span>{STEP_LABELS[name]}</span>
-            <StepStatusLabel status={state.steps[name]} />
-          </li>
-        ))}
+        {steps.map((name) => {
+          /** Icon, color, and text of the step status. */
+          const [Icon, color, text] = STATUS_LOOK[state.steps[name]];
+          return (
+            <li
+              key={name}
+              className="sb-inset-row flex items-center justify-between gap-4 px-3 py-2"
+            >
+              <span>{STEP_LABELS[name]}</span>
+              <span className={cn("inline-flex items-center gap-1", color)}>
+                <Icon className="size-4" aria-hidden="true" />
+                {text}
+              </span>
+            </li>
+          );
+        })}
       </ol>
       {state.steps.pull === "running" && pullTotal > 0 ? (
         <progress
@@ -315,37 +311,36 @@ export function TestPanel({ state, slug, separator, remote, onFix }: TestPanelPr
                     </span>
                   </span>,
                 ],
-                ...(state.result.serverInfo.description
-                  ? [["Description", state.result.serverInfo.description] as [string, ReactNode]]
-                  : []),
-                ...(state.result.serverInfo.websiteUrl
-                  ? [
-                      [
-                        "Website",
-                        <a
-                          key="web"
-                          href={state.result.serverInfo.websiteUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="break-all text-link underline-offset-2 hover:underline"
-                        >
-                          {state.result.serverInfo.websiteUrl}
-                        </a>,
-                      ] as [string, ReactNode],
-                    ]
-                  : []),
+                ["Description", state.result.serverInfo.description],
+                [
+                  "Website",
+                  state.result.serverInfo.websiteUrl && (
+                    <a
+                      key="web"
+                      href={state.result.serverInfo.websiteUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="break-all text-link underline-offset-2 hover:underline"
+                    >
+                      {state.result.serverInfo.websiteUrl}
+                    </a>
+                  ),
+                ],
                 ["Prompts", state.result.prompts],
                 ["Resources", state.result.resources],
               ] satisfies [string, ReactNode][]
-            ).map(([label, value]) => (
-              <div
-                key={label}
-                className="sb-inset-row grid grid-cols-[minmax(7rem,10rem)_1fr] gap-4 px-3 py-2"
-              >
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd className="m-0 min-w-0">{value}</dd>
-              </div>
-            ))}
+            )
+              // The description and the website are optional; the counts show also when 0.
+              .filter(([, value]) => value !== undefined && value !== "")
+              .map(([label, value]) => (
+                <div
+                  key={label}
+                  className="sb-inset-row grid grid-cols-[minmax(7rem,10rem)_1fr] gap-4 px-3 py-2"
+                >
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="m-0 min-w-0">{value}</dd>
+                </div>
+              ))}
           </dl>
           {state.result.instructions ? (
             <CodeBlock

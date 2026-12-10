@@ -1,6 +1,6 @@
-import { useForm } from "@tanstack/react-form";
-import { useCallback, useState } from "react";
-import type { ServerFormValues } from "./server-form";
+import { getBy, useForm, useStore } from "@tanstack/react-form";
+import { useState } from "react";
+import { formFieldName, type ServerFormValues } from "./server-form";
 
 /**
  * Creates the TanStack Form instance that holds the wizard and Settings values. `onSubmit` runs on
@@ -23,48 +23,89 @@ export type ServerForm = ReturnType<typeof useServerForm>;
 /** Messages of the invalid fields by field name; step validation and the API fill it. */
 export type FieldErrors = Record<string, string>;
 
-/** Error state of the server form with a function that clears the errors of one field or list. */
-export function useFieldErrors(): {
-  /** Current messages by field name. */
+/** Field messages of a failed request, with the form values that the request sent. */
+export type ApiErrors = {
+  /** Messages by form field name. */
   errors: FieldErrors;
-  /** Replaces all messages. */
-  setErrors: (errors: FieldErrors) => void;
-  /** Removes the message of a field and of every field below it, for example `spec.env` and `spec.env[0].name`. */
-  clear: (name: string) => void;
-} {
-  /** Current messages by field name. */
-  const [errors, setErrors] = useState<FieldErrors>({});
-  /** Removes the message of a field and of every field below it. */
-  const clear = useCallback((name: string) => {
-    setErrors((current) =>
-      Object.fromEntries(
-        Object.entries(current).filter(
-          ([key]) => key !== name && !key.startsWith(`${name}.`) && !key.startsWith(`${name}[`),
-        ),
-      ),
-    );
-  }, []);
-  return { errors, setErrors, clear };
+  /** Form values at the time of the request. */
+  values: ServerFormValues;
+};
+
+/**
+ * Returns the messages that the server form shows. A validation message from `found` shows when
+ * its key is at or below a shown key, for example `spec.env[0].name` below `spec.env`. An API
+ * message shows while the value at its key is still the value that the request sent.
+ */
+export function shownErrors(
+  found: FieldErrors,
+  shown: readonly string[],
+  values: ServerFormValues,
+  api?: ApiErrors,
+): FieldErrors {
+  /** Messages under construction; a validation message wins over an API message. */
+  const errors: FieldErrors = {};
+  for (const [key, message] of Object.entries(found)) {
+    if (
+      shown.some((name) => key === name || key.startsWith(`${name}.`) || key.startsWith(`${name}[`))
+    ) {
+      errors[key] = message;
+    }
+  }
+  for (const [key, message] of Object.entries(api?.errors ?? {})) {
+    if (getBy(values, key) === getBy(api?.values, key)) {
+      errors[key] ??= message;
+    }
+  }
+  return errors;
 }
 
 /**
- * Moves focus to the first control with `aria-invalid` inside `scope` after the errors render.
- * Two animation frames pass first, so a step change and an opened section are in the DOM.
+ * Error state of the server form. It derives the messages on each render: the `validate` messages
+ * of the fields that lost focus once and of the keys that Next or Save revealed, and the API
+ * messages whose value did not change. So a fixed field clears at once, and an invalid one keeps
+ * its message while the user edits it. List rows never blur, so their messages show after Next.
  */
-export function focusFirstInvalid(scope: string): void {
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(`${scope} [aria-invalid="true"]`)?.focus(),
-    ),
+export function useStepErrors(
+  form: ServerForm,
+  validate: (values: ServerFormValues) => FieldErrors,
+) {
+  /** Values and field meta; every change derives the messages again. */
+  const { values, fieldMeta } = useStore(form.store, (state) => state);
+  /** Keys that Next or Save revealed. */
+  const [revealed, setRevealed] = useState<string[]>([]);
+  /** Field messages of the last failed request. */
+  const [api, setApi] = useState<ApiErrors>();
+  /** Names of the fields that lost focus once. */
+  const blurred = Object.entries(fieldMeta).flatMap(([name, meta]) =>
+    meta?.isBlurred ? [name] : [],
   );
+  return {
+    /** Current form values; the hook re-renders its component on every change. */
+    values,
+    /** Messages to show by field name. */
+    errors: shownErrors(validate(values), [...revealed, ...blurred], values, api),
+    /** Shows every current message of `validate` and returns them, for Next and Save. */
+    reveal: () => {
+      /** Messages of the current values. */
+      const found = validate(form.state.values);
+      setRevealed((keys) => [...keys, ...Object.keys(found)]);
+      return found;
+    },
+    /** Shows the field errors of an API problem, keyed by API location. */
+    showApiErrors: (errors: FieldErrors) =>
+      setApi({
+        errors: Object.fromEntries(
+          Object.entries(errors).map(([key, message]) => [formFieldName(key), message]),
+        ),
+        values: form.state.values,
+      }),
+  };
 }
 
 /** Props that every field group of the server form receives. */
 export type FieldGroupProps = {
   /** Form instance with the values. */
   form: ServerForm;
-  /** Current messages by field name. */
+  /** Messages to show by field name. */
   errors: FieldErrors;
-  /** Clears the messages of a field when the user edits it. */
-  clear: (name: string) => void;
 };

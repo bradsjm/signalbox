@@ -1,6 +1,9 @@
+import { useRouter } from "@tanstack/react-router";
 import { useCallback, useReducer, useRef } from "react";
 import { ApiError, errorMessage } from "@/api/errors";
+import { fieldErrors } from "@/api/form-errors";
 import type { TestErrorEvent, TestResultEvent, TestServerRequest } from "@/api/gen/signalbox";
+import { redirectToLogin } from "@/lib/session-redirect";
 import { type SSEEvent, streamSSE, type TestEvents } from "@/live/sse";
 
 /** Test steps in run order. */
@@ -91,8 +94,11 @@ function reduce(state: TestState, action: TestAction): TestState {
 export type ServerTest = {
   /** Current state. */
   state: TestState;
-  /** Aborts a running test and starts a new one. */
-  start: (body: TestServerRequest) => void;
+  /**
+   * Aborts a running test and starts a new one. `onFieldErrors` receives the field errors, by API
+   * location, of a request that the API rejected.
+   */
+  start: (body: TestServerRequest, onFieldErrors: (errors: Record<string, string>) => void) => void;
   /** Aborts a running test without starting a new one. */
   abort: () => void;
 };
@@ -100,10 +106,13 @@ export type ServerTest = {
 /**
  * Runs `POST /servers/test` through the SSE helper and keeps the steps, pull progress, and result
  * in state. A new run or `abort` closes the previous stream, which stops the test on the server.
+ * A rejected request with a 401 sends the user to the login page, as the query cache handler does.
  */
 export function useServerTest(): ServerTest {
   /** State of the current run. */
   const [state, dispatch] = useReducer(reduce, IDLE);
+  /** Router for the login redirect of an expired session. */
+  const router = useRouter();
   /** Controller of the stream that is open now. */
   const controller = useRef<AbortController | undefined>(undefined);
   /** Aborts the open stream. */
@@ -113,7 +122,7 @@ export function useServerTest(): ServerTest {
   }, []);
   /** Starts a run and reads its stream until it ends. */
   const start = useCallback(
-    (body: TestServerRequest) => {
+    (body: TestServerRequest, onFieldErrors: (errors: Record<string, string>) => void) => {
       abort();
       /** Controller that belongs to this run. */
       const own = new AbortController();
@@ -135,7 +144,15 @@ export function useServerTest(): ServerTest {
             return;
           }
           if (error instanceof ApiError) {
+            if (error.status === 401) {
+              redirectToLogin(router);
+            }
             dispatch({ type: "problem", error });
+            /** Field messages of the problem by API location. */
+            const fields = fieldErrors(error.problem);
+            if (Object.keys(fields).length > 0) {
+              onFieldErrors(fields);
+            }
           } else {
             dispatch({
               type: "message",
@@ -145,7 +162,7 @@ export function useServerTest(): ServerTest {
         },
       );
     },
-    [abort],
+    [abort, router],
   );
   return { state, start, abort };
 }
