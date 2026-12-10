@@ -56,24 +56,17 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
   const tools = enabled
     .filter((server) => server.status.state === "Ready")
     .reduce((sum, server) => sum + server.capabilities.enabledTools, 0);
-  /** Client counts by live presence; a client without live facts counts as offline. */
-  const presence = { active: 0, idle: 0, offline: 0 };
-  for (const client of clients) {
-    /** Live presence of the client. */
-    const state = liveClients[client.id]?.presence;
-    if (state === "active") {
-      presence.active += 1;
-    } else if (state === "idle") {
-      presence.idle += 1;
-    } else {
-      presence.offline += 1;
-    }
-  }
+  /** Returns the count of the clients with a live presence. */
+  const countOf = (presence: "active" | "idle") =>
+    clients.filter((client) => liveClients[client.id]?.presence === presence).length;
+  /** Count of active clients. */
+  const active = countOf("active");
+  /** Count of idle clients. */
+  const idle = countOf("idle");
+  /** Count of offline clients; a client without live facts counts as offline. */
+  const offline = clients.length - active - idle;
   /** Idle and offline counts for the client cell; zero counts are left out. */
-  const presenceText = [
-    presence.idle > 0 ? `${presence.idle} idle` : "",
-    presence.offline > 0 ? `${presence.offline} offline` : "",
-  ]
+  const presenceText = [idle > 0 ? `${idle} idle` : "", offline > 0 ? `${offline} offline` : ""]
     .filter(Boolean)
     .join(", ");
   /** Calls of the last 60 seconds over all edges. */
@@ -116,7 +109,7 @@ export function KpiCards({ servers, clients, window }: KpiCardsProps) {
         <Link to="/clients" className={CELL}>
           <span className="text-xs font-medium text-muted-foreground">Active clients</span>
           <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className={`${FIGURE} text-foreground`}>{presence.active}</span>
+            <span className={`${FIGURE} text-foreground`}>{active}</span>
             <span className="text-xs text-muted-foreground">/ {clients.length} configured</span>
           </div>
           {presenceText ? (

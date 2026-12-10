@@ -84,7 +84,6 @@ export function EventsFeed({ type, range }: EventsFeedProps) {
   return (
     <div className="grid grid-cols-1 gap-3">
       <FeedBar
-        id="events-stream"
         stream={feed.stream}
         onStream={feed.setStream}
         pending={feed.pending}

@@ -1,15 +1,5 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
-import {
-  FileText,
-  PanelRight,
-  Pencil,
-  Play,
-  Plus,
-  RefreshCw,
-  RotateCw,
-  Square,
-  Trash2,
-} from "lucide-react";
+import { FileText, PanelRight, Pencil, Play, Plus, RotateCw, Square, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import {
@@ -21,11 +11,11 @@ import {
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { ErrorRate } from "@/components/error-rate";
+import { ListHeader } from "@/components/list-header";
 import { LoadError } from "@/components/load-error";
 import { RowActionsMenu } from "@/components/row-actions-menu";
 import { ClearFilters, emptyText, SearchField } from "@/components/search-field";
 import { StatePill } from "@/components/state-pill";
-import { Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
@@ -479,49 +469,18 @@ export function ServersPage() {
       />
     ) : null;
 
-  /** Main servers data table shared by full-width and split-pane views. */
-  const tableView = (
-    <DataTable
-      caption="Servers"
-      columns={columns}
-      data={rows}
-      getRowId={(row) => row.id}
-      selectedId={inspected?.id}
-      onRowClick={toggleInspect}
-      empty={emptyText(
-        servers.data.length > 0 ? clearFilters : undefined,
-        "No servers match the filters.",
-        "No servers.",
-      )}
-    />
-  );
-
   /** Server count of the title pill: "3 of 7" while a filter is active. */
   const count = filtered ? `${rows.length} of ${servers.data.length}` : `${servers.data.length}`;
   return (
     <>
       {/* One `minmax(0, 1fr)` column, so a wide grid scrolls instead of widening the page. */}
       <div className="grid grid-cols-1 gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <h1 className="sb-title">Servers</h1>
-            <Pill aria-label={`${count} servers`}>{count}</Pill>
-          </div>
-          <div className="ml-auto flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Refresh servers"
-              onClick={() => void servers.refetch()}
-            >
-              <RefreshCw />
-            </Button>
-            <Button onClick={() => setSearch({ add: true })}>
-              <Plus />
-              Add server
-            </Button>
-          </div>
-        </div>
+        <ListHeader title="Servers" count={count} onRefresh={() => void servers.refetch()}>
+          <Button onClick={() => setSearch({ add: true })}>
+            <Plus />
+            Add server
+          </Button>
+        </ListHeader>
 
         <div className="flex flex-wrap items-center gap-2.5">
           {/* On a phone the four filters stay on one line and scroll sideways. */}
@@ -572,7 +531,21 @@ export function ServersPage() {
           className="items-start [&>#servers-inspector]:sticky [&>#servers-inspector]:top-16"
         >
           <Panel id="servers-table" defaultSize={narrowGrid ? "60%" : "100%"} minSize="40%">
-            <div className={narrowGrid ? "pr-2" : undefined}>{tableView}</div>
+            <div className={narrowGrid ? "pr-2" : undefined}>
+              <DataTable
+                caption="Servers"
+                columns={columns}
+                data={rows}
+                getRowId={(row) => row.id}
+                selectedId={inspected?.id}
+                onRowClick={toggleInspect}
+                empty={emptyText(
+                  servers.data.length > 0 ? clearFilters : undefined,
+                  "No servers match the filters.",
+                  "No servers.",
+                )}
+              />
+            </div>
           </Panel>
           {narrowGrid && inspected ? (
             <>

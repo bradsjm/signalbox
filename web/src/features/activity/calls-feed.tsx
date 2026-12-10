@@ -133,7 +133,6 @@ export function CallsFeed({
   return (
     <div className="grid grid-cols-1 gap-3">
       <FeedBar
-        id="calls-stream"
         stream={feed.stream}
         onStream={feed.setStream}
         pending={feed.pending}

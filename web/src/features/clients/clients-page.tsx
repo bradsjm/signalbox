@@ -1,5 +1,5 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { Activity, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Activity, KeyRound, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   type Client,
@@ -10,12 +10,12 @@ import {
 } from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { EraBadge } from "@/components/era-badge";
+import { ListHeader } from "@/components/list-header";
 import { LoadError } from "@/components/load-error";
 import { PresenceDot } from "@/components/presence-dot";
 import { RelativeTime } from "@/components/relative-time";
 import { RowActionsMenu } from "@/components/row-actions-menu";
 import { SearchField } from "@/components/search-field";
-import { Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -306,24 +306,12 @@ export function ClientsPage() {
     : `${rows.length}`;
   return (
     <div className="grid grid-cols-1 gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="sb-title">Clients</h1>
-        <Pill aria-label={`${count} clients`}>{count}</Pill>
-        <div className="ml-auto flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Refresh clients"
-            onClick={() => void clients.refetch()}
-          >
-            <RefreshCw />
-          </Button>
-          <Button onClick={() => setCreating(true)}>
-            <Plus />
-            New client
-          </Button>
-        </div>
-      </div>
+      <ListHeader title="Clients" count={count} onRefresh={() => void clients.refetch()}>
+        <Button onClick={() => setCreating(true)}>
+          <Plus />
+          New client
+        </Button>
+      </ListHeader>
       {/* Search sits on its own row, as on the Servers page, so a phone keeps the title row whole. */}
       <SearchField
         label="Search clients"

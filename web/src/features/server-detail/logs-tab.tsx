@@ -105,14 +105,6 @@ function splitTime(line: string): SplitLine {
   return { time: match[1], text: line.slice(match[0].length) };
 }
 
-/** Message for a failed stream: a stopped server (409) or the API error text. */
-function streamMessage(error: unknown): string {
-  if (error instanceof ApiError && error.status === 409) {
-    return "The server is not running.";
-  }
-  return errorMessage(error);
-}
-
 /** Props of `LogsTab`. */
 type LogsTabProps = ServerTabProps & {
   /** Shorter viewer and toolbar for the Servers inspector. */
@@ -188,9 +180,11 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
             redirectToLogin(router);
             return;
           }
-          setMessage(streamMessage(error));
-          // A stopped server (409) waits for the state change; other errors retry.
-          if (!(error instanceof ApiError && error.status === 409)) {
+          /** True when the server is not running (409); it waits for the state change. */
+          const stopped = error instanceof ApiError && error.status === 409;
+          setMessage(stopped ? "The server is not running." : errorMessage(error));
+          // Other errors retry.
+          if (!stopped) {
             retry = setTimeout(run, RECONNECT_MS);
           }
         },
@@ -270,8 +264,6 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
 
   /** ID of the visually hidden section heading. */
   const headingId = `${baseId}-heading`;
-  /** ID of the follow switch. */
-  const followId = `${baseId}-follow`;
   /** Lines before the filters, the live ones or the paused copy. */
   const total = (frozen ?? lines).length;
   /** Resets the search and the level filter; undefined while neither is set. */
@@ -299,88 +291,81 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
     URL.revokeObjectURL(link.href);
   };
 
-  if (remote) {
-    return (
-      <section aria-labelledby={headingId} className="grid gap-3">
-        <h2 id={headingId} className="sr-only">
-          Logs
-        </h2>
-        <p className="text-muted-foreground">Remote servers have no container logs.</p>
-      </section>
-    );
-  }
   return (
     <section aria-labelledby={headingId} className="grid gap-3">
       <h2 id={headingId} className="sr-only">
         Logs
       </h2>
-      <div className="flex flex-wrap items-center gap-2">
-        <SearchField
-          label="Search logs"
-          value={search}
-          onChange={setSearch}
-          className={cn("*:min-h-7.5 *:py-1 *:text-xs", compact ? "w-full" : "w-56")}
-        />
-        <SegmentedControl
-          size="sm"
-          aria-label="Log level"
-          options={LEVEL_OPTIONS}
-          value={level}
-          onValueChange={setLevel}
-        />
-        {clearFilters ? (
-          <>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {visible.length.toLocaleString()} of {total.toLocaleString()} lines
-            </span>
-            <ClearFilters onClick={clearFilters} />
-          </>
-        ) : null}
-        <div className="flex min-h-7.5 items-center gap-2 px-1">
-          <Switch id={followId} size="sm" checked={follow} onCheckedChange={setFollow} />
-          <Label htmlFor={followId} className="text-xs">
+      {/* A remote server has no container, so it has no log tools. */}
+      {remote ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          <SearchField
+            label="Search logs"
+            value={search}
+            onChange={setSearch}
+            className={cn("*:min-h-7.5 *:py-1 *:text-xs", compact ? "w-full" : "w-56")}
+          />
+          <SegmentedControl
+            size="sm"
+            aria-label="Log level"
+            options={LEVEL_OPTIONS}
+            value={level}
+            onValueChange={setLevel}
+          />
+          {clearFilters ? (
+            <>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {visible.length.toLocaleString()} of {total.toLocaleString()} lines
+              </span>
+              <ClearFilters onClick={clearFilters} />
+            </>
+          ) : null}
+          <Label className="min-h-7.5 px-1 text-xs">
+            <Switch size="sm" checked={follow} onCheckedChange={setFollow} />
             Follow
           </Label>
+          {/* The inspector pane is narrow, so there the tool buttons show only their icons. */}
+          <div className="ml-auto flex items-center gap-1.5">
+            <Tooltip disabled={!compact}>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size={compact ? "icon-sm" : "sm"}
+                    aria-label={compact ? `${pauseLabel} logs` : undefined}
+                    onClick={togglePause}
+                  />
+                }
+              >
+                {frozen === undefined ? <Pause /> : <Play />}
+                {compact ? null : pauseLabel}
+              </TooltipTrigger>
+              <TooltipContent>{pauseLabel}</TooltipContent>
+            </Tooltip>
+            <Tooltip disabled={!compact}>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size={compact ? "icon-sm" : "sm"}
+                    aria-label={compact ? "Download logs" : undefined}
+                    disabled={lines.length === 0}
+                    onClick={download}
+                  />
+                }
+              >
+                <Download />
+                {compact ? null : "Download"}
+              </TooltipTrigger>
+              <TooltipContent>Download</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
-        {/* The inspector pane is narrow, so there the tool buttons show only their icons. */}
-        <div className="ml-auto flex items-center gap-1.5">
-          <Tooltip disabled={!compact}>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="outline"
-                  size={compact ? "icon-sm" : "sm"}
-                  aria-label={compact ? `${pauseLabel} logs` : undefined}
-                  onClick={togglePause}
-                />
-              }
-            >
-              {frozen === undefined ? <Pause /> : <Play />}
-              {compact ? null : pauseLabel}
-            </TooltipTrigger>
-            <TooltipContent>{pauseLabel}</TooltipContent>
-          </Tooltip>
-          <Tooltip disabled={!compact}>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="outline"
-                  size={compact ? "icon-sm" : "sm"}
-                  aria-label={compact ? "Download logs" : undefined}
-                  disabled={lines.length === 0}
-                  onClick={download}
-                />
-              }
-            >
-              <Download />
-              {compact ? null : "Download"}
-            </TooltipTrigger>
-            <TooltipContent>Download</TooltipContent>
-          </Tooltip>
-        </div>
-      </div>
-      {message ? (
-        <p className="text-muted-foreground">{message}</p>
+      )}
+      {message || remote ? (
+        <p className="text-muted-foreground">
+          {remote ? "Remote servers have no container logs." : message}
+        </p>
       ) : (
         <section
           ref={scroller}

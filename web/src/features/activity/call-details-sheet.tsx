@@ -80,6 +80,24 @@ function StepButton({ label, shortcut, onClick, children }: StepButtonProps) {
   );
 }
 
+/** Props of `Fact`. */
+type FactProps = {
+  /** Label of the fact. */
+  label: string;
+  /** Value of the fact. */
+  children: ReactNode;
+};
+
+/** One row of the inset fact group: the label, and the value at the end. */
+function Fact({ label, children }: FactProps) {
+  return (
+    <div className="sb-inset-row flex items-baseline justify-between gap-4 px-3.5 py-2.5 text-sm">
+      <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-right font-medium text-foreground">{children}</dd>
+    </div>
+  );
+}
+
 /** Outcomes that the upstream server causes, so its logs can explain them. */
 const SERVER_FAULTS = new Set(["tool_error", "protocol_error", "not_ready", "timeout"]);
 
@@ -211,67 +229,6 @@ export function CallDetailsSheet({
   onFilterTool,
   onClose,
 }: CallDetailsSheetProps) {
-  /** Ordered fact rows shown inside the inset group. */
-  const rows: [string, ReactNode][] = call
-    ? [
-        ["Outcome", <Outcome key="outcome" outcome={call.outcome} />],
-        [
-          "Client",
-          <Link
-            key="client"
-            to="/clients/$clientId"
-            params={{ clientId: call.clientId }}
-            search={{ tab: "overview" }}
-            className="text-link hover:underline"
-          >
-            {clientName}
-          </Link>,
-        ],
-        ["Agent", agentLabel(call.agentName, call.agentVersion)],
-        ["Era", <EraBadge key="era" era={call.era} />],
-        [
-          "Server",
-          // A denied or unknown call has no server, so the row shows a hyphen and no link. The
-          // built-in Signalbox tools have no server page, so their name is plain text.
-          call.serverId === SIGNALBOX_SERVER_ID ? (
-            <span key="server">{serverName}</span>
-          ) : call.serverId ? (
-            <Link
-              key="server"
-              to="/servers/$serverId"
-              params={{ serverId: call.serverId }}
-              search={{ tab: "overview" }}
-              className="text-link hover:underline"
-            >
-              {serverName}
-            </Link>
-          ) : (
-            <span key="server" className="text-muted-foreground">
-              -
-            </span>
-          ),
-        ],
-        [
-          "Tool",
-          <span key="tool" className="font-mono text-xs break-all">
-            {call.name}
-          </span>,
-        ],
-        [
-          "Started",
-          <span key="started" className="tabular-nums">
-            {formatDateTime(call.startedAt)}
-          </span>,
-        ],
-        [
-          "Duration",
-          <span key="dur" className="tabular-nums">
-            {formatLatency(call.durationMs)}
-          </span>,
-        ],
-      ]
-    : [];
-
   /** Link to the Logs tab of the server, for an outcome that the server caused; the built-in Signalbox tools have no logs. */
   const logsLink =
     call?.serverId && call.serverId !== SIGNALBOX_SERVER_ID && SERVER_FAULTS.has(call.outcome) ? (
@@ -335,15 +292,50 @@ export function CallDetailsSheet({
         {call ? (
           <div className="grid gap-4 px-5 pb-5">
             <dl className="sb-inset-group m-0">
-              {rows.map(([label, value]) => (
-                <div
-                  key={label}
-                  className="sb-inset-row flex items-baseline justify-between gap-4 px-3.5 py-2.5 text-sm"
+              <Fact label="Outcome">
+                <Outcome outcome={call.outcome} />
+              </Fact>
+              <Fact label="Client">
+                <Link
+                  to="/clients/$clientId"
+                  params={{ clientId: call.clientId }}
+                  search={{ tab: "overview" }}
+                  className="text-link hover:underline"
                 >
-                  <dt className="shrink-0 text-xs text-muted-foreground">{label}</dt>
-                  <dd className="min-w-0 text-right font-medium text-foreground">{value}</dd>
-                </div>
-              ))}
+                  {clientName}
+                </Link>
+              </Fact>
+              <Fact label="Agent">{agentLabel(call.agentName, call.agentVersion)}</Fact>
+              <Fact label="Era">
+                <EraBadge era={call.era} />
+              </Fact>
+              <Fact label="Server">
+                {/* A denied or unknown call has no server, so the row shows a hyphen and no link.
+                    The built-in Signalbox tools have no server page, so their name is plain text. */}
+                {call.serverId === SIGNALBOX_SERVER_ID ? (
+                  serverName
+                ) : call.serverId ? (
+                  <Link
+                    to="/servers/$serverId"
+                    params={{ serverId: call.serverId }}
+                    search={{ tab: "overview" }}
+                    className="text-link hover:underline"
+                  >
+                    {serverName}
+                  </Link>
+                ) : (
+                  <span className="text-muted-foreground">-</span>
+                )}
+              </Fact>
+              <Fact label="Tool">
+                <span className="font-mono text-xs break-all">{call.name}</span>
+              </Fact>
+              <Fact label="Started">
+                <span className="tabular-nums">{formatDateTime(call.startedAt)}</span>
+              </Fact>
+              <Fact label="Duration">
+                <span className="tabular-nums">{formatLatency(call.durationMs)}</span>
+              </Fact>
             </dl>
             {call.error ? (
               <div className="grid gap-1.5">

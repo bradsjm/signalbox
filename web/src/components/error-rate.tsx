@@ -2,7 +2,7 @@ import { errorRateTone, formatErrorRate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Text colour of each error-rate tone. */
-const TONE_CLASS = { danger: "text-destructive", warning: "text-warning" } as const;
+export const TONE_CLASS = { danger: "text-destructive", warning: "text-warning" } as const;
 
 /** Props of `ErrorRate`. */
 type ErrorRateProps = {

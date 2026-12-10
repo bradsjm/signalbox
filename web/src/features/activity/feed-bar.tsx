@@ -4,8 +4,6 @@ import { Switch } from "@/components/ui/switch";
 
 /** Props of `FeedBar`. */
 type FeedBarProps = {
-  /** ID of the switch, unique on the page. */
-  id: string;
   /** True while the stream is on. */
   stream: boolean;
   /** Called with the new state of the switch. */
@@ -19,13 +17,13 @@ type FeedBarProps = {
 };
 
 /** Bar above a live feed: the Stream switch and, while items wait, the button that shows them. */
-export function FeedBar({ id, stream, onStream, pending, noun, onFlush }: FeedBarProps) {
+export function FeedBar({ stream, onStream, pending, noun, onFlush }: FeedBarProps) {
   return (
     <div className="flex items-center gap-3">
-      <div className="flex items-center gap-2">
-        <Switch id={id} checked={stream} onCheckedChange={onStream} />
-        <Label htmlFor={id}>Stream</Label>
-      </div>
+      <Label>
+        <Switch checked={stream} onCheckedChange={onStream} />
+        Stream
+      </Label>
       {pending > 0 ? (
         <Button variant="outline" size="sm" data-testid="feed-pending" onClick={onFlush}>
           {pending} new {pending === 1 ? noun.slice(0, -1) : noun}

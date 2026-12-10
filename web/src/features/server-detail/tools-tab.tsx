@@ -66,27 +66,12 @@ type ToolRow = ToolInfo & {
   presets: ToolPreset[] | undefined;
 };
 
-/** Options of the enabled-state filter, without their counts. */
-const ENABLED_OPTIONS = [
-  { value: "all", label: "All" },
-  { value: "enabled", label: "Enabled" },
-  { value: "disabled", label: "Disabled" },
-] as const;
-
-/** Enabled-state filter of the tool grid. */
-type EnabledFilter = (typeof ENABLED_OPTIONS)[number]["value"];
-
-/** Returns true when a tool passes the enabled-state filter. */
-function inState(tool: ToolInfo, filter: EnabledFilter): boolean {
-  return filter === "all" || tool.enabled === (filter === "enabled");
-}
-
 /** Toolbar filters of the tool grid. */
 type ToolFilters = {
   /** Search text. */
   q: string;
   /** Enabled-state filter. */
-  state: EnabledFilter;
+  state: "all" | "enabled" | "disabled";
   /** Annotation filter: none, or the `ToolInfo` flag that a tool must have. */
   annotation: "all" | "readOnly" | "destructive";
 };
@@ -307,7 +292,7 @@ export function ToolsTab({ server }: ServerTabProps) {
     return (capabilities.data?.tools ?? [])
       .filter(
         (tool) =>
-          inState(tool, filters.state) &&
+          (filters.state === "all" || tool.enabled === (filters.state === "enabled")) &&
           (filters.annotation === "all" || tool[filters.annotation]) &&
           [tool.name, tool.alias, tool.title, tool.description].some((text) =>
             text?.toLowerCase().includes(needle),
@@ -453,6 +438,8 @@ export function ToolsTab({ server }: ServerTabProps) {
   }
   /** All cached tools, before the filters. */
   const tools = capabilities.data.tools ?? [];
+  /** Count of the enabled tools, for the state filter. */
+  const enabledCount = tools.filter((tool) => tool.enabled).length;
   /** Resets the toolbar filters; undefined while none is set. */
   const clearFilters =
     filters.q || filters.state !== "all" || filters.annotation !== "all"
@@ -472,10 +459,11 @@ export function ToolsTab({ server }: ServerTabProps) {
         />
         <SegmentedControl
           aria-label="Filter tools by state"
-          options={ENABLED_OPTIONS.map((option) => ({
-            ...option,
-            count: tools.filter((tool) => inState(tool, option.value)).length,
-          }))}
+          options={[
+            { value: "all", label: "All", count: tools.length },
+            { value: "enabled", label: "Enabled", count: enabledCount },
+            { value: "disabled", label: "Disabled", count: tools.length - enabledCount },
+          ]}
           value={filters.state}
           onValueChange={(state) => setFilters({ ...filters, state })}
         />

@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { type Profile, useGetSettings, useListClients, useListProfiles } from "@/api/gen/signalbox";
 import { type DataColumn, DataTable } from "@/components/data-table";
+import { ListHeader } from "@/components/list-header";
 import { LoadError } from "@/components/load-error";
 import { RowActionsMenu } from "@/components/row-actions-menu";
 import { SearchField } from "@/components/search-field";
@@ -169,29 +170,21 @@ export function ProfilesPage() {
   }
   return (
     <div className="grid grid-cols-1 gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="sb-title">Profiles</h1>
-        <Pill aria-label={`${profiles.data.length} profiles`}>{profiles.data.length}</Pill>
-        <div className="ml-auto flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Refresh profiles"
-            onClick={() => {
-              void profiles.refetch();
-              void clients.refetch();
-              // The Tools column comes from the previews, which a server change can make stale.
-              void queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] });
-            }}
-          >
-            <RefreshCw />
-          </Button>
-          <Button render={<Link to="/profiles/new" />}>
-            <Plus />
-            New profile
-          </Button>
-        </div>
-      </div>
+      <ListHeader
+        title="Profiles"
+        count={profiles.data.length}
+        onRefresh={() => {
+          void profiles.refetch();
+          void clients.refetch();
+          // The Tools column comes from the previews, which a server change can make stale.
+          void queryClient.invalidateQueries({ queryKey: [PROFILE_PREVIEW_KEY] });
+        }}
+      >
+        <Button render={<Link to="/profiles/new" />}>
+          <Plus />
+          New profile
+        </Button>
+      </ListHeader>
       {/* Search sits on its own row, as on the Servers page, so a phone keeps the title row whole. */}
       <SearchField
         label="Search profiles"

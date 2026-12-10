@@ -201,28 +201,22 @@ function TopologyPage() {
             searchLabel="Search servers"
             emptyText="No matching servers."
           />
-          <div className="flex items-center gap-2 px-1">
+          <Label className="px-1 text-xs">
             <Switch
-              id="topology-tools"
               size="sm"
               checked={search.tools}
-              onCheckedChange={(checked) => update({ tools: checked })}
+              onCheckedChange={(tools) => update({ tools })}
             />
-            <Label htmlFor="topology-tools" className="text-xs">
-              Show tools
-            </Label>
-          </div>
-          <div className="flex items-center gap-2 px-1">
+            Show tools
+          </Label>
+          <Label className="px-1 text-xs">
             <Switch
-              id="topology-active"
               size="sm"
               checked={search.active}
-              onCheckedChange={(checked) => update({ active: checked })}
+              onCheckedChange={(active) => update({ active })}
             />
-            <Label htmlFor="topology-active" className="text-xs">
-              Active only
-            </Label>
-          </div>
+            Active only
+          </Label>
           {clearFilters ? <ClearFilters onClick={clearFilters} /> : null}
           {wide ? (
             <SegmentedControl

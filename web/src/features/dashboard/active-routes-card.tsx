@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import type { Client, Server } from "@/api/gen/signalbox";
+import { TONE_CLASS } from "@/components/error-rate";
 import { Skeleton } from "@/components/ui/skeleton";
 import { errorRateTone } from "@/lib/format";
 import { serverNames as serverNamesOf } from "@/lib/server-names";
@@ -13,9 +14,6 @@ const MAX_ROUTES = 8;
 function callsText(calls: number): string {
   return calls === 1 ? "1 call" : `${calls} calls`;
 }
-
-/** Text colour of each error-rate tone, as the shared error-rate figure uses; a share under 1% shows as a warning. */
-const TONE_CLASS = { danger: "text-destructive", warning: "text-warning" } as const;
 
 /** Props of `ActiveRoutesCard`. */
 type ActiveRoutesCardProps = {
@@ -121,6 +119,7 @@ export function ActiveRoutesCard({ clients, servers }: ActiveRoutesCardProps) {
                 </span>
                 {edge.errors5m > 0 ? (
                   <span
+                    // A share under 1% still shows as a warning.
                     className={TONE_CLASS[errorRateTone(edge.calls5m, edge.errors5m) ?? "warning"]}
                   >
                     {edge.errors5m === 1 ? "1 error" : `${edge.errors5m} errors`}

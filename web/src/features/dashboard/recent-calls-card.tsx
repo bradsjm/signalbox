@@ -97,7 +97,6 @@ export function RecentCallsCard({ clients }: RecentCallsCardProps) {
           Recent calls
         </h2>
         <FeedBar
-          id="dashboard-stream"
           stream={frozen === undefined}
           onStream={(on) => setFrozen(on ? undefined : merged)}
           pending={pending}

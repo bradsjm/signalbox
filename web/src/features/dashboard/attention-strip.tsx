@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, ChevronRight, CircleX, ShieldAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import type { DockerStatus, Server, Settings } from "@/api/gen/signalbox";
 import { BANNER_TITLE, bannerClass } from "@/components/banner";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,15 @@ const PROBLEM: Record<string, string> = {
   Failed: "failed",
   Ready: "failed its health check",
 };
+
+/** Returns a small outline button that opens a page through the given link element. */
+function linkButton(label: string, link: ReactElement) {
+  return (
+    <Button variant="outline" size="sm" render={link}>
+      {label}
+    </Button>
+  );
+}
 
 /** Props of `IssueRow`. */
 type IssueRowProps = {
@@ -126,15 +135,10 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
                 : undefined
             }
             detail={docker?.lastError || `Mode ${docker?.mode} cannot reach the Docker API.`}
-            actions={
-              <Button
-                variant="outline"
-                size="sm"
-                render={<Link to="/settings" search={{ section: "docker" }} />}
-              >
-                Docker settings
-              </Button>
-            }
+            actions={linkButton(
+              "Docker settings",
+              <Link to="/settings" search={{ section: "docker" }} />,
+            )}
           />
         ) : null}
 
@@ -157,43 +161,30 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
               detail={server.status.reason || undefined}
               actions={
                 <>
-                  {needsSignIn ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      render={
+                  {needsSignIn
+                    ? linkButton(
+                        "Sign in",
                         <Link
                           to="/servers/$serverId"
                           params={{ serverId: server.id }}
                           search={{ tab: "overview" }}
-                        />
-                      }
-                    >
-                      Sign in
-                    </Button>
-                  ) : null}
-                  {needsSecret ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      render={<Link to="/settings" search={{ section: "secrets" }} />}
-                    >
-                      Open secrets
-                    </Button>
-                  ) : null}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    render={
-                      <Link
-                        to="/servers/$serverId"
-                        params={{ serverId: server.id }}
-                        search={{ tab: remote ? "settings" : "logs" }}
-                      />
-                    }
-                  >
-                    {remote ? "Server settings" : "View logs"}
-                  </Button>
+                        />,
+                      )
+                    : null}
+                  {needsSecret
+                    ? linkButton(
+                        "Open secrets",
+                        <Link to="/settings" search={{ section: "secrets" }} />,
+                      )
+                    : null}
+                  {linkButton(
+                    remote ? "Server settings" : "View logs",
+                    <Link
+                      to="/servers/$serverId"
+                      params={{ serverId: server.id }}
+                      search={{ tab: remote ? "settings" : "logs" }}
+                    />,
+                  )}
                 </>
               }
             />
@@ -220,15 +211,10 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
             icon={<ShieldAlert />}
             subject="Client authentication is off"
             detail="Requests to /mcp run as the Anonymous client with the Default profile."
-            actions={
-              <Button
-                variant="outline"
-                size="sm"
-                render={<Link to="/settings" search={{ section: "security" }} />}
-              >
-                Security settings
-              </Button>
-            }
+            actions={linkButton(
+              "Security settings",
+              <Link to="/settings" search={{ section: "security" }} />,
+            )}
           />
         ) : null}
       </ul>
