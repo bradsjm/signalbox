@@ -691,14 +691,27 @@ export interface TemplateInfo {
   uriTemplate: string;
 }
 
+export type ToolInfoDescriptionMode = typeof ToolInfoDescriptionMode[keyof typeof ToolInfoDescriptionMode];
+
+
+export const ToolInfoDescriptionMode = {
+  none: 'none',
+  append: 'append',
+  replace: 'replace',
+} as const;
+
 export type ToolInfoInputSchema = {[key: string]: unknown};
 
 export type ToolInfoOutputSchema = {[key: string]: unknown};
 
 export interface ToolInfo {
+  alias: string;
   description?: string;
+  descriptionMode: ToolInfoDescriptionMode;
+  descriptionOverride: string;
   destructive: boolean;
   enabled: boolean;
+  exposedName: string;
   idempotent: boolean;
   inputSchema: ToolInfoInputSchema;
   name: string;
@@ -941,7 +954,45 @@ export interface ToolCallBody {
   requestState?: string;
 }
 
+export type ToolPresetArguments = {[key: string]: unknown};
+
+export interface ToolPreset {
+  arguments: ToolPresetArguments;
+  createdAt: string;
+  description: string;
+  id: string;
+  name: string;
+  toolName: string;
+  updatedAt: string;
+}
+
+export type ToolPresetBodyArguments = {[key: string]: unknown};
+
+export interface ToolPresetBody {
+  arguments: ToolPresetBodyArguments;
+  /** @maxLength 4000 */
+  description: string;
+  /** @pattern ^[A-Za-z0-9_-]{1,64}$ */
+  name: string;
+  /** @minLength 1 */
+  toolName: string;
+}
+
+export type ToolSettingsInputBodyDescriptionMode = typeof ToolSettingsInputBodyDescriptionMode[keyof typeof ToolSettingsInputBodyDescriptionMode];
+
+
+export const ToolSettingsInputBodyDescriptionMode = {
+  none: 'none',
+  append: 'append',
+  replace: 'replace',
+} as const;
+
 export interface ToolSettingsInputBody {
+  /** @pattern ^[A-Za-z0-9_-]{0,64}$ */
+  alias: string;
+  /** @maxLength 4000 */
+  description: string;
+  descriptionMode: ToolSettingsInputBodyDescriptionMode;
   enabled: boolean;
 }
 
@@ -4490,6 +4541,329 @@ export function useGetServerCapabilities<TData = Awaited<ReturnType<typeof getSe
 
 
 
+export const getListToolPresetsUrl = (id: string,) => {
+
+
+
+
+  return `/servers/${id}/presets`
+}
+
+/**
+ * @summary List the parameter presets of a server
+ */
+export const listToolPresets = async (id: string, options?: Parameters<typeof apiFetch>[1]): Promise<ToolPreset[] | null> => {
+
+  return apiFetch<ToolPreset[] | null>(getListToolPresetsUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListToolPresetsQueryKey = (id: string,) => {
+    return [
+    `/servers/${id}/presets`
+    ] as const;
+    }
+
+
+export const getListToolPresetsQueryOptions = <TData = Awaited<ReturnType<typeof listToolPresets>>, TError = ErrorType<ErrorModel>>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listToolPresets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListToolPresetsQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listToolPresets>>> = ({ signal }) => listToolPresets(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listToolPresets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListToolPresetsQueryResult = NonNullable<Awaited<ReturnType<typeof listToolPresets>>>
+export type ListToolPresetsQueryError = ErrorType<ErrorModel>
+
+
+/** @summary List the parameter presets of a server */
+export function useListToolPresets<TData = Awaited<ReturnType<typeof listToolPresets>>, TError = ErrorType<ErrorModel>>(
+ id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listToolPresets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listToolPresets>>,
+          TError,
+          Awaited<ReturnType<typeof listToolPresets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the parameter presets of a server */
+export function useListToolPresets<TData = Awaited<ReturnType<typeof listToolPresets>>, TError = ErrorType<ErrorModel>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listToolPresets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listToolPresets>>,
+          TError,
+          Awaited<ReturnType<typeof listToolPresets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the parameter presets of a server */
+export function useListToolPresets<TData = Awaited<ReturnType<typeof listToolPresets>>, TError = ErrorType<ErrorModel>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listToolPresets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary List the parameter presets of a server */
+export function useListToolPresets<TData = Awaited<ReturnType<typeof listToolPresets>>, TError = ErrorType<ErrorModel>>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listToolPresets>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListToolPresetsQueryOptions(id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateToolPresetUrl = (id: string,) => {
+
+
+
+
+  return `/servers/${id}/presets`
+}
+
+/**
+ * @summary Create a parameter preset
+ */
+export const createToolPreset = async (id: string,
+    toolPresetBody: ToolPresetBody, options?: Parameters<typeof apiFetch>[1]): Promise<ToolPreset> => {
+
+  return apiFetch<ToolPreset>(getCreateToolPresetUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(toolPresetBody)
+  }
+);}
+
+
+
+
+
+export const getCreateToolPresetMutationKey = () => ['createToolPreset'] as const;
+
+export const getCreateToolPresetMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createToolPreset>>, TError,CreateToolPresetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createToolPreset>>, TError,CreateToolPresetMutationVariables, TContext> => {
+
+const mutationKey = getCreateToolPresetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createToolPreset>>, CreateToolPresetMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  createToolPreset(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateToolPresetMutationResult = NonNullable<Awaited<ReturnType<typeof createToolPreset>>>
+    export type CreateToolPresetMutationBody = ToolPresetBody
+    export type CreateToolPresetMutationError = ErrorType<ErrorModel>
+    export type CreateToolPresetMutationVariables = {id: string;data: ToolPresetBody}
+
+    /** @summary Create a parameter preset */
+export const useCreateToolPreset = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createToolPreset>>, TError,CreateToolPresetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createToolPreset>>,
+        TError,
+        CreateToolPresetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateToolPresetMutationOptions(options), queryClient);
+    }
+
+export const getDeleteToolPresetUrl = (id: string,
+    presetId: string,) => {
+
+
+
+
+  return `/servers/${id}/presets/${presetId}`
+}
+
+/**
+ * @summary Delete a parameter preset
+ */
+export const deleteToolPreset = async (id: string,
+    presetId: string, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDeleteToolPresetUrl(id,presetId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteToolPresetMutationKey = () => ['deleteToolPreset'] as const;
+
+export const getDeleteToolPresetMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteToolPreset>>, TError,DeleteToolPresetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteToolPreset>>, TError,DeleteToolPresetMutationVariables, TContext> => {
+
+const mutationKey = getDeleteToolPresetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteToolPreset>>, DeleteToolPresetMutationVariables> = (props) => {
+          const {id,presetId} = props ?? {};
+
+          return  deleteToolPreset(id,presetId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteToolPresetMutationResult = NonNullable<Awaited<ReturnType<typeof deleteToolPreset>>>
+
+    export type DeleteToolPresetMutationError = ErrorType<ErrorModel>
+    export type DeleteToolPresetMutationVariables = {id: string;presetId: string}
+
+    /** @summary Delete a parameter preset */
+export const useDeleteToolPreset = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteToolPreset>>, TError,DeleteToolPresetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteToolPreset>>,
+        TError,
+        DeleteToolPresetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteToolPresetMutationOptions(options), queryClient);
+    }
+
+export const getUpdateToolPresetUrl = (id: string,
+    presetId: string,) => {
+
+
+
+
+  return `/servers/${id}/presets/${presetId}`
+}
+
+/**
+ * @summary Change a parameter preset
+ */
+export const updateToolPreset = async (id: string,
+    presetId: string,
+    toolPresetBody: ToolPresetBody, options?: Parameters<typeof apiFetch>[1]): Promise<ToolPreset> => {
+
+  return apiFetch<ToolPreset>(getUpdateToolPresetUrl(id,presetId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(toolPresetBody)
+  }
+);}
+
+
+
+
+
+export const getUpdateToolPresetMutationKey = () => ['updateToolPreset'] as const;
+
+export const getUpdateToolPresetMutationOptions = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateToolPreset>>, TError,UpdateToolPresetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateToolPreset>>, TError,UpdateToolPresetMutationVariables, TContext> => {
+
+const mutationKey = getUpdateToolPresetMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateToolPreset>>, UpdateToolPresetMutationVariables> = (props) => {
+          const {id,presetId,data} = props ?? {};
+
+          return  updateToolPreset(id,presetId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateToolPresetMutationResult = NonNullable<Awaited<ReturnType<typeof updateToolPreset>>>
+    export type UpdateToolPresetMutationBody = ToolPresetBody
+    export type UpdateToolPresetMutationError = ErrorType<ErrorModel>
+    export type UpdateToolPresetMutationVariables = {id: string;presetId: string;data: ToolPresetBody}
+
+    /** @summary Change a parameter preset */
+export const useUpdateToolPreset = <TError = ErrorType<ErrorModel>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateToolPreset>>, TError,UpdateToolPresetMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateToolPreset>>,
+        TError,
+        UpdateToolPresetMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateToolPresetMutationOptions(options), queryClient);
+    }
+
 export const getPreviewServerPromptUrl = (id: string,) => {
 
 
@@ -4935,7 +5309,7 @@ export const getUpdateToolSettingsUrl = (id: string,
 }
 
 /**
- * @summary Enable or disable one tool for all profiles
+ * @summary Change the enabled flag, alias, and description of one tool for all profiles
  */
 export const updateToolSettings = async (id: string,
     name: string,
@@ -4988,7 +5362,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateToolSettingsMutationError = ErrorType<ErrorModel>
     export type UpdateToolSettingsMutationVariables = {id: string;name: string;data: ToolSettingsInputBody}
 
-    /** @summary Enable or disable one tool for all profiles */
+    /** @summary Change the enabled flag, alias, and description of one tool for all profiles */
 export const useUpdateToolSettings = <TError = ErrorType<ErrorModel>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateToolSettings>>, TError,UpdateToolSettingsMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<

@@ -135,8 +135,22 @@ type Setting struct {
 	Value string
 }
 
+type ToolPreset struct {
+	ID          string
+	ServerID    string
+	ToolName    string
+	Name        string
+	Description string
+	Arguments   string
+	CreatedAt   int64
+	UpdatedAt   int64
+}
+
 type ToolSetting struct {
-	ServerID string
-	ToolName string
-	Enabled  int64
+	ServerID        string
+	ToolName        string
+	Enabled         int64
+	Alias           string
+	Description     string
+	DescriptionMode string
 }

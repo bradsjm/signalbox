@@ -412,9 +412,32 @@ func eraOfProtocol(version string) string {
 	return EraLegacy
 }
 
+// mergePreset returns the call arguments with each preset value set over the
+// downstream value of the same name. Nil or null arguments count as an empty
+// object; any other non-object value is an error.
+func mergePreset(arguments json.RawMessage, preset map[string]any) (json.RawMessage, error) {
+	// merged holds the decoded arguments that receive the preset values.
+	merged := map[string]any{}
+	if len(arguments) > 0 {
+		if err := json.Unmarshal(arguments, &merged); err != nil {
+			return nil, errors.New("arguments must be an object")
+		}
+		// A JSON null decodes to a nil map.
+		if merged == nil {
+			merged = map[string]any{}
+		}
+	}
+	// name holds one preset argument name.
+	for name, value := range preset {
+		merged[name] = value
+	}
+	return json.Marshal(merged)
+}
+
 // makeToolHandler returns the closure that forwards one exposed tool to its
-// upstream server per TDS section 5.2.4.
-func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mcp.ToolHandler {
+// upstream server per TDS section 5.2.4. A non-nil preset holds fixed
+// arguments that replace the downstream values of the same names.
+func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string, preset map[string]any) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if !mcp.HasParams(req) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "missing params"}
@@ -492,6 +515,15 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string) mc
 		// Omitted or null arguments stay nil so the SDK sends {} instead of null.
 		if len(req.Params.Arguments) > 0 && !bytes.Equal(req.Params.Arguments, []byte("null")) {
 			upParams.Arguments = req.Params.Arguments
+		}
+		if preset != nil {
+			// merged holds the downstream arguments with the preset values on top.
+			merged, mergeErr := mergePreset(req.Params.Arguments, preset)
+			if mergeErr != nil {
+				report(OutcomeProtocolError, mergeErr.Error())
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: mergeErr.Error()}
+			}
+			upParams.Arguments = merged
 		}
 		if routeKey != "" {
 			upParams.SetProgressToken(routeKey)

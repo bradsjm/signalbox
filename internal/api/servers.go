@@ -209,6 +209,14 @@ type ToolInfo struct {
 	Description string `json:"description,omitempty"`
 	// Enabled is false when the admin disabled the tool for all profiles.
 	Enabled bool `json:"enabled"`
+	// Alias replaces the upstream name in the exposed name; empty when unset.
+	Alias string `json:"alias"`
+	// DescriptionOverride is the admin description text; empty when unset.
+	DescriptionOverride string `json:"descriptionOverride"`
+	// DescriptionMode is none, append, or replace.
+	DescriptionMode string `json:"descriptionMode" enum:"none,append,replace"`
+	// ExposedName is the name that profiles without a preset expose: slug, separator, and alias or upstream name.
+	ExposedName string `json:"exposedName"`
 	// ReadOnly is the untrusted read-only annotation hint.
 	ReadOnly bool `json:"readOnly"`
 	// Destructive is the untrusted destructive annotation hint.
@@ -295,6 +303,12 @@ type ToolSettingsInput struct {
 	Body struct {
 		// Enabled turns the tool on or off for all profiles.
 		Enabled bool `json:"enabled"`
+		// Alias replaces the upstream name in the exposed name; empty keeps the upstream name.
+		Alias string `json:"alias" pattern:"^[A-Za-z0-9_-]{0,64}$"`
+		// Description is the override text; empty with mode none.
+		Description string `json:"description" maxLength:"4000"`
+		// DescriptionMode selects how Description changes the upstream description.
+		DescriptionMode string `json:"descriptionMode" enum:"none,append,replace"`
 	}
 }
 
@@ -346,9 +360,10 @@ func (s *service) registerServers(api huma.API) {
 	}, s.getCapabilities)
 	huma.Register(api, huma.Operation{
 		OperationID: "update-tool-settings", Method: http.MethodPut, Path: "/servers/{id}/tools/{name}/settings",
-		Summary: "Enable or disable one tool for all profiles", Tags: []string{"servers"}, Security: authed,
-		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusNotFound},
+		Summary: "Change the enabled flag, alias, and description of one tool for all profiles", Tags: []string{"servers"}, Security: authed,
+		DefaultStatus: http.StatusNoContent, Errors: []int{http.StatusNotFound, http.StatusConflict},
 	}, s.updateToolSettings)
+	s.registerPresets(api)
 }
 
 // normalizeSpec replaces nil slices with empty ones, so stored and returned
@@ -657,7 +672,9 @@ func (s *service) restartServer(ctx context.Context, in *IDInput) (*ServerOutput
 
 // getCapabilities returns the cached definitions with the tool enabled flags.
 func (s *service) getCapabilities(ctx context.Context, in *IDInput) (*CapabilitiesOutput, error) {
-	if _, err := s.Store.GetServer(ctx, in.ID); err != nil {
+	// server holds the stored server for the slug in exposed names.
+	server, err := s.Store.GetServer(ctx, in.ID)
+	if err != nil {
 		return nil, notFound(err, "server")
 	}
 	// lists holds the decoded cache; empty before the first fetch.
@@ -665,18 +682,21 @@ func (s *service) getCapabilities(ctx context.Context, in *IDInput) (*Capabiliti
 	if err != nil {
 		return nil, err
 	}
-	// flags holds the tool enabled flags of the server.
+	// flags holds the tool settings of the server.
 	flags, err := s.Store.ListToolSettings(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
-	// disabled holds the names of the disabled tools.
-	disabled := map[string]bool{}
-	// f holds one tool flag row.
+	// separator joins the slug and the tool name in exposed names.
+	separator, err := s.setting(ctx, store.SettingToolSeparator, "__")
+	if err != nil {
+		return nil, err
+	}
+	// settings maps upstream tool names to their stored settings.
+	settings := make(map[string]db.ToolSetting, len(flags))
+	// f holds one tool settings row.
 	for _, f := range flags {
-		if f.Enabled == 0 {
-			disabled[f.ToolName] = true
-		}
+		settings[f.ToolName] = f
 	}
 	// out holds the response with empty arrays instead of null.
 	out := &CapabilitiesOutput{Body: ServerCapabilities{
@@ -684,8 +704,22 @@ func (s *service) getCapabilities(ctx context.Context, in *IDInput) (*Capabiliti
 	}}
 	// t holds one cached tool.
 	for _, t := range lists.Tools {
+		// setting holds the stored settings; the zero value means enabled without overrides.
+		setting, stored := settings[t.Name]
 		// info holds the converted tool.
-		info := ToolInfo{Name: t.Name, Title: t.Title, Description: t.Description, Enabled: !disabled[t.Name]}
+		info := ToolInfo{
+			Name: t.Name, Title: t.Title, Description: t.Description, Enabled: !stored || setting.Enabled != 0,
+			Alias: setting.Alias, DescriptionOverride: setting.Description, DescriptionMode: "none",
+		}
+		if stored {
+			info.DescriptionMode = setting.DescriptionMode
+		}
+		// exposed holds the name segment after the separator.
+		exposed := t.Name
+		if setting.Alias != "" {
+			exposed = setting.Alias
+		}
+		info.ExposedName = server.Slug + separator + exposed
 		if t.Annotations != nil {
 			info.ReadOnly = t.Annotations.ReadOnlyHint
 			info.Destructive = t.Annotations.DestructiveHint != nil && *t.Annotations.DestructiveHint
@@ -734,7 +768,7 @@ func (s *service) cachedLists(ctx context.Context, id string) (store.CachedLists
 	return store.UnmarshalLists(row.Tools, row.Prompts, row.Resources, row.Templates)
 }
 
-// updateToolSettings enables or disables one cached tool for all profiles.
+// updateToolSettings stores the enabled flag, alias, and description override of one cached tool.
 func (s *service) updateToolSettings(ctx context.Context, in *ToolSettingsInput) (*struct{}, error) {
 	// row holds the stored server for the slug and the 404 check.
 	row, err := s.Store.GetServer(ctx, in.ID)
@@ -757,15 +791,28 @@ func (s *service) updateToolSettings(ctx context.Context, in *ToolSettingsInput)
 	if !known {
 		return nil, huma.Error404NotFound("tool not found")
 	}
-	if err := s.Store.SetToolEnabled(ctx, in.ID, in.Name, in.Body.Enabled); err != nil {
+	if in.Body.Alias != "" {
+		if err := s.checkNameFree(ctx, in.ID, in.Body.Alias, "body.alias", in.Name, ""); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.Store.SetToolSettings(ctx, store.ToolSettingsParams{
+		ServerID: in.ID, ToolName: in.Name, Enabled: in.Body.Enabled, Alias: in.Body.Alias,
+		Description: in.Body.Description, DescriptionMode: in.Body.DescriptionMode,
+	}); err != nil {
 		return nil, err
 	}
-	// syncCtx outlives a client that disconnects mid-request.
-	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	if err := s.Gateway.SyncServer(syncCtx, in.ID); err != nil {
+	if err := s.syncServer(ctx, in.ID); err != nil {
 		return nil, err
 	}
 	s.audit(ctx, "server.tool_updated", "server", in.ID, "Tool "+in.Name+" of "+row.Slug+" settings changed")
 	return nil, nil
+}
+
+// syncServer re-syncs the profile views after a tool setting or preset change.
+func (s *service) syncServer(ctx context.Context, id string) error {
+	// syncCtx outlives a client that disconnects mid-request.
+	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return s.Gateway.SyncServer(syncCtx, id)
 }

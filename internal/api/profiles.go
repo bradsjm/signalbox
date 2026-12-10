@@ -434,29 +434,22 @@ func (s *service) serverCaps(ctx context.Context) ([]policy.ServerCaps, error) {
 		}
 		decoded[c.ServerID] = &lists
 	}
-	// flags holds every tool flag.
-	flags, err := s.Store.ListAllToolSettings(ctx)
+	// toolConfig holds the tool flags, overrides, and presets of every server.
+	toolConfig, err := policy.LoadToolConfig(ctx, s.Store)
 	if err != nil {
 		return nil, err
-	}
-	// byServer maps server IDs to per-tool enabled flags.
-	byServer := map[string]map[string]bool{}
-	// f holds one tool flag row.
-	for _, f := range flags {
-		if byServer[f.ServerID] == nil {
-			byServer[f.ServerID] = map[string]bool{}
-		}
-		byServer[f.ServerID][f.ToolName] = f.Enabled != 0
 	}
 	// out holds the view inputs.
 	out := make([]policy.ServerCaps, 0, len(servers))
 	// sv holds one server row.
 	for _, sv := range servers {
-		out = append(out, policy.ServerCaps{
-			ServerID: sv.ID, Slug: sv.Slug, Enabled: sv.Enabled != 0,
-			ToolsEnabled: byServer[sv.ID], Cached: decoded[sv.ID],
+		// input holds the view input of the server.
+		input := policy.ServerCaps{
+			ServerID: sv.ID, Slug: sv.Slug, Enabled: sv.Enabled != 0, Cached: decoded[sv.ID],
 			DisplayName: sv.DisplayName, Description: sv.Description, Instructions: instructions[sv.ID],
-		})
+		}
+		toolConfig.Apply(&input)
+		out = append(out, input)
 	}
 	return out, nil
 }

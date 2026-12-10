@@ -160,10 +160,10 @@ func TestProfiles_PreviewMoveDelete(t *testing.T) {
 		t.Fatalf("preview of no rules = %v, want empty (deny by default)", got)
 	}
 	// disabling echo removes it from a server rule preview.
-	if r := e.do(http.MethodPut, "/api/v1/servers/"+aaa+"/tools/echo/settings", map[string]bool{"enabled": false}, cookie); r.status != http.StatusNoContent {
+	if r := e.do(http.MethodPut, "/api/v1/servers/"+aaa+"/tools/echo/settings", toolSettings(false), cookie); r.status != http.StatusNoContent {
 		t.Fatalf("tool settings status = %d: %s", r.status, r.body)
 	}
-	if r := e.do(http.MethodPut, "/api/v1/servers/"+aaa+"/tools/nope/settings", map[string]bool{"enabled": false}, cookie); r.status != http.StatusNotFound {
+	if r := e.do(http.MethodPut, "/api/v1/servers/"+aaa+"/tools/nope/settings", toolSettings(false), cookie); r.status != http.StatusNotFound {
 		t.Fatalf("unknown tool settings = %d, want 404", r.status)
 	}
 	if got := tools(preview([]map[string]string{{"kind": "server", "serverId": aaa}})); !reflect.DeepEqual(got, []string{"aaa__add_tool", "aaa__ask_name", "aaa__fail", "aaa__progress", "aaa__slow"}) {

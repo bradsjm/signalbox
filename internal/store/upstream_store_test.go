@@ -156,15 +156,17 @@ func TestCapabilitiesAndToolSettings(t *testing.T) {
 		t.Fatalf("hash = %q, want h2", updated.Hash)
 	}
 	// Tool flags default to enabled by absence; an explicit false persists.
-	if err := st.SetToolEnabled(ctx, "srv1", "echo", false); err != nil {
-		t.Fatalf("SetToolEnabled() = %v", err)
+	if err := st.SetToolSettings(ctx, ToolSettingsParams{
+		ServerID: "srv1", ToolName: "echo", Enabled: false, Alias: "say", DescriptionMode: "none",
+	}); err != nil {
+		t.Fatalf("SetToolSettings() = %v", err)
 	}
 	// flags holds the tool settings for the server.
 	flags, err := st.ListToolSettings(ctx, "srv1")
 	if err != nil {
 		t.Fatalf("ListToolSettings() = %v", err)
 	}
-	if len(flags) != 1 || flags[0].ToolName != "echo" || flags[0].Enabled != 0 {
+	if len(flags) != 1 || flags[0].ToolName != "echo" || flags[0].Enabled != 0 || flags[0].Alias != "say" {
 		t.Fatalf("flags = %+v, want one disabled echo", flags)
 	}
 	// all holds every tool flag.

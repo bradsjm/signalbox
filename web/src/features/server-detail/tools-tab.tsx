@@ -71,7 +71,12 @@ function EnabledSwitch({ serverId, tool }: EnabledSwitchProps) {
           await update.mutateAsync({
             id: serverId,
             name: encodeURIComponent(tool.name),
-            data: { enabled },
+            data: {
+              enabled,
+              alias: tool.alias,
+              description: tool.descriptionOverride,
+              descriptionMode: tool.descriptionMode,
+            },
           });
         } catch (error) {
           toast.error(

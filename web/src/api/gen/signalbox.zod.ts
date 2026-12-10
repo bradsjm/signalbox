@@ -1258,9 +1258,13 @@ export const GetServerCapabilitiesResponse = zod.object({
   "uriTemplate": zod.string()
 })).nullable(),
   "tools": zod.array(zod.object({
+  "alias": zod.string(),
   "description": zod.string().optional(),
+  "descriptionMode": zod.enum(['none', 'append', 'replace']),
+  "descriptionOverride": zod.string(),
   "destructive": zod.boolean(),
   "enabled": zod.boolean(),
+  "exposedName": zod.string(),
   "idempotent": zod.boolean(),
   "inputSchema": zod.record(zod.string(), zod.unknown()),
   "name": zod.string(),
@@ -1269,6 +1273,101 @@ export const GetServerCapabilitiesResponse = zod.object({
   "readOnly": zod.boolean(),
   "title": zod.string().optional()
 })).nullable()
+})
+
+
+/**
+ * @summary List the parameter presets of a server
+ */
+export const ListToolPresetsParams = zod.object({
+  "id": zod.string()
+})
+
+export const ListToolPresetsResponseItem = zod.object({
+  "arguments": zod.record(zod.string(), zod.unknown()),
+  "createdAt": zod.iso.datetime({"offset":true}),
+  "description": zod.string(),
+  "id": zod.string(),
+  "name": zod.string(),
+  "toolName": zod.string(),
+  "updatedAt": zod.iso.datetime({"offset":true})
+})
+export const ListToolPresetsResponse = zod.array(ListToolPresetsResponseItem)
+
+
+/**
+ * @summary Create a parameter preset
+ */
+export const CreateToolPresetParams = zod.object({
+  "id": zod.string()
+})
+
+export const createToolPresetBodyDescriptionMax = 4000;
+
+export const createToolPresetBodyNameRegExp = new RegExp('^[A-Za-z0-9_-]{1,64}$');
+export const createToolPresetBodyToolNameMin = 1;
+
+
+
+export const CreateToolPresetBody = zod.object({
+  "arguments": zod.record(zod.string(), zod.unknown()),
+  "description": zod.string().max(createToolPresetBodyDescriptionMax),
+  "name": zod.string().regex(createToolPresetBodyNameRegExp),
+  "toolName": zod.string().min(createToolPresetBodyToolNameMin)
+})
+
+export const CreateToolPresetResponse = zod.object({
+  "arguments": zod.record(zod.string(), zod.unknown()),
+  "createdAt": zod.iso.datetime({"offset":true}),
+  "description": zod.string(),
+  "id": zod.string(),
+  "name": zod.string(),
+  "toolName": zod.string(),
+  "updatedAt": zod.iso.datetime({"offset":true})
+})
+
+
+/**
+ * @summary Delete a parameter preset
+ */
+export const DeleteToolPresetParams = zod.object({
+  "id": zod.string(),
+  "presetId": zod.string()
+})
+
+export const DeleteToolPresetResponse = zod.void()
+
+
+/**
+ * @summary Change a parameter preset
+ */
+export const UpdateToolPresetParams = zod.object({
+  "id": zod.string(),
+  "presetId": zod.string()
+})
+
+export const updateToolPresetBodyDescriptionMax = 4000;
+
+export const updateToolPresetBodyNameRegExp = new RegExp('^[A-Za-z0-9_-]{1,64}$');
+export const updateToolPresetBodyToolNameMin = 1;
+
+
+
+export const UpdateToolPresetBody = zod.object({
+  "arguments": zod.record(zod.string(), zod.unknown()),
+  "description": zod.string().max(updateToolPresetBodyDescriptionMax),
+  "name": zod.string().regex(updateToolPresetBodyNameRegExp),
+  "toolName": zod.string().min(updateToolPresetBodyToolNameMin)
+})
+
+export const UpdateToolPresetResponse = zod.object({
+  "arguments": zod.record(zod.string(), zod.unknown()),
+  "createdAt": zod.iso.datetime({"offset":true}),
+  "description": zod.string(),
+  "id": zod.string(),
+  "name": zod.string(),
+  "toolName": zod.string(),
+  "updatedAt": zod.iso.datetime({"offset":true})
 })
 
 
@@ -1643,14 +1742,22 @@ export const CallServerToolResponse = zod.object({
 
 
 /**
- * @summary Enable or disable one tool for all profiles
+ * @summary Change the enabled flag, alias, and description of one tool for all profiles
  */
 export const UpdateToolSettingsParams = zod.object({
   "id": zod.string(),
   "name": zod.string()
 })
 
+export const updateToolSettingsBodyAliasRegExp = new RegExp('^[A-Za-z0-9_-]{0,64}$');
+export const updateToolSettingsBodyDescriptionMax = 4000;
+
+
+
 export const UpdateToolSettingsBody = zod.object({
+  "alias": zod.string().regex(updateToolSettingsBodyAliasRegExp),
+  "description": zod.string().max(updateToolSettingsBodyDescriptionMax),
+  "descriptionMode": zod.enum(['none', 'append', 'replace']),
   "enabled": zod.boolean()
 })
 

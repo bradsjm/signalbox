@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"sort"
 	"strings"
@@ -30,6 +31,14 @@ const (
 	RuleServer = "server"
 	// RuleTool includes one tool of one server.
 	RuleTool = "tool"
+)
+
+// Description override modes for ToolOverride.DescriptionMode.
+const (
+	// DescriptionAppend adds the override text after the upstream description.
+	DescriptionAppend = "append"
+	// DescriptionReplace replaces the upstream description with the override text.
+	DescriptionReplace = "replace"
 )
 
 // Skip reason codes for ProfileView.Skipped.
@@ -82,6 +91,11 @@ type ServerCaps struct {
 	// ToolsEnabled maps upstream tool names to their enabled flag.
 	// A missing entry means enabled.
 	ToolsEnabled map[string]bool
+	// ToolOverrides maps upstream tool names to their alias and description
+	// override. A missing entry means no override.
+	ToolOverrides map[string]ToolOverride
+	// Presets holds the parameter presets of the server's tools.
+	Presets []Preset
 	// Cached holds the cached capability lists; nil contributes nothing.
 	Cached *store.CachedLists
 	// DisplayName is the server name in the profile instructions; empty selects the slug.
@@ -92,16 +106,112 @@ type ServerCaps struct {
 	Instructions string
 }
 
+// ToolOverride is the admin alias and description override of one upstream tool.
+type ToolOverride struct {
+	// Alias replaces the upstream name in the exposed name; empty keeps it.
+	Alias string
+	// Description is the override text.
+	Description string
+	// DescriptionMode is "append", "replace", or empty for no override.
+	DescriptionMode string
+}
+
+// Preset is one parameter preset: an extra exposed tool that calls a base
+// tool with fixed argument values.
+type Preset struct {
+	// ID is the preset row ID.
+	ID string
+	// ToolName is the upstream name of the base tool.
+	ToolName string
+	// Name is the preset name, used in the exposed name instead of the tool name.
+	Name string
+	// Description replaces the base description when not empty.
+	Description string
+	// Arguments holds the fixed argument values.
+	Arguments map[string]any
+}
+
+// ToolConfig holds the stored tool settings and presets of all servers, keyed
+// by server ID, for BuildProfileView inputs.
+type ToolConfig struct {
+	// enabled maps server IDs to per-tool enabled flags.
+	enabled map[string]map[string]bool
+	// overrides maps server IDs to per-tool alias and description overrides.
+	overrides map[string]map[string]ToolOverride
+	// presets maps server IDs to their decoded presets.
+	presets map[string][]Preset
+}
+
+// LoadToolConfig reads every tool setting and preset from the store. A preset
+// whose arguments do not decode is skipped with a warning.
+func LoadToolConfig(ctx context.Context, st *store.Store) (ToolConfig, error) {
+	// settings holds every tool setting ordered by server and tool.
+	settings, err := st.ListAllToolSettings(ctx)
+	if err != nil {
+		return ToolConfig{}, err
+	}
+	// rows holds every preset ordered by server and name.
+	rows, err := st.ListAllToolPresets(ctx)
+	if err != nil {
+		return ToolConfig{}, err
+	}
+	// cfg holds the maps under construction.
+	cfg := ToolConfig{
+		enabled: map[string]map[string]bool{}, overrides: map[string]map[string]ToolOverride{},
+		presets: map[string][]Preset{},
+	}
+	// setting holds one tool setting row.
+	for _, setting := range settings {
+		if cfg.enabled[setting.ServerID] == nil {
+			cfg.enabled[setting.ServerID] = map[string]bool{}
+		}
+		cfg.enabled[setting.ServerID][setting.ToolName] = setting.Enabled != 0
+		if setting.Alias == "" && setting.DescriptionMode == "none" {
+			continue
+		}
+		if cfg.overrides[setting.ServerID] == nil {
+			cfg.overrides[setting.ServerID] = map[string]ToolOverride{}
+		}
+		cfg.overrides[setting.ServerID][setting.ToolName] = ToolOverride{
+			Alias: setting.Alias, Description: setting.Description, DescriptionMode: setting.DescriptionMode,
+		}
+	}
+	// row holds one preset row.
+	for _, row := range rows {
+		// args holds the decoded fixed arguments.
+		var args map[string]any
+		if err := json.Unmarshal([]byte(row.Arguments), &args); err != nil {
+			slog.Warn("policy skipped undecodable preset", "server", row.ServerID, "preset", row.Name, "error", err)
+			continue
+		}
+		cfg.presets[row.ServerID] = append(cfg.presets[row.ServerID], Preset{
+			ID: row.ID, ToolName: row.ToolName, Name: row.Name, Description: row.Description, Arguments: args,
+		})
+	}
+	return cfg, nil
+}
+
+// Apply sets the tool flags, overrides, and presets of the server on caps.
+func (c ToolConfig) Apply(caps *ServerCaps) {
+	caps.ToolsEnabled = c.enabled[caps.ServerID]
+	caps.ToolOverrides = c.overrides[caps.ServerID]
+	caps.Presets = c.presets[caps.ServerID]
+}
+
 // ExposedTool is one downstream tool name with its upstream origin.
 type ExposedTool struct {
-	// Name is the exposed name: slug + separator + upstream name.
+	// Name is the exposed name: slug + separator + (alias, preset name, or upstream name).
 	Name string
 	// ServerID is the owning server row ID.
 	ServerID string
 	// UpstreamName is the tool name on the upstream server.
 	UpstreamName string
-	// Tool is the cached upstream definition.
+	// Tool is the upstream definition with the description override and, for
+	// a preset, the reduced input schema applied.
 	Tool *mcp.Tool
+	// Preset holds the fixed arguments that the gateway merges into each
+	// call; nil for a plain tool.
+	Preset map[string]any
 }
 
 // ExposedPrompt is one downstream prompt name with its upstream origin.
@@ -321,7 +431,11 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 			if tool == nil {
 				continue
 			}
-			if !all && !allowed[tool.Name] {
+			// override holds the alias and description override of the tool.
+			override := srv.ToolOverrides[tool.Name]
+			// matched reports whether a rule includes the tool by upstream name or alias.
+			matched := all || allowed[tool.Name] || (override.Alias != "" && allowed[override.Alias])
+			if !matched {
 				continue
 			}
 			// enabled reports the per-tool flag; absent means enabled.
@@ -333,8 +447,13 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 				view.Skipped = append(view.Skipped, SkippedItem{ServerID: srv.ServerID, Name: tool.Name, Reason: reason})
 				continue
 			}
+			// exposed holds the name segment after the separator.
+			exposed := tool.Name
+			if override.Alias != "" {
+				exposed = override.Alias
+			}
 			// name holds the exposed tool name.
-			name := srv.Slug + separator + tool.Name
+			name := srv.Slug + separator + exposed
 			if _, taken := toolNames[name]; taken {
 				view.Skipped = append(view.Skipped, SkippedItem{ServerID: srv.ServerID, Name: tool.Name, Reason: ReasonNameConflict})
 				continue
@@ -344,7 +463,39 @@ func BuildProfileView(profile Profile, servers []ServerCaps, separator string) P
 				Name:         name,
 				ServerID:     srv.ServerID,
 				UpstreamName: tool.Name,
-				Tool:         tool,
+				Tool:         withDescriptionOverride(tool, override),
+			})
+		}
+		// preset holds one parameter preset for exposure as a tool.
+		for _, preset := range srv.Presets {
+			if !all && !allowed[preset.Name] {
+				continue
+			}
+			// base holds the cached base tool of the preset.
+			base := findTool(srv.Cached.Tools, preset.ToolName)
+			if base == nil {
+				continue
+			}
+			if enabled, ok := srv.ToolsEnabled[base.Name]; ok && !enabled {
+				continue
+			}
+			if reason := checkTool(base); reason != "" {
+				view.Skipped = append(view.Skipped, SkippedItem{ServerID: srv.ServerID, Name: preset.Name, Reason: reason})
+				continue
+			}
+			// name holds the exposed preset tool name.
+			name := srv.Slug + separator + preset.Name
+			if _, taken := toolNames[name]; taken {
+				view.Skipped = append(view.Skipped, SkippedItem{ServerID: srv.ServerID, Name: preset.Name, Reason: ReasonNameConflict})
+				continue
+			}
+			toolNames[name] = struct{}{}
+			view.Tools = append(view.Tools, ExposedTool{
+				Name:         name,
+				ServerID:     srv.ServerID,
+				UpstreamName: base.Name,
+				Tool:         presetTool(base, preset),
+				Preset:       preset.Arguments,
 			})
 		}
 		if !visible {
@@ -524,6 +675,82 @@ func rulesForServer(rules []ProfileRule, serverID string) (all bool, allowed map
 	return all, allowed, visible
 }
 
+// findTool returns the cached tool with the upstream name, or nil.
+func findTool(tools []*mcp.Tool, name string) *mcp.Tool {
+	// t holds one cached tool for the name match.
+	for _, t := range tools {
+		if t != nil && t.Name == name {
+			return t
+		}
+	}
+	return nil
+}
+
+// withDescriptionOverride returns the tool with the override description
+// applied. It returns the cached tool itself when the override is empty, and
+// otherwise a copy, so the cache stays unchanged.
+func withDescriptionOverride(tool *mcp.Tool, override ToolOverride) *mcp.Tool {
+	switch override.DescriptionMode {
+	case DescriptionAppend:
+		// cp holds the copy that carries the changed description.
+		cp := *tool
+		if tool.Description == "" {
+			cp.Description = override.Description
+		} else {
+			cp.Description = tool.Description + "\n\n" + override.Description
+		}
+		return &cp
+	case DescriptionReplace:
+		cp := *tool
+		cp.Description = override.Description
+		return &cp
+	}
+	return tool
+}
+
+// presetTool returns the exposed definition of one preset: a copy of the base
+// tool with the preset description, when set, and an input schema without the
+// fixed properties. checkTool already accepted the base schema, so the
+// remarshal cannot fail for a valid tool.
+func presetTool(base *mcp.Tool, preset Preset) *mcp.Tool {
+	// cp holds the copy that carries the preset definition.
+	cp := *base
+	if preset.Description != "" {
+		cp.Description = preset.Description
+	}
+	// raw holds the base schema JSON; schema holds an independent decoded copy.
+	raw, _ := json.Marshal(base.InputSchema)
+	// schema holds the decoded schema object for the edit.
+	var schema map[string]any
+	_ = json.Unmarshal(raw, &schema)
+	if props, ok := schema["properties"].(map[string]any); ok {
+		// name holds one fixed argument name to drop from the schema.
+		for name := range preset.Arguments {
+			delete(props, name)
+		}
+	}
+	if required, ok := schema["required"].([]any); ok {
+		// kept holds the required names that stay open for the caller.
+		kept := make([]any, 0, len(required))
+		// r holds one required property name.
+		for _, r := range required {
+			if name, isString := r.(string); isString {
+				if _, fixed := preset.Arguments[name]; fixed {
+					continue
+				}
+			}
+			kept = append(kept, r)
+		}
+		if len(kept) == 0 {
+			delete(schema, "required")
+		} else {
+			schema["required"] = kept
+		}
+	}
+	cp.InputSchema = schema
+	return &cp
+}
+
 // checkTool validates one tool definition per the sync rules. Empty means valid.
 func checkTool(tool *mcp.Tool) string {
 	// raw holds the remarshaled input schema for the object check.
@@ -630,7 +857,7 @@ func hashExposedSet(view ProfileView) string {
 	}
 	// t holds one exposed tool for the hash.
 	for _, t := range view.Tools {
-		fmt.Fprintf(&b, "t:%s:%s:%s:%s\n", t.Name, t.ServerID, t.UpstreamName, marshal(t.Tool))
+		fmt.Fprintf(&b, "t:%s:%s:%s:%s:%s\n", t.Name, t.ServerID, t.UpstreamName, marshal(t.Tool), marshal(t.Preset))
 	}
 	// p holds one exposed prompt for the hash.
 	for _, p := range view.Prompts {

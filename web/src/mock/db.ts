@@ -33,6 +33,9 @@ import type {
   ToolCallBody,
   ToolEdgeLive,
   ToolInfo,
+  ToolPreset,
+  ToolPresetBody,
+  ToolSettingsInputBody,
   UpdateServerRequest,
 } from "@/api/gen/signalbox";
 import {
@@ -146,6 +149,8 @@ export class MockDb {
   settings: MockSeed["settings"];
   /** Docker engine status. */
   readonly docker: MockSeed["docker"];
+  /** Tool presets by server ID, in creation order. */
+  readonly presets = new Map<string, ToolPreset[]>();
   /** Admin activity, newest first. */
   activity: ActivityEvent[];
   /** Call records, oldest first. */
@@ -911,7 +916,15 @@ export class MockDb {
 
   /** Returns the cached definitions of a server. */
   capabilities(id: string): ServerCapabilities {
-    return this.serverEntry(id).caps;
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    return {
+      ...entry.caps,
+      tools: (entry.caps.tools ?? []).map((t) => ({
+        ...t,
+        exposedName: entry.server.slug + this.settings.toolSeparator + (t.alias || t.name),
+      })),
+    };
   }
 
   /** Creates a server and starts it when it is enabled. */
@@ -1108,8 +1121,8 @@ export class MockDb {
     };
   }
 
-  /** Switches one tool of a server on or off. */
-  setToolEnabled(id: string, name: string, enabled: boolean): void {
+  /** Stores the enabled flag, alias, and description override of one tool. */
+  setToolSettings(id: string, name: string, body: ToolSettingsInputBody): void {
     /** Stored server. */
     const entry = this.serverEntry(id);
     /** Tool to change. */
@@ -1117,13 +1130,140 @@ export class MockDb {
     if (!target) {
       throw new HttpError(404, "tool not found");
     }
-    target.enabled = enabled;
+    if (body.alias) {
+      this.checkFreeName(id, body.alias, "body.alias", name, "");
+    }
+    target.enabled = body.enabled;
+    target.alias = body.alias;
+    target.descriptionOverride = body.description;
+    target.descriptionMode = body.descriptionMode;
     entry.server.capabilities.enabledTools = entry.caps.tools?.filter((t) => t.enabled).length ?? 0;
     this.audit(
       "server.tool_updated",
       "server",
       id,
       `Tool ${name} of ${entry.server.slug} settings changed`,
+    );
+  }
+
+  /** Throws a 409 when the name equals a tool name, alias, or preset name of the server. */
+  private checkFreeName(
+    id: string,
+    name: string,
+    location: string,
+    exceptTool: string,
+    exceptPreset: string,
+  ): void {
+    /** Tools of the server. */
+    const tools = this.serverEntry(id).caps.tools ?? [];
+    /** True when another tool, alias, or preset uses the name. */
+    const taken =
+      tools.some((t) => t.name !== exceptTool && (t.name === name || t.alias === name)) ||
+      (this.presets.get(id) ?? []).some((p) => p.id !== exceptPreset && p.name === name);
+    if (taken) {
+      throw new HttpError(409, "name already in use by a tool, alias, or preset of the server", [
+        { location, message: "already in use", value: name },
+      ]);
+    }
+  }
+
+  /** Checks a preset body: the base tool exists, the arguments are its parameters, the name is free. */
+  private checkPreset(id: string, body: ToolPresetBody, exceptPreset: string): void {
+    /** Base tool of the preset. */
+    const base = this.serverEntry(id).caps.tools?.find((t) => t.name === body.toolName);
+    if (!base) {
+      throw new HttpError(422, "validation failed", [
+        { location: "body.toolName", message: "unknown tool" },
+      ]);
+    }
+    /** Property names of the base input schema. */
+    const properties = (base.inputSchema as { properties?: Record<string, unknown> }).properties;
+    /** Name of one fixed argument. */
+    for (const key of Object.keys(body.arguments ?? {}).sort()) {
+      if (!properties || !(key in properties)) {
+        throw new HttpError(422, "validation failed", [
+          { location: `body.arguments.${key}`, message: "not a parameter of the tool" },
+        ]);
+      }
+    }
+    this.checkFreeName(id, body.name, "body.name", "", exceptPreset);
+  }
+
+  /** Lists the presets of a server. */
+  listPresets(id: string): ToolPreset[] {
+    this.serverEntry(id);
+    return [...(this.presets.get(id) ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Creates a preset. */
+  createPreset(id: string, body: ToolPresetBody): ToolPreset {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    this.checkPreset(id, body, "");
+    /** Current time as ISO text. */
+    const now = new Date().toISOString();
+    /** New preset. */
+    const created: ToolPreset = {
+      id: this.newId(),
+      toolName: body.toolName,
+      name: body.name,
+      description: body.description,
+      arguments: body.arguments ?? {},
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.presets.set(id, [...(this.presets.get(id) ?? []), created]);
+    this.audit(
+      "server.preset_created",
+      "server",
+      id,
+      `Preset ${body.name} of ${entry.server.slug} created`,
+    );
+    return created;
+  }
+
+  /** Replaces a preset. */
+  updatePreset(id: string, presetId: string, body: ToolPresetBody): ToolPreset {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    /** Preset to change. */
+    const target = this.presets.get(id)?.find((p) => p.id === presetId);
+    if (!target) {
+      throw new HttpError(404, "preset not found");
+    }
+    this.checkPreset(id, body, presetId);
+    target.toolName = body.toolName;
+    target.name = body.name;
+    target.description = body.description;
+    target.arguments = body.arguments ?? {};
+    target.updatedAt = new Date().toISOString();
+    this.audit(
+      "server.preset_updated",
+      "server",
+      id,
+      `Preset ${body.name} of ${entry.server.slug} updated`,
+    );
+    return target;
+  }
+
+  /** Deletes a preset. */
+  deletePreset(id: string, presetId: string): void {
+    /** Stored server. */
+    const entry = this.serverEntry(id);
+    /** Preset to delete. */
+    const target = this.presets.get(id)?.find((p) => p.id === presetId);
+    if (!target) {
+      throw new HttpError(404, "preset not found");
+    }
+    this.presets.set(
+      id,
+      (this.presets.get(id) ?? []).filter((p) => p.id !== presetId),
+    );
+    this.audit(
+      "server.preset_deleted",
+      "server",
+      id,
+      `Preset ${target.name} of ${entry.server.slug} deleted`,
     );
   }
 
@@ -1668,6 +1808,10 @@ export function probeCapabilities(
     name,
     description,
     enabled: true,
+    alias: "",
+    descriptionOverride: "",
+    descriptionMode: "none",
+    exposedName: "",
     readOnly,
     destructive: false,
     idempotent: readOnly,

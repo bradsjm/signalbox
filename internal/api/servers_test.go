@@ -183,7 +183,7 @@ func TestServer_CreateUpdateRevisionCapabilities(t *testing.T) {
 	}
 	// A disabled tool lowers the enabled count of the server and of its list entry; the Servers grid
 	// shows enabled/total from these counts without a capabilities request per row.
-	if r := e.do(http.MethodPut, "/api/v1/servers/"+id+"/tools/echo/settings", map[string]bool{"enabled": false}, cookie); r.status != http.StatusNoContent {
+	if r := e.do(http.MethodPut, "/api/v1/servers/"+id+"/tools/echo/settings", toolSettings(false), cookie); r.status != http.StatusNoContent {
 		t.Fatalf("disable tool status = %d: %s", r.status, r.body)
 	}
 	// counts holds the capability counts of one server.
@@ -206,7 +206,7 @@ func TestServer_CreateUpdateRevisionCapabilities(t *testing.T) {
 	if len(list) != 1 || list[0].Capabilities.EnabledTools != 5 {
 		t.Fatalf("list counts = %+v, want one server with 5 enabled tools", list)
 	}
-	if r := e.do(http.MethodPut, "/api/v1/servers/"+id+"/tools/echo/settings", map[string]bool{"enabled": true}, cookie); r.status != http.StatusNoContent {
+	if r := e.do(http.MethodPut, "/api/v1/servers/"+id+"/tools/echo/settings", toolSettings(true), cookie); r.status != http.StatusNoContent {
 		t.Fatalf("enable tool status = %d: %s", r.status, r.body)
 	}
 	// update changes the display name only: the revision stays.

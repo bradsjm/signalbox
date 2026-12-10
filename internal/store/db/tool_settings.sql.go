@@ -9,8 +9,119 @@ import (
 	"context"
 )
 
+const deleteToolPreset = `-- name: DeleteToolPreset :execrows
+DELETE FROM tool_presets WHERE id = ? AND server_id = ?
+`
+
+type DeleteToolPresetParams struct {
+	ID       string
+	ServerID string
+}
+
+func (q *Queries) DeleteToolPreset(ctx context.Context, arg DeleteToolPresetParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteToolPreset, arg.ID, arg.ServerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const getToolPreset = `-- name: GetToolPreset :one
+SELECT id, server_id, tool_name, name, description, arguments, created_at, updated_at
+FROM tool_presets WHERE id = ? AND server_id = ?
+`
+
+type GetToolPresetParams struct {
+	ID       string
+	ServerID string
+}
+
+func (q *Queries) GetToolPreset(ctx context.Context, arg GetToolPresetParams) (ToolPreset, error) {
+	row := q.db.QueryRowContext(ctx, getToolPreset, arg.ID, arg.ServerID)
+	var i ToolPreset
+	err := row.Scan(
+		&i.ID,
+		&i.ServerID,
+		&i.ToolName,
+		&i.Name,
+		&i.Description,
+		&i.Arguments,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertToolPreset = `-- name: InsertToolPreset :exec
+INSERT INTO tool_presets (id, server_id, tool_name, name, description, arguments, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`
+
+type InsertToolPresetParams struct {
+	ID          string
+	ServerID    string
+	ToolName    string
+	Name        string
+	Description string
+	Arguments   string
+	CreatedAt   int64
+	UpdatedAt   int64
+}
+
+func (q *Queries) InsertToolPreset(ctx context.Context, arg InsertToolPresetParams) error {
+	_, err := q.db.ExecContext(ctx, insertToolPreset,
+		arg.ID,
+		arg.ServerID,
+		arg.ToolName,
+		arg.Name,
+		arg.Description,
+		arg.Arguments,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
+const listAllToolPresets = `-- name: ListAllToolPresets :many
+SELECT id, server_id, tool_name, name, description, arguments, created_at, updated_at
+FROM tool_presets ORDER BY server_id, name
+`
+
+func (q *Queries) ListAllToolPresets(ctx context.Context) ([]ToolPreset, error) {
+	rows, err := q.db.QueryContext(ctx, listAllToolPresets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ToolPreset
+	for rows.Next() {
+		var i ToolPreset
+		if err := rows.Scan(
+			&i.ID,
+			&i.ServerID,
+			&i.ToolName,
+			&i.Name,
+			&i.Description,
+			&i.Arguments,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAllToolSettings = `-- name: ListAllToolSettings :many
-SELECT server_id, tool_name, enabled FROM tool_settings ORDER BY server_id, tool_name
+SELECT server_id, tool_name, enabled, alias, description, description_mode
+FROM tool_settings ORDER BY server_id, tool_name
 `
 
 func (q *Queries) ListAllToolSettings(ctx context.Context) ([]ToolSetting, error) {
@@ -22,7 +133,51 @@ func (q *Queries) ListAllToolSettings(ctx context.Context) ([]ToolSetting, error
 	var items []ToolSetting
 	for rows.Next() {
 		var i ToolSetting
-		if err := rows.Scan(&i.ServerID, &i.ToolName, &i.Enabled); err != nil {
+		if err := rows.Scan(
+			&i.ServerID,
+			&i.ToolName,
+			&i.Enabled,
+			&i.Alias,
+			&i.Description,
+			&i.DescriptionMode,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listToolPresets = `-- name: ListToolPresets :many
+SELECT id, server_id, tool_name, name, description, arguments, created_at, updated_at
+FROM tool_presets WHERE server_id = ? ORDER BY name
+`
+
+func (q *Queries) ListToolPresets(ctx context.Context, serverID string) ([]ToolPreset, error) {
+	rows, err := q.db.QueryContext(ctx, listToolPresets, serverID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ToolPreset
+	for rows.Next() {
+		var i ToolPreset
+		if err := rows.Scan(
+			&i.ID,
+			&i.ServerID,
+			&i.ToolName,
+			&i.Name,
+			&i.Description,
+			&i.Arguments,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -37,7 +192,8 @@ func (q *Queries) ListAllToolSettings(ctx context.Context) ([]ToolSetting, error
 }
 
 const listToolSettings = `-- name: ListToolSettings :many
-SELECT server_id, tool_name, enabled FROM tool_settings WHERE server_id = ? ORDER BY tool_name
+SELECT server_id, tool_name, enabled, alias, description, description_mode
+FROM tool_settings WHERE server_id = ? ORDER BY tool_name
 `
 
 func (q *Queries) ListToolSettings(ctx context.Context, serverID string) ([]ToolSetting, error) {
@@ -49,7 +205,14 @@ func (q *Queries) ListToolSettings(ctx context.Context, serverID string) ([]Tool
 	var items []ToolSetting
 	for rows.Next() {
 		var i ToolSetting
-		if err := rows.Scan(&i.ServerID, &i.ToolName, &i.Enabled); err != nil {
+		if err := rows.Scan(
+			&i.ServerID,
+			&i.ToolName,
+			&i.Enabled,
+			&i.Alias,
+			&i.Description,
+			&i.DescriptionMode,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -63,21 +226,67 @@ func (q *Queries) ListToolSettings(ctx context.Context, serverID string) ([]Tool
 	return items, nil
 }
 
-const setToolEnabled = `-- name: SetToolEnabled :exec
-
-INSERT INTO tool_settings (server_id, tool_name, enabled)
-VALUES (?, ?, ?)
-ON CONFLICT (server_id, tool_name) DO UPDATE SET enabled = excluded.enabled
+const updateToolPreset = `-- name: UpdateToolPreset :execrows
+UPDATE tool_presets
+SET tool_name = ?, name = ?, description = ?, arguments = ?, updated_at = ?
+WHERE id = ? AND server_id = ?
 `
 
-type SetToolEnabledParams struct {
-	ServerID string
-	ToolName string
-	Enabled  int64
+type UpdateToolPresetParams struct {
+	ToolName    string
+	Name        string
+	Description string
+	Arguments   string
+	UpdatedAt   int64
+	ID          string
+	ServerID    string
 }
 
-// Tool enable flags scoped to all profiles (M1).
-func (q *Queries) SetToolEnabled(ctx context.Context, arg SetToolEnabledParams) error {
-	_, err := q.db.ExecContext(ctx, setToolEnabled, arg.ServerID, arg.ToolName, arg.Enabled)
+func (q *Queries) UpdateToolPreset(ctx context.Context, arg UpdateToolPresetParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateToolPreset,
+		arg.ToolName,
+		arg.Name,
+		arg.Description,
+		arg.Arguments,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ServerID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const upsertToolSettings = `-- name: UpsertToolSettings :exec
+
+INSERT INTO tool_settings (server_id, tool_name, enabled, alias, description, description_mode)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (server_id, tool_name) DO UPDATE SET
+    enabled = excluded.enabled,
+    alias = excluded.alias,
+    description = excluded.description,
+    description_mode = excluded.description_mode
+`
+
+type UpsertToolSettingsParams struct {
+	ServerID        string
+	ToolName        string
+	Enabled         int64
+	Alias           string
+	Description     string
+	DescriptionMode string
+}
+
+// Tool settings scoped to all profiles: enabled flag, alias, and description override (M1, M2).
+func (q *Queries) UpsertToolSettings(ctx context.Context, arg UpsertToolSettingsParams) error {
+	_, err := q.db.ExecContext(ctx, upsertToolSettings,
+		arg.ServerID,
+		arg.ToolName,
+		arg.Enabled,
+		arg.Alias,
+		arg.Description,
+		arg.DescriptionMode,
+	)
 	return err
 }

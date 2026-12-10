@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -756,22 +757,10 @@ func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) 
 		cached := lists
 		decoded[row.ServerID] = &cached
 	}
-	// toolFlags holds every tool flag ordered by server and tool.
-	toolFlags, err := g.store.ListAllToolSettings(ctx)
+	// toolConfig holds the tool flags, overrides, and presets of every server.
+	toolConfig, err := policy.LoadToolConfig(ctx, g.store)
 	if err != nil {
 		return nil, err
-	}
-	// toolsByServer maps server IDs to per-tool enabled flags.
-	toolsByServer := map[string]map[string]bool{}
-	// setting holds one tool flag for the enabled map.
-	for _, setting := range toolFlags {
-		// flags holds the tool flags of one server.
-		flags, ok := toolsByServer[setting.ServerID]
-		if !ok {
-			flags = map[string]bool{}
-			toolsByServer[setting.ServerID] = flags
-		}
-		flags[setting.ToolName] = setting.Enabled != 0
 	}
 	// inputs holds the per-server view inputs in store order.
 	inputs := make([]policy.ServerCaps, 0, len(servers))
@@ -787,11 +776,13 @@ func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) 
 			display = row.Slug
 		}
 		meta[row.ID] = serverMeta{slug: row.Slug, displayName: display, timeout: timeout}
-		inputs = append(inputs, policy.ServerCaps{
-			ServerID: row.ID, Slug: row.Slug, Enabled: row.Enabled != 0,
-			ToolsEnabled: toolsByServer[row.ID], Cached: decoded[row.ID],
+		// input holds the view input of the server.
+		input := policy.ServerCaps{
+			ServerID: row.ID, Slug: row.Slug, Enabled: row.Enabled != 0, Cached: decoded[row.ID],
 			DisplayName: row.DisplayName, Description: row.Description, Instructions: instructions[row.ID],
-		})
+		}
+		toolConfig.Apply(&input)
+		inputs = append(inputs, input)
 	}
 	g.meta = meta
 	// seen marks the profiles that still exist for server dropping.
@@ -905,7 +896,8 @@ func (g *Gateway) syncProfileServer(srv *mcp.Server, prev, next policy.ProfileVi
 		// owner matters: when routing moves to another server, the handler
 		// closure must be rebound even for an identical definition.
 		old, ok := prevTools[t.Name]
-		if ok && old.ServerID == t.ServerID && old.UpstreamName == t.UpstreamName && toolJSON(old.Tool) == toolJSON(t.Tool) {
+		if ok && old.ServerID == t.ServerID && old.UpstreamName == t.UpstreamName && toolJSON(old.Tool) == toolJSON(t.Tool) &&
+			reflect.DeepEqual(old.Preset, t.Preset) {
 			continue
 		}
 		// exposed holds the tool under sync for its handler closure.
@@ -914,7 +906,7 @@ func (g *Gateway) syncProfileServer(srv *mcp.Server, prev, next policy.ProfileVi
 			// tool carries the exposed name: the SDK registers by Tool.Name.
 			tool := *exposed.Tool
 			tool.Name = exposed.Name
-			srv.AddTool(&tool, g.makeToolHandler(exposed.ServerID, exposed.UpstreamName, exposed.Name))
+			srv.AddTool(&tool, g.makeToolHandler(exposed.ServerID, exposed.UpstreamName, exposed.Name, exposed.Preset))
 		})
 	}
 	g.syncPrompts(srv, prev, next)

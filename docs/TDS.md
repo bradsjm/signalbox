@@ -328,7 +328,7 @@ Profiles also filter prompts, resources, and resource templates by server. A cli
 
 | Capability | Rule |
 | --- | --- |
-| Tools | Exposed name = `<slug><separator><upstream name>`. Default separator `__`. Definitions (`title`, `description`, `inputSchema`, `outputSchema`, `annotations`, `icons`) pass through unchanged. M2 adds alias and description overrides. |
+| Tools | Exposed name = `<slug><separator><upstream name>`. Default separator `__`. Definitions (`title`, `description`, `inputSchema`, `outputSchema`, `annotations`, `icons`) pass through unchanged, except the admin alias, description override, and presets of section 5.5.3. |
 | Prompts | Same prefix rule as tools. |
 | Resources and templates | URIs pass through unchanged. A routing table maps each URI to its server. Sources: `resources/list` results and resource template matches. If two servers list the same URI, the first slug in sort order wins, and the server page shows the conflict. |
 | Server info | `server/discover` and `initialize` return name `signalbox` and the gateway version. |
@@ -599,9 +599,17 @@ Evaluation is deny by default. A tool is exposed only if a rule includes it, its
 | Setting | Scope | Milestone |
 | --- | --- | --- |
 | Enabled | All profiles | M1 |
-| Alias (exposed name override) | All profiles | M2 |
-| Description override (append or replace) | All profiles | M2 |
-| Parameter presets (fixed argument values, removed from the exposed schema) | All profiles, as a new derived tool | M2 |
+| Alias (exposed name override) | All profiles | M2 (done) |
+| Description override (append or replace) | All profiles | M2 (done) |
+| Parameter presets (fixed argument values, removed from the exposed schema) | All profiles, as a new derived tool | M2 (done) |
+
+The API stores the settings per upstream tool in `tool_settings` and the presets in `tool_presets`. Each write re-syncs the profile views and writes an activity event (`server.tool_updated`, `server.preset_created`, `server.preset_updated`, `server.preset_deleted`).
+
+- **Alias.** The exposed name is `<slug><separator><alias>` instead of `<slug><separator><upstream name>`. The alias matches `^[A-Za-z0-9_-]{1,64}$`; an empty alias keeps the upstream name. The gateway still forwards the upstream name.
+- **Description override.** Mode `none` keeps the upstream description. `append` adds a blank line and the override text. `replace` uses only the override text. The gateway changes a copy of the cached tool.
+- **Preset.** A preset has a name (same pattern as an alias), an optional description, a base tool, and fixed arguments. When the base tool is cached and enabled, the preset is one more exposed tool named `<slug><separator><preset name>`. Its description is the preset description, or the base description when empty. Its `inputSchema` is the base schema without the fixed properties, and without them in `required`. A call to the preset tool sets each fixed argument over the downstream value and sends the base tool name upstream. The call record keeps the exposed preset name. A preset has no enabled flag of its own: it follows the base tool and the profile rules.
+- **Rules.** A tool rule matches a tool by upstream name or alias, and a preset by its name. A server rule and an all-servers rule include the presets of the server. A preset is not included by the rule of its base tool.
+- **Names.** An alias or preset name must not equal another upstream tool name, alias, or preset name of the same server. The API answers 409 with the location `body.alias` or `body.name`. Fixed arguments must name only properties of the base `inputSchema`; the API answers 422 with the location `body.arguments.<name>`. If names still collide in a profile view (for example after a server adds a tool), the first item keeps the name (servers in slug order, then tools in cache order, then presets) and the others are skipped with the reason `name-conflict`.
 
 ### 5.6 Telemetry and live state
 
@@ -678,7 +686,8 @@ SSE protocol (`GET /api/v1/live`):
 | --- | --- |
 | `servers` | `id`, `slug` (unique), `display_name`, `description`, `icon`, `kind`, `enabled`, `spec` (JSON, validated by the Go `ServerSpec` type), `revision`, timestamps |
 | `server_capabilities` | `server_id`, tools, prompts, resources, templates, `hash`, `era`, `protocol_version`, `server_info`, `fetched_at`, `instructions` (upstream server instructions) |
-| `tool_settings` | `server_id`, `tool_name`, `enabled`. M2 adds alias, description override, and presets. |
+| `tool_settings` | `server_id`, `tool_name`, `enabled`, `alias`, `description`, `description_mode` (`none`, `append`, `replace`) |
+| `tool_presets` | `id`, `server_id`, `tool_name`, `name` (unique per server), `description`, `arguments` (JSON object of fixed values), timestamps |
 | `profiles`, `profile_rules` | Profile metadata and rules (section 5.5.2) |
 | `clients` | `id`, `name`, `description`, `profile_id`, `token_hash`, `token_prefix`, `last_seen_at`, `revoked_at` |
 | `secrets` | `id`, `name` (unique), `ciphertext`, `nonce`, timestamps |
@@ -836,7 +845,7 @@ Concurrency: one admin user, so the last write wins. `servers.revision` increase
 | --- | --- |
 | `/auth` | `POST /login`, `POST /logout`, `GET /me`, `POST /setup` (first run only), `GET /setup` (public: `{required}` while no admin user exists), `POST /password` (`{currentPassword, newPassword}`; revokes every other session of the admin) |
 | `/system` | `GET` returns the gateway version and start time |
-| `/servers` | list, create, get, update, delete. Actions: `start`, `stop`, `restart`, `pull`, `test`. Sub-resources: `capabilities`, `tools/{name}/settings`, `logs` (SSE), `tools/call`, `resources/read`, `prompts/get` |
+| `/servers` | list, create, get, update, delete. Actions: `start`, `stop`, `restart`, `pull`, `test`. Sub-resources: `capabilities`, `tools/{name}/settings` (`PUT {enabled, alias, description, descriptionMode}`), `presets` (list, create, `PUT` and `DELETE` on `presets/{presetId}`), `logs` (SSE), `tools/call`, `resources/read`, `prompts/get` |
 | `/servers/{id}/tools/call`, `/resources/read`, `/prompts/get` | `POST`. Calls the upstream directly through the supervisor session with the server call timeout. Profiles and the tool enabled flag do not apply. The response holds `outcome`, `durationMs`, the MCP `result` or the JSON-RPC `error`. Calls are not recorded as calls or activity; each writes one log line without arguments. The Try runner in the UI uses them. |
 | `/servers/test` | `POST` with `{slug, callTimeoutMs, spec}`. The response is an SSE stream with typed events: `step`, `pull_progress`, `result`, `error`. The wizard and the server Settings tab use it. The browser reads it with `fetch` (`EventSource` cannot send `POST`). |
 | `/profiles` | list, create, get, update, delete. `preview` returns the exposed tool set, the client instructions, and a token estimate. |
@@ -1502,7 +1511,7 @@ M1 build order. Each slice ends in a working, tested state.
 
 - Upstream OAuth: authorization code with PKCE, Client ID Metadata Documents first, Dynamic Client Registration as fallback, pre-registered clients. `NeedsAuth` flow in the UI.
 - Legacy upstream elicitation bridged to MRTR (A9 for all combinations).
-- Tool alias, description override, and parameter presets.
+- (done) Tool alias, description override, and parameter presets.
 - (done) "Try tool" runner with a form generated from `inputSchema`, resource reading, and prompt preview.
 - Snippet prefill in the wizard.
 - (done) Private registry credentials. Container CPU and memory statistics on server cards (backend and API; the UI follows).

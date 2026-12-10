@@ -107,7 +107,12 @@ function ToolList({ server }: ToolListProps) {
                 await updateTool.mutateAsync({
                   id: server.id,
                   name: encodeURIComponent(tool.name),
-                  data: { enabled },
+                  data: {
+                    enabled,
+                    alias: tool.alias,
+                    description: tool.descriptionOverride,
+                    descriptionMode: tool.descriptionMode,
+                  },
                 });
               } catch (error) {
                 toast.error(

@@ -273,24 +273,41 @@ func (s *Store) ListServerCapabilities(ctx context.Context) ([]db.ServerCapabili
 	return s.reads.ListServerCapabilities(ctx)
 }
 
-// SetToolEnabled records the enabled flag for one upstream tool.
-func (s *Store) SetToolEnabled(ctx context.Context, serverID, toolName string, enabled bool) error {
+// ToolSettingsParams holds the per-tool settings of one upstream tool.
+type ToolSettingsParams struct {
+	// ServerID is the owning server row ID.
+	ServerID string
+	// ToolName is the upstream tool name.
+	ToolName string
+	// Enabled turns the tool on or off for all profiles.
+	Enabled bool
+	// Alias replaces the upstream name in the exposed name; empty keeps it.
+	Alias string
+	// Description holds the override text; ignored when DescriptionMode is none.
+	Description string
+	// DescriptionMode is none, append, or replace.
+	DescriptionMode string
+}
+
+// SetToolSettings stores all settings of one upstream tool.
+func (s *Store) SetToolSettings(ctx context.Context, p ToolSettingsParams) error {
 	// flag holds the SQLite integer flag.
 	var flag int64
-	if enabled {
+	if p.Enabled {
 		flag = 1
 	}
-	return s.writes.SetToolEnabled(ctx, db.SetToolEnabledParams{
-		ServerID: serverID, ToolName: toolName, Enabled: flag,
+	return s.writes.UpsertToolSettings(ctx, db.UpsertToolSettingsParams{
+		ServerID: p.ServerID, ToolName: p.ToolName, Enabled: flag,
+		Alias: p.Alias, Description: p.Description, DescriptionMode: p.DescriptionMode,
 	})
 }
 
-// ListToolSettings returns the tool flags for one server ordered by tool name.
+// ListToolSettings returns the tool settings for one server ordered by tool name.
 func (s *Store) ListToolSettings(ctx context.Context, serverID string) ([]db.ToolSetting, error) {
 	return s.reads.ListToolSettings(ctx, serverID)
 }
 
-// ListAllToolSettings returns every tool flag ordered by server and tool.
+// ListAllToolSettings returns every tool setting ordered by server and tool.
 func (s *Store) ListAllToolSettings(ctx context.Context) ([]db.ToolSetting, error) {
 	return s.reads.ListAllToolSettings(ctx)
 }

@@ -4,6 +4,7 @@
  * until the page reloads. `main.tsx` loads this module only in the `mock` Vite mode, so production
  * builds do not contain it.
  */
+import type { ToolPresetBody, ToolSettingsInputBody } from "@/api/gen/signalbox";
 import { HttpError, MockDb } from "./db";
 import { typicalInstall } from "./fixtures";
 import { liveStream, logStream, testStream } from "./streams";
@@ -195,7 +196,24 @@ function routes(db: MockDb): Route[] {
       "PUT",
       path("/servers/{id}/tools/{name}/settings"),
       ({ params: [id = "", name = ""], body }) =>
-        db.setToolEnabled(id, name, (body as { enabled: boolean }).enabled),
+        db.setToolSettings(id, name, body as ToolSettingsInputBody),
+    ],
+    ["GET", path("/servers/{id}/presets"), ({ params: [id = ""] }) => db.listPresets(id)],
+    [
+      "POST",
+      path("/servers/{id}/presets"),
+      ({ params: [id = ""], body }) => new Created(db.createPreset(id, body as ToolPresetBody)),
+    ],
+    [
+      "PUT",
+      path("/servers/{id}/presets/{presetId}"),
+      ({ params: [id = "", presetId = ""], body }) =>
+        db.updatePreset(id, presetId, body as ToolPresetBody),
+    ],
+    [
+      "DELETE",
+      path("/servers/{id}/presets/{presetId}"),
+      ({ params: [id = "", presetId = ""] }) => db.deletePreset(id, presetId),
     ],
   ];
 }
