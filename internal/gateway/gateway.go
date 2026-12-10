@@ -259,6 +259,9 @@ type Gateway struct {
 	progressMu sync.Mutex
 	// progress maps gateway-unique upstream tokens to downstream routes.
 	progress map[string]progressRoute
+	// pending holds the legacy upstream calls that can bridge an elicitation
+	// to an MRTR round (TDS section 5.2.5).
+	pending pendingRegistry
 }
 
 // Option configures a Gateway.
@@ -391,6 +394,8 @@ func (g *Gateway) DisconnectClient(clientID string) {
 	}
 	g.mu.RUnlock()
 	g.cancelCalls(func(c trackedCall) bool { return c.clientID == clientID })
+	// A pending call that waits for a retry of this client has no handler to cancel.
+	g.pending.endWhere(func(p *pendingCall) bool { return p.clientID == clientID })
 	// owned holds the legacy sessions of the client.
 	var owned []*mcp.ServerSession
 	// srv holds one profile server for the session scan.
@@ -418,6 +423,8 @@ func (g *Gateway) Close() {
 	g.modernMu.Unlock()
 	// Cancel every running handler call, so the session close below does not wait for it.
 	g.cancelCalls(func(trackedCall) bool { return true })
+	// End the pending calls that wait for a retry, so their upstream calls stop.
+	g.pending.endWhere(func(*pendingCall) bool { return true })
 	// cancels holds one in-flight modern request for shutdown.
 	for _, cancels := range pending {
 		// cancel ends one in-flight modern request.
@@ -878,7 +885,8 @@ func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) 
 }
 
 // newProfileServer creates one profile server with listChanged capabilities,
-// private list caching, and the classification middleware.
+// completions routed to the upstreams, private list caching, and the
+// classification middleware.
 func (g *Gateway) newProfileServer(profileID string) *mcp.Server {
 	// srv holds the profile server under construction.
 	srv := mcp.NewServer(&mcp.Implementation{Name: "signalbox", Version: g.version}, &mcp.ServerOptions{
@@ -887,6 +895,9 @@ func (g *Gateway) newProfileServer(profileID string) *mcp.Server {
 			Prompts:   &mcp.PromptCapabilities{ListChanged: true},
 			Resources: &mcp.ResourceCapabilities{ListChanged: true},
 		},
+		// complete routes completion/complete to the upstream of the reference;
+		// setting it declares the completions capability.
+		CompletionHandler: g.completionHandler(profileID),
 		// cacheListResults marks only the four list results cacheable:
 		// reads and discovery carry per-request data, not list data.
 		SetCacheable: func(_ context.Context, req mcp.Request, c *mcp.Cacheable) {

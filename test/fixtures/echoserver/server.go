@@ -1,7 +1,8 @@
 // Package echoserver builds the echo-mcp fixture server for in-process use
 // by integration tests and by the echo-mcp command, which adds transport
 // serving on top. The server exposes the fixed echo tool set, one prompt,
-// and two resources that exercise list, call, MRTR, and list_changed.
+// and two resources that exercise list, call, MRTR, completions, and
+// list_changed.
 package echoserver
 
 import (
@@ -27,7 +28,7 @@ const Instructions = "Echo fixture: call echo to check a round trip."
 // Era selects both eras or legacy-only protocol versions.
 func New(era string) *mcp.Server {
 	// opts sets the instructions and narrows the supported protocol versions in legacy era mode.
-	opts := &mcp.ServerOptions{Instructions: Instructions}
+	opts := &mcp.ServerOptions{Instructions: Instructions, CompletionHandler: complete}
 	if era == "legacy" {
 		opts.SupportedProtocolVersions = []string{"2025-11-25", "2025-06-18"}
 	}
@@ -203,6 +204,30 @@ func greetingPrompt(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromp
 			Content: &mcp.TextContent{Text: "Hello " + req.Params.Arguments["who"]},
 		}},
 	}, nil
+}
+
+// complete completes the greeting prompt argument who and the id variable
+// of the echo://item/{id} template from fixed values with the typed prefix.
+func complete(_ context.Context, req *mcp.CompleteRequest) (*mcp.CompleteResult, error) {
+	// values holds the candidate values of the reference argument.
+	var values []string
+	// ref holds the prompt or resource reference.
+	ref := req.Params.Ref
+	switch {
+	case ref.Type == "ref/prompt" && ref.Name == "greeting" && req.Params.Argument.Name == "who":
+		values = []string{"alice", "bob", "carol"}
+	case ref.Type == "ref/resource" && ref.URI == "echo://item/{id}" && req.Params.Argument.Name == "id":
+		values = []string{"1", "2", "3"}
+	}
+	// out holds the values with the typed prefix.
+	out := []string{}
+	// v holds one candidate for the prefix check.
+	for _, v := range values {
+		if strings.HasPrefix(v, req.Params.Argument.Value) {
+			out = append(out, v)
+		}
+	}
+	return &mcp.CompleteResult{Completion: mcp.CompletionResultDetails{Values: out, Total: len(out)}}, nil
 }
 
 // infoResource reads the static echo://info resource text.

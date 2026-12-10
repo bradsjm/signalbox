@@ -331,6 +331,13 @@ func runServe() error {
 				gw.OnUpstreamProgress(pctx, serverID, req)
 			}
 		}),
+		// The gateway bridges legacy upstream elicitation to MRTR rounds.
+		upstream.WithElicitationBridge(func(ectx context.Context, serverID string, params *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+			if gw == nil {
+				return &mcp.ElicitResult{Action: "decline"}, nil
+			}
+			return gw.BridgeElicitation(ectx, serverID, params)
+		}),
 		upstream.WithStatsHandler(tel.ServerStats),
 		// The manager records the server.signed_in event of an OAuth sign-in.
 		upstream.WithActivity(tel.RecordActivity),

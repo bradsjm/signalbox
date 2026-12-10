@@ -76,7 +76,7 @@ Main differences from mcpx:
 | A6 | Each client sees only the tools in its profile. A call to another tool fails and the activity log records it as `denied`. |
 | A7 | After a gateway restart, the gateway removes orphaned containers and returns enabled servers to `Ready` without manual action. |
 | A8 | The supplied Compose files work in `socket` mode and in `dind` mode. |
-| A9 | An elicitation request from a modern upstream (MRTR) reaches a modern client and a legacy client with a session, and the call completes after the user answers. |
+| A9 | An elicitation request from a modern upstream (MRTR) or from a legacy upstream (`elicitation/create`) reaches a modern client and a legacy client with a session, and the call completes after the user answers. |
 
 ---
 
@@ -333,7 +333,8 @@ Profiles also filter prompts, resources, and resource templates by server. A cli
 | Resources and templates | URIs pass through unchanged. A routing table maps each URI to its server. Sources: `resources/list` results and resource template matches. If two servers list the same URI, the first slug in sort order wins, and the server page shows the conflict. |
 | Server info | `server/discover` and `initialize` return name `signalbox` and the gateway version. |
 | Instructions | `server/discover` and `initialize` return the instructions of the caller's profile. Clients with tool search load only tool names and server instructions at start, so the instructions tell the model which server handles which tasks. The text has a header, then one line for each server with at least one exposed item, in slug order: `- <slug><separator> (<display name>): <description>`. The description is the server description from the UI, on one line. Then each of these servers adds its upstream `instructions`, at most 1 000 characters each. The catalog comes first because clients can truncate long instructions. A profile that exposes nothing gets no instructions. go-sdk fixes `instructions` when it creates a server, so the receiving middleware sets the current text on each `initialize` and `server/discover` result. Open sessions keep the text that they received. The profile preview shows the text and counts it in the token estimate. |
-| Declared capabilities | `tools`, `prompts`, and `resources` with `listChanged: true`. Completions are M2. The gateway does not declare `logging` or the tasks extension (M3). |
+| Declared capabilities | `tools`, `prompts`, and `resources` with `listChanged: true`, and `completions`. The gateway does not declare `logging` or the tasks extension (M3). |
+| Completions | `completion/complete` with `ref/prompt` uses the exposed prompt name and goes to its server with the upstream name. `ref/resource` with a listed URI, a template string, or a URI that a template matches goes to its server unchanged, with the same routing as `resources/read`. A reference outside the caller's view is `-32602` ("Unknown reference."). A server that is not `Ready` or does not declare `completions` gives an empty result. Completions record no call. |
 | Order | Sort by exposed name. The order is deterministic, as the spec recommends. |
 | Caching fields | `ttlMs` = 60 000. `cacheScope: "private"`. Set through `ServerOptions.SetCacheable`. |
 | Pagination | None. Each list returns all items in one result. Pagination is optional for servers, and 500 tool definitions fit in one response. |
@@ -385,7 +386,7 @@ The gateway does not keep MRTR state in memory. It wraps the routing data in the
 
 1. The upstream returns an input-required result with `inputRequests` and an optional `requestState`.
 2. The gateway handler returns a result with the same `InputRequests` and a new `RequestState`:
-   - Payload: `{ v: 1, sid: serverId, cid: clientId, m: method, n: exposedName, rs: upstreamRequestState, exp: now + 10 min }`. `n` is the tool or prompt name or the resource URI. The binding to client, method, and name follows the MRTR spec recommendation.
+   - Payload: `{ v: 1, sid: serverId, cid: clientId, m: method, n: exposedName, rs: upstreamRequestState, exp: now + 10 min, p: pendingCallId }`. `n` is the tool or prompt name or the resource URI. `p` is set only for a bridged legacy elicitation (below). The binding to client, method, and name follows the MRTR spec recommendation.
    - Encoding: base64url of the JSON payload, plus an HMAC-SHA256 tag. The MRTR spec requires integrity, not secrecy. go-sdk has no state codec, so the gateway owns this code (about 50 lines).
    - The HMAC key comes from the master key through `crypto/hkdf` (section 5.8).
 3. The client retries with `inputResponses` and the wrapped `requestState`.
@@ -398,7 +399,16 @@ Era combinations:
 | --- | --- | --- |
 | Modern | Modern | Pass-through with a wrapped state, as described above. |
 | Legacy with session | Modern | The gateway handler returns the input-required result. The SDK server middleware for legacy clients sends `elicitation/create` to the client and runs the handler again with the responses. |
-| Any | Legacy | M1: the gateway client sets no elicitation, sampling, or roots handlers, so it does not declare these capabilities in its `initialize` request. The upstream must work without them. M2: the gateway sets `ClientOptions.ElicitationHandler` and bridges an upstream `elicitation/create` request to MRTR with a pending-call registry in memory (timeout 10 min). |
+| Any | Legacy | The gateway client sets `ClientOptions.ElicitationHandler`, so it declares elicitation (no sampling, no roots) in its `initialize` request, and bridges an upstream `elicitation/create` request to MRTR with a pending-call registry in memory (below). |
+
+Legacy upstream elicitation bridge (`internal/gateway/pending.go`):
+
+1. A tool, prompt, or resource call to a legacy upstream from a downstream request that declares elicitation runs as a pending call: the upstream call runs in a goroutine with the server call timeout, without the downstream cancellation, under a new ULID. Other calls to a legacy upstream, including admin console calls, run directly, and the registry counts them.
+2. An upstream `elicitation/create` goes to the pending call of that server that waits on the upstream, if it is the only in-flight call to the server that can have caused it. With zero or more than one candidate, the gateway cannot know which call asked, so it answers `decline` and logs a warning.
+3. The handler of the matched call returns an input-required result with `inputRequests: { e1: <elicitation params> }` and a sealed state with `p` = pending call ID.
+4. The retry with that state attaches to the pending call and hands `inputResponses.e1` to the upstream. A missing or ended pending call is `-32602` ("Invalid requestState."); an `e1` that is not an elicitation result is `-32602` and does not consume the round. The handler then waits again, so an upstream can ask more than once.
+5. A pending call ends when the upstream call ends, or 10 min after an elicitation without a retry. Then the bridge answers `cancel` and the gateway cancels the upstream call. A downstream cancel while a handler waits on the call cancels the upstream call. After an elicitation was returned, the upstream call keeps running until the retry or the 10 min limit. `DisconnectClient` and shutdown end the pending calls of their clients.
+6. The server call timeout covers the whole upstream call, including the time the user takes to answer.
 
 Capabilities: on each forwarded request to a modern upstream, the gateway sets `_meta["io.modelcontextprotocol/clientCapabilities"]` to the elicitation modes (form, URL) that the downstream client declared. M0 spike 3 confirmed that the go-sdk client lets request `_meta` keys replace the keys that it adds. Thus an upstream sends only input requests that the client can answer, and it can use its own fallback for clients without elicitation. Legacy downstream sessions declare their capabilities in `initialize`, and the gateway uses those.
 
@@ -1477,7 +1487,7 @@ All other settings live in the database and in the UI.
 | Accessibility | Main screens | Playwright with an axe-core check |
 | Load smoke | 100 concurrent tool calls across 3 servers | `test/load`, run by `scripts/acceptance.sh socket` in a container on the stack network (host port forwarding on OrbStack adds 200 ms to 1 s stalls). 300 mixed calls, then 300 direct and 300 gateway calls to the remote echo server. Fails on a lost call, a missing call record, or a p95 overhead of 20 ms or more. |
 
-The `echo-mcp` fixture is a small MCP server in this repository. It is written in Go with go-sdk, supports both eras, both transports, elicitation through MRTR, list changes on command, and slow or failing tools.
+The `echo-mcp` fixture is a small MCP server in this repository. It is written in Go with go-sdk, supports both eras, both transports, elicitation through MRTR, completions, list changes on command, and slow or failing tools.
 
 ---
 
@@ -1533,14 +1543,14 @@ M1 build order. Each slice ends in a working, tested state.
 ### M2: Depth
 
 - (done) Upstream OAuth: authorization code with PKCE; a pre-registered client first, then Client ID Metadata Documents (HTTPS public URL only), then Dynamic Client Registration (section 5.3.6). The UI signs in and out from the server pages (section 6.4.4).
-- Legacy upstream elicitation bridged to MRTR (A9 for all combinations).
+- (done) Legacy upstream elicitation bridged to MRTR (A9 for all combinations, section 5.2.5).
 - (done) Tool alias, description override, and parameter presets.
 - (done) "Try tool" runner with a form generated from `inputSchema`, resource reading, and prompt preview.
 - (done) Snippet prefill in the wizard: `POST /servers/parse-snippet` and the "Paste a snippet" panel of step 1 (section 6.4.5).
 - (done) Private registry credentials (Settings, Docker). Container CPU and memory statistics on the Dashboard server health table and the Servers inspector.
 - Master key rotation.
 - Configuration export and import (JSON, with a diff preview and prompts for missing secret values).
-- Completions (`completion/complete`) routing.
+- (done) Completions (`completion/complete`) routing (section 5.2.3).
 - `⌘K` command palette (`cmdk`).
 - (done) Prometheus `/metrics` endpoint (mcpx parity): `GET /metrics` behind the `metricsEnabled` setting, with the switch in Settings, Data.
 - (done) Payload capture: a payload column on `call_records` written when `payloadCapture` is on, and the arguments and result view in the call details drawer (section 6.4.8).

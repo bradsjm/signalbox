@@ -75,6 +75,8 @@ type testEnv struct {
 	flight chan flightEvent
 	// upstreams maps server IDs to fixtures.
 	upstreams map[string]*testUpstream
+	// era is the fixture era of new upstreams: both or legacy.
+	era string
 }
 
 // stateChange is one supervisor state notification.
@@ -104,8 +106,15 @@ func newTestEnv(t *testing.T, nUp int) *testEnv {
 // existing store. Tests with a pre-seeded store, such as a master key
 // mismatch, use it instead of newTestEnv.
 func newTestEnvOnStore(t *testing.T, ctx context.Context, st *store.Store, nUp int) *testEnv {
+	return newTestEnvEra(t, ctx, st, nUp, "both")
+}
+
+// newTestEnvEra builds one gateway over nUp echo upstreams of one fixture
+// era: both (modern upstreams) or legacy.
+func newTestEnvEra(t *testing.T, ctx context.Context, st *store.Store, nUp int, era string) *testEnv {
 	// env holds the servers and channels under construction.
 	env := &testEnv{
+		era: era,
 		ctx: ctx, st: st, capsCh: make(chan string, 64),
 		stateCh: make(chan stateChange, 64), calls: make(chan CallEvent, 512),
 		seen: make(chan Seen, 512), flight: make(chan flightEvent, 512),
@@ -146,6 +155,9 @@ func newTestEnvOnStore(t *testing.T, ctx context.Context, st *store.Store, nUp i
 			if gwHolder != nil {
 				gwHolder.OnUpstreamProgress(pctx, serverID, req)
 			}
+		}),
+		upstream.WithElicitationBridge(func(ectx context.Context, serverID string, params *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+			return gwHolder.BridgeElicitation(ectx, serverID, params)
 		}),
 	)
 	// gw terminates the downstream endpoint for the test.
@@ -199,9 +211,9 @@ func newTestEnvOnStore(t *testing.T, ctx context.Context, st *store.Store, nUp i
 func (env *testEnv) addUpstream(t *testing.T, id, slug string) {
 	t.Helper()
 	// fixture holds the echo server shared by the test and the gateway.
-	fixture := echoserver.New("both")
+	fixture := echoserver.New(env.era)
 	// srv holds the httptest server for the fixture.
-	srv := httptest.NewServer(echoserver.Handler(fixture, "both"))
+	srv := httptest.NewServer(echoserver.Handler(fixture, env.era))
 	// Registered before the manager shutdown cleanup, so LIFO runs it
 	// after mgr.Stop ends the gateway listen streams to this fixture.
 	t.Cleanup(srv.Close)

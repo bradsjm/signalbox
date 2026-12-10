@@ -234,6 +234,17 @@ func (s *service) consoleOutput(ctx context.Context, id, kind, name string, star
 	return &ConsoleOutput{Body: out}, nil
 }
 
+// trackConsoleCall counts one console call to a server in the gateway
+// elicitation bridge until the returned function runs, so a legacy upstream
+// elicitation during the call is declined and never reaches a client.
+// Without a gateway it counts nothing.
+func (s *service) trackConsoleCall(serverID string) func() {
+	if s.Gateway == nil {
+		return func() {}
+	}
+	return s.Gateway.TrackDirectCall(serverID)
+}
+
 // callServerTool calls one upstream tool directly. Profiles and the tool
 // enabled flag do not apply, and telemetry does not record the call.
 func (s *service) callServerTool(ctx context.Context, in *ToolCallInput) (*ConsoleOutput, error) {
@@ -259,6 +270,7 @@ func (s *service) callServerTool(ctx context.Context, in *ToolCallInput) (*Conso
 	if err != nil {
 		return nil, err
 	}
+	defer s.trackConsoleCall(in.ID)()
 	params.Meta = consoleMeta(modern, true)
 	// callCtx bounds the upstream call by the server call timeout.
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -275,6 +287,7 @@ func (s *service) readServerResource(ctx context.Context, in *ResourceReadInput)
 	if err != nil {
 		return nil, err
 	}
+	defer s.trackConsoleCall(in.ID)()
 	// callCtx bounds the upstream read by the server call timeout.
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -292,6 +305,7 @@ func (s *service) previewServerPrompt(ctx context.Context, in *PromptPreviewInpu
 	if err != nil {
 		return nil, err
 	}
+	defer s.trackConsoleCall(in.ID)()
 	// callCtx bounds the upstream request by the server call timeout.
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

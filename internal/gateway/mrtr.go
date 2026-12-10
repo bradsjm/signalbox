@@ -43,6 +43,9 @@ type mrtrState struct {
 	Rs string `json:"rs"`
 	// Exp is the expiry in Unix seconds.
 	Exp int64 `json:"exp"`
+	// P is the ID of the pending call that waits for the answer to a bridged
+	// legacy upstream elicitation; empty for a modern upstream round.
+	P string `json:"p,omitempty"`
 }
 
 // mrtrSeal encodes one state payload as base64url JSON with an HMAC-SHA256
@@ -83,23 +86,24 @@ func (g *Gateway) mrtrForward(inputRequests mcp.InputRequestMap, st mrtrState) (
 	return inputRequests, sealed, err
 }
 
-// mrtrUnwrap verifies one downstream requestState and returns the upstream
-// state inside. An empty token means a first call, not a retry. The tag,
-// client, method, name, expiry, and owner server must all match; a replay
-// on another tool of the same server fails the name check.
-func (g *Gateway) mrtrUnwrap(token, clientID, method, name, serverID string) (string, error) {
+// mrtrUnwrap verifies one downstream requestState and returns the payload
+// with the upstream state and the pending call ID. An empty token means a
+// first call, not a retry, and returns the zero payload. The tag, client,
+// method, name, expiry, and owner server must all match; a replay on
+// another tool of the same server fails the name check.
+func (g *Gateway) mrtrUnwrap(token, clientID, method, name, serverID string) (mrtrState, error) {
 	if token == "" {
-		return "", nil
+		return mrtrState{}, nil
 	}
 	// key holds the HMAC key derived from the master key.
 	key, err := g.store.DeriveKey(mrtrKeyInfo)
 	if err != nil {
-		return "", err
+		return mrtrState{}, err
 	}
 	// payload holds the base64url state; tag holds its base64url HMAC.
 	payload, tag, ok := strings.Cut(token, ".")
 	if !ok {
-		return "", errors.New("Invalid requestState.")
+		return mrtrState{}, errors.New("Invalid requestState.")
 	}
 	// mac holds the expected tag over the payload.
 	mac := hmac.New(sha256.New, key)
@@ -107,21 +111,21 @@ func (g *Gateway) mrtrUnwrap(token, clientID, method, name, serverID string) (st
 	// want holds the expected base64url tag.
 	want := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	if !hmac.Equal([]byte(tag), []byte(want)) {
-		return "", errors.New("Invalid requestState.")
+		return mrtrState{}, errors.New("Invalid requestState.")
 	}
 	// raw holds the decoded payload for unmarshaling.
 	raw, err := base64.RawURLEncoding.DecodeString(payload)
 	if err != nil {
-		return "", errors.New("Invalid requestState.")
+		return mrtrState{}, errors.New("Invalid requestState.")
 	}
 	// st holds the decoded state for the binding checks.
 	var st mrtrState
 	if err := json.Unmarshal(raw, &st); err != nil {
-		return "", errors.New("Invalid requestState.")
+		return mrtrState{}, errors.New("Invalid requestState.")
 	}
 	if st.V != mrtrVersion || st.Cid != clientID || st.M != method || st.N != name ||
 		st.Sid != serverID || time.Now().Unix() > st.Exp {
-		return "", errors.New("Invalid requestState.")
+		return mrtrState{}, errors.New("Invalid requestState.")
 	}
-	return st.Rs, nil
+	return st, nil
 }

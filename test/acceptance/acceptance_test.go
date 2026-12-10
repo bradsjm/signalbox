@@ -4,7 +4,8 @@
 // call tools of a container stdio, a container HTTP, and a remote upstream through /mcp with
 // prefixed, unique, ordered names (A1, A2); no admin API response and no database file holds a
 // stored secret value (A4); a client sees only its profile tools and a call outside the profile
-// fails and is recorded as denied (A6); an upstream elicitation reaches both client eras (A9);
+// fails and is recorded as denied (A6); an elicitation of a modern and of a legacy upstream
+// reaches both client eras (A9);
 // after a gateway restart the servers return to Ready without action (A7).
 // Defect it catches: a stack that starts but cannot reach an upstream kind from inside
 // containers, an unprefixed or unstable tool list, a secret that leaks to the API or to disk, a
@@ -248,7 +249,8 @@ func TestAcceptanceSetup(t *testing.T) {
 	// specs maps each slug to its server spec.
 	specs := map[string]map[string]any{
 		"acc-stdio": {"kind": "container-stdio", "env": []map[string]string{{"name": "ECHO_TOKEN", "secretId": secret.ID}},
-			"container": map[string]any{"image": image, "args": []string{"-transport", "stdio"}}},
+			// acc-stdio speaks only the legacy protocol, so A9 also covers a legacy upstream.
+			"container": map[string]any{"image": image, "args": []string{"-transport", "stdio", "-era", "legacy"}}},
 		"acc-http": {"kind": "container-http", "env": []map[string]string{},
 			"container": map[string]any{"image": image, "args": httpArgs, "port": 8080, "path": "/mcp"}},
 		"acc-remote": {"kind": "remote", "env": []map[string]string{},
@@ -523,22 +525,26 @@ func TestAcceptanceA6(t *testing.T) {
 	}
 }
 
-// TestAcceptanceA9 completes an elicitation call through both client eras.
+// TestAcceptanceA9 completes an elicitation call through both client eras against a modern
+// upstream (acc-http, MRTR pass-through) and a legacy upstream (acc-stdio, elicitation/create
+// bridged to MRTR).
 func TestAcceptanceA9(t *testing.T) {
 	// st holds the client tokens.
 	st := loadState(t)
 	for _, era := range []string{"modern", "legacy"} {
-		t.Run(era, func(t *testing.T) {
-			// cs answers the elicitation with the name Ada.
-			cs := dial(t, era, st.FullToken, &mcp.ClientOptions{
-				ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
-					return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"name": "Ada"}}, nil
-				},
+		for _, slug := range []string{"acc-http", "acc-stdio"} {
+			t.Run(era+"/"+slug, func(t *testing.T) {
+				// cs answers the elicitation with the name Ada.
+				cs := dial(t, era, st.FullToken, &mcp.ClientOptions{
+					ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+						return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"name": "Ada"}}, nil
+					},
+				})
+				if got := callText(t, cs, slug+"__ask_name", map[string]any{}); got != "Hello Ada" {
+					t.Fatalf("%s %s ask_name = %q, want Hello Ada", era, slug, got)
+				}
 			})
-			if got := callText(t, cs, "acc-http__ask_name", map[string]any{}); !strings.Contains(got, "Ada") {
-				t.Fatalf("%s ask_name = %q, want text with Ada", era, got)
-			}
-		})
+		}
 	}
 }
 

@@ -273,6 +273,10 @@ type Manager struct {
 	// progressFn relays upstream progress notifications to the gateway,
 	// which maps the gateway-unique token back to the downstream request.
 	progressFn func(serverID string, ctx context.Context, req *mcp.ProgressNotificationClientRequest)
+	// elicitFn bridges an upstream elicitation/create request to the gateway,
+	// which answers it through a downstream MRTR round; nil declares no
+	// elicitation capability.
+	elicitFn func(ctx context.Context, serverID string, params *mcp.ElicitParams) (*mcp.ElicitResult, error)
 	// statsFn takes one container statistics sample; tests script samples
 	// with it. Nil selects the Docker runtime.
 	statsFn func(ctx context.Context, containerName string) (docker.Stats, error)
@@ -311,6 +315,15 @@ func WithActivity(fn func(ctx context.Context, ev store.ActivityEvent) error) Op
 func WithProgressHandler(fn func(serverID string, ctx context.Context, req *mcp.ProgressNotificationClientRequest)) Option {
 	// opt applies the progress callback to the manager.
 	return func(m *Manager) { m.progressFn = fn }
+}
+
+// WithElicitationBridge makes each upstream client declare elicitation and
+// pass every upstream elicitation/create request to fn with the owning
+// server ID. Legacy upstreams send these requests; the gateway bridges them
+// to the downstream request that waits on the server (TDS section 5.2.5).
+func WithElicitationBridge(fn func(ctx context.Context, serverID string, params *mcp.ElicitParams) (*mcp.ElicitResult, error)) Option {
+	// opt applies the elicitation bridge to the manager.
+	return func(m *Manager) { m.elicitFn = fn }
 }
 
 // WithStatsHandler receives the CPU percent and memory use of each Ready

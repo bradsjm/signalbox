@@ -542,23 +542,19 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string, pr
 			return nil, keyErr
 		}
 		defer release()
-		// upState unwraps the MRTR retry state, if this call is a retry.
-		upState, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodCallTool, exposedName, serverID)
+		// st unwraps the MRTR retry state, if this call is a retry.
+		st, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodCallTool, exposedName, serverID)
 		if err != nil {
 			report(OutcomeProtocolError, err.Error())
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		// callCtx bounds the upstream call by the server timeout; its
-		// cancellation also ends the upstream call with the downstream one.
-		callCtx, cancel := context.WithTimeout(ctx, g.callTimeout(ctx, sm))
-		defer cancel()
 		// upParams carries the upstream call with the gateway-unique progress
 		// token instead of the downstream one, so concurrent downstream calls
 		// sharing one token never collide on the shared upstream session.
 		upParams := &mcp.CallToolParams{
 			Meta:           g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
 			Name:           upstreamName,
-			InputResponses: req.Params.InputResponses, RequestState: upState,
+			InputResponses: req.Params.InputResponses, RequestState: st.Rs,
 		}
 		// Omitted or null arguments stay nil so the SDK sends {} instead of null.
 		if len(req.Params.Arguments) > 0 && !bytes.Equal(req.Params.Arguments, []byte("null")) {
@@ -576,11 +572,25 @@ func (g *Gateway) makeToolHandler(serverID, upstreamName, exposedName string, pr
 		if routeKey != "" {
 			upParams.SetProgressToken(routeKey)
 		}
+		// step holds the upstream outcome, or a bridged elicitation round.
+		step, ferr := g.forward(ctx, forwardCall{
+			serverID: serverID, clientID: clientID, method: methodCallTool, name: exposedName,
+			caps: req.ClientCapabilities(), session: req.Session, progressToken: req.Params.GetProgressToken(),
+			routeKey: routeKey, timeout: g.callTimeout(ctx, sm),
+		}, st, req.Params.InputResponses, func(c context.Context) (any, error) { return sess.CallTool(c, upParams) })
+		if ferr != nil {
+			report(OutcomeProtocolError, ferr.Error())
+			return nil, ferr
+		}
+		if step.requests != nil {
+			report(OutcomeInputRequired, "")
+			return &mcp.CallToolResult{InputRequests: step.requests, RequestState: step.state}, nil
+		}
 		// res holds the upstream result for pass-through.
-		res, err := sess.CallTool(callCtx, upParams)
-		if err != nil {
-			payloads.setError(err)
-			return g.toolCallError(callCtx, ctx, err, sm, report)
+		res, _ := step.res.(*mcp.CallToolResult)
+		if step.err != nil {
+			payloads.setError(step.err)
+			return g.toolCallError(ctx, ctx, step.err, sm, report)
 		}
 		// The upstream answered, so health checks may skip it for a while.
 		g.upstream.MarkActivity(serverID)
@@ -662,29 +672,40 @@ func (g *Gateway) makePromptHandler(serverID, upstreamName, exposedName string) 
 			return nil, keyErr
 		}
 		defer release()
-		// upState unwraps the MRTR retry state, if this call is a retry.
-		upState, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodGetPrompt, exposedName, serverID)
+		// st unwraps the MRTR retry state, if this call is a retry.
+		st, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodGetPrompt, exposedName, serverID)
 		if err != nil {
 			report(OutcomeProtocolError, err.Error())
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		// callCtx bounds the upstream call by the server timeout.
-		callCtx, cancel := context.WithTimeout(ctx, g.callTimeout(ctx, sm))
-		defer cancel()
 		// upParams carries the upstream call with the gateway-unique progress token.
 		upParams := &mcp.GetPromptParams{
 			Meta: g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
 			Name: upstreamName, Arguments: req.Params.Arguments,
-			InputResponses: req.Params.InputResponses, RequestState: upState,
+			InputResponses: req.Params.InputResponses, RequestState: st.Rs,
 		}
 		if routeKey != "" {
 			upParams.SetProgressToken(routeKey)
 		}
+		// step holds the upstream outcome, or a bridged elicitation round.
+		step, ferr := g.forward(ctx, forwardCall{
+			serverID: serverID, clientID: clientID, method: methodGetPrompt, name: exposedName,
+			caps: req.ClientCapabilities(), session: req.Session, progressToken: req.Params.GetProgressToken(),
+			routeKey: routeKey, timeout: g.callTimeout(ctx, sm),
+		}, st, req.Params.InputResponses, func(c context.Context) (any, error) { return sess.GetPrompt(c, upParams) })
+		if ferr != nil {
+			report(OutcomeProtocolError, ferr.Error())
+			return nil, ferr
+		}
+		if step.requests != nil {
+			report(OutcomeInputRequired, "")
+			return &mcp.GetPromptResult{InputRequests: step.requests, RequestState: step.state}, nil
+		}
 		// res holds the upstream result for pass-through.
-		res, err := sess.GetPrompt(callCtx, upParams)
-		if err != nil {
-			payloads.setError(err)
-			return g.promptCallError(callCtx, ctx, err, sm, report)
+		res, _ := step.res.(*mcp.GetPromptResult)
+		if step.err != nil {
+			payloads.setError(step.err)
+			return g.promptCallError(ctx, ctx, step.err, sm, report)
 		}
 		// The upstream answered, so health checks may skip it for a while.
 		g.upstream.MarkActivity(serverID)
@@ -765,28 +786,39 @@ func (g *Gateway) makeResourceHandler(serverID string) mcp.ResourceHandler {
 			return nil, keyErr
 		}
 		defer release()
-		// upState unwraps the MRTR retry state, if this call is a retry.
-		upState, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodReadResource, uri, serverID)
+		// st unwraps the MRTR retry state, if this call is a retry.
+		st, err := g.mrtrUnwrap(req.Params.RequestState, clientID, methodReadResource, uri, serverID)
 		if err != nil {
 			report(OutcomeProtocolError, err.Error())
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
 		}
-		// callCtx bounds the upstream call by the server timeout.
-		callCtx, cancel := context.WithTimeout(ctx, g.callTimeout(ctx, sm))
-		defer cancel()
 		// upParams carries the upstream call with the gateway-unique progress token.
 		upParams := &mcp.ReadResourceParams{
 			Meta: g.forwardMeta(req.Params.GetMeta(), req.ClientCapabilities(), g.upstreamEra(serverID)),
-			URI:  uri, InputResponses: req.Params.InputResponses, RequestState: upState,
+			URI:  uri, InputResponses: req.Params.InputResponses, RequestState: st.Rs,
 		}
 		if routeKey != "" {
 			upParams.SetProgressToken(routeKey)
 		}
+		// step holds the upstream outcome, or a bridged elicitation round.
+		step, ferr := g.forward(ctx, forwardCall{
+			serverID: serverID, clientID: clientID, method: methodReadResource, name: uri,
+			caps: req.ClientCapabilities(), session: req.Session, progressToken: req.Params.GetProgressToken(),
+			routeKey: routeKey, timeout: g.callTimeout(ctx, sm),
+		}, st, req.Params.InputResponses, func(c context.Context) (any, error) { return sess.ReadResource(c, upParams) })
+		if ferr != nil {
+			report(OutcomeProtocolError, ferr.Error())
+			return nil, ferr
+		}
+		if step.requests != nil {
+			report(OutcomeInputRequired, "")
+			return &mcp.ReadResourceResult{InputRequests: step.requests, RequestState: step.state}, nil
+		}
 		// res holds the upstream result for pass-through.
-		res, err := sess.ReadResource(callCtx, upParams)
-		if err != nil {
-			payloads.setError(err)
-			return g.resourceCallError(callCtx, ctx, err, sm, report)
+		res, _ := step.res.(*mcp.ReadResourceResult)
+		if step.err != nil {
+			payloads.setError(step.err)
+			return g.resourceCallError(ctx, ctx, step.err, sm, report)
 		}
 		// The upstream answered, so health checks may skip it for a while.
 		g.upstream.MarkActivity(serverID)

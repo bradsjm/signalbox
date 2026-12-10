@@ -26,16 +26,21 @@ import (
 const legacyProtocolVersion = "2025-11-25"
 
 // newUpstreamClient builds the go-sdk client for one server: no declared
-// elicitation, sampling, or roots capabilities in M1, disabled MRTR
-// middleware, list-changed handlers that trigger a debounced refresh, and
-// the gateway progress relay when the manager has one.
+// sampling or roots capabilities, elicitation only when the manager has an
+// elicitation bridge, disabled MRTR middleware, list-changed handlers that
+// trigger a debounced refresh, and the gateway progress relay when the
+// manager has one.
 func (m *Manager) newUpstreamClient(id string) *mcp.Client {
 	return mcp.NewClient(
 		&mcp.Implementation{Name: "signalbox", Version: "0.1.0"},
 		&mcp.ClientOptions{
 			// An explicit empty Capabilities avoids the roots the go-sdk
-			// declares by default; M1 declares no client capabilities.
+			// declares by default; the elicitation handler below adds the
+			// only declared capability.
 			Capabilities: &mcp.ClientCapabilities{},
+			// elicit bridges legacy upstream elicitation to the gateway; nil
+			// without the bridge option, so no elicitation is declared.
+			ElicitationHandler: m.elicitHandler(id),
 			MultiRoundTrip: &mcp.MultiRoundTripOptions{
 				Disabled: true,
 			},
@@ -65,6 +70,20 @@ func (m *Manager) progressHandler(id string) func(context.Context, *mcp.Progress
 	}
 	return func(ctx context.Context, req *mcp.ProgressNotificationClientRequest) {
 		fn(id, ctx, req)
+	}
+}
+
+// elicitHandler returns the per-server elicitation bridge, or nil when the
+// gateway did not set one. A nil handler keeps the elicitation capability
+// undeclared.
+func (m *Manager) elicitHandler(id string) func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+	// fn holds the gateway bridge set by WithElicitationBridge.
+	fn := m.elicitFn
+	if fn == nil {
+		return nil
+	}
+	return func(ctx context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+		return fn(ctx, id, req.Params)
 	}
 }
 
