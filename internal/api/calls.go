@@ -23,8 +23,6 @@ import (
 const (
 	// defaultPageSize is the page size of a list request without a limit.
 	defaultPageSize = 50
-	// maxPageSize is the largest page size of a list request.
-	maxPageSize = 200
 	// statBuckets is the number of buckets of a statistics response.
 	statBuckets = 60
 )
