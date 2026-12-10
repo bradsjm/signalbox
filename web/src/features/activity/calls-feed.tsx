@@ -23,10 +23,7 @@ export type CallFilters = {
   serverId: string | undefined;
   /** Outcome to keep, or undefined for all outcomes. */
   outcome: string | undefined;
-  /**
-   * Exposed tool name to keep, or undefined for all tools. The API has no name filter, so the
-   * feed applies it to the loaded pages.
-   */
+  /** Exposed tool name to keep, or undefined for all tools. */
   tool: string | undefined;
   /** Time range of the feed. */
   range: ActivityRange;
@@ -65,9 +62,9 @@ export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeed
       clientId: filters.clientId,
       serverId: filters.serverId,
       outcome: filters.outcome,
+      name: filters.tool,
       from,
-      // The tool filter runs on the loaded pages, so it loads the largest pages the API allows.
-      limit: filters.tool === undefined ? 50 : 200,
+      limit: 50,
     }),
     [filters.clientId, filters.serverId, filters.outcome, filters.tool, from],
   );
@@ -81,13 +78,10 @@ export function CallsFeed({ filters, clients, servers, onFilterTool }: CallsFeed
   });
   /** Calls that the stream delivered, newest first. */
   const liveCalls = useLive((state) => state.recentCalls);
-  /** Calls of all loaded pages that pass the tool filter. */
+  /** Calls of all loaded pages. */
   const loaded = useMemo(
-    () =>
-      (query.data?.pages.flatMap((page) => page.items ?? []) ?? []).filter(
-        (call) => filters.tool === undefined || call.name === filters.tool,
-      ),
-    [query.data, filters.tool],
+    () => query.data?.pages.flatMap((page) => page.items ?? []) ?? [],
+    [query.data],
   );
   /** True for a live call that passes the filters and the time range. */
   const matches = useCallback(
