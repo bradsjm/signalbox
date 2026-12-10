@@ -197,11 +197,10 @@ function ServerPage() {
         title={`Delete server ${data.displayName}?`}
         description="Its container stops and clients lose its tools."
         confirmLabel="Delete server"
-        // The delete action reports its own failure in a toast and resolves false.
+        // A failed delete rejects, so the dialog stays open and shows the error.
         onConfirm={async () => {
-          if (await actions.remove(data)) {
-            await navigate({ to: "/servers", ignoreBlocker: true });
-          }
+          await actions.remove(data);
+          await navigate({ to: "/servers", ignoreBlocker: true });
         }}
       />
     </div>

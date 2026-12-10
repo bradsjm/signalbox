@@ -23,11 +23,8 @@ export type ServerActions = {
   stop: (server: ServerRef) => Promise<void>;
   /** Restarts an enabled server. */
   restart: (server: ServerRef) => Promise<void>;
-  /**
-   * Deletes the server. It resolves true when the server is gone, so a caller can follow up on
-   * success, and rejects when the request fails, so the confirm dialog shows the error.
-   */
-  remove: (server: ServerRef) => Promise<true>;
+  /** Deletes the server; it rejects when the request fails, so the confirm dialog shows the error. */
+  remove: (server: ServerRef) => Promise<void>;
 };
 
 /**
@@ -91,7 +88,6 @@ export function useServerActions(): ServerActions {
       remove: async (server) => {
         await sendRemove({ id: server.id });
         await refresh(server.id, true);
-        return true;
       },
     };
   }, [queryClient, sendStart, sendStop, sendRestart, sendRemove]);
