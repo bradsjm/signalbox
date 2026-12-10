@@ -22,6 +22,8 @@ type BudgetMeterProps = {
   max: number;
   /** Accessible label of the meter. */
   label: string;
+  /** Value that assistive technology reads, for example `210 MiB of 512 MiB`; defaults to the percent. */
+  valueText?: string;
   /** Semantic color tone of the fill bar. */
   tone?: MeterTone;
   /** Optional extra classes on the root wrapper. */
@@ -34,6 +36,7 @@ export function BudgetMeter({
   min = 0,
   max,
   label,
+  valueText,
   tone = "default",
   className,
 }: BudgetMeterProps) {
@@ -45,6 +48,7 @@ export function BudgetMeter({
       min={min}
       max={max}
       aria-label={label}
+      getAriaValueText={valueText === undefined ? undefined : () => valueText}
       className={cn("grid gap-1.5", className)}
     >
       <MeterPrimitive.Track className="h-2 w-full overflow-hidden rounded-full border border-border bg-muted">

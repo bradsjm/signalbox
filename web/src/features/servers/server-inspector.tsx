@@ -10,7 +10,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import {
   getGetServerCapabilitiesQueryKey,
@@ -32,7 +32,10 @@ import { LogsTab } from "@/features/server-detail/logs-tab";
 import { kindLabel } from "@/features/wizard/server-form";
 import { needsAttention, stateDisplay } from "@/lib/state-display";
 import { cn } from "@/lib/utils";
+import { useLive } from "@/live/live-store";
+import { containerUsage } from "./container-usage";
 import { ServerIcon } from "./server-icon";
+import { UsageMeter } from "./usage-meter";
 import type { ServerActions } from "./use-server-actions";
 
 /** Inspector tab values. */
@@ -149,8 +152,8 @@ type ServerInspectorProps = {
 
 /**
  * Inspector of the Servers page: state, the reason of a server that needs attention, lifecycle
- * actions, key facts, inline tool switches, and live container logs, without leaving the list.
- * The header stays in place while the body scrolls.
+ * actions, key facts with the live CPU and memory bars of a container, inline tool switches, and
+ * live container logs, without leaving the list. The header stays in place while the body scrolls.
  */
 export function ServerInspector({ server, actions, onClose, className }: ServerInspectorProps) {
   /** Selected inspector tab. */
@@ -162,8 +165,12 @@ export function ServerInspector({ server, actions, onClose, className }: ServerI
     server.spec.container?.image ?? server.spec.package?.name ?? server.spec.remote?.url ?? "-";
   /** Danger tone for a failed server, warning tone for the other attention states. */
   const danger = stateDisplay(server.status.state, server.status.healthy).tone === "danger";
-  /** Label and value of each fact row. */
-  const facts: [string, string][] = [
+  /** Live state of the server, with the container statistics. */
+  const live = useLive((state) => state.servers[server.id]);
+  /** CPU and memory readings of the container; undefined without live statistics. */
+  const usage = containerUsage(server.spec, live);
+  /** Label and value of each fact row; the CPU and Memory rows show only with statistics. */
+  const facts: [string, ReactNode][] = [
     ["Kind", kindLabel(server.spec)],
     [
       "Protocol",
@@ -175,6 +182,15 @@ export function ServerInspector({ server, actions, onClose, className }: ServerI
         ? `${server.capabilities.enabledTools} of ${server.capabilities.tools}`
         : "-",
     ],
+    ...(usage
+      ? ([
+          ["CPU", <UsageMeter key="cpu" label="CPU" reading={usage.cpu} variant="full" />],
+          [
+            "Memory",
+            <UsageMeter key="memory" label="Memory" reading={usage.memory} variant="full" />,
+          ],
+        ] satisfies [string, ReactNode][])
+      : []),
   ];
 
   return (

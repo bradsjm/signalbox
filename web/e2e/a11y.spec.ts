@@ -1,8 +1,9 @@
 // Contract (TDS 6.7): the main screens have no WCAG 2.2 AA axe violations in the light and the dark
-// color scheme: login, Dashboard, Servers, every server tab, every wizard step, Clients, every
-// client tab, Profiles, the profile editor, every Settings tab, Topology (graph and table), both
-// Activity tabs with the call details sheet, the call charts, and the top bar live chip in the
-// states Live, Reconnecting, and Offline.
+// color scheme: login, Dashboard, Servers, the Servers inspector with the CPU and memory meters of
+// a Ready container server, every server tab, every wizard step, Clients, every client tab,
+// Profiles, the profile editor, every Settings tab, the registry credential dialog with its field
+// errors, Topology (graph and table), both Activity tabs with the call details sheet, the call
+// charts, and the top bar live chip in the states Live, Reconnecting, and Offline.
 // Defect it catches: a missing label, heading, landmark, or accessible name, a low-contrast token,
 // or a keyboard trap that axe detects on a real, populated page.
 // Why no stronger test covers it: Vitest runs in Node without a browser; axe needs real layout,
@@ -134,6 +135,12 @@ for (const scheme of SCHEMES) {
         await expect(page.getByRole("tabpanel").first()).toBeVisible();
         await audit(page, `server ${tab}`);
       }
+      // The stdio container has been Ready since the A3 spec, so the live state carries its
+      // statistics; the gateway samples every 10 s, so the wait allows for a full sample pair.
+      await open(page, `/servers?inspect=${server?.id}`, "Servers");
+      const inspector = page.locator('aside[aria-labelledby^="inspector-title"]');
+      await expect(inspector.getByRole("meter")).toHaveCount(2, { timeout: 30_000 });
+      await audit(page, "servers inspector with meters");
       // The remote server has calls from the A5 spec, so its Overview shows the charts.
       const remote = servers.find((candidate) => candidate.slug === SERVERS.remote.slug);
       await open(page, `/servers/${remote?.id}`, SERVERS.remote.displayName);
@@ -207,6 +214,15 @@ for (const scheme of SCHEMES) {
         await expect(page.getByRole("tabpanel").first()).toBeVisible();
         await audit(page, `settings ${section}`);
       }
+      // The registry credential dialog, submitted empty so that every field shows its error.
+      await open(page, "/settings?section=docker", "Settings");
+      await page.getByTestId("add-registry-credential").click();
+      const dialog = page.getByRole("dialog");
+      await dialog.locator('button[type="submit"]').click();
+      await expect(dialog.locator('[aria-invalid="true"]')).toHaveCount(3);
+      await audit(page, "settings docker registry dialog");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
     });
   });
 }

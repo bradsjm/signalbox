@@ -11,11 +11,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { containerUsage } from "@/features/servers/container-usage";
 import { ServerIcon } from "@/features/servers/server-icon";
+import { UsageBars } from "@/features/servers/usage-meter";
 import { kindLabel } from "@/features/wizard/server-form";
 import { formatLatency } from "@/lib/format";
 import { needsAttention } from "@/lib/state-display";
 import { cn } from "@/lib/utils";
+import { useLive } from "@/live/live-store";
 
 /** Returns the sort rank of a server: attention first, then not ready, then ready and healthy. */
 function rank(server: Server): number {
@@ -35,8 +38,8 @@ type ServerHealthProps = {
 
 /**
  * Table of the enabled servers with state and the calls, error rate, and p95 of the window, from
- * one summary request grouped by server. Servers that need attention sort first; their reasons
- * show once, in the attention strip.
+ * one summary request grouped by server, and the live CPU and memory bars of container servers.
+ * Servers that need attention sort first; their reasons show once, in the attention strip.
  */
 export function ServerHealth({ servers, window }: ServerHealthProps) {
   /** Call totals per server for the window. */
@@ -53,9 +56,16 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
   );
   /** True once the summary loaded; before that, and after a failure, figures show "-". */
   const loaded = summary.data !== undefined;
+  /** Live state of the servers, with the container statistics. */
+  const live = useLive((state) => state.servers);
+  /**
+   * True when an enabled server runs in a container. The CPU and memory column depends on this
+   * and not on the statistics, so it does not appear and disappear with the samples.
+   */
+  const containers = enabled.some((server) => server.spec.kind !== "remote");
 
   return (
-    <section aria-labelledby="server-health" className="sb-inset-group flex flex-col">
+    <section aria-labelledby="server-health" className="sb-inset-group @container flex flex-col">
       <div className="flex min-h-12 items-center justify-between gap-2 border-b border-border px-4 py-2">
         <h2 id="server-health" className="sb-heading text-foreground">
           Server fleet
@@ -80,9 +90,21 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
               <TableHead scope="col" className="hidden text-right sm:table-cell">
                 Errors
               </TableHead>
-              <TableHead scope="col" className="hidden pr-4 text-right sm:table-cell">
+              <TableHead
+                scope="col"
+                className={cn(
+                  "hidden text-right sm:table-cell",
+                  containers ? "@max-[40rem]:pr-4" : "pr-4",
+                )}
+              >
                 p95
               </TableHead>
+              {containers ? (
+                // A narrow card keeps the server names readable, so the column needs 40rem.
+                <TableHead scope="col" className="hidden pr-4 @min-[40rem]:table-cell">
+                  CPU and memory
+                </TableHead>
+              ) : null}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -91,10 +113,13 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
               const row = totals.get(server.id);
               /** Calls of the window. */
               const calls = row?.calls ?? 0;
+              /** CPU and memory readings; undefined without live statistics. */
+              const usage = containerUsage(server.spec, live[server.id]);
               return (
                 <TableRow key={server.id}>
                   <TableCell className="w-full max-w-0 pl-4">
-                    <div className="flex min-w-0 items-center gap-2.5">
+                    {/* The name track grows to its full width first; the kind label gets the rest. */}
+                    <div className="grid min-w-0 grid-cols-[auto_minmax(0,max-content)_minmax(0,1fr)] items-center gap-2.5">
                       <span
                         aria-hidden="true"
                         className={cn(
@@ -114,7 +139,7 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
                       >
                         {server.displayName}
                       </Link>
-                      <span className="hidden truncate text-xs text-muted-foreground md:inline">
+                      <span className="hidden truncate text-xs text-muted-foreground md:block">
                         {kindLabel(server.spec)}
                       </span>
                     </div>
@@ -126,9 +151,23 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
                   <TableCell className="hidden text-right font-mono sm:table-cell">
                     {loaded ? <ErrorRate calls={calls} errors={row?.errors ?? 0} /> : "-"}
                   </TableCell>
-                  <TableCell className="hidden pr-4 text-right font-mono text-muted-foreground sm:table-cell">
+                  <TableCell
+                    className={cn(
+                      "hidden text-right font-mono text-muted-foreground sm:table-cell",
+                      containers ? "@max-[40rem]:pr-4" : "pr-4",
+                    )}
+                  >
                     {loaded && calls > 0 ? formatLatency(row?.p95Ms ?? 0) : "-"}
                   </TableCell>
+                  {containers ? (
+                    <TableCell className="hidden py-1.5 pr-4 @min-[40rem]:table-cell">
+                      {usage ? (
+                        <UsageBars serverName={server.displayName} usage={usage} />
+                      ) : (
+                        <span className="text-muted-foreground">-</span>
+                      )}
+                    </TableCell>
+                  ) : null}
                 </TableRow>
               );
             })}

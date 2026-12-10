@@ -22,12 +22,16 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { InsetFacts } from "./inset-rows";
+import { RegistriesSection } from "./registries-section";
 
 /** Notice that replaces the status when Docker access is off. */
 const NO_DOCKER_NOTICE =
   "No Docker access. Container servers are not available. Start Signalbox with a Compose file from the deploy folder to enable them.";
 
-/** Docker tab: the runtime status as inset fact rows, then the orphan cleanup row. */
+/**
+ * Docker tab: the runtime status as inset fact rows, the orphan cleanup row, then the registry
+ * credentials. Without Docker access the tab shows only a notice, because no image is pulled.
+ */
 export function DockerTab() {
   /** Query client that refreshes the status after a cleanup. */
   const queryClient = useQueryClient();
@@ -130,6 +134,7 @@ export function DockerTab() {
           </AlertDialogContent>
         </AlertDialog>
       </div>
+      <RegistriesSection />
     </div>
   );
 }

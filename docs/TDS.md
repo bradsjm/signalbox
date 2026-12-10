@@ -998,7 +998,7 @@ Purpose: show health and current usage on one page.
 
 - KPI cards link to filtered lists.
 - The topology card is the compact form of the Topology page (section 6.4.2).
-- Server health cards follow the Dockhand environment card pattern: header with icon and state, counts row, health banner, sparkline.
+- Server health is a table of the enabled servers: icon, name, kind, state pill, and the calls, errors, and p95 of the window. When an enabled server runs in a container, a "CPU and memory" column shows two bars for each container server that has live statistics (section 5.6.3), each with its percent: CPU as a share of the configured CPU limit (`cpuPercent / (cpus × 100)`, default limit 1.0 CPU) and memory as `memoryBytes / memoryLimitBytes`. A bar turns amber from 80% and red from 95%. The column needs a card width of 40rem, so on a narrow card the server names keep their space.
 
 #### 6.4.2 Topology
 
@@ -1029,6 +1029,7 @@ Purpose: show which clients use which servers and tools, live.
 
 - Row actions: Logs, Restart, Stop or Start, Edit, Delete.
 - A row selection opens the server detail page.
+- The inspector of a `Ready` container server with live statistics adds "CPU" and "Memory" rows with a bar and the value with its limit, for example `21% of 2 CPU` and `369 MiB of 2.0 GiB`.
 
 #### 6.4.4 Server detail
 
@@ -1533,8 +1534,8 @@ M1 build order. Each slice ends in a working, tested state.
 - Legacy upstream elicitation bridged to MRTR (A9 for all combinations).
 - (done) Tool alias, description override, and parameter presets.
 - (done) "Try tool" runner with a form generated from `inputSchema`, resource reading, and prompt preview.
-- (done, backend) Snippet prefill in the wizard: `POST /servers/parse-snippet` (section 6.4.5). The wizard card follows.
-- (done) Private registry credentials. Container CPU and memory statistics on server cards (backend and API; the UI follows).
+- (done) Snippet prefill in the wizard: `POST /servers/parse-snippet` and the "Paste a snippet" panel of step 1 (section 6.4.5).
+- (done) Private registry credentials (Settings, Docker). Container CPU and memory statistics on the Dashboard server health table and the Servers inspector.
 - Master key rotation.
 - Configuration export and import (JSON, with a diff preview and prompts for missing secret values).
 - Completions (`completion/complete`) routing.
