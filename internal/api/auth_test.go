@@ -50,8 +50,8 @@ func TestSetup_RunsOnceWithOWASPParameters(t *testing.T) {
 	if err != nil || url != "https://box.example" {
 		t.Fatalf("public_url = %q, %v; want https://box.example", url, err)
 	}
-	// short holds a password under the 12 character minimum.
-	short := map[string]string{"password": "short", "publicURL": "https://box.example"}
+	// short holds a password one character under the 8 character minimum.
+	short := map[string]string{"password": "1234567", "publicURL": "https://box.example"}
 	if r := e.do(http.MethodPost, "/api/v1/auth/setup", short, ""); r.status != http.StatusUnprocessableEntity {
 		t.Fatalf("short password status = %d, want 422", r.status)
 	}
@@ -155,8 +155,8 @@ func TestPassword_ChangeRevokesOtherSessions(t *testing.T) {
 	if r := e.do(http.MethodGet, "/api/v1/auth/me", nil, other); r.status != http.StatusOK {
 		t.Fatalf("other session after a rejected change = %d, want 200", r.status)
 	}
-	// short holds a new password under the 12 character minimum.
-	short := map[string]string{"currentPassword": testPassword, "newPassword": "short"}
+	// short holds a new password one character under the 8 character minimum.
+	short := map[string]string{"currentPassword": testPassword, "newPassword": "1234567"}
 	if r := e.do(http.MethodPost, "/api/v1/auth/password", short, current); r.status != http.StatusUnprocessableEntity {
 		t.Fatalf("short new password status = %d, want 422", r.status)
 	}

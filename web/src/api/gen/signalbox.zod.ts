@@ -75,7 +75,7 @@ export const MeResponse = zod.object({
 export const changePasswordBodyCurrentPasswordMin = 1;
 export const changePasswordBodyCurrentPasswordMax = 256;
 
-export const changePasswordBodyNewPasswordMin = 12;
+export const changePasswordBodyNewPasswordMin = 8;
 export const changePasswordBodyNewPasswordMax = 256;
 
 
@@ -99,7 +99,7 @@ export const GetSetupStatusResponse = zod.object({
 /**
  * @summary Create the admin user on first run
  */
-export const setupBodyPasswordMin = 12;
+export const setupBodyPasswordMin = 8;
 export const setupBodyPasswordMax = 256;
 
 export const setupBodyPublicURLRegExp = new RegExp('^https?:/');

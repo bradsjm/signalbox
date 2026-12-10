@@ -166,7 +166,7 @@ export interface ChangePasswordInputBody {
      */
   currentPassword: string;
   /**
-     * @minLength 12
+     * @minLength 8
      * @maxLength 256
      */
   newPassword: string;
@@ -1138,7 +1138,7 @@ export interface SettingsPatch {
 
 export interface SetupInputBody {
   /**
-     * @minLength 12
+     * @minLength 8
      * @maxLength 256
      */
   password: string;

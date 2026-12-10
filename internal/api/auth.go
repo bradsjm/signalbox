@@ -36,7 +36,7 @@ const (
 )
 
 // minPasswordLen is the shortest accepted admin password.
-const minPasswordLen = 12
+const minPasswordLen = 8
 
 // maxPasswordLen is the longest accepted admin password, in characters; the
 // login request enforces the same maximum.
@@ -129,7 +129,7 @@ type SetupInput struct {
 	// Body holds the admin password and the public base URL.
 	Body struct {
 		// Password is the new admin password.
-		Password string `json:"password" minLength:"12" maxLength:"256"`
+		Password string `json:"password" minLength:"8" maxLength:"256"`
 		// PublicURL is the public base URL, for example https://signalbox.example.
 		PublicURL string `json:"publicURL" format:"uri" pattern:"^https?://"`
 	}
@@ -160,7 +160,7 @@ type ChangePasswordInput struct {
 		// CurrentPassword is the admin password in effect.
 		CurrentPassword string `json:"currentPassword" minLength:"1" maxLength:"256"`
 		// NewPassword replaces the admin password.
-		NewPassword string `json:"newPassword" minLength:"12" maxLength:"256"`
+		NewPassword string `json:"newPassword" minLength:"8" maxLength:"256"`
 	}
 }
 

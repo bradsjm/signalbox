@@ -10,11 +10,11 @@ import { SetupBody } from "@/api/gen/signalbox.zod";
 import { zodCheck } from "./zod-check";
 
 describe("zodCheck", () => {
-  it("accepts a password of 12 to 256 characters and rejects 11 and 257", () => {
+  it("accepts a password of 8 to 256 characters and rejects 7 and 257", () => {
     const check = zodCheck(SetupBody.shape.password);
 
-    expect(check({ value: "x".repeat(11) })).toBeTypeOf("string");
-    expect(check({ value: "x".repeat(12) })).toBeUndefined();
+    expect(check({ value: "x".repeat(7) })).toBeTypeOf("string");
+    expect(check({ value: "x".repeat(8) })).toBeUndefined();
     expect(check({ value: "x".repeat(256) })).toBeUndefined();
     expect(check({ value: "x".repeat(257) })).toBeTypeOf("string");
   });
