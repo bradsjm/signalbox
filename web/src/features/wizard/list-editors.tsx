@@ -9,7 +9,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { FieldGroup } from "@/components/field-shell";
 import { Button } from "@/components/ui/button";
 import {
@@ -102,15 +102,23 @@ function RowList<T>(props: RowListProps<T>) {
   const list = useRef<HTMLDivElement>(null);
   /** Polite result of the last paste, for example "Added 3 arguments." */
   const [status, setStatus] = useState("");
+  /** Focus targets of the last row change, in order; the next commit of the rows uses them. */
+  const pendingFocus = useRef<string[]>([]);
   /** Focuses the first element that matches a selector, in order, after the rows render. */
-  const focusLater = (...selectors: string[]) =>
-    requestAnimationFrame(() => {
-      /** First element that matches, in selector order. */
-      const target = selectors
-        .map((selector) => list.current?.querySelector<HTMLElement>(selector))
-        .find(Boolean);
-      target?.focus();
-    });
+  const focusLater = (...selectors: string[]) => {
+    pendingFocus.current = selectors;
+  };
+  // Moves the focus in the commit of the changed rows, before the next input event, so a late
+  // focus cannot take the focus from a field that the user moved to in the meantime.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the changed rows are the trigger
+  useLayoutEffect(() => {
+    /** First element that matches, in selector order. */
+    const target = pendingFocus.current
+      .map((selector) => list.current?.querySelector<HTMLElement>(selector))
+      .find(Boolean);
+    pendingFocus.current = [];
+    target?.focus();
+  }, [rows]);
   // Text inputs render no type attribute; switches and radios render typed hidden inputs.
   /** Selector of the first text input of a row. */
   const firstInput = (index: number) => `[data-row="${index}"] input:not([type])`;
