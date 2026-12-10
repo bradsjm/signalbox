@@ -1306,7 +1306,7 @@ Escape, the close button, or Cancel after the user left step 1 or entered text a
 | Data | Two groups. The first group, saved with the save bar: payload capture (with the hint "Stores tool arguments and results in the database. Profiles with Signalbox tools can read them."), Prometheus metrics switch (the `metricsEnabled` setting, hint "Serves metrics at /metrics without authentication."; the endpoint URL with a copy button shows while the saved setting is on). The second group, "Configuration", sits outside the form because its buttons act at once: export and import (section 5.9.1): the row "Export configuration" (hint "Secret values and client tokens are not included.") has the button "Export", which saves the document as `signalbox-config-<date>.json`. The row "Import configuration" has the button "Import", which opens a dialog. The dialog states that the import keeps the items that are not in the file and sets the tool name separator, default call timeout, payload capture, and metrics settings from the file. "Choose file" reads a JSON file and sends it to `preview-config-import`. The dialog then shows the counts to create, to update, and unchanged; the validation errors, each with its item (for example "Server github") and field path; a password field for each missing secret; and the preview table grouped by Servers, Profiles, Clients, Registry credentials, and Secrets, with the action Create, Update, or Unchanged of each item. "Apply import" is enabled only without errors and with a value for each missing secret. A success closes the dialog, shows a toast with the created and updated counts, and reloads every view. A 409 checks the file again and shows "The configuration changed after the preview. Check the updated preview." Created clients show "No token" on the Clients page. Backup note: copy the `/data` volume, and keep `SIGNALBOX_MASTER_KEY` separate. |
 | About | Version, build, SDK versions, license notices |
 
-Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min, 20 sessions for each client, list `ttlMs` 60 000, stdio line limit 16 MiB, retention (calls 14 d, events 90 d), runner images (pinned by digest in the build).
+Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min, 20 sessions for each client, list `ttlMs` 60 000, stdio line limit 16 MiB, retention (calls 14 d, events 90 d), runner image tags (section 7.4; the gateway pulls them by tag, so a new pull gets the latest patch release of the Node.js or Python line).
 
 #### 6.4.10 First run
 
@@ -1446,9 +1446,9 @@ Accepted costs:
 | `golang` | `1.27.5`, pinned by digest | Build stage for the gateway |
 | `oven/bun` | `1.4.5`, pinned by digest | Build stage for the web app |
 | `gcr.io/distroless/static-debian13` | `nonroot`, pinned by digest | Gateway runtime base |
-| `node` | `26-slim` (Node.js 26.14.0 LTS), pinned by digest; `22-slim` and `24-slim` by runtime version | npm runner for `package` servers |
+| `node` | `26-slim` (Node.js 26 LTS) by default; `22-slim` and `24-slim` by runtime version; tags, not digests | npm runner for `package` servers |
 | `docker` | `29.10.1-dind`, pinned by digest | `dind` sidecar |
-| `ghcr.io/astral-sh/uv` | `python3.13-bookworm-slim`, pinned by digest; `python3.10` to `python3.14` variants by runtime version | PyPI runner |
+| `ghcr.io/astral-sh/uv` | `python3.13-bookworm-slim` by default; `python3.10` to `python3.14` variants by runtime version; tags, not digests | PyPI runner |
 
 ---
 
