@@ -63,8 +63,7 @@ export function SettingsTab({ server }: ServerTabProps) {
   /** JSON of the last test request; the result hides when the fields no longer match it. */
   const [testedBody, setTestedBody] = useState("");
   /**
-   * True while "Save and restart" runs, so that button shows the busy state. `FormActionBar` also
-   * marks Save busy during every submit.
+   * True while "Save and restart" runs, so that button shows the busy state and Save does not.
    */
   const [restarting, setRestarting] = useState(false);
   /** True while the form has no unsaved changes. */
@@ -175,6 +174,7 @@ export function SettingsTab({ server }: ServerTabProps) {
       </section>
       <FormActionBar
         form={form}
+        submitBusy={restarting ? false : undefined}
         extraActions={
           // A disabled server does not run, so it has nothing to restart.
           server.enabled ? (

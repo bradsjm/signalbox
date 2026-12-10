@@ -20,7 +20,13 @@ const CREATE = "\u0000create";
 /** Props of `Combobox`; the trigger takes the id, the ARIA attributes, and the classes. */
 type ComboboxProps = Pick<
   ComponentProps<"button">,
-  "id" | "aria-label" | "aria-labelledby" | "aria-describedby" | "aria-invalid" | "className"
+  | "id"
+  | "aria-label"
+  | "aria-labelledby"
+  | "aria-describedby"
+  | "aria-invalid"
+  | "aria-required"
+  | "className"
 > & {
   /** Options in display order. */
   items: ComboboxOption[];

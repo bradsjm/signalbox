@@ -21,6 +21,8 @@ type FormActionBarProps = {
   allowPristineSubmit?: boolean;
   /** Extra buttons between Cancel and the submit button, for example "Save and restart". */
   extraActions?: ReactNode;
+  /** Spinner of the submit button; false while an extra action's submit runs, so only it spins. */
+  submitBusy?: boolean;
   /** Short summary of the edit before "Unsaved changes"; screen readers do not announce it. */
   status?: ReactNode;
   /** Runs on Cancel; defaults to a reset of the form to its saved values. */
@@ -47,6 +49,7 @@ export function FormActionBar({
   submitLabel = "Save",
   allowPristineSubmit = false,
   extraActions,
+  submitBusy,
   status,
   onCancel,
   className,
@@ -91,7 +94,11 @@ export function FormActionBar({
         Cancel
       </Button>
       {extraActions}
-      <Button type="submit" busy={busy} aria-disabled={!dirty && !allowPristineSubmit}>
+      <Button
+        type="submit"
+        busy={submitBusy ?? busy}
+        aria-disabled={(!dirty && !allowPristineSubmit) || busy}
+      >
         {submitLabel}
       </Button>
       <ConfirmDialog

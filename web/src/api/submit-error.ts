@@ -41,27 +41,19 @@ export function applyFieldErrors(
  * Reports a failed submit. A problem with field errors (a 422, or a 403 with a field location)
  * shows each message under its mounted field of `form`; the other messages go to `onUnmatched`, or
  * to the error toast "<action> failed. <messages>". Every other failure shows the toast of
- * `reportFailure`. The setter variant (a function and the shown field prefixes) is the earlier
- * form of the wizard and the sign-in section; slice W moves them to the form variant.
+ * `reportFailure`.
  */
 export function reportSubmitError(
   error: unknown,
   action: string,
-  form?: AnyFormApi | ((errors: Record<string, string>) => void),
-  options: SubmitErrorOptions | string[] = {},
+  form?: AnyFormApi,
+  { rename, onUnmatched }: SubmitErrorOptions = {},
 ): void {
   /** Field messages of the problem by API location. */
   const found = error instanceof ApiError ? fieldErrors(error.problem) : {};
   if (Object.keys(found).length === 0) {
     reportFailure(error, action);
-  } else if (typeof form === "function") {
-    form(found);
-    if (Array.isArray(options) && Object.keys(found).some((key) => !shownBy(options, key))) {
-      reportFailure(error, action);
-    }
   } else {
-    /** Options of the form variant. */
-    const { rename, onUnmatched }: SubmitErrorOptions = Array.isArray(options) ? {} : options;
     /** Messages by form field name; the first message of a field wins. */
     const renamed: Record<string, string> = {};
     for (const [key, message] of Object.entries(found)) {
@@ -78,10 +70,6 @@ export function reportSubmitError(
     }
   }
 }
-
-/** Returns true when a field name starts with one of the shown prefixes. */
-const shownBy = (prefixes: readonly string[], key: string) =>
-  prefixes.some((p) => key.startsWith(p));
 
 /** Shows an error toast that names the failed action (`<subject> failed.`) and the reason. */
 export function reportFailure(error: unknown, subject: string): void {

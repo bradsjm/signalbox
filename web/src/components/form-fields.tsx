@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 /** The parts of a TanStack field that a field component reads. */
-export type BoundField<T> = {
+type BoundField<T> = {
   /** Field name; it is also the `name` attribute of the control. */
   name: string;
   /** Current value and validation meta of the field. */
@@ -30,7 +30,7 @@ export type BoundField<T> = {
 };
 
 /** Props that every field component has. */
-export type FieldProps<T> = {
+type FieldProps<T> = {
   /** TanStack field that holds the value; pass the `field` of a `<form.Field>` render function. */
   field: BoundField<T>;
   /** Visible label; it can hold inline elements such as a monospace name. */
@@ -58,7 +58,7 @@ type ControlAttributes<E extends "input" | "textarea"> = Omit<
  * lost focus once or after a submit attempt. It subscribes to the submit attempts, so a submit
  * shows the error of a field whose own state did not change.
  */
-export function useFieldError<T>(field: BoundField<T>, explicit?: string): string | undefined {
+function useFieldError<T>(field: BoundField<T>, explicit?: string): string | undefined {
   /** True after the first submit attempt of the form. */
   const submitted = useStore(field.form.store, (state) => state.submissionAttempts > 0);
   return explicit ?? visibleError(field.state.meta, submitted);

@@ -78,8 +78,7 @@ export function SecretSelect({
         aria-label={id ? undefined : label}
         aria-invalid={invalid}
         aria-describedby={describedBy}
-        // The shared picker does not list `aria-required` yet; the trigger receives it as is.
-        {...({ "aria-required": required } as object)}
+        aria-required={required}
         className="w-0 min-w-40 flex-1"
         items={(secrets.data ?? []).map((secret) => ({
           value: secret.id,

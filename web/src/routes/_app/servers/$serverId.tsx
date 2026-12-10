@@ -63,6 +63,10 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
     ...optional({
       signin: oneOf(search.signin, ["ok", "error"]),
       message: text(search.message),
+      // Tools tab filters: search text, state, and annotation.
+      q: text(search.q),
+      enabled: oneOf(search.enabled, ["enabled", "disabled"]),
+      annotation: oneOf(search.annotation, ["readOnly", "destructive"]),
     }),
   }),
   /**

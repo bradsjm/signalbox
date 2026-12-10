@@ -808,7 +808,7 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 - **Checkbox:** 16px, 4px corners, a Hairline Strong border, and a Selection Blue fill with a white check when on.
 - **Segmented control:** a Pressed Fill track with 8px corners and 2px padding. The selected option sits on a Panel thumb with 6px corners and the resting shadow, and its text is Ink 1. Other options are Ink 2. The selection is neutral, because a filter or a mode is not the operator's current object. Counts inside options are Caption in Ink 3.
 - **Number field:** a text field with a unit suffix in Ink 3 and stepper buttons inside the field with 7px inner corners.
-- **Token list and key-value editors** (arguments, environment, headers): rows of text fields with move up and move down buttons, a status stamp glyph, a secret toggle, and a ghost remove button. A column header row names the columns. Below 640px each row becomes a card.
+- **Token list and key-value editors** (arguments, environment, headers): rows of text fields with move up and move down buttons, a status stamp glyph, a secret toggle, and a ghost remove button. A column header row names the columns. When the list is narrower than 32rem, each row becomes a card.
 
 ### Navigation
 

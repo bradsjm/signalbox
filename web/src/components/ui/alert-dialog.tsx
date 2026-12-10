@@ -107,23 +107,6 @@ function AlertDialogDescription({
   );
 }
 
-/** Confirm action button that executes its callback and closes the dialog; it is a Destroy button by default. */
-function AlertDialogAction({
-  className,
-  variant = "destroy",
-  size = "default",
-  ...props
-}: Omit<React.ComponentProps<typeof AlertDialogPrimitive.Close>, "className"> &
-  Pick<React.ComponentProps<typeof Button>, "variant" | "size" | "className">) {
-  return (
-    <AlertDialogPrimitive.Close
-      data-slot="alert-dialog-action"
-      render={<Button variant={variant} size={size} className={className} />}
-      {...props}
-    />
-  );
-}
-
 /** Cancel action button that dismisses the dialog safely. */
 function AlertDialogCancel({
   className,
@@ -143,7 +126,6 @@ function AlertDialogCancel({
 
 export {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,

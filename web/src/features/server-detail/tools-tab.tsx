@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { getRouteApi } from "@tanstack/react-router";
 import { Pencil, Play } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import {
@@ -17,7 +18,7 @@ import { CodeBlock } from "@/components/code-block";
 import { type DataColumn, DataTable } from "@/components/data-table";
 import { LoadError } from "@/components/load-error";
 import { RowActionsMenu } from "@/components/row-actions-menu";
-import { ClearFilters, emptyText, SearchField } from "@/components/search-field";
+import { ClearFilters, emptyText, SearchField, useSearchText } from "@/components/search-field";
 import { Chip, Pill } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -66,18 +67,8 @@ type ToolRow = ToolInfo & {
   presets: ToolPreset[] | undefined;
 };
 
-/** Toolbar filters of the tool grid. */
-type ToolFilters = {
-  /** Search text. */
-  q: string;
-  /** Enabled-state filter. */
-  state: "all" | "enabled" | "disabled";
-  /** Annotation filter: none, or the `ToolInfo` flag that a tool must have. */
-  annotation: "all" | "readOnly" | "destructive";
-};
-
-/** Toolbar filters that show every tool. */
-const NO_FILTERS: ToolFilters = { q: "", state: "all", annotation: "all" };
+/** Route of the server page, whose search parameters hold the toolbar filters. */
+const route = getRouteApi("/_app/servers/$serverId");
 
 /** Preset sheet target: the base tool, and the preset to edit or undefined to add one. */
 type PresetTarget = {
@@ -269,9 +260,16 @@ export function ToolsTab({ server }: ServerTabProps) {
   const [trying, setTrying] = useState<ToolInfo>();
   /** URI of a resource link that the Read sheet shows over the Try sheet. */
   const [reading, setReading] = useState<string>();
-  /** Toolbar filters. */
-  const [filters, setFilters] = useState(NO_FILTERS);
-  /** Form values and last run per tool name, kept while the tab stays open. */
+  /** Toolbar filters from the URL: state and annotation; the search text comes from `query`. */
+  const search = route.useSearch();
+  /** Navigation of the server page. */
+  const navigate = route.useNavigate();
+  /** Writes toolbar filters to the URL in place; undefined removes a filter. */
+  const setFilters = (next: Partial<typeof search>) =>
+    void navigate({ search: (previous) => ({ ...previous, ...next }), replace: true });
+  /** Search text of the field, and its setter, which also writes the URL. */
+  const [query, setQuery] = useSearchText(search.q, (q) => setFilters({ q }));
+  /** Last run per tool name, kept while the tab stays open. */
   const drafts = useRef(new Map<string, ToolDraft>());
   /** Saves the draft of the open tool. */
   const saveDraft = useCallback(
@@ -288,12 +286,12 @@ export function ToolsTab({ server }: ServerTabProps) {
    */
   const rows = useMemo<ToolRow[]>(() => {
     /** Lower-case search text. */
-    const needle = filters.q.trim().toLowerCase();
+    const needle = query.trim().toLowerCase();
     return (capabilities.data?.tools ?? [])
       .filter(
         (tool) =>
-          (filters.state === "all" || tool.enabled === (filters.state === "enabled")) &&
-          (filters.annotation === "all" || tool[filters.annotation]) &&
+          (!search.enabled || tool.enabled === (search.enabled === "enabled")) &&
+          (!search.annotation || tool[search.annotation]) &&
           [tool.name, tool.alias, tool.title, tool.description].some((text) =>
             text?.toLowerCase().includes(needle),
           ),
@@ -305,7 +303,7 @@ export function ToolsTab({ server }: ServerTabProps) {
           ? presets.data.filter((preset) => preset.toolName === tool.name)
           : undefined,
       }));
-  }, [capabilities.data, counts, presets.data, filters]);
+  }, [capabilities.data, counts, presets.data, query, search.enabled, search.annotation]);
   /** Grid columns; the Profiles column reads the loaded profile list. */
   const columns = useMemo<DataColumn<ToolRow>[]>(
     () => [
@@ -442,8 +440,11 @@ export function ToolsTab({ server }: ServerTabProps) {
   const enabledCount = tools.filter((tool) => tool.enabled).length;
   /** Resets the toolbar filters; undefined while none is set. */
   const clearFilters =
-    filters.q || filters.state !== "all" || filters.annotation !== "all"
-      ? () => setFilters(NO_FILTERS)
+    query || search.enabled || search.annotation
+      ? () => {
+          setQuery("");
+          setFilters({ enabled: undefined, annotation: undefined });
+        }
       : undefined;
   return (
     <section className="grid gap-3" aria-labelledby="tools-heading">
@@ -453,8 +454,8 @@ export function ToolsTab({ server }: ServerTabProps) {
       <div className="flex flex-wrap items-center gap-2.5">
         <SearchField
           label="Search tools"
-          value={filters.q}
-          onChange={(q) => setFilters({ ...filters, q })}
+          value={query}
+          onChange={setQuery}
           className="w-full sm:w-56"
         />
         <SegmentedControl
@@ -464,13 +465,15 @@ export function ToolsTab({ server }: ServerTabProps) {
             { value: "enabled", label: "Enabled", count: enabledCount },
             { value: "disabled", label: "Disabled", count: tools.length - enabledCount },
           ]}
-          value={filters.state}
-          onValueChange={(state) => setFilters({ ...filters, state })}
+          value={search.enabled ?? "all"}
+          onValueChange={(state) => setFilters({ enabled: state === "all" ? undefined : state })}
         />
         <Select
-          value={filters.annotation}
+          value={search.annotation ?? "all"}
           onValueChange={(value) =>
-            setFilters({ ...filters, annotation: value as ToolFilters["annotation"] })
+            setFilters({
+              annotation: value === "all" ? undefined : (value as "readOnly" | "destructive"),
+            })
           }
         >
           <SelectTrigger aria-label="Annotation filter" className="w-40">

@@ -175,6 +175,8 @@ for (const scheme of SCHEMES) {
       ).toBeVisible();
       await audit(page, "wizard test");
       await dialog.getByRole("button", { name: "Cancel" }).click();
+      // Past step 1 the wizard asks before it discards the entered values.
+      await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
       await expect(dialog).toBeHidden();
     });
 
