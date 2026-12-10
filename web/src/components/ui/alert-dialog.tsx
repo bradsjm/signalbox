@@ -40,19 +40,15 @@ function AlertDialogOverlay({
 /** Centered confirmation modal popup. */
 function AlertDialogContent({
   className,
-  size = "default",
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Popup> & {
-  size?: "default" | "sm";
-}) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Popup>) {
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Popup
         data-slot="alert-dialog-content"
-        data-size={size}
         className={cn(
-          "sb-pop-motion group/alert-dialog-content fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-lg border border-border bg-popover p-6 text-popover-foreground shadow-pop outline-none data-[size=default]:sm:max-w-md data-[size=sm]:max-w-xs",
+          "sb-pop-motion fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-5 rounded-lg border border-border bg-popover p-6 text-popover-foreground shadow-pop outline-none sm:max-w-md",
           className,
         )}
         {...props}
