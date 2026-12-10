@@ -341,7 +341,7 @@ func callRowOf(r CallRecord, n names) callRow {
 	return callRow{
 		ID: r.ID, Time: rfc3339(r.StartedAt), Client: n.client(r.ClientID),
 		Agent: strings.TrimSpace(r.AgentName + " " + r.AgentVersion), Server: server, Kind: r.Kind, Name: r.Name,
-		Outcome: r.Outcome, DurationMs: r.DurationMs, Error: cutText(r.Error, 200),
+		Outcome: r.Outcome, DurationMs: r.DurationMs, Error: reasonText(r.Error),
 	}
 }
 

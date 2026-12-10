@@ -770,11 +770,12 @@ func TestSystemTools_VolumeNamespace(t *testing.T) {
 func TestReasonText_DropsURLCredentials(t *testing.T) {
 	// cases maps each failure reason to the text that the tools return.
 	cases := map[string]string{
-		`Post "https://user:pw@mcp.example.com/v1/mcp?key=abc#top": dial tcp: connection refused`: `Post "https://mcp.example.com/v1/mcp": dial tcp: connection refused`,
-		"GET http://a.example/x?t=1 and ws://b.example:8080/?u=2 failed":                          "GET http://a.example/x and ws://b.example:8080/ failed",
+		`Post "https://user:pw@mcp.example.com/v1/mcp?key=abc#top": dial tcp: connection refused`: `Post "https://mcp.example.com/…": dial tcp: connection refused`,
+		"GET http://a.example/x?t=1 and ws://b.example:8080/?u=2 failed":                          "GET http://a.example/… and ws://b.example:8080/… failed",
+		`Post "https://mcp.zapier.com/api/mcp/s/SECRETPATH/mcp": EOF`:                             `Post "https://mcp.zapier.com/…": EOF`,
 		"http://[::1 bad":                   "http://… bad",
 		"connection refused":                "connection refused",
-		"see https://user@host.example/p?q": "see https://host.example/p",
+		"see https://user@host.example/p?q": "see https://host.example/…",
 	}
 	// in and want hold one case.
 	for in, want := range cases {

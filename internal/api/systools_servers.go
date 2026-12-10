@@ -714,10 +714,11 @@ func (t *sysTools) listServers(ctx context.Context, _ *caller, in listServersIn)
 // reasonURLRE matches one URL in a failure reason, up to a space or quote.
 var reasonURLRE = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'<>]+`)
 
-// reasonText returns a failure reason for the tool output, cut to 200
-// characters. Each URL in it loses its user info, query, and fragment,
-// because a Go url.Error quotes the whole remote URL, which can hold a
-// credential. A URL that does not parse keeps only its scheme.
+// reasonText returns a failure or error reason for the tool output, cut to
+// 200 characters. Each URL in it keeps only its scheme and host, because a
+// Go url.Error quotes the whole remote URL, and its user info, path, query,
+// or fragment can hold a credential. A URL that does not parse keeps only
+// its scheme.
 func reasonText(reason string) string {
 	return cutText(reasonURLRE.ReplaceAllStringFunc(reason, func(raw string) string {
 		// u holds the parsed URL.
@@ -725,8 +726,7 @@ func reasonText(reason string) string {
 		if err != nil || u.Host == "" {
 			return raw[:strings.Index(raw, "://")+3] + "…"
 		}
-		u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
-		return u.String()
+		return u.Scheme + "://" + u.Host + "/…"
 	}), 200)
 }
 
