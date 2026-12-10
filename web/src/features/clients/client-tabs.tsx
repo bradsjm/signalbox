@@ -43,6 +43,13 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
   const facts: [string, ReactNode][] = [
     ["Agent", agentLabel(live?.agentName, live?.agentVersion)],
     ["Era", <EraBadge key="era" era={live?.era} />],
+    [
+      "Source IP",
+      <span key="ip" className="font-mono tabular-nums">
+        {live?.sourceIp || "-"}
+      </span>,
+    ],
+    ["Protocol version", live?.protocolVersion || "-"],
     ["Last seen", <RelativeTime key="seen" iso={live?.lastSeen} />],
     [
       "Open sessions",
