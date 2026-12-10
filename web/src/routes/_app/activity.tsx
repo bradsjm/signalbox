@@ -91,9 +91,9 @@ function ActivityPage() {
   /** Settings; the anonymous client shows in the filter only in auth mode `none`. */
   const settings = useGetSettings();
 
-  /** Changes search parameters and keeps the others. */
+  /** Changes search parameters in place, without a history entry, and keeps the others. */
   const update = (next: Partial<typeof search>) =>
-    void navigate({ search: (previous) => ({ ...previous, ...next }) });
+    void navigate({ search: (previous) => ({ ...previous, ...next }), replace: true });
 
   if (!clients.data || !servers.data || !settings.data) {
     /** Queries that the view needs. */

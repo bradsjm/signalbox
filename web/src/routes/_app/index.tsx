@@ -121,7 +121,7 @@ function Dashboard() {
           aria-label="Window"
           options={WINDOWS}
           value={window}
-          onValueChange={(value) => void navigate({ search: { window: value } })}
+          onValueChange={(value) => void navigate({ search: { window: value }, replace: true })}
         />
       </div>
 
