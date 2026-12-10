@@ -59,13 +59,19 @@ const Toaster = ({ ...props }: ToasterProps) => {
         /** Accessible name of the close button of an error toast. */
         closeButtonAriaLabel: "Close notification",
         classNames: {
-          toast: "cn-toast shadow-pop! font-sans! text-sm!",
+          /**
+           * A toast past the visible count is hidden from the keyboard too, so Tab never lands on
+           * a toast or a close button that the admin cannot see.
+           */
+          toast: "cn-toast shadow-pop! font-sans! text-sm! data-[visible=false]:invisible",
           /**
            * Ghost icon button at the end of the toast, level with the first text line, in place of
-           * Sonner's round badge on the corner. The `!` marks beat Sonner's own selectors.
+           * Sonner's round badge on the corner. The `!` marks beat Sonner's own selectors. While its
+           * toast sits collapsed behind the front toast, the button is invisible, so Tab skips it;
+           * hover or Alt+T expands the stack and shows it.
            */
           closeButton:
-            "static! order-last -my-1 -me-1 size-6! shrink-0 self-start transform-none! rounded-xs! border-0! bg-transparent! text-ink-2! outline-none transition-[color,background-color,box-shadow]! duration-150! ease-[cubic-bezier(0.2,0.8,0.2,1)]! hover:bg-muted! hover:text-foreground! focus-visible:ring-3! focus-visible:ring-ring",
+            "[[data-expanded=false][data-front=false]_&]:invisible static! order-last -my-1 -me-1 size-6! shrink-0 self-start transform-none! rounded-xs! border-0! bg-transparent! text-ink-2! outline-none transition-[color,background-color,box-shadow]! duration-150! ease-[cubic-bezier(0.2,0.8,0.2,1)]! hover:bg-muted! hover:text-foreground! focus-visible:ring-3! focus-visible:ring-ring",
         },
       }}
       {...props}

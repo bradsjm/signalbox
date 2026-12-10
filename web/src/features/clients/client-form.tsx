@@ -60,6 +60,9 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
       setServerErrors({});
       try {
         await onSubmit(value);
+        // The saved values become the new baseline, so the form is clean and the leave guard of
+        // the save bar stops asking; the form stays mounted and keeps the focus.
+        form.reset(value);
       } catch (error) {
         reportSubmitError(error, "Saving the client", setServerErrors);
       }

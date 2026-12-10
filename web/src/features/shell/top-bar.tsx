@@ -261,7 +261,8 @@ function UserMenu() {
               // Session is unusable either way, so no extra toast is needed.
             }
             queryClient.clear();
-            await navigate({ to: "/login", search: {} });
+            // The session is gone, so no form can save; the leave dialog must not ask.
+            await navigate({ to: "/login", search: {}, ignoreBlocker: true });
           }}
         >
           <LogOut />
