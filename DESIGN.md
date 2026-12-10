@@ -865,7 +865,7 @@ The signature screen: the track diagram of the signal box.
 - **Sheet:** Panel, the popover shadow, a hairline on its inner edge, 448px wide, and a header with the Title, a Label description, and a ghost close button.
 - **Menu and popover:** Panel, 12px corners, a hairline, the popover shadow, and 4px padding. Menu rows are 32px high with 6px corners, a 16px icon in Ink 3, and Body text. The highlighted row uses Inset Fill. A destructive menu item uses Stop Red Text.
 - **Tooltip:** Panel, 6px corners, a hairline, the popover shadow, and Label text in Ink 1, at most 320px wide.
-- **Toast** (`sonner`): Panel, 12px corners, a hairline, the popover shadow, Body text, and a 16px stamp glyph in its signal color.
+- **Toast** (`sonner`): Panel, 12px corners, a hairline, the popover shadow, Body text, and a 16px stamp glyph in its signal color. An error toast stays open until the admin closes it with a 24px ghost close button at its end.
 - **Command palette:** a dialog 512px wide, 12% of the viewport height from the top, with a borderless search field over the result list. Result rows are 36px high with a 24px icon tile, the label, and a detail in Ink 3. The keyboard row uses Inset Fill.
 - **Keyboard key:** 20px high, 6px corners, Panel with a hairline, and Caption text in Ink 3 (`.sb-kbd`).
 
