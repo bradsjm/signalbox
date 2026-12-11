@@ -23,7 +23,7 @@ import (
 
 // rt is the default container runtime of a snippet spec, as JSON, with a network and mounts.
 func rt(network, mounts string) string {
-	return `"runtime":{"cpus":1,"memoryMiB":1024,"network":"` + network + `","mounts":` + mounts + `,"readOnlyRootFs":false,"keepDefaultCapabilities":false}`
+	return `"runtime":{"cpus":1,"memoryMiB":1024,"network":"` + network + `","mounts":` + mounts + `,"readOnlyRootFs":false,"keepDefaultCapabilities":true}`
 }
 
 func TestParseSnippet(t *testing.T) {

@@ -475,6 +475,7 @@ export const ExportConfigResponse = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -639,6 +640,7 @@ export const ApplyConfigImportBody = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -833,6 +835,7 @@ export const PreviewConfigImportBody = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -1404,6 +1407,7 @@ export const ListServersResponseItem = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -1494,6 +1498,7 @@ export const CreateServerBody = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -1574,6 +1579,7 @@ export const CreateServerResponse = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -1663,6 +1669,7 @@ export const ParseServerSnippetResponse = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -1762,6 +1769,7 @@ export const GetServerResponse = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -1852,6 +1860,7 @@ export const UpdateServerBody = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -1932,6 +1941,7 @@ export const UpdateServerResponse = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -2273,6 +2283,7 @@ export const RestartServerResponse = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -2375,6 +2386,7 @@ export const StartServerResponse = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()
@@ -2477,6 +2489,7 @@ export const StopServerResponse = zod.object({
   "package": zod.object({
   "args": zod.array(zod.string()).nullable(),
   "ecosystem": zod.enum(['npm', 'pypi']),
+  "imageVariant": zod.enum(['slim', 'full']).optional(),
   "name": zod.string(),
   "runtimeVersion": zod.enum(['node22', 'node24', 'node26', 'python3.10', 'python3.11', 'python3.12', 'python3.13', 'python3.14']).optional(),
   "version": zod.string()

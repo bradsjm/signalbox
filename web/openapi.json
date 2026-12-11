@@ -1909,6 +1909,13 @@
             ],
             "type": "string"
           },
+          "imageVariant": {
+            "enum": [
+              "slim",
+              "full"
+            ],
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },

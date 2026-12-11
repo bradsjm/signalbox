@@ -6,6 +6,11 @@
 // env, or a container-http server without a port).
 // No stronger test covers this: no earlier test exercises ServerSpec.
 //
+// Contract (defaults): a container or package server without a runtime keeps
+// the default Linux capabilities, and an image variant is slim or full.
+// Defect: dropping ALL capabilities by default broke npm packages whose
+// install script unpacks a tar archive as root (no CAP_CHOWN).
+//
 // Contract (container path): a container-http path is empty or starts with
 // "/" and has no "?", "#", or "\".
 // Defect: a path such as "@169.254.169.254/x" moved the request to another host.
@@ -174,6 +179,8 @@ func TestServerSpecValidate(t *testing.T) {
 			s.Package.RuntimeVersion = "node24"
 		}}, want: ErrSpecRuntimeVersion, wantPath: "package.runtimeVersion"},
 		{name: "unknown runtime", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.RuntimeVersion = "node20" }}, want: ErrSpecRuntimeVersion, wantPath: "package.runtimeVersion"},
+		{name: "unknown image variant", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.ImageVariant = "alpine" }}, want: ErrSpecImageVariant, wantPath: "package.imageVariant"},
+		{name: "full image variant ok", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.ImageVariant = "full" }}, want: nil},
 		{name: "npm runtime ok", m: mutate{base: "package", breakRule: func(s *ServerSpec) { s.Package.RuntimeVersion = "node22" }}, want: nil},
 		{name: "pypi runtime ok", m: mutate{base: "package", breakRule: func(s *ServerSpec) {
 			s.Package.Ecosystem = EcosystemPyPI
@@ -265,7 +272,7 @@ func TestServerSpecApplyDefaults(t *testing.T) {
 	pkg := baseSpecs()["package"]
 	pkg.Runtime = nil
 	pkg.ApplyDefaults()
-	if pkg.Runtime == nil || pkg.Runtime.CPUs != 1 || pkg.Runtime.MemoryMiB != 1024 {
-		t.Fatalf("package Runtime = %+v, want defaults", pkg.Runtime)
+	if pkg.Runtime == nil || pkg.Runtime.CPUs != 1 || pkg.Runtime.MemoryMiB != 1024 || !pkg.Runtime.KeepDefaultCapabilities {
+		t.Fatalf("package Runtime = %+v, want defaults with default capabilities kept", pkg.Runtime)
 	}
 }

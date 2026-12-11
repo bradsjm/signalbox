@@ -9,7 +9,9 @@
 // empty field (`formFromServer`), and keep a pre-registered OAuth client through the Settings
 // round trip (`formFromServer` then `buildSpec`), and turn a parsed snippet into form values
 // whose secret-named env rows and headers ask for a secret (`formFromSnippet`). `buildSpec`
-// sends a package runtime version only for its own ecosystem, and the Settings round trip keeps it.
+// sends a package runtime version only for its own ecosystem, and the Settings round trip keeps it
+// and the full image variant. A new server keeps the default Linux capabilities. A dropped full
+// variant moves the package back to the slim image, which lacks the tools it needs to install.
 // A dropped OAuth client makes the gateway sign the server out on the next Settings save. A
 // runtime version of the other ecosystem makes the save fail with a 422; a dropped one moves the
 // server back to the default runtime.
@@ -128,7 +130,7 @@ describe("buildSpec", () => {
         network: "network",
         mounts: [{ type: "bind", source: "/data", target: "/in", readOnly: true }],
         readOnlyRootFs: false,
-        keepDefaultCapabilities: false,
+        keepDefaultCapabilities: true,
       },
     });
   });
@@ -159,6 +161,7 @@ describe("buildSpec", () => {
       name: "mcp-server-time",
       version: "",
       runtimeVersion: "",
+      imageVariant: "slim",
       args: [],
     };
     expect(buildSpec(values.spec).package).toEqual({
@@ -177,6 +180,7 @@ describe("buildSpec", () => {
       name: "pkg",
       version: "1.0",
       runtimeVersion: "python3.12",
+      imageVariant: "slim",
       args: [],
     };
     expect(buildSpec(values.spec).package?.runtimeVersion).toBe("python3.12");
@@ -250,8 +254,8 @@ describe("formFromServer", () => {
     });
   });
 
-  it("keeps the runtime version when the Settings form saves the spec again", () => {
-    /** Stored npm server with a Node.js version. */
+  it("keeps the runtime version and image variant when the Settings form saves the spec again", () => {
+    /** Stored npm server with a Node.js version and the full image. */
     const server: Server = {
       ...remoteServer,
       spec: {
@@ -262,11 +266,14 @@ describe("formFromServer", () => {
           name: "pkg",
           version: "1.0",
           runtimeVersion: "node22",
+          imageVariant: "full",
           args: [],
         },
       },
     };
-    expect(buildSpec(formFromServer(server).spec).package?.runtimeVersion).toBe("node22");
+    /** Package source that the Settings save sends. */
+    const sent = buildSpec(formFromServer(server).spec).package;
+    expect([sent?.runtimeVersion, sent?.imageVariant]).toEqual(["node22", "full"]);
   });
 });
 

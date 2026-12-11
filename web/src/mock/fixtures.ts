@@ -170,7 +170,7 @@ function resource(uri: string, name: string, mimeType: string, description: stri
   return { uri, name, mimeType, description };
 }
 
-/** Container runtime that the wizard uses by default for local servers. */
+/** Container runtime of the seeded local servers, a hardened setup that differs from the wizard defaults. */
 function runtime(network: "network" | "none", extra: Partial<ServerSpec["runtime"]> = {}) {
   return {
     cpus: 1,

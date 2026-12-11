@@ -345,6 +345,14 @@ export const PackageSourceEcosystem = {
   pypi: 'pypi',
 } as const;
 
+export type PackageSourceImageVariant = typeof PackageSourceImageVariant[keyof typeof PackageSourceImageVariant];
+
+
+export const PackageSourceImageVariant = {
+  slim: 'slim',
+  full: 'full',
+} as const;
+
 export type PackageSourceRuntimeVersion = typeof PackageSourceRuntimeVersion[keyof typeof PackageSourceRuntimeVersion];
 
 
@@ -363,6 +371,7 @@ export interface PackageSource {
   /** @nullable */
   args: string[] | null;
   ecosystem: PackageSourceEcosystem;
+  imageVariant?: PackageSourceImageVariant;
   name: string;
   runtimeVersion?: PackageSourceRuntimeVersion;
   version: string;

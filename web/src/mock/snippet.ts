@@ -21,7 +21,7 @@ function runtime(): ContainerRuntime {
     network: "network",
     mounts: [],
     readOnlyRootFs: false,
-    keepDefaultCapabilities: false,
+    keepDefaultCapabilities: true,
   };
 }
 

@@ -1883,9 +1883,7 @@ func (t *sysTools) setContainerRuntime(ctx context.Context, spec *upstream.Serve
 		}
 	}
 	if spec.Runtime == nil {
-		spec.Runtime = &upstream.ContainerRuntime{
-			CPUs: upstream.DefaultCPUs, MemoryMiB: upstream.DefaultMemoryMiB, Network: upstream.NetworkFull, Mounts: []upstream.Mount{},
-		}
+		spec.Runtime = upstream.DefaultRuntime()
 	}
 	// rt holds the runtime under change.
 	rt := spec.Runtime

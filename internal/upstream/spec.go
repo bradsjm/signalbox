@@ -33,6 +33,14 @@ const (
 	EcosystemPyPI = "pypi"
 )
 
+// Runner image variants from TDS section 5.3.1.
+const (
+	// ImageVariantSlim selects the small runner image without build tools.
+	ImageVariantSlim = "slim"
+	// ImageVariantFull selects the full Debian runner image with common tools such as xz and git.
+	ImageVariantFull = "full"
+)
+
 // Remote transports from TDS section 5.7.
 const (
 	// TransportAuto negotiates Streamable HTTP first.
@@ -71,6 +79,20 @@ const (
 	DefaultMemoryMiB = 1024
 )
 
+// DefaultRuntime returns the runtime of a container or package server
+// without a runtime block (TDS section 5.4.3). It keeps the default Linux
+// capabilities, because packages that unpack binaries at install need
+// CAP_CHOWN.
+func DefaultRuntime() *ContainerRuntime {
+	return &ContainerRuntime{
+		CPUs:                    DefaultCPUs,
+		MemoryMiB:               DefaultMemoryMiB,
+		Network:                 NetworkFull,
+		Mounts:                  []Mount{},
+		KeepDefaultCapabilities: true,
+	}
+}
+
 // Sentinel validation errors for ServerSpec.Validate, matched with errors.Is.
 // Each is wrapped in a *PathError that names the offending field.
 var (
@@ -108,6 +130,8 @@ var (
 	ErrSpecPackage = errors.New("upstream: package needs an ecosystem and a name")
 	// ErrSpecRuntimeVersion reports a runtime version that does not belong to the package ecosystem.
 	ErrSpecRuntimeVersion = errors.New("upstream: runtime version does not match the ecosystem")
+	// ErrSpecImageVariant reports an image variant other than slim or full.
+	ErrSpecImageVariant = errors.New("upstream: image variant must be slim or full")
 	// ErrSpecURL reports a remote URL that does not parse as http(s).
 	ErrSpecURL = errors.New("upstream: remote url must be an http or https URL")
 	// ErrSpecTransport reports an unknown remote transport.
@@ -174,6 +198,8 @@ type PackageSource struct {
 	Version string `json:"version"`
 	// RuntimeVersion selects the Node.js or Python version of the runner image; empty uses the default.
 	RuntimeVersion string `json:"runtimeVersion,omitempty" enum:"node22,node24,node26,python3.10,python3.11,python3.12,python3.13,python3.14"`
+	// ImageVariant selects the slim or the full runner image; empty uses slim.
+	ImageVariant string `json:"imageVariant,omitempty" enum:"slim,full"`
 	// Args holds the package arguments.
 	Args []string `json:"args"`
 }
@@ -269,11 +295,7 @@ func (s *ServerSpec) ApplyDefaults() {
 		s.Container.Path = DefaultMCPPath
 	}
 	if s.Runtime == nil && s.Kind != KindRemote {
-		s.Runtime = &ContainerRuntime{
-			CPUs:      DefaultCPUs,
-			MemoryMiB: DefaultMemoryMiB,
-			Network:   NetworkFull,
-		}
+		s.Runtime = DefaultRuntime()
 	}
 }
 
@@ -363,8 +385,8 @@ func validateContainerSource(kind string, c *ContainerSource) error {
 	return nil
 }
 
-// validatePackageSource checks the ecosystem, the package name, and the
-// runtime version.
+// validatePackageSource checks the ecosystem, the package name, the runtime
+// version, and the image variant.
 func validatePackageSource(p *PackageSource) error {
 	if p.Ecosystem != EcosystemNPM && p.Ecosystem != EcosystemPyPI {
 		return field("package.ecosystem", ErrSpecPackage)
@@ -374,6 +396,9 @@ func validatePackageSource(p *PackageSource) error {
 	}
 	if p.RuntimeVersion != "" && !SupportsRuntimeVersion(p.Ecosystem, p.RuntimeVersion) {
 		return field("package.runtimeVersion", ErrSpecRuntimeVersion)
+	}
+	if p.ImageVariant != "" && p.ImageVariant != ImageVariantSlim && p.ImageVariant != ImageVariantFull {
+		return field("package.imageVariant", ErrSpecImageVariant)
 	}
 	return nil
 }
@@ -448,7 +473,7 @@ func (s ServerSpec) validateRuntime() error {
 	// rt holds the effective runtime with defaults for a nil block.
 	rt := s.Runtime
 	if rt == nil {
-		rt = &ContainerRuntime{CPUs: DefaultCPUs, MemoryMiB: DefaultMemoryMiB, Network: NetworkFull}
+		rt = DefaultRuntime()
 	}
 	if rt.Network != "" && rt.Network != NetworkFull && rt.Network != NetworkNone {
 		return field("runtime.network", ErrSpecNetwork)

@@ -157,7 +157,10 @@ type ConfigurationFieldsProps = FieldGroupProps & {
 export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationFieldsProps) {
   /** True while any Advanced field has an error, so the section must be visible. */
   const runtimeError = Object.keys(errors).some(
-    (key) => key.startsWith("spec.runtime") || key === "spec.package.runtimeVersion",
+    (key) =>
+      key.startsWith("spec.runtime") ||
+      key === "spec.package.runtimeVersion" ||
+      key === "spec.package.imageVariant",
   );
   /** True while the Advanced section is open; it opens for an error and stays open until closed. */
   const [advancedOpen, setAdvancedOpen] = useState(runtimeError);
@@ -463,52 +466,68 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                 </summary>
                 <div className="mt-4 grid gap-4">
                   {spec.kind === "package" ? (
-                    <form.Field name="spec.package.runtimeVersion">
-                      {(field) => {
-                        /** Runtime versions of the selected ecosystem. */
-                        const versions = runtimeVersionsOf(spec.package.ecosystem);
-                        /** Select items: the default, then each version by its number. */
-                        const items: Record<string, string> = { [DEFAULT_RUNTIME]: "Default" };
-                        for (const version of versions) {
-                          items[version] = runtimeVersionNumber(version);
-                        }
-                        /** Stored value, or the default when it belongs to the other ecosystem. */
-                        const value =
-                          versions.find((v) => v === field.state.value) ?? DEFAULT_RUNTIME;
-                        return (
-                          <ControlField
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <form.Field name="spec.package.runtimeVersion">
+                        {(field) => {
+                          /** Runtime versions of the selected ecosystem. */
+                          const versions = runtimeVersionsOf(spec.package.ecosystem);
+                          /** Select items: the default, then each version by its number. */
+                          const items: Record<string, string> = { [DEFAULT_RUNTIME]: "Default" };
+                          for (const version of versions) {
+                            items[version] = runtimeVersionNumber(version);
+                          }
+                          /** Stored value, or the default when it belongs to the other ecosystem. */
+                          const value =
+                            versions.find((v) => v === field.state.value) ?? DEFAULT_RUNTIME;
+                          return (
+                            <ControlField
+                              field={field}
+                              label={
+                                spec.package.ecosystem === "pypi"
+                                  ? "Python version"
+                                  : "Node.js version"
+                              }
+                              error={errors[field.name]}
+                            >
+                              {(control) => (
+                                <Select
+                                  items={items}
+                                  value={value}
+                                  onValueChange={(next) => {
+                                    field.handleChange(versions.find((v) => v === next) ?? "");
+                                  }}
+                                >
+                                  <SelectTrigger {...control} className="w-full max-w-40">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {Object.entries(items).map(([key, label]) => (
+                                      <SelectItem key={key} value={key}>
+                                        {label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              )}
+                            </ControlField>
+                          );
+                        }}
+                      </form.Field>
+                      <form.Field name="spec.package.imageVariant">
+                        {(field) => (
+                          <SegmentedField
                             field={field}
-                            label={
-                              spec.package.ecosystem === "pypi"
-                                ? "Python version"
-                                : "Node.js version"
-                            }
+                            label="Runner image"
+                            hint="Full has tools such as git and xz that some packages need to install. Larger download."
                             error={errors[field.name]}
-                          >
-                            {(control) => (
-                              <Select
-                                items={items}
-                                value={value}
-                                onValueChange={(next) => {
-                                  field.handleChange(versions.find((v) => v === next) ?? "");
-                                }}
-                              >
-                                <SelectTrigger {...control} className="w-full max-w-40">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {Object.entries(items).map(([key, label]) => (
-                                    <SelectItem key={key} value={key}>
-                                      {label}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            )}
-                          </ControlField>
-                        );
-                      }}
-                    </form.Field>
+                            options={[
+                              { value: "slim", label: "Slim" },
+                              { value: "full", label: "Full" },
+                            ]}
+                          />
+                        )}
+                      </form.Field>
+                    </div>
                   ) : null}
                   <div className="grid gap-4 sm:grid-cols-2">
                     <form.Field name="spec.runtime.cpus">

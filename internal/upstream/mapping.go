@@ -14,9 +14,10 @@ import (
 	"signalbox/internal/docker"
 )
 
-// runnerImages maps each package runtime version to its ecosystem and runner
-// image (TDS 5.3.1). npm packages run with npx, PyPI packages with uvx. The
-// keys must equal the enum of PackageSource.RuntimeVersion.
+// runnerImages maps each package runtime version to its ecosystem and slim
+// runner image (TDS 5.3.1). npm packages run with npx, PyPI packages with
+// uvx. The keys must equal the enum of PackageSource.RuntimeVersion. The
+// full variant of each image is its tag without the "-slim" suffix.
 var runnerImages = map[string]struct{ ecosystem, image string }{
 	"node22":     {EcosystemNPM, "node:22-slim"},
 	"node24":     {EcosystemNPM, "node:24-slim"},
@@ -41,15 +42,29 @@ func SupportsRuntimeVersion(ecosystem, version string) bool {
 }
 
 // runnerImage returns the runner image of a package: the image of its runtime
-// version, or of the ecosystem default when the version is empty.
+// version, or of the ecosystem default when the version is empty, in the
+// selected image variant.
 func runnerImage(p PackageSource) string {
 	// version holds the runtime version that selects the image.
 	version := p.RuntimeVersion
 	if version == "" {
 		version = defaultRuntimeVersion[p.Ecosystem]
 	}
-	return runnerImages[version].image
+	// image holds the slim image of the runtime version.
+	image := runnerImages[version].image
+	if p.ImageVariant == ImageVariantFull {
+		return strings.TrimSuffix(image, "-slim")
+	}
+	return image
 }
+
+// npmRunScript installs an npm package, then runs it. npm hides the output of
+// a failed install script at every log level unless scripts run in the
+// foreground, and foreground scripts write to stdout, which carries the MCP
+// stream. So the first step installs the package into the npx cache with
+// foreground scripts and sends its stdout to stderr, and the second step runs
+// the cached package. $0 is the package reference and "$@" its arguments.
+const npmRunScript = `npm exec --yes --foreground-scripts --package="$0" -- true 1>&2 && exec npx --yes "$0" "$@"`
 
 // SecretResolver decrypts one secret value by ID for container environment
 // and remote headers. It is store.RevealSecret in production.
@@ -95,7 +110,7 @@ func mapToContainer(slug, revision string, spec ServerSpec, resolvedEnv []string
 	// rt holds the effective runtime with defaults for a nil block.
 	rt := spec.Runtime
 	if rt == nil {
-		rt = &ContainerRuntime{CPUs: DefaultCPUs, MemoryMiB: DefaultMemoryMiB, Network: NetworkFull}
+		rt = DefaultRuntime()
 	}
 	// cs holds the container spec under construction.
 	cs := docker.ContainerSpec{
@@ -137,10 +152,9 @@ func mapToContainer(slug, revision string, spec ServerSpec, resolvedEnv []string
 			if spec.Package.Version != "" {
 				ref += "@" + spec.Package.Version
 			}
-			cs.Cmd = append([]string{"npx", "--yes", "--silent", ref}, spec.Package.Args...)
+			cs.Cmd = append([]string{"sh", "-c", npmRunScript, ref}, spec.Package.Args...)
 			cs.Env = append(cs.Env,
 				"NPM_CONFIG_CACHE=/cache/npm",
-				"NPM_CONFIG_LOGLEVEL=silent",
 				"NPM_CONFIG_UPDATE_NOTIFIER=false",
 			)
 		} else {
@@ -150,7 +164,7 @@ func mapToContainer(slug, revision string, spec ServerSpec, resolvedEnv []string
 			if v := spec.Package.Version; v != "" && !strings.EqualFold(v, "latest") {
 				ref += "==" + v
 			}
-			cs.Cmd = append([]string{"uvx", "--quiet", ref}, spec.Package.Args...)
+			cs.Cmd = append([]string{"uvx", ref}, spec.Package.Args...)
 			cs.Env = append(cs.Env,
 				"UV_CACHE_DIR=/cache/uv",
 				"UV_TOOL_DIR=/cache/uv-tools",

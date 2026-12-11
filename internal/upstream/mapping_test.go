@@ -6,6 +6,20 @@
 // No stronger test covers this: docker unit tests cover the policy, not the
 // ServerSpec mapping.
 //
+// Contract (npm install output): the npm runner installs the package with
+// foreground scripts and stdout sent to stderr, then runs it, so an install
+// script failure reaches the stderr tail and stdout carries only MCP.
+// Defect: npx --silent hid a failed postinstall, and the user saw only EOF
+// with "no stderr".
+// No stronger test covers this: docker integration tests use echo-mcp
+// images, not the npm runner.
+//
+// Contract (image variants): the full variant drops "-slim" from the runner
+// image tag; slim or empty keeps it.
+// Defect: a full selection that still starts the slim image keeps failing
+// packages that need xz or git.
+// No stronger test covers this: the same table-driven mapping test.
+//
 // Contract (runner images): the runner image table has exactly the runtime
 // versions of the PackageSource.RuntimeVersion enum, each default is a version
 // of its own ecosystem, and a runtime version selects its image.
@@ -50,6 +64,10 @@ func staticResolver(ctx context.Context, id string) (string, error) {
 		return "", errors.New("no such secret")
 	}
 }
+
+// npmScript is the expected npm runner script, written out independently of
+// the production constant.
+const npmScript = `npm exec --yes --foreground-scripts --package="$0" -- true 1>&2 && exec npx --yes "$0" "$@"`
 
 func TestMapToContainerKinds(t *testing.T) {
 	// env holds resolved environment entries for the container kinds.
@@ -106,10 +124,36 @@ func TestMapToContainerKinds(t *testing.T) {
 				Package: &PackageSource{Ecosystem: EcosystemNPM, Name: "pkg", Version: "2.0.0", Args: []string{"--x"}},
 				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
 			wantImage: "node:26-slim",
-			wantCmd:   []string{"npx", "--yes", "--silent", "pkg@2.0.0", "--x"},
+			wantCmd:   []string{"sh", "-c", npmScript, "pkg@2.0.0", "--x"},
 			wantCache: "sb-cache-slug",
 			wantEnv: []string{"PLAIN=yes", "HOME=/tmp",
-				"NPM_CONFIG_CACHE=/cache/npm", "NPM_CONFIG_LOGLEVEL=silent", "NPM_CONFIG_UPDATE_NOTIFIER=false"},
+				"NPM_CONFIG_CACHE=/cache/npm", "NPM_CONFIG_UPDATE_NOTIFIER=false"},
+		},
+		{
+			name: "npm full image",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemNPM, Name: "pkg", RuntimeVersion: "node24", ImageVariant: ImageVariantFull},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "node:24",
+			wantCmd:   []string{"sh", "-c", npmScript, "pkg"},
+			wantCache: "sb-cache-slug",
+		},
+		{
+			name: "npm explicit slim image",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemNPM, Name: "pkg", ImageVariant: ImageVariantSlim},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "node:26-slim",
+			wantCache: "sb-cache-slug",
+		},
+		{
+			name: "pypi full image",
+			spec: ServerSpec{Kind: KindPackage,
+				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg", ImageVariant: ImageVariantFull},
+				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
+			wantImage: "ghcr.io/astral-sh/uv:python3.13-bookworm",
+			wantCmd:   []string{"uvx", "pkg"},
+			wantCache: "sb-cache-slug",
 		},
 		{
 			name: "npm runtime version",
@@ -117,7 +161,7 @@ func TestMapToContainerKinds(t *testing.T) {
 				Package: &PackageSource{Ecosystem: EcosystemNPM, Name: "pkg", RuntimeVersion: "node22"},
 				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
 			wantImage: "node:22-slim",
-			wantCmd:   []string{"npx", "--yes", "--silent", "pkg"},
+			wantCmd:   []string{"sh", "-c", npmScript, "pkg"},
 			wantCache: "sb-cache-slug",
 		},
 		{
@@ -126,7 +170,7 @@ func TestMapToContainerKinds(t *testing.T) {
 				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg", RuntimeVersion: "python3.10"},
 				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
 			wantImage: "ghcr.io/astral-sh/uv:python3.10-bookworm-slim",
-			wantCmd:   []string{"uvx", "--quiet", "pkg"},
+			wantCmd:   []string{"uvx", "pkg"},
 			wantCache: "sb-cache-slug",
 		},
 		{
@@ -135,7 +179,7 @@ func TestMapToContainerKinds(t *testing.T) {
 				Package: &PackageSource{Ecosystem: EcosystemNPM, Name: "pkg"},
 				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
 			wantImage: "node:26-slim",
-			wantCmd:   []string{"npx", "--yes", "--silent", "pkg"},
+			wantCmd:   []string{"sh", "-c", npmScript, "pkg"},
 			wantCache: "sb-cache-slug",
 		},
 		{
@@ -144,7 +188,7 @@ func TestMapToContainerKinds(t *testing.T) {
 				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg", Version: "Latest"},
 				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
 			wantImage: "ghcr.io/astral-sh/uv:python3.13-bookworm-slim",
-			wantCmd:   []string{"uvx", "--quiet", "pkg"},
+			wantCmd:   []string{"uvx", "pkg"},
 			wantCache: "sb-cache-slug",
 		},
 		{
@@ -153,7 +197,7 @@ func TestMapToContainerKinds(t *testing.T) {
 				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg"},
 				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
 			wantImage: "ghcr.io/astral-sh/uv:python3.13-bookworm-slim",
-			wantCmd:   []string{"uvx", "--quiet", "pkg"},
+			wantCmd:   []string{"uvx", "pkg"},
 			wantCache: "sb-cache-slug",
 		},
 		{
@@ -162,7 +206,7 @@ func TestMapToContainerKinds(t *testing.T) {
 				Package: &PackageSource{Ecosystem: EcosystemPyPI, Name: "pkg", Version: "3.1.4"},
 				Runtime: &ContainerRuntime{CPUs: 1, MemoryMiB: 1024, Network: NetworkFull}},
 			wantImage: "ghcr.io/astral-sh/uv:python3.13-bookworm-slim",
-			wantCmd:   []string{"uvx", "--quiet", "pkg==3.1.4"},
+			wantCmd:   []string{"uvx", "pkg==3.1.4"},
 			wantCache: "sb-cache-slug",
 			wantEnv: []string{"PLAIN=yes", "HOME=/tmp",
 				"UV_CACHE_DIR=/cache/uv", "UV_TOOL_DIR=/cache/uv-tools", "UV_NO_PROGRESS=1"},

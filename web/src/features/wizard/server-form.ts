@@ -112,6 +112,8 @@ export type SpecValues = {
     version: string;
     /** Node.js or Python version of the runner; blank means the default. */
     runtimeVersion: RuntimeVersion | "";
+    /** Slim or full runner image. */
+    imageVariant: "slim" | "full";
     /** Argument tokens. */
     args: string[];
   };
@@ -186,7 +188,14 @@ export function defaultFormValues(kind: ServerKind = "container-stdio"): ServerF
     spec: {
       kind,
       container: { image: "", command: [], args: [], port: "", path: "/mcp" },
-      package: { ecosystem: "npm", name: "", version: "latest", runtimeVersion: "", args: [] },
+      package: {
+        ecosystem: "npm",
+        name: "",
+        version: "latest",
+        runtimeVersion: "",
+        imageVariant: "slim",
+        args: [],
+      },
       remote: {
         url: "",
         transport: "auto",
@@ -201,7 +210,7 @@ export function defaultFormValues(kind: ServerKind = "container-stdio"): ServerF
         mounts: [],
         readOnlyRootFs: false,
         user: "",
-        keepDefaultCapabilities: false,
+        keepDefaultCapabilities: true,
       },
     },
   };
@@ -283,6 +292,7 @@ export function buildSpec(values: SpecValues): ServerSpec {
       name: p.name.trim(),
       version: p.version.trim() === "" ? "latest" : p.version.trim(),
       ...(runtimeVersion ? { runtimeVersion } : {}),
+      ...(p.imageVariant === "full" ? { imageVariant: "full" } : {}),
       args: tokens(p.args),
     };
   }
@@ -398,6 +408,7 @@ export function formFromServer(
     values.spec.package = {
       ...spec.package,
       runtimeVersion: spec.package.runtimeVersion ?? "",
+      imageVariant: spec.package.imageVariant ?? "slim",
       args: spec.package.args ?? [],
     };
   }
