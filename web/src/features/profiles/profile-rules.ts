@@ -32,21 +32,23 @@ export type TreeServer = {
  */
 export type ServerScope = "off" | "selected" | "all";
 
-/** Compares stored permissions independently of the order in which the API lists rules. */
-export function sameProfileAccess(before: Profile, current: Profile): boolean {
+/** Compares all fields that saving a draft replaces, regardless of rule order. */
+export function sameProfileValues(before: Profile, current: Profile): boolean {
   /** Sorted rule identities keep tool names distinct even when they contain punctuation. */
   const identities = (profile: Profile) =>
     (profile.rules ?? [])
       .map(({ kind, serverId, toolName }) => JSON.stringify([kind, serverId, toolName]))
       .sort();
   return (
+    before.name === current.name &&
+    before.description === current.description &&
     before.signalboxTools === current.signalboxTools &&
     JSON.stringify(identities(before)) === JSON.stringify(identities(current))
   );
 }
 
 /** Returns the rules as a tree. A server rule replaces the tool rules of the same server. */
-export function rulesToTree(rules: Rule[] | null, servers: TreeServer[]): ProfileTree {
+export function rulesToTree(rules: Rule[] | null, servers: { id: string }[]): ProfileTree {
   /** Tree under construction. */
   const tree: ProfileTree = { all: false, servers: {}, unknown: [] };
   /** IDs of the servers that the tree knows. */
@@ -78,15 +80,21 @@ export function rulesToTree(rules: Rule[] | null, servers: TreeServer[]): Profil
 }
 
 /**
- * Returns a tree without the selections of servers that are not in `servers`, for example a
- * server deleted while the editor is open. The API rejects a rule of an unknown server.
+ * Moves grants into the editor as servers appear, so an edit replaces the original grant.
+ * Drops selections of servers deleted while the editor was open.
  */
-export function pruneTree(tree: ProfileTree, servers: { id: string }[]): ProfileTree {
+export function reconcileTree(tree: ProfileTree, servers: { id: string }[]): ProfileTree {
   /** IDs of the servers that exist now. */
   const known = new Set(servers.map((server) => server.id));
+  /** Grants that arrived before their server list. */
+  const discovered = rulesToTree(tree.unknown, servers);
   return {
-    ...tree,
-    servers: Object.fromEntries(Object.entries(tree.servers).filter(([id]) => known.has(id))),
+    all: tree.all,
+    servers: {
+      ...discovered.servers,
+      ...Object.fromEntries(Object.entries(tree.servers).filter(([id]) => known.has(id))),
+    },
+    unknown: discovered.unknown,
   };
 }
 

@@ -14,7 +14,7 @@
  * names: unchecking them under a server rule keeps the other tools as tool rules, and checking
  * them never writes a server rule. Defect: a filtered "Select all" also removes or adds hidden
  * tools, or turns a hand selection into access to tools that the server adds later.
- * A save must detect intervening permission changes, including an assignment with no timestamp
+ * A save must detect changes to editable fields, including an assignment with no timestamp
  * change. The profile e2e tests cover one editor, not a second writer changing its access.
  * No stronger test exists: the Go tests cover rule evaluation, not the editor conversion.
  */
@@ -25,9 +25,9 @@ import {
   orphanTools,
   type ProfileTree,
   profilesIncluding,
-  pruneTree,
+  reconcileTree,
   rulesToTree,
-  sameProfileAccess,
+  sameProfileValues,
   serverScope,
   setServerScope,
   setToolsChecked,
@@ -90,6 +90,16 @@ describe("rulesToTree and treeToRules", () => {
     ]);
   });
 
+  it("edits a grant received before the server list without keeping hidden access", () => {
+    const initial = rulesToTree([{ kind: "server", serverId: "gh" }], []);
+    const discovered = reconcileTree(initial, servers);
+    expect(serverScope(discovered, "gh")).toBe("all");
+    const server = { id: "gh", tools: ["read", "write"] };
+    const limited = setToolsChecked(discovered, server, ["write"], false);
+    expect(treeToRules(limited)).toEqual([{ kind: "tool", serverId: "gh", toolName: "read" }]);
+    expect(treeToRules(setServerScope(discovered, server, "off"))).toEqual([]);
+  });
+
   it("drops selections of servers that are no longer in the server list", () => {
     /** Tree with selections of a listed server and of a server deleted while the editor was open. */
     const tree: ProfileTree = {
@@ -97,7 +107,7 @@ describe("rulesToTree and treeToRules", () => {
       servers: { gh: { full: true, tools: [] }, deleted: { full: false, tools: ["x"] } },
       unknown: [],
     };
-    expect(treeToRules(pruneTree(tree, servers))).toEqual([{ kind: "server", serverId: "gh" }]);
+    expect(treeToRules(reconcileTree(tree, servers))).toEqual([{ kind: "server", serverId: "gh" }]);
   });
 
   it("writes only the all rule when the all-servers box is set", () => {
@@ -294,11 +304,13 @@ describe("stored profile access", () => {
     const server: Rule = { kind: "server", serverId: "pg" };
     const before = profile("A", [tool]);
     const assigned = profile("A", [tool, server]);
-    expect(sameProfileAccess(before, assigned)).toBe(false);
-    expect(sameProfileAccess(assigned, before)).toBe(false);
-    expect(sameProfileAccess(assigned, profile("A", [server, tool]))).toBe(true);
-    expect(sameProfileAccess(before, profile("A", [{ ...tool, toolName: "write" }]))).toBe(false);
-    expect(sameProfileAccess(before, { ...before, signalboxTools: "manage" })).toBe(false);
+    expect(sameProfileValues(before, { ...before, name: "B" })).toBe(false);
+    expect(sameProfileValues(before, { ...before, description: "D" })).toBe(false);
+    expect(sameProfileValues(before, assigned)).toBe(false);
+    expect(sameProfileValues(assigned, before)).toBe(false);
+    expect(sameProfileValues(assigned, profile("A", [server, tool]))).toBe(true);
+    expect(sameProfileValues(before, profile("A", [{ ...tool, toolName: "write" }]))).toBe(false);
+    expect(sameProfileValues(before, { ...before, signalboxTools: "manage" })).toBe(false);
   });
 
   it("lists profiles with an all rule, a server rule, or a matching tool rule", () => {

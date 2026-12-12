@@ -53,7 +53,7 @@ import { DEFAULT_PROFILE_ID } from "../clients/client-form";
 import { visibleClients } from "../clients/visible-clients";
 import { CautionLine } from "../settings/inset-rows";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
-import { pruneTree, rulesToTree, sameProfileAccess, treeToRules } from "./profile-rules";
+import { reconcileTree, rulesToTree, sameProfileValues, treeToRules } from "./profile-rules";
 import { ProfileTreeEditor, type TreeNode, type TreeTool } from "./profile-tree";
 import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
 
@@ -281,10 +281,7 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
     defaultValues: {
       name: profile?.name ?? "",
       description: profile?.description ?? "",
-      tree: rulesToTree(
-        profile?.rules ?? [],
-        nodes.map((node) => ({ id: node.id, tools: node.tools.map((tool) => tool.name) })),
-      ),
+      tree: rulesToTree(profile?.rules ?? [], nodes),
       signalboxTools: profile?.signalboxTools ?? ("off" as ProfileSignalboxTools),
     },
     onSubmit: async ({ value }) => {
@@ -293,16 +290,16 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
       const data = {
         name: value.name,
         description: value.description,
-        rules: treeToRules(pruneTree(value.tree, nodes)),
+        rules: treeToRules(reconcileTree(value.tree, nodes)),
         signalboxTools: value.signalboxTools,
       };
       try {
         if (profile) {
           /** Server creation can add a rule without updating the profile timestamp. */
           const current = await getProfile(profile.id);
-          if (!sameProfileAccess(profile, current)) {
+          if (!sameProfileValues(profile, current)) {
             setRuleErrors([
-              "Profile access changed. Copy your edits, then reload to review the current rules.",
+              "This profile changed. Copy your edits, then reload to review the latest version.",
             ]);
             return;
           }
@@ -348,7 +345,7 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
   /** Preview of the edits for the summary card and, below 1024px, the save bar. */
   const summary = useSummary(
     profile?.id ?? DEFAULT_PROFILE_ID,
-    treeToRules(pruneTree(tree, nodes)),
+    treeToRules(reconcileTree(tree, nodes)),
     signalboxTools,
   );
   return (
@@ -394,7 +391,7 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
           <form.Field name="tree">
             {(field) => (
               <ProfileTreeEditor
-                tree={field.state.value}
+                tree={reconcileTree(field.state.value, nodes)}
                 nodes={nodes.filter((_, index) => discovery.ready[index])}
                 onChange={(next) => {
                   setRuleErrors([]);

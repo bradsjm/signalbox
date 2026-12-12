@@ -118,11 +118,16 @@ export function LiveProvider() {
       () => invalidatePrefix(queryClient, "/activity"),
       INVALIDATE_MS,
     );
-    /** Invalidation of the Activity feeds after a delta lost calls, throttled. */
-    const feeds = throttleTrailing(
-      () => invalidatePrefix(queryClient, "feed-"),
+    /** Restore stored calls after a gap in the live buffer. */
+    const callFeed = throttleTrailing(
+      () => invalidatePrefix(queryClient, "feed-calls"),
       INVALIDATE_MS,
       RECORDER_DELAY_MS,
+    );
+    /** Events are already stored when the stream announces them. */
+    const eventFeed = throttleTrailing(
+      () => invalidatePrefix(queryClient, "feed-events"),
+      INVALIDATE_MS,
     );
     /** Connection that this effect owns. */
     const connection = startLiveConnection({
@@ -136,14 +141,12 @@ export function LiveProvider() {
           invalidatePrefix(queryClient, PROFILE_PREVIEW_KEY);
           invalidatePrefix(queryClient, "/activity");
         }
-        // Snapshots omit calls. Replace pending reads with one after the recorder flush.
-        feeds.cancel();
-        feeds.call();
+        // Keep scheduled reads even if the connection drops again before the batch flushes.
+        callFeed.call();
+        eventFeed.call();
         /** On first load, only recent traffic could still be waiting in the recorder. */
         const cutoff = Date.parse(snapshot.at) - RECORDER_DELAY_MS;
         if (!first || snapshot.clients?.some((client) => Date.parse(client.lastSeen) >= cutoff)) {
-          calls.cancel();
-          longCalls.cancel();
           calls.call();
           longCalls.call();
         }
@@ -161,12 +164,11 @@ export function LiveProvider() {
           invalidateServers(queryClient, new Set(delta.servers.map((server) => server.id)));
           invalidatePrefix(queryClient, PROFILE_PREVIEW_KEY);
         }
-        if (
-          delta.callsTruncated ||
-          (delta.calls?.length ?? 0) > MAX_RECENT ||
-          (delta.activity?.length ?? 0) > MAX_RECENT
-        ) {
-          feeds.call();
+        if (delta.callsTruncated || (delta.calls?.length ?? 0) > MAX_RECENT) {
+          callFeed.call();
+        }
+        if ((delta.activity?.length ?? 0) > MAX_RECENT) {
+          eventFeed.call();
         }
         if (delta.calls && delta.calls.length > 0) {
           calls.call();
@@ -184,7 +186,8 @@ export function LiveProvider() {
       calls.cancel();
       longCalls.cancel();
       activity.cancel();
-      feeds.cancel();
+      callFeed.cancel();
+      eventFeed.cancel();
       current = undefined;
       setLive(emptyLive());
       setLiveStatus("connecting");

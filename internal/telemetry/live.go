@@ -726,12 +726,12 @@ func (cs *clientState) view(now time.Time, sessions int) ClientLive {
 
 // Snapshot returns the full live state at the current time.
 func (l *live) Snapshot() LiveSnapshot {
-	// now is the snapshot time.
-	now := l.now()
 	// sessions holds the open session counts, read before the lock.
 	sessions := l.sessionCounts()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// now includes calls that finished while counting sessions.
+	now := l.now()
 	// snap holds the result; empty slices marshal as [].
 	snap := LiveSnapshot{
 		Seq: l.seq, At: now,
@@ -848,12 +848,12 @@ func toolEdgesLocked(now time.Time, m map[toolKey]*edgeState, changedOnly bool) 
 // channel closed, so its consumer reconnects and starts from a fresh Snapshot
 // instead of holding stale state.
 func (l *live) emitDelta() {
-	// now is the delta time.
-	now := l.now()
 	// sessions holds the open session counts, read before the lock.
 	sessions := l.sessionCounts()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// now includes calls that finished while counting sessions.
+	now := l.now()
 	// d holds the delta under construction.
 	d := LiveDelta{
 		At: now, Calls: l.pending, CallsTruncated: l.truncated,

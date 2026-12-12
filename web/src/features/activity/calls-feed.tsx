@@ -1,4 +1,3 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 import { type CallRecord, type Client, listCalls, type Server } from "@/api/gen/signalbox";
 import { FeedTable } from "@/components/feed-table";
@@ -77,21 +76,8 @@ export function CallsFeed({
     }),
     [filters.clientId, filters.serverId, filters.outcome, filters.tool, from],
   );
-  /** Pages of calls from the API. */
-  const query = useInfiniteQuery({
-    queryKey: ["feed-calls", params],
-    queryFn: ({ pageParam, signal }) =>
-      listCalls({ ...params, cursor: pageParam || undefined }, { signal }),
-    initialPageParam: "",
-    getNextPageParam: (last) => last.nextCursor || undefined,
-  });
   /** Calls that the stream delivered, newest first. */
   const liveCalls = useLive((state) => state.recentCalls);
-  /** Calls of all loaded pages. */
-  const loaded = useMemo(
-    () => query.data?.pages.flatMap((page) => page.items ?? []) ?? [],
-    [query.data],
-  );
   /** True for a live call that passes the filters and the time range. */
   const matches = useCallback(
     (call: CallRecord) =>
@@ -107,7 +93,8 @@ export function CallsFeed({
   );
   /** Merged list and the stream state. */
   const feed = useLiveFeed({
-    loaded,
+    queryKey: ["feed-calls", params],
+    fetchPage: (cursor, signal) => listCalls({ ...params, cursor }, { signal }),
     live: liveCalls,
     matches,
     getId: callId,
@@ -124,6 +111,8 @@ export function CallsFeed({
   const clientNames = useMemo(() => namesById(clients), [clients]);
   /** Display name of each server by ID, with the built-in Signalbox tools. */
   const serverNames = useMemo(() => serverNamesOf(servers), [servers]);
+  /** REST status and controls shared by the feed and Load more. */
+  const { query } = feed;
   if (!query.data) {
     return query.isError ? <LoadError queries={[query]} /> : <Skeleton className="h-64" />;
   }

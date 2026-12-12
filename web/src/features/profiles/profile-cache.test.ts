@@ -1,9 +1,9 @@
 /**
  * After server creation or deletion, a reopened editor must wait for current profile rules.
  * Merely marking cached data stale lets a fast description edit drop a grant or submit a deleted
- * server ID. The profile editor e2e tests do not reopen a warm profile across server mutations.
+ * server ID. Clearing an open editor drops its draft. The profile e2e tests cover neither race.
  */
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, it } from "vitest";
 import { getGetProfileQueryKey, getListProfilesQueryKey } from "@/api/gen/signalbox";
 import { resetServerProfiles } from "./profile-cache";
@@ -29,4 +29,24 @@ it("withholds stale profile lists and details before an immediate edit", async (
   await resetServerProfiles(client);
   expect(client.getQueryData(list)).toBeUndefined();
   expect(client.getQueryData(assigned)).toBeUndefined();
+});
+
+it("keeps an open profile mounted until its new rules arrive", async () => {
+  const client = new QueryClient();
+  const queryKey = getGetProfileQueryKey("open");
+  client.setQueryData(queryKey, "before");
+  const observer = new QueryObserver(client, {
+    queryKey,
+    staleTime: Infinity,
+    queryFn: async () => "after",
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const refresh = resetServerProfiles(client);
+    expect(client.getQueryData(queryKey)).toBe("before");
+    await refresh;
+    expect(client.getQueryData(queryKey)).toBe("after");
+  } finally {
+    unsubscribe();
+  }
 });

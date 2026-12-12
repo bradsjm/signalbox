@@ -18,7 +18,8 @@
 // Contract: Sweep retries abandoned containers of this install without
 // disturbing active or starting servers or young wizard tests. A failed
 // Stop can leave a running container tracked after its supervisor forgets
-// it. The startup and StopAll tests do not exercise that recovery path.
+// it. A stalled stop must not keep an expired wizard test alive. The
+// startup and StopAll tests do not exercise that recovery path.
 package docker
 
 import (
@@ -371,6 +372,7 @@ func TestSweepRecoversAbandonedContainers(t *testing.T) {
 				{"Id":"live","Names":["/alias","/live"],"State":"running","Labels":{"dev.signalbox.install":"sweep"}},
 				{"Id":"other","State":"running","Labels":{"dev.signalbox.install":"elsewhere"}},
 				{"Id":"new-test","State":"running","Created":%d,"Labels":{"dev.signalbox.install":"sweep","dev.signalbox.role":"test"}},
+				{"Id":"starting-test","Names":["/starting"],"State":"running","Created":1,"Labels":{"dev.signalbox.install":"sweep","dev.signalbox.role":"test"}},
 				{"Id":"old-test","State":"running","Created":1,"Labels":{"dev.signalbox.install":"sweep","dev.signalbox.role":"test"}}
 			]`, time.Now().Unix())
 		case strings.HasSuffix(req.URL.Path, "/networks"):
@@ -404,6 +406,7 @@ func TestSweepRecoversAbandonedContainers(t *testing.T) {
 	}
 	// The active handle must survive the sweep and be the only stop at shutdown.
 	trackHTTP("tracked")
+	trackHTTP("old-test")
 	defer r.beginStart("starting")()
 	got, err := r.Sweep(t.Context(), func(name string) bool { return name == "live" }, nil)
 	if err != nil {

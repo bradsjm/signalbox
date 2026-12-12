@@ -51,7 +51,7 @@ func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 	var errs []error
 	// item holds one listed container for the orphan removal.
 	for _, item := range found.Items {
-		if r.owned(item.ID, item.Names) {
+		if r.owned(item.ID, item.Names, false) {
 			continue
 		}
 		// removeErr reports the per-container force-remove failure.
@@ -118,14 +118,14 @@ func (r *Runtime) removeOrphan(ctx context.Context, cli *client.Client, id strin
 	return err == nil, nil
 }
 
-// owned protects tracked containers until a stop fails. A start creates the
-// container before it tracks it, so the name mark covers that gap.
-func (r *Runtime) owned(id string, names []string) bool {
+// owned protects tracked containers until a stop fails or a wizard test expires.
+// The name mark covers starts that have not yet registered their container ID.
+func (r *Runtime) owned(id string, names []string, expiredTest bool) bool {
 	// mu guards the tracked and starting map reads.
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// tracked holds the stop outcome for a container this runtime started.
-	if tracked := r.tracked[id]; tracked != nil && !tracked.stopFailed {
+	if tracked := r.tracked[id]; tracked != nil && !tracked.stopFailed && !expiredTest {
 		return true
 	}
 	// n holds one raw daemon container name for the in-flight check.
@@ -183,7 +183,17 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool, keepSe
 	var errs []error
 	// item holds one listed container for the sweep decision.
 	for _, item := range found.Items {
-		if item.Labels[LabelInstall] != r.installID || r.owned(item.ID, item.Names) {
+		if item.Labels[LabelInstall] != r.installID {
+			continue
+		}
+		// test containers have a fixed lifetime even if their Stop is stuck.
+		test := item.Labels[LabelRole] == LabelValueTest
+		// expiredTest permits removal of a tracked test, but not of a start in flight.
+		expiredTest := test && time.Since(time.Unix(item.Created, 0)) > testContainerMaxAge
+		if test && !expiredTest && item.State != "exited" && item.State != "dead" {
+			continue
+		}
+		if r.owned(item.ID, item.Names, expiredTest) {
 			continue
 		}
 		// wanted stays true when the caller still owns any container name.
@@ -196,10 +206,6 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool, keepSe
 			}
 		}
 		if wanted {
-			continue
-		}
-		if item.Labels[LabelRole] == LabelValueTest && item.State != "exited" && item.State != "dead" &&
-			time.Since(time.Unix(item.Created, 0)) <= testContainerMaxAge {
 			continue
 		}
 		// removed reports a successful removal; removeErr reports a daemon failure.

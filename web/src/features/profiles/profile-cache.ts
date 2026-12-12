@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 import { getGetProfileQueryKey, getListProfilesQueryKey } from "@/api/gen/signalbox";
 
 /**
@@ -8,11 +8,13 @@ import { getGetProfileQueryKey, getListProfilesQueryKey } from "@/api/gen/signal
 export function resetServerProfiles(client: QueryClient, profileIds?: string[]) {
   /** Orval puts the whole path in the first key element, so a list key misses detail queries. */
   const prefix = getGetProfileQueryKey("")[0];
-  return client.resetQueries({
-    predicate: ({ queryKey: [path] }) =>
-      path === getListProfilesQueryKey()[0] ||
-      (typeof path === "string" &&
-        path.startsWith(prefix) &&
-        (!profileIds || profileIds.includes(path.slice(prefix.length)))),
-  });
+  /** Affected list and detail queries. */
+  const predicate = ({ queryKey: [path] }: Query) =>
+    path === getListProfilesQueryKey()[0] ||
+    (typeof path === "string" &&
+      path.startsWith(prefix) &&
+      (!profileIds || profileIds.includes(path.slice(prefix.length))));
+  // A mounted editor must keep its draft and navigation guard throughout the refetch.
+  client.removeQueries({ type: "inactive", predicate });
+  return client.invalidateQueries({ predicate });
 }

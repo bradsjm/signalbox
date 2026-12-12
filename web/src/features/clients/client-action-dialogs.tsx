@@ -65,7 +65,7 @@ export function useIssueToken(): IssueToken {
       const finalFocus = returnFocusOf(document.activeElement);
       try {
         /** Keep the one-time token out of both client queries. */
-        const { token, ...updated } = await mutateAsync({ id: client.id });
+        const { token, tokenPrefix } = await mutateAsync({ id: client.id });
         /** Detail and list reads started before issuance can still report an empty prefix. */
         const detailKey = getGetClientQueryKey(client.id);
         /** List cache shared by the grid and client selectors. */
@@ -74,12 +74,13 @@ export function useIssueToken(): IssueToken {
           queryClient.cancelQueries({ queryKey: detailKey }),
           queryClient.cancelQueries({ queryKey: listKey }),
         ]);
-        queryClient.setQueryData<Client>(detailKey, updated);
-        queryClient.setQueryData<Client[] | null>(listKey, (rows) =>
-          rows?.map((row) => (row.id === client.id ? updated : row)),
-        );
+        /** Preserve edits saved while the token response was in flight. */
+        const withPrefix = (row: Client) => (row.id === client.id ? { ...row, tokenPrefix } : row);
+        queryClient.setQueryData<Client>(detailKey, (row) => row && withPrefix(row));
+        queryClient.setQueryData<Client[] | null>(listKey, (rows) => rows?.map(withPrefix));
         reset();
         setIssued({ clientId: client.id, token, finalFocus });
+        void queryClient.invalidateQueries({ queryKey: detailKey });
         void queryClient.invalidateQueries({ queryKey: listKey });
       } catch (error) {
         if (verb === undefined) {

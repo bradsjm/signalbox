@@ -5,6 +5,7 @@
 // with increasing Seq that never block the producer. A deleted server or
 // client leaves the snapshot together with its edges. A capability change
 // must reach subscribers even when the server stays Ready, or tools go stale.
+// Counting sessions must not hide a call finished in the next minute.
 //
 // Defects that fail these tests: a stale ring slot that is reused without
 // being cleared or a window off by one slot, cancelled or input_required
@@ -102,6 +103,38 @@ func TestLive_WindowsRollOverAtSlotBoundaries(t *testing.T) {
 	record(3600*sec, "ok")
 	want("t+3600 after minute slot reuse", view(3600*sec), 1, 0, 2, 0)
 	want("t+3660 minute 1 leaves 60 min window", view(3660*sec), 0, 0, 1, 0)
+}
+
+func TestLive_CallDuringSessionCount(t *testing.T) {
+	for _, view := range []string{"snapshot", "delta"} {
+		t.Run(view, func(t *testing.T) {
+			clock := &fakeClock{}
+			clock.Set(t0.Add(-time.Millisecond))
+			l := newLive(clock.Now)
+			l.sessions = func() map[string]int {
+				clock.Set(t0)
+				l.recordCall(okCall("c", "s", "echo", time.Millisecond))
+				return nil
+			}
+			var edges []EdgeLive
+			if view == "snapshot" {
+				edges = l.Snapshot().Edges
+			} else {
+				deltas, cancel := l.Subscribe()
+				defer cancel()
+				l.emitDelta()
+				select {
+				case delta := <-deltas:
+					edges = delta.Edges
+				default:
+					t.Fatal("missing call delta")
+				}
+			}
+			if len(edges) != 1 || edges[0].Calls60s != 1 || edges[0].Calls60m != 1 {
+				t.Fatalf("call missing from windows: %+v", edges)
+			}
+		})
+	}
 }
 
 func TestLive_ErrorOutcomeRule(t *testing.T) {

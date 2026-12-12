@@ -1,4 +1,3 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 import { type ActivityEvent, type ActivityItem, listActivity } from "@/api/gen/signalbox";
 import { ActivityTable } from "@/components/activity-list";
@@ -48,21 +47,8 @@ export function EventsFeed({ type, range }: EventsFeedProps) {
   const from = useRangeStart(range);
   /** Query parameters without the cursor. */
   const params = useMemo(() => ({ actor, from, limit: 50 }), [actor, from]);
-  /** Pages of events from the API; the key does not start with `/activity`, so a stream refresh does not move the rows. */
-  const query = useInfiniteQuery({
-    queryKey: ["feed-events", params],
-    queryFn: ({ pageParam, signal }) =>
-      listActivity({ ...params, cursor: pageParam || undefined }, { signal }),
-    initialPageParam: "",
-    getNextPageParam: (last) => last.nextCursor || undefined,
-  });
   /** Events that the stream delivered, newest first. */
   const liveEvents = useLive((state) => state.activity);
-  /** Events of all loaded pages. */
-  const loaded = useMemo(
-    () => query.data?.pages.flatMap((page) => page.items ?? []) ?? [],
-    [query.data],
-  );
   /** True for a live event that passes the type filter and the time range. */
   const matches = useCallback(
     (event: ActivityItem) =>
@@ -72,12 +58,15 @@ export function EventsFeed({ type, range }: EventsFeedProps) {
   );
   /** Merged list and the stream state. */
   const feed = useLiveFeed({
-    loaded,
+    queryKey: ["feed-events", params],
+    fetchPage: (cursor, signal) => listActivity({ ...params, cursor }, { signal }),
     live: liveEvents,
     matches,
     getId: eventId,
     getTime: eventTime,
   });
+  /** REST status and controls shared by the feed and Load more. */
+  const { query } = feed;
   if (!query.data) {
     return query.isError ? <LoadError queries={[query]} /> : <Skeleton className="h-64" />;
   }

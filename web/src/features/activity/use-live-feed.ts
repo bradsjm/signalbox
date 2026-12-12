@@ -1,9 +1,25 @@
-import { type RefObject, useMemo, useRef, useState } from "react";
+import {
+  type QueryKey,
+  type UseInfiniteQueryResult,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+
+/** One page of stored calls or events. */
+type FeedPage<T> = {
+  /** Items in descending time order. */
+  items: T[] | null;
+  /** Cursor for older items, absent at the end. */
+  nextCursor?: string;
+};
 
 /** Options of `useLiveFeed`. */
 type LiveFeedOptions<T> = {
-  /** Items from the REST API, newest first. */
-  loaded: T[];
+  /** Key of the REST feed, including its filters. */
+  queryKey: QueryKey;
+  /** Loads the first page or the page following a cursor. */
+  fetchPage: (cursor: string | undefined, signal: AbortSignal) => Promise<FeedPage<T>>;
   /** Items from the live stream, newest first; they may include items that `matches` rejects. */
   live: T[];
   /** True for a live item that belongs in the feed (filters and time range). */
@@ -16,6 +32,8 @@ type LiveFeedOptions<T> = {
 
 /** Result of `useLiveFeed`. */
 type LiveFeed<T> = {
+  /** Page status and controls for retry and Load more. */
+  query: UseInfiniteQueryResult;
   /** Items to show, newest first, without repeated IDs. */
   rows: T[];
   /** IDs of the shown items that arrived live after the feed mounted; they get the highlight. */
@@ -126,7 +144,8 @@ export function absorb<T>(
  * releases them. Mount the feed with a `key` of its filters, so a filter change starts a new feed.
  */
 export function useLiveFeed<T>({
-  loaded,
+  queryKey,
+  fetchPage,
   live,
   matches,
   getId,
@@ -136,6 +155,37 @@ export function useLiveFeed<T>({
   const [stream, setStream] = useState(true);
   /** True while the table is scrolled to the top. */
   const [atTop, setAtTop] = useState(true);
+  /** Pausing must also defer REST recovery after a reconnect or a full live buffer. */
+  const frozen = !stream || !atTop;
+  /** Query client for cancelling a background refresh that started before the pause. */
+  const client = useQueryClient();
+  /** Disabled queries keep invalidations until resume and still allow explicit Load more. */
+  const query = useInfiniteQuery({
+    queryKey,
+    queryFn: ({ pageParam, signal }) => fetchPage(pageParam || undefined, signal),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.nextCursor || undefined,
+    enabled: !frozen,
+  });
+  /** Number of pages in the cache. Loading older pages also clears pending invalidations. */
+  const pages = query.data?.pages.length ?? 0;
+  /** Previous page count distinguishes Load more from an ordinary pause. */
+  const previousPages = useRef(pages);
+  useEffect(() => {
+    if (frozen && query.isRefetching) {
+      void client.cancelQueries({ queryKey });
+    }
+    if (frozen && pages > previousPages.current) {
+      // Restore the refresh on resume. Load more did not read the newest page.
+      void client.invalidateQueries({ queryKey });
+    }
+    previousPages.current = pages;
+  }, [client, frozen, pages, query.isRefetching, queryKey]);
+  /** Items of all loaded pages. */
+  const loaded = useMemo(
+    () => query.data?.pages.flatMap((page) => page.items ?? []) ?? [],
+    [query.data],
+  );
   /** Scroll region of the table. */
   const scroller = useRef<HTMLElement | null>(null);
   /** IDs of the live items that existed when the feed mounted. */
@@ -144,7 +194,7 @@ export function useLiveFeed<T>({
   const [state, setState] = useState(() => initialFeed(live, matches, getId));
 
   /** The state after the newest live items, and the count of those that wait. */
-  const next = absorb(state, live, !stream || !atTop, loaded, matches, getId);
+  const next = absorb(state, live, frozen, loaded, matches, getId);
   if (next.state !== state) {
     // Derived state: React renders again at once with the new state, before it paints.
     setState(next.state);
@@ -166,6 +216,7 @@ export function useLiveFeed<T>({
   );
 
   return {
+    query,
     rows,
     freshIds,
     pending: next.pending,
