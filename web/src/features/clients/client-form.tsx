@@ -1,6 +1,7 @@
 import { useForm, useStore } from "@tanstack/react-form";
 import { Link } from "@tanstack/react-router";
-import { Fragment } from "react";
+import { Fragment, useLayoutEffect, useState } from "react";
+import { toast } from "sonner";
 import { type ClientBody, useListProfiles } from "@/api/gen/signalbox";
 import { CreateClientBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
@@ -38,10 +39,21 @@ type ClientFormProps = {
 export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientFormProps) {
   /** Profiles for the Profile select. */
   const profiles = useListProfiles();
+  /** Saved fields on which the current draft is based. Token changes do not affect them. */
+  const [baseline, setBaseline] = useState(initial);
+  /** A refresh can change a client's profile while an edit is in progress. */
+  const changed =
+    initial.name !== baseline.name ||
+    initial.description !== baseline.description ||
+    initial.profileId !== baseline.profileId;
   /** Form state with the three fields. */
   const form = useForm({
-    defaultValues: initial,
+    defaultValues: baseline,
     onSubmit: async ({ value }) => {
+      if (changed) {
+        toast.error("Client details changed. Copy your edits, then reload the page.");
+        return;
+      }
       try {
         await onSubmit(value);
         // The saved values become the new baseline, so the form is clean and the leave guard of
@@ -54,6 +66,14 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
   });
   /** Prevent edits that the pending save would overwrite when it resets the form. */
   const saving = useStore(form.store, (state) => state.isSubmitting);
+  /** A clean form follows refreshed data even if the user has tabbed through the fields. */
+  const pristine = useStore(form.store, (state) => state.isDefaultValue);
+  useLayoutEffect(() => {
+    if (pristine && !saving && changed) {
+      setBaseline(initial);
+      form.reset(initial);
+    }
+  }, [changed, form, initial, pristine, saving]);
   /** Wrapper of each field: an inset row on a page, none in a dialog. */
   const Row = onCancel ? Fragment : InsetBlock;
   return (

@@ -12,7 +12,7 @@ import { namesById, serverNames as serverNamesOf } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
 import { CallDetailsSheet } from "./call-details-sheet";
 import { FeedBar } from "./feed-bar";
-import { type ActivityRange, useRangeStart } from "./range";
+import type { ActivityRange } from "./range";
 import { useLiveFeed } from "./use-live-feed";
 
 /** Filters of the call feed. */
@@ -27,6 +27,8 @@ export type CallFilters = {
   tool: string | undefined;
   /** Time range of the feed. */
   range: ActivityRange;
+  /** Lower bound shared with the tool filter. */
+  from: string;
 };
 
 /** Props of `CallsFeed`. */
@@ -62,8 +64,8 @@ export function CallsFeed({
   onFilterTool,
   onClearFilters,
 }: CallsFeedProps) {
-  /** Start of the time range; it changes only when the range changes. */
-  const from = useRangeStart(filters.range);
+  /** Fixed start for both paging and matching live calls. */
+  const { from } = filters;
   /** Query parameters without the cursor. */
   const params = useMemo(
     () => ({

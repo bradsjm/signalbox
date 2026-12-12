@@ -171,11 +171,7 @@ function ClientPage() {
           ))}
         </TabsList>
         <TabsContent value="overview">
-          <ClientOverviewTab
-            // A saved change remounts the form, so its saved values become the new defaults.
-            key={`${data.id}|${data.name}|${data.description}|${data.profileId}`}
-            client={data}
-          />
+          <ClientOverviewTab key={data.id} client={data} />
         </TabsContent>
         <TabsContent value="usage">
           <ClientUsageTab client={data} />

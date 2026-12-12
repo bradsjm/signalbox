@@ -74,9 +74,18 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
         }}
         submitLabel="Save"
         onSubmit={async (values) => {
-          await update.mutateAsync({ id: client.id, data: values });
+          /** Keep the saved values if the refresh fails, without overwriting a new token prefix. */
+          const { name, description, profileId } = await update.mutateAsync({
+            id: client.id,
+            data: values,
+          });
+          /** Detail key shared with the token dialog. */
+          const queryKey = getGetClientQueryKey(client.id);
+          queryClient.setQueryData<Client>(queryKey, (row) =>
+            row ? { ...row, name, description, profileId } : row,
+          );
           await Promise.all([
-            queryClient.invalidateQueries({ queryKey: getGetClientQueryKey(client.id) }),
+            queryClient.invalidateQueries({ queryKey }),
             queryClient.invalidateQueries({ queryKey: getListClientsQueryKey() }),
           ]);
           toast.success("Client saved.");

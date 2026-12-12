@@ -2,7 +2,7 @@ import { useForm, useStore } from "@tanstack/react-form";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
 import {
@@ -248,6 +248,20 @@ function SummaryCard({
   );
 }
 
+/** Editable values for a new profile or a stored version of an existing one. */
+function profileValues(profile: Profile | undefined, nodes: TreeNode[]) {
+  return {
+    /** Name shown in the profile list. */
+    name: profile?.name ?? "",
+    /** Optional description shown when assigning a client. */
+    description: profile?.description ?? "",
+    /** Permissions for known servers and any rules still waiting for discovery. */
+    tree: rulesToTree(profile?.rules ?? [], nodes),
+    /** Access to built-in tools starts disabled. */
+    signalboxTools: profile?.signalboxTools ?? ("off" as ProfileSignalboxTools),
+  };
+}
+
 /** Props of `ProfileForm`. */
 type ProfileFormProps = {
   /** Stored profile, or undefined for a new one. */
@@ -281,12 +295,7 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
   const [ruleErrors, setRuleErrors] = useState<string[]>([]);
   /** Form state with the name, description, tree, and Signalbox tools level. */
   const form = useForm({
-    defaultValues: {
-      name: profile?.name ?? "",
-      description: profile?.description ?? "",
-      tree: rulesToTree(profile?.rules ?? [], nodes),
-      signalboxTools: profile?.signalboxTools ?? ("off" as ProfileSignalboxTools),
-    },
+    defaultValues: profileValues(profile, nodes),
     onSubmit: async ({ value }) => {
       setRuleErrors([]);
       /** Body of the save request; the API sets an omitted level to off, so the body always has it. */
@@ -348,11 +357,22 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
   });
   /** Prevent edits that the pending save would overwrite when it resets the form. */
   const saving = useStore(form.store, (state) => state.isSubmitting);
-  /** TanStack Form follows refreshed defaults until the first edit, and again after a reset. */
-  const touched = useStore(form.store, (state) => state.isTouched);
-  if (!touched && !saving && profile !== initialProfile) {
-    setProfile(initialProfile);
-  }
+  /** A blur marks a field touched even when its value has not changed. */
+  const pristine = useStore(form.store, (state) => state.isDefaultValue);
+  useLayoutEffect(() => {
+    if (pristine && !saving && profile !== initialProfile) {
+      setProfile(initialProfile);
+      form.reset(profileValues(initialProfile, nodes));
+      setRuleErrors([]);
+    }
+  }, [form, initialProfile, nodes, pristine, profile, saving]);
+  /** A long tool tree can put the explanation of a rejected save outside the viewport. */
+  const ruleAlert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!saving && ruleErrors.length) {
+      ruleAlert.current?.focus();
+    }
+  }, [saving, ruleErrors]);
   /** Tree and Signalbox tools level of the form. */
   const [tree, signalboxTools] = useStore(
     form.store,
@@ -398,8 +418,14 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
           <h2 id="profile-tree-heading" className="sb-heading">
             Servers and tools
           </h2>
-          {ruleErrors.map((message) => (
-            <p key={message} role="alert" className="text-xs text-destructive">
+          {ruleErrors.map((message, index) => (
+            <p
+              key={message}
+              ref={index === 0 ? ruleAlert : undefined}
+              tabIndex={-1}
+              role="alert"
+              className="text-xs text-destructive"
+            >
               {message}
             </p>
           ))}

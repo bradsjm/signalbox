@@ -83,13 +83,15 @@ function ActivityPage() {
   const servers = useListServers();
   /** Settings; the anonymous client shows in the filter only in auth mode `none`. */
   const settings = useGetSettings();
-  /** Explicit start for the 14-day range, which has no named summary window. */
+  /** The tool filter and every page of calls use the same lower bound. */
   const from = useRangeStart(search.range);
   /** Only the calls tab needs the tool filter and its summary scan. */
   const called = useGetCallSummary(
     {
       groupBy: "name",
-      ...(search.range === "14d" ? { from } : { window: search.range }),
+      from,
+      // The API uses from instead of window. Keep the named window for the refresh interval.
+      window: search.range === "14d" ? undefined : search.range,
       serverId: search.server,
     },
     { query: { enabled: search.tab === "calls" } },
@@ -213,6 +215,7 @@ function ActivityPage() {
               outcome: search.outcome,
               tool: search.tool,
               range: search.range,
+              from,
             }}
             clients={clients.data}
             servers={servers.data}

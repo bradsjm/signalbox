@@ -43,6 +43,8 @@ describe("isLongWindowCallQuery", () => {
     [["/calls/summary", { window: "1h" }], false],
     [["/calls/summary", { window: "24h" }], true],
     [["/calls/stats", { window: "7d" }], true],
+    [["/calls/summary", { window: "1h", from: "2026-10-01T00:00:00Z" }], false],
+    [["/calls/summary", { window: "24h", from: "2026-10-01T00:00:00Z" }], true],
     [["/calls/summary", { from: "2026-10-01T00:00:00Z" }], true],
     [["/calls", { window: "7d" }], false],
     [["/calls/summary", {}], false],

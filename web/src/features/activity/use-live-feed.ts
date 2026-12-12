@@ -170,6 +170,9 @@ export function useLiveFeed<T>({
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor || undefined,
     enabled: !frozen,
+    // Only a recovery signal should reread pages on resume. A new mount missed earlier signals.
+    staleTime: Infinity,
+    refetchOnMount: "always",
   });
   /** Pagination and refreshes share a single request slot. */
   const { fetchStatus, isRefetching, refetch } = query;

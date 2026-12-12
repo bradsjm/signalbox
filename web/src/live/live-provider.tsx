@@ -34,7 +34,8 @@ export function reconnectLive(): void {
 
 /**
  * Reports whether `queryKey` belongs to a long-window call statistics or summary query. The key is
- * `["/calls/stats" | "/calls/summary", { window }]`. Activity uses `from` for its 14-day range.
+ * `["/calls/stats" | "/calls/summary", { window }]`. Only the 14-day Activity summary has `from`
+ * without a named window.
  */
 export function isLongWindowCallQuery(queryKey: readonly unknown[]): boolean {
   /** First element of the query key. */
@@ -49,7 +50,7 @@ export function isLongWindowCallQuery(queryKey: readonly unknown[]): boolean {
   }
   /** Time window that the query asks for. */
   const { window, from } = params as { window?: unknown; from?: unknown };
-  return window === "24h" || window === "7d" || (head === "/calls/summary" && !!from);
+  return window === "24h" || window === "7d" || (head === "/calls/summary" && !window && !!from);
 }
 
 /**
