@@ -9,7 +9,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   component: () => (
     <TooltipProvider>
       <Outlet />
-      <Toaster />
+      {/* Keep the sticky Save and Cancel buttons reachable when a toast appears or the bar wraps. */}
+      <Toaster offset={{ bottom: "4.5rem" }} mobileOffset={{ bottom: "7rem" }} />
     </TooltipProvider>
   ),
   /** Renders when no route matches the path. */

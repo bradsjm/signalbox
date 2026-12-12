@@ -110,6 +110,8 @@ function GeneralForm({ settings }: SettingsFormProps) {
         { rename: errorField },
       ),
   });
+  /** Prevent edits that the pending save would overwrite when it resets the form. */
+  const saving = useStore(form.store, (state) => state.isSubmitting);
   /** True when the public URL or the extra hosts keep the address that the admin uses now. */
   const keepsHost = useStore(
     form.store,
@@ -120,7 +122,7 @@ function GeneralForm({ settings }: SettingsFormProps) {
 
   return (
     <FormRoot form={form} className="grid max-w-2xl gap-4">
-      <div className="sb-inset-group">
+      <div className="sb-inset-group" inert={saving}>
         <InsetBlock>
           <form.Field
             name="publicURL"

@@ -1,4 +1,4 @@
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
 import { type ClientBody, useListProfiles } from "@/api/gen/signalbox";
@@ -52,11 +52,13 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
       }
     },
   });
+  /** Prevent edits that the pending save would overwrite when it resets the form. */
+  const saving = useStore(form.store, (state) => state.isSubmitting);
   /** Wrapper of each field: an inset row on a page, none in a dialog. */
   const Row = onCancel ? Fragment : InsetBlock;
   return (
     <FormRoot form={form} className="grid gap-4">
-      <div className={onCancel ? "contents" : "sb-inset-group"}>
+      <div className={onCancel ? "contents" : "sb-inset-group"} inert={saving}>
         <Row>
           <form.Field
             name="name"

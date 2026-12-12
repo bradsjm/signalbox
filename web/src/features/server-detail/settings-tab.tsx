@@ -124,14 +124,14 @@ export function SettingsTab({ server }: ServerTabProps) {
 
   return (
     <FormRoot ref={formElement} form={form} className="grid max-w-2xl gap-8">
-      <section className="grid gap-4" aria-labelledby="settings-config-heading">
+      <section className="grid gap-4" aria-labelledby="settings-config-heading" inert={saving}>
         <h2 id="settings-config-heading" className="sb-heading">
           Configuration
         </h2>
         <ConfigurationFields form={form} errors={errors} dockerMode={docker.data?.mode ?? ""} />
       </section>
       {usesOAuth(server) ? <SignInSection server={server} /> : null}
-      <section className="grid gap-4" aria-labelledby="settings-identity-heading">
+      <section className="grid gap-4" aria-labelledby="settings-identity-heading" inert={saving}>
         <h2 id="settings-identity-heading" className="sb-heading">
           Identity
         </h2>

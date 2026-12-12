@@ -1,4 +1,4 @@
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { toast } from "sonner";
 import { ApiError } from "@/api/errors";
 import { type SettingsPatchClientAuthMode, useChangePassword } from "@/api/gen/signalbox";
@@ -49,9 +49,11 @@ function AuthModeForm({ settings }: SettingsFormProps) {
         (saved) => ({ clientAuthMode: saved.clientAuthMode }),
       ),
   });
+  /** Prevent edits that the pending save would overwrite when it resets the form. */
+  const saving = useStore(form.store, (state) => state.isSubmitting);
   return (
     <FormRoot form={form} className="grid max-w-2xl gap-4">
-      <div className="sb-inset-group">
+      <div className="sb-inset-group" inert={saving}>
         <form.Field name="clientAuthMode">
           {(field) => (
             <SegmentedField
@@ -101,6 +103,8 @@ function PasswordForm() {
       }
     },
   });
+  /** Prevent edits that the pending save would overwrite when it resets the form. */
+  const saving = useStore(form.store, (state) => state.isSubmitting);
   return (
     <FormRoot
       form={form}
@@ -111,7 +115,7 @@ function PasswordForm() {
         Change password
       </h2>
       <AdminUsername />
-      <div className="sb-inset-group">
+      <div className="sb-inset-group" inert={saving}>
         <InsetBlock>
           <form.Field
             name="currentPassword"

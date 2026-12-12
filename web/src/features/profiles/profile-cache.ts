@@ -16,5 +16,7 @@ export function resetServerProfiles(client: QueryClient, profileIds?: string[]) 
       (!profileIds || profileIds.includes(path.slice(prefix.length))));
   // A mounted editor must keep its draft and navigation guard throughout the refetch.
   client.removeQueries({ type: "inactive", predicate });
+  // Otherwise TanStack reuses pending initial reads, even if their rules predate the change.
+  void client.cancelQueries({ predicate });
   return client.invalidateQueries({ predicate });
 }

@@ -7,7 +7,7 @@ type LoadMoreProps = {
   /** Infinite query whose next page the button loads. */
   query: Pick<
     UseInfiniteQueryResult,
-    "hasNextPage" | "isFetchingNextPage" | "isFetchNextPageError" | "error" | "fetchNextPage"
+    "hasNextPage" | "isFetching" | "isFetchNextPageError" | "error" | "fetchNextPage"
   >;
 };
 
@@ -27,7 +27,7 @@ export function LoadMore({ query }: LoadMoreProps) {
             {
               isError: true,
               error: query.error,
-              isFetching: query.isFetchingNextPage,
+              isFetching: query.isFetching,
               refetch: query.fetchNextPage,
             },
           ]}
@@ -36,7 +36,7 @@ export function LoadMore({ query }: LoadMoreProps) {
       <div>
         <Button
           variant="outline"
-          disabled={query.isFetchingNextPage}
+          disabled={query.isFetching}
           onClick={() => void query.fetchNextPage()}
         >
           Load more

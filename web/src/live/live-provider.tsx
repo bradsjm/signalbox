@@ -5,7 +5,7 @@ import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
 import { redirectToLogin } from "@/lib/session-redirect";
 import { type LiveConnection, startLiveConnection, throttleTrailing } from "./live-connection";
 import { applyDelta, applySnapshot, emptyLive, MAX_RECENT } from "./live-state";
-import { getLive, setLive, setLiveStatus } from "./live-store";
+import { getLive, requestFeedRefresh, setLive, setLiveStatus } from "./live-store";
 import { type LiveEvents, streamSSE } from "./sse";
 
 /** Milliseconds between invalidations of the call and activity queries. */
@@ -120,15 +120,12 @@ export function LiveProvider() {
     );
     /** Restore stored calls after a gap in the live buffer. */
     const callFeed = throttleTrailing(
-      () => invalidatePrefix(queryClient, "feed-calls"),
+      () => requestFeedRefresh("feed-calls"),
       INVALIDATE_MS,
       RECORDER_DELAY_MS,
     );
     /** Events are already stored when the stream announces them. */
-    const eventFeed = throttleTrailing(
-      () => invalidatePrefix(queryClient, "feed-events"),
-      INVALIDATE_MS,
-    );
+    const eventFeed = throttleTrailing(() => requestFeedRefresh("feed-events"), INVALIDATE_MS);
     /** Connection that this effect owns. */
     const connection = startLiveConnection({
       stream: (opts) => streamSSE<LiveEvents>("/live", opts),

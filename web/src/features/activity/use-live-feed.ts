@@ -1,10 +1,10 @@
 import {
-  type QueryKey,
   type UseInfiniteQueryResult,
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type FeedKey, useFeedRefresh } from "@/live/live-store";
 
 /** One page of stored calls or events. */
 type FeedPage<T> = {
@@ -17,7 +17,7 @@ type FeedPage<T> = {
 /** Options of `useLiveFeed`. */
 type LiveFeedOptions<T> = {
   /** Key of the REST feed, including its filters. */
-  queryKey: QueryKey;
+  queryKey: [FeedKey, unknown];
   /** Loads the first page or the page following a cursor. */
   fetchPage: (cursor: string | undefined, signal: AbortSignal) => Promise<FeedPage<T>>;
   /** Items from the live stream, newest first; they may include items that `matches` rejects. */
@@ -159,7 +159,11 @@ export function useLiveFeed<T>({
   const frozen = !stream || !atTop;
   /** Query client for cancelling a background refresh that started before the pause. */
   const client = useQueryClient();
-  /** Disabled queries keep invalidations until resume and still allow explicit Load more. */
+  /** A page request cannot satisfy a refresh that arrived after it started. */
+  const requested = useFeedRefresh(queryKey[0]);
+  /** The initial request covers signals that preceded this mount. */
+  const handled = useRef<number | undefined>(requested);
+  /** Disabled queries still allow explicit Load more. */
   const query = useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam, signal }) => fetchPage(pageParam || undefined, signal),
@@ -167,20 +171,18 @@ export function useLiveFeed<T>({
     getNextPageParam: (last) => last.nextCursor || undefined,
     enabled: !frozen,
   });
-  /** Number of pages in the cache. Loading older pages also clears pending invalidations. */
-  const pages = query.data?.pages.length ?? 0;
-  /** Previous page count distinguishes Load more from an ordinary pause. */
-  const previousPages = useRef(pages);
+  /** Pagination and refreshes share a single request slot. */
+  const { fetchStatus, isRefetching, refetch } = query;
   useEffect(() => {
-    if (frozen && query.isRefetching) {
-      void client.cancelQueries({ queryKey });
+    if (frozen && isRefetching) {
+      handled.current = undefined;
+      void client.cancelQueries({ queryKey, exact: true });
+    } else if (!frozen && fetchStatus === "idle" && handled.current !== requested) {
+      // A newer signal during this read schedules one more pass, even after a failed read.
+      handled.current = requested;
+      void refetch();
     }
-    if (frozen && pages > previousPages.current) {
-      // Restore the refresh on resume. Load more did not read the newest page.
-      void client.invalidateQueries({ queryKey });
-    }
-    previousPages.current = pages;
-  }, [client, frozen, pages, query.isRefetching, queryKey]);
+  }, [client, fetchStatus, frozen, isRefetching, queryKey, refetch, requested]);
   /** Items of all loaded pages. */
   const loaded = useMemo(
     () => query.data?.pages.flatMap((page) => page.items ?? []) ?? [],

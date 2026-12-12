@@ -39,6 +39,27 @@ const liveStore = createStore<LiveState>(emptyLive());
 /** Store of the stream status. */
 const statusStore = createStore<LiveStatus>("connecting");
 
+/** Activity feeds that can lose rows during a stream gap. */
+export type FeedKey = "feed-calls" | "feed-events";
+
+/** Each feed advances independently of its REST cache and any page request in flight. */
+const refreshes = {
+  /** Recover stored calls after the recorder flushes. */
+  "feed-calls": createStore(0),
+  /** Recover stored activity events. */
+  "feed-events": createStore(0),
+};
+
+/** Signals that the feed needs its newest page again. */
+export function requestFeedRefresh(key: FeedKey): void {
+  refreshes[key].set(refreshes[key].get() + 1);
+}
+
+/** Returns the latest refresh request for the mounted feed. */
+export function useFeedRefresh(key: FeedKey): number {
+  return useSyncExternalStore(refreshes[key].subscribe, refreshes[key].get);
+}
+
 /** Returns the current live state. */
 export const getLive = liveStore.get;
 

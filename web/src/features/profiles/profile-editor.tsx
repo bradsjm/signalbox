@@ -1,6 +1,6 @@
 import { useForm, useStore } from "@tanstack/react-form";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
@@ -46,6 +46,7 @@ import { BudgetMeter, type MeterTone } from "@/components/ui/meter";
 import type { SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { compactCount } from "@/lib/format";
+import { redirectToLogin } from "@/lib/session-redirect";
 import { useDebounced } from "@/lib/use-debounced";
 import { zodCheck } from "@/lib/zod-check";
 import { getLive } from "@/live/live-store";
@@ -266,6 +267,8 @@ type ProfileFormProps = {
 function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: ProfileFormProps) {
   /** A background refetch must not move the baseline of an open draft. */
   const [profile, setProfile] = useState(initialProfile);
+  /** Router for an expired session during the direct preflight read. */
+  const router = useRouter();
   /** Query client that refreshes profile data after a save. */
   const queryClient = useQueryClient();
   /** Navigation function for Cancel and the redirect after create. */
@@ -303,7 +306,9 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
             ]);
             return;
           }
-          setProfile(await update.mutateAsync({ id: profile.id, data }));
+          /** Keep the confirmed values even if the follow-up refresh fails. */
+          const saved = await update.mutateAsync({ id: profile.id, data });
+          queryClient.setQueryData(getGetProfileQueryKey(profile.id), saved);
         } else {
           /** Created profile with its new ID. */
           const created = await create.mutateAsync({ data });
@@ -331,12 +336,23 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
             : undefined,
         });
       } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          redirectToLogin(router);
+          return;
+        }
         reportSubmitError(error, "Saving the profile", form, {
           onUnmatched: (errors) => setRuleErrors(Object.values(errors)),
         });
       }
     },
   });
+  /** Prevent edits that the pending save would overwrite when it resets the form. */
+  const saving = useStore(form.store, (state) => state.isSubmitting);
+  /** TanStack Form follows refreshed defaults until the first edit, and again after a reset. */
+  const touched = useStore(form.store, (state) => state.isTouched);
+  if (!touched && !saving && profile !== initialProfile) {
+    setProfile(initialProfile);
+  }
   /** Tree and Signalbox tools level of the form. */
   const [tree, signalboxTools] = useStore(
     form.store,
@@ -350,7 +366,7 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
   );
   return (
     <FormRoot form={form} className="grid gap-6">
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_17rem]" inert={saving}>
         <div className="grid max-w-xl gap-4">
           <form.Field
             name="name"

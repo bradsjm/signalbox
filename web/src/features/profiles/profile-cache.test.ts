@@ -31,6 +31,22 @@ it("withholds stale profile lists and details before an immediate edit", async (
   expect(client.getQueryData(assigned)).toBeUndefined();
 });
 
+it("replaces an initial read that started before the server change", async () => {
+  const client = new QueryClient();
+  const queryKey = getGetProfileQueryKey("opening");
+  let stored = "before";
+  const observer = new QueryObserver(client, { queryKey, queryFn: async () => stored });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    // The first read captured the previous value, but its promise has not settled yet.
+    stored = "after";
+    await resetServerProfiles(client);
+    expect(client.getQueryData(queryKey)).toBe("after");
+  } finally {
+    unsubscribe();
+  }
+});
+
 it("keeps an open profile mounted until its new rules arrive", async () => {
   const client = new QueryClient();
   const queryKey = getGetProfileQueryKey("open");

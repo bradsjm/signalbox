@@ -1,4 +1,4 @@
-import { useForm } from "@tanstack/react-form";
+import { useForm, useStore } from "@tanstack/react-form";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { getExportConfigQueryOptions } from "@/api/gen/signalbox";
@@ -114,11 +114,13 @@ function DataForm({ settings }: SettingsFormProps) {
         metricsEnabled: saved.metricsEnabled,
       })),
   });
+  /** Prevent edits that the pending save would overwrite when it resets the form. */
+  const saving = useStore(form.store, (state) => state.isSubmitting);
   /** Metrics endpoint URL; the gateway serves it while the saved setting is on. */
   const metricsURL = `${settings.publicURL.replace(/\/+$/, "")}/metrics`;
   return (
     <FormRoot form={form} className="grid max-w-2xl gap-4">
-      <div className="sb-inset-group">
+      <div className="sb-inset-group" inert={saving}>
         <form.Field name="payloadCapture">
           {(field) => (
             <SwitchField
