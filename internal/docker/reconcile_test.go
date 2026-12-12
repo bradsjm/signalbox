@@ -14,10 +14,17 @@
 // ones this runtime tracks. Defect: a late Docker connect removes containers
 // that supervisors just started. No stronger test covers this: the
 // integration test only removes containers of another runtime.
+//
+// Contract: Sweep retries abandoned containers of this install without
+// disturbing active or starting servers or young wizard tests. A failed
+// Stop can leave a running container tracked after its supervisor forgets
+// it. The startup and StopAll tests do not exercise that recovery path.
 package docker
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path"
@@ -328,5 +335,86 @@ func TestRemoveOrphansSkipsTracked(t *testing.T) {
 	}
 	if want := []string{"stranded-id", "network:old-net-id"}; !reflect.DeepEqual(removed, want) {
 		t.Fatalf("removed = %v, want %v", removed, want)
+	}
+}
+
+// TestSweepRecoversAbandonedContainers leaves both transports running after
+// a failed stop and lists a running orphan from a previous gateway process.
+func TestSweepRecoversAbandonedContainers(t *testing.T) {
+	r := New("sweep")
+	// mu protects the daemon's cleanup failures and successful removals.
+	var mu sync.Mutex
+	var removed []string
+	unavailable := true
+	r.cli = newFakeDaemon(t, func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/stop"):
+			w.WriteHeader(http.StatusInternalServerError)
+		case req.Method == http.MethodDelete && strings.Contains(req.URL.Path, "/containers/"):
+			if unavailable {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			removed = append(removed, path.Base(req.URL.Path))
+			w.WriteHeader(http.StatusNoContent)
+		case strings.HasSuffix(req.URL.Path, "/containers/json"):
+			unavailable = false
+			_, _ = fmt.Fprintf(w, `[
+				{"Id":"stdio","State":"running","Labels":{"dev.signalbox.install":"sweep"}},
+				{"Id":"http","State":"running","Labels":{"dev.signalbox.install":"sweep"}},
+				{"Id":"old","State":"running","Labels":{"dev.signalbox.install":"sweep"}},
+				{"Id":"tracked","State":"running","Labels":{"dev.signalbox.install":"sweep"}},
+				{"Id":"starting","Names":["/starting"],"State":"created","Labels":{"dev.signalbox.install":"sweep"}},
+				{"Id":"live","Names":["/alias","/live"],"State":"running","Labels":{"dev.signalbox.install":"sweep"}},
+				{"Id":"other","State":"running","Labels":{"dev.signalbox.install":"elsewhere"}},
+				{"Id":"new-test","State":"running","Created":%d,"Labels":{"dev.signalbox.install":"sweep","dev.signalbox.role":"test"}},
+				{"Id":"old-test","State":"running","Created":1,"Labels":{"dev.signalbox.install":"sweep","dev.signalbox.role":"test"}}
+			]`, time.Now().Unix())
+		case strings.HasSuffix(req.URL.Path, "/networks"):
+			_, _ = w.Write([]byte(`[]`))
+		case strings.HasSuffix(req.URL.Path, "/volumes"):
+			_, _ = w.Write([]byte(`{"Volumes":[]}`))
+		default:
+			http.NotFound(w, req)
+		}
+	})
+	r.connected = true
+	// Both handles use the real stop path against the unavailable daemon.
+	pr, pw := io.Pipe()
+	sc := &StdioContainer{
+		ID: "stdio", Stdout: pr, Stdin: pw,
+		stop: func(ctx context.Context) error { return r.stopContainer(ctx, "stdio") },
+	}
+	r.trackStdio(sc)
+	// trackHTTP publishes a handle with the same stop path as StartHTTP.
+	trackHTTP := func(id string) *HTTPContainer {
+		c := &HTTPContainer{
+			ID:   id,
+			stop: func(ctx context.Context) error { return r.stopHTTP(ctx, id, "sb-net-sweep-"+id) },
+		}
+		r.trackHTTP(c)
+		return c
+	}
+	hc := trackHTTP("http")
+	if sc.Stop(t.Context()) == nil || hc.Stop(t.Context()) == nil {
+		t.Fatal("expected both stops to fail")
+	}
+	// The active handle must survive the sweep and be the only stop at shutdown.
+	trackHTTP("tracked")
+	defer r.beginStart("starting")()
+	got, err := r.Sweep(t.Context(), func(name string) bool { return name == "live" }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopAll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"stdio", "http", "old", "old-test", "tracked"}; got.Containers != 4 || !reflect.DeepEqual(removed, want) {
+		t.Fatalf("Sweep() = %+v, removals through shutdown = %v, want %v", got, removed, want)
 	}
 }

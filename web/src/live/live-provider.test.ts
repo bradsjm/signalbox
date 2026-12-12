@@ -1,7 +1,7 @@
 /**
  * Contract: `invalidateServers` marks the server list and the detail and capability queries of the
  * changed servers stale, and no other server's detail or capability query. `isLongWindowCallQuery`
- * is true only for 24 h and 7 d call statistics and summary queries, so the 5 s call throttle and
+ * covers long windows and the custom Activity summary, so the 5 s call throttle and
  * the 60 s long-window throttle each match their own queries.
  * Defect: a prefix invalidation refetches the capabilities of every server on each state change;
  * a wrong long-window predicate refetches 7 d statistics every 5 s, or never refreshes the call
@@ -43,6 +43,7 @@ describe("isLongWindowCallQuery", () => {
     [["/calls/summary", { window: "1h" }], false],
     [["/calls/summary", { window: "24h" }], true],
     [["/calls/stats", { window: "7d" }], true],
+    [["/calls/summary", { from: "2026-10-01T00:00:00Z" }], true],
     [["/calls", { window: "7d" }], false],
     [["/calls/summary", {}], false],
     [["/calls/summary"], false],

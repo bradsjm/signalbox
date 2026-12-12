@@ -128,6 +128,8 @@ type trackedContainer struct {
 	id string
 	// stop removes the container.
 	stop func(ctx context.Context) error
+	// stopFailed lets the sweep retry removal while StopAll retains the handle.
+	stopFailed bool
 }
 
 // New creates a Runtime for one gateway installation.
@@ -323,7 +325,7 @@ func (r *Runtime) SetPreStartHook(hook func(ctx context.Context, cli *client.Cli
 }
 
 // track records a container for StopAll. Callers set any per-container state
-// StopAll reads, such as untrack, before calling it.
+// StopAll reads, such as finishStop, before calling it.
 func (r *Runtime) track(id string, stop func(ctx context.Context) error) {
 	// mu guards the tracked map write.
 	r.mu.Lock()
@@ -361,10 +363,17 @@ func (r *Runtime) beginStart(names ...string) (end func()) {
 	}
 }
 
-// untrack removes a container from StopAll tracking.
-func (r *Runtime) untrack(id string) {
-	// mu guards the tracked map delete.
+// finishStop releases a removed container or marks it for a later sweep.
+func (r *Runtime) finishStop(id string, err error) {
+	// mu guards the stop outcome and the tracked map.
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.tracked, id)
+	if err == nil {
+		delete(r.tracked, id)
+		return
+	}
+	// tracked may already be gone if the sweep finished during a retry.
+	if tracked := r.tracked[id]; tracked != nil {
+		tracked.stopFailed = true
+	}
 }

@@ -169,6 +169,14 @@ type dialResult struct {
 	cleanup func(context.Context)
 }
 
+// callSecond groups call outcomes so memory use is independent of traffic.
+type callSecond struct {
+	// at identifies the second represented by this slot.
+	at time.Time
+	// balance is successful calls minus failures; negative means over 50% failed.
+	balance int
+}
+
 // supervisor holds the mutable state of one supervised server.
 // All fields are guarded by the manager mutex.
 type supervisor struct {
@@ -189,6 +197,10 @@ type supervisor struct {
 	outages int
 	// healthFails counts consecutive failed health checks.
 	healthFails int
+	// calls holds the last minute of outcomes for the live session.
+	calls [60]callSecond
+	// expiring reports a running expiry timer for this Ready session.
+	expiring bool
 	// restart is true after Restart until the Ready service tears down.
 	restart bool
 	// readySince marks the last Ready entry for the 5 min reset rule.
@@ -847,6 +859,8 @@ func (m *Manager) attempt(row serverRow, sup *supervisor) (shutdown bool) {
 	sup.lastActivity = m.now()
 	sup.readySince = m.now()
 	sup.healthFails = 0
+	clear(sup.calls[:])
+	sup.expiring = false
 	// readyCtx bounds capability fetches to this Ready service.
 	readyCtx, readyCancel := context.WithCancel(m.runCtx)
 	if sup.readyCancel != nil {
@@ -874,14 +888,8 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 	// cancelReady ends the Ready-scoped fetch context on every exit below.
 	defer m.cancelReady(sup)
 	for {
-		m.mu.Lock()
-		// sess holds the live session for the health check.
-		sess := sup.session
-		// modern selects server/discover over ping.
-		modern := sup.modern
-		// idle reports no downstream call in the last health interval.
-		idle := m.now().Sub(sup.lastActivity) >= healthInterval
-		m.mu.Unlock()
+		// disconnected distinguishes connection loss from an ordinary wake.
+		disconnected := false
 		select {
 		case <-m.runCtx.Done():
 			m.mu.Lock()
@@ -892,90 +900,23 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			m.setStateLocked(sup, StateDisabled, false, "", "", "")
 			m.mu.Unlock()
 			return true
-		case <-res.done:
-			m.mu.Lock()
-			m.noteReadyExitLocked(sup)
-			// lost holds the state a lost connection ends in: Failed after
-			// five consecutive failures, else Starting.
-			lost, lostReason := StateStarting, ""
-			if sup.failures >= maxConsecutiveFailures {
-				lost, lostReason = StateFailed, "connection lost"
-			}
-			m.leaveReadyLocked(sup, res, lost, lostReason)
-			m.mu.Unlock()
-			// Cancel in-flight fetches before tearing down so a hung
-			// fetch cannot stall the restart.
-			m.cancelReady(sup)
-			m.teardownRes(res)
-			return false
-		case <-sup.wake:
-			m.mu.Lock()
-			m.drainWakeLocked(sup)
-			// nrow holds the reloaded row for the wake cause.
-			nrow, nerr := m.loadRowLocked(row.id)
-			// transient reports a read error that says nothing about the row.
-			transient := nerr != nil && !errors.Is(nerr, sql.ErrNoRows)
-			if transient && !sup.evicted && !sup.restart {
-				// Without the row there is no cause to act on, and this wake
-				// may have carried a change or a disable: poke again shortly.
-				rowRetry = m.after(rowLoadRetryDelay)
-				m.mu.Unlock()
-				continue
-			}
-			// gone reports deletion or disable; a transient error is neither.
-			gone := errors.Is(nerr, sql.ErrNoRows) || (nerr == nil && !nrow.enabled)
-			// changed reports a spec revision change.
-			changed := nerr == nil && nrow.enabled && nrow.revision != sup.revision
-			// evicted reports a docker die or oom event.
-			evicted := sup.evicted
-			sup.evicted = false
-			// restart reports a Restart call; it is not a failure.
-			restart := sup.restart
-			sup.restart = false
-			if !gone && !evicted && !changed && !restart {
-				m.mu.Unlock()
-				continue
-			}
-			// next holds the state this exit ends in: Stopping for disable,
-			// deletion, and Restart; Starting for a new revision or a dead
-			// container; Failed once a dead container latches the server.
-			next, nextReason := StateStarting, ""
-			if gone || restart {
-				next = StateStopping
-			}
-			// A dead container counts as a failure only when the wake carried
-			// nothing else: a disable, delete, Restart, or new revision ends
-			// this container on purpose, and the restart starts a new history.
-			if evicted && !gone && !restart && !changed {
-				m.noteReadyExitLocked(sup)
-				if sup.failures >= maxConsecutiveFailures {
-					next, nextReason = StateFailed, "container exited"
-				}
-			}
-			m.leaveReadyLocked(sup, res, next, nextReason)
-			m.mu.Unlock()
-			// Cancel in-flight fetches before tearing down so a hung
-			// fetch cannot stall the reload.
-			m.cancelReady(sup)
-			m.teardownRes(res)
-			return false
 		case <-rowRetry:
 			rowRetry = nil
 			m.mu.Lock()
 			m.pokeLocked(sup)
 			m.mu.Unlock()
+			continue
 		case <-healthWait:
 			healthWait = m.after(healthInterval)
 			m.mu.Lock()
-			// idle recomputes here because the parked wait can span
-			// activity that the loop-top read predates.
-			idle = m.now().Sub(sup.lastActivity) >= healthInterval
+			// idle reports no downstream call in the last health interval.
+			idle := m.now().Sub(sup.lastActivity) >= healthInterval
 			// failing reports an earlier failed check; traffic must not
 			// hide it, or a wedged upstream that clients keep calling
 			// never reaches the restart.
 			failing := sup.healthFails > 0
-			sess = sup.session
-			modern = sup.modern
+			// sess and modern select the live session and health check method.
+			sess, modern := sup.session, sup.modern
 			m.mu.Unlock()
 			if (!idle && !failing) || sess == nil {
 				continue
@@ -1003,6 +944,7 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 			}
 			m.setStateLocked(sup, StateReady, false, sup.status.Reason, sup.status.Era, sup.status.ProtocolVersion)
 			m.mu.Unlock()
+			continue
 		case <-refreshTick:
 			refreshTick = m.after(ttlRefreshInterval)
 			m.mu.Lock()
@@ -1015,8 +957,135 @@ func (m *Manager) runReady(row serverRow, sup *supervisor, res dialResult) (shut
 				continue
 			}
 			m.refreshFor(row.id, refreshSess, false)
+			continue
+		case <-res.done:
+			disconnected = true
+		case <-sup.wake:
+		}
+
+		m.mu.Lock()
+		// nrow and nerr describe the current row. A disconnect alone needs
+		// no reload, but a concurrent wake may include an edit or disable.
+		nrow := row
+		var nerr error
+		if !disconnected || len(sup.wake) > 0 {
+			// Drain duplicate Docker events so they cannot skip backoff.
+			m.drainWakeLocked(sup)
+			nrow, nerr = m.loadRowLocked(row.id)
+		}
+		// gone reports deletion or disable; a transient error is neither.
+		gone := errors.Is(nerr, sql.ErrNoRows) || (nerr == nil && !nrow.enabled)
+		// changed reports a spec revision change.
+		changed := nerr == nil && nrow.enabled && nrow.revision != sup.revision
+		// next holds the exit state and the reason if this exit latches.
+		next, reason := StateStarting, ""
+		// wait is nonzero only for a counted failure below the latch.
+		var wait time.Duration
+		switch {
+		case gone || sup.restart:
+			next = StateStopping
+		case changed:
+			// A new revision starts immediately with a fresh failure history.
+		case disconnected || sup.evicted:
+			m.noteReadyExitLocked(sup)
+			if sup.failures >= maxConsecutiveFailures {
+				next, reason = StateFailed, "connection lost"
+				if sup.evicted {
+					reason = "container exited"
+				}
+			} else if sup.failures > 0 {
+				wait = backoffFor(sup.failures)
+			}
+		default:
+			if nerr != nil {
+				// A transient load error may have hidden a change or disable.
+				rowRetry = m.after(rowLoadRetryDelay)
+			}
+			m.mu.Unlock()
+			continue
+		}
+		sup.evicted, sup.restart = false, false
+		m.leaveReadyLocked(sup, res, next, reason)
+		m.mu.Unlock()
+		// Cancel in-flight fetches before tearing down so a hung fetch
+		// cannot stall the restart.
+		m.cancelReady(sup)
+		m.teardownRes(res)
+		return wait > 0 && !m.sleepOrWake(sup, wait)
+	}
+}
+
+// recordCall counts a completed upstream call only for its original live session.
+func (m *Manager) recordCall(id string, sess mcp.Session, failed bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// sup owns this call only until the session ends.
+	sup := m.sups[id]
+	if sup == nil || sup.session == nil || sup.session != sess || sup.status.State != StateReady {
+		return
+	}
+	// now identifies the current second in the rolling minute.
+	now := m.now().Truncate(time.Second)
+	// slot holds only outcomes from this second.
+	slot := &sup.calls[now.Unix()%60]
+	if slot.at != now {
+		*slot = callSecond{at: now}
+	}
+	if failed {
+		slot.balance--
+	} else {
+		slot.balance++
+	}
+	// wait is the time until the oldest contributing second expires.
+	wait := m.updateHealthLocked(sup)
+	if !sup.expiring && wait > 0 {
+		sup.expiring = true
+		go m.expireCalls(sup, sup.readyCtx, wait)
+	}
+}
+
+// expireCalls updates idle health as buckets expire, with one timer per active session.
+func (m *Manager) expireCalls(sup *supervisor, ctx context.Context, wait time.Duration) {
+	for wait > 0 && m.sleepCtx(ctx, wait) {
+		m.mu.Lock()
+		if sup.readyCtx != ctx || sup.session == nil {
+			m.mu.Unlock()
+			return
+		}
+		wait = m.updateHealthLocked(sup)
+		sup.expiring = wait > 0
+		m.mu.Unlock()
+	}
+}
+
+// updateHealthLocked combines probe and call health and returns the next expiry.
+func (m *Manager) updateHealthLocked(sup *supervisor) time.Duration {
+	// now anchors the rolling window.
+	now := m.now()
+	// balance sums successful calls minus failures over the live buckets.
+	balance := 0
+	// wait is zero when no outcomes can change the balance on expiry.
+	var wait time.Duration
+	// i indexes one second in the window.
+	for i := range sup.calls {
+		// slot holds the net outcomes in this second.
+		slot := &sup.calls[i]
+		if slot.balance == 0 {
+			continue
+		}
+		// remaining is positive for calls in the last minute.
+		remaining := time.Minute - now.Sub(slot.at)
+		if remaining > 0 {
+			balance += slot.balance
+			if wait == 0 || remaining < wait {
+				wait = remaining
+			}
 		}
 	}
+	// healthy requires both a passing probe and at most half the calls failing.
+	healthy := sup.healthFails == 0 && balance >= 0
+	m.setStateLocked(sup, StateReady, healthy, sup.status.Reason, sup.status.Era, sup.status.ProtocolVersion)
+	return wait
 }
 
 // checkHealth runs one health check with a 10 s timeout: server/discover
@@ -1039,9 +1108,7 @@ func (m *Manager) checkHealth(sess *mcp.ClientSession, modern bool) bool {
 	for _, sup := range m.sups {
 		if sup.session == sess {
 			sup.healthFails = 0
-			if !sup.status.Healthy {
-				m.setStateLocked(sup, StateReady, true, "", sup.status.Era, sup.status.ProtocolVersion)
-			}
+			m.updateHealthLocked(sup)
 			break
 		}
 	}
@@ -1408,7 +1475,7 @@ func (m *Manager) scheduleRefresh(id string) {
 }
 
 // refreshCapabilities fetches and stores one server capability list: with
-// retry at Ready entry, with a single attempt on demand.
+// retry at Ready entry or when there is no periodic refresh.
 func (m *Manager) refreshCapabilities(sup *supervisor, retry bool) {
 	m.mu.Lock()
 	// sess holds the live session for the fetch.
@@ -1454,11 +1521,11 @@ func (m *Manager) refreshFor(id string, sess *mcp.ClientSession, retry bool) {
 // fetches never overlap and stored lists keep request order. Each pass reads
 // the live session and Ready context fresh, so a request made for a new
 // session after a reconnect runs on that session. A pending mark triggers one
-// more fetch. A failed Ready-entry fetch backs off on the Ready context, never
+// more fetch. A retry backs off on the Ready context, never
 // on the supervisor wake channel, and repeats until it succeeds. The flight
 // clears its flags on every exit path.
 func (m *Manager) runRefreshFlight(id string) {
-	// attempt counts consecutive failed Ready-entry fetches of lastCtx.
+	// attempt counts consecutive failed fetches of lastCtx.
 	attempt := 0
 	// lastCtx is the Ready context that attempt counts for.
 	var lastCtx context.Context
@@ -1521,9 +1588,9 @@ func (m *Manager) runRefreshFlight(id string) {
 			m.mu.Unlock()
 			return
 		}
-		// settled reports no backoff is owed: the fetch succeeded, belongs to an
-		// older generation, or was on demand.
-		settled := err == nil || !sameGen || !cur.refreshRetry
+		// settled skips backoff only if no retry is due. With no TTL refresh,
+		// a notification needs its own retry even after a prior fetch succeeded.
+		settled := err == nil || !sameGen || (!cur.refreshRetry && !cur.listChanged)
 		if settled {
 			if cur.refreshPending {
 				m.mu.Unlock()

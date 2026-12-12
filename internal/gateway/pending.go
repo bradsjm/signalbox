@@ -53,7 +53,8 @@ type callOutcome struct {
 // the downstream request, so that it survives the MRTR rounds of a bridged
 // elicitation.
 type pendingCall struct {
-	// id is the ULID that the sealed requestState carries as P.
+	// id is the registry key, renewed under the registry mutex for each
+	// detached round and sealed into requestState as P.
 	id string
 	// serverID is the upstream server of the call.
 	serverID string
@@ -187,38 +188,36 @@ func (g *Gateway) forward(ctx context.Context, fc forwardCall, st mrtrState, res
 // downstream end cancels the upstream call. An upstream elicitation detaches
 // the call, which then waits for the downstream retry up to pendingTTL.
 func (g *Gateway) awaitPending(ctx context.Context, p *pendingCall, fc forwardCall) (forwardStep, error) {
-	// cancelled ends the upstream call of a downstream request that ended.
-	cancelled := func() (forwardStep, error) {
-		p.cancel()
-		// out holds the outcome of the cancelled call; the SDK client
-		// returns at once when its context ends.
-		out := <-p.done
-		g.pending.end(p)
-		return forwardStep{res: out.res, err: out.err}, nil
-	}
 	select {
 	case out := <-p.done:
-		g.pending.end(p)
 		return forwardStep{res: out.res, err: out.err}, nil
 	case ask := <-p.elicit:
 		// A request that ended at the same moment cannot retry.
 		if ctx.Err() != nil {
-			return cancelled()
+			p.cancel()
+			break
 		}
-		// sealed binds the pending call to this client, method, and name.
+		// id is empty if the upstream finished before we could detach.
+		id := g.pending.detach(p, ask)
+		if id == "" {
+			break
+		}
+		// sealed binds this round to the client, method, and name.
 		sealed, err := g.mrtrSeal(mrtrState{
 			V: mrtrVersion, Sid: fc.serverID, Cid: fc.clientID, M: fc.method,
-			N: fc.name, P: p.id, Exp: time.Now().Add(mrtrTTL).Unix(),
+			N: fc.name, P: id, Exp: time.Now().Add(mrtrTTL).Unix(),
 		})
 		if err != nil {
 			g.pending.end(p)
 			return forwardStep{}, err
 		}
-		g.pending.detach(p, ask)
 		return forwardStep{requests: mcp.InputRequestMap{bridgedInputKey: ask.params}, state: sealed}, nil
 	case <-ctx.Done():
-		return cancelled()
+		p.cancel()
 	}
+	// out is the upstream outcome after cancellation or concurrent completion.
+	out := <-p.done
+	return forwardStep{res: out.res, err: out.err}, nil
 }
 
 // BridgeElicitation answers one elicitation/create request of a legacy
@@ -290,9 +289,11 @@ func (r *pendingRegistry) start(ctx context.Context, fc forwardCall, call func(c
 	r.calls[p.id] = p
 	r.mu.Unlock()
 	go func() {
-		defer cancel()
 		// res and err hold the upstream outcome.
 		res, err := call(upCtx)
+		// End registration even without a handler. An attached handler
+		// still receives the outcome through the buffered channel.
+		r.end(p)
 		p.done <- callOutcome{res: res, err: err}
 	}()
 	return p
@@ -331,15 +332,19 @@ func (r *pendingRegistry) resume(id string, fc forwardCall, responses mcp.InputR
 	return p, nil
 }
 
-// detach marks one call as waiting for its downstream retry of the round
-// that carries ask, and starts the expiry timer. A call that already left
-// the registry stays ended.
-func (r *pendingRegistry) detach(p *pendingCall, ask *elicitAsk) {
+// detach gives this round a fresh retry ID and starts its expiry timer.
+// It returns an empty ID if the call has already ended.
+func (r *pendingRegistry) detach(p *pendingCall, ask *elicitAsk) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.calls[p.id] != p {
-		return
+		return ""
 	}
+	// id names only this question, so a repeated retry cannot answer the next one.
+	id := ulid.Make().String()
+	delete(r.calls, p.id)
+	p.id = id
+	r.calls[id] = p
 	p.attached = false
 	p.handed = ask
 	// after starts the expiry timer.
@@ -347,14 +352,16 @@ func (r *pendingRegistry) detach(p *pendingCall, ask *elicitAsk) {
 	if after == nil {
 		after = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
 	}
-	p.stopExpiry = after(pendingTTL, func() { r.expire(p) })
+	p.stopExpiry = after(pendingTTL, func() { r.expire(id) })
+	return id
 }
 
-// expire ends one call that got no downstream retry in time. A retry that
-// attached first keeps the call.
-func (r *pendingRegistry) expire(p *pendingCall) {
+// expire ends a call only if it still waits for this round's retry.
+func (r *pendingRegistry) expire(id string) {
 	r.mu.Lock()
-	if p.attached || r.calls[p.id] != p {
+	// p is nil if a later round replaced this ID or the call ended.
+	p := r.calls[id]
+	if p == nil || p.attached {
 		r.mu.Unlock()
 		return
 	}

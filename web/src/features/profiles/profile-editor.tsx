@@ -11,6 +11,7 @@ import {
   getGetServerCapabilitiesQueryOptions,
   getListProfilesQueryKey,
   getListToolPresetsQueryOptions,
+  getProfile,
   type Profile,
   type ProfileSignalboxTools,
   type Rule,
@@ -52,7 +53,7 @@ import { DEFAULT_PROFILE_ID } from "../clients/client-form";
 import { visibleClients } from "../clients/visible-clients";
 import { CautionLine } from "../settings/inset-rows";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
-import { type ProfileTree, pruneTree, rulesToTree, treeToRules } from "./profile-rules";
+import { pruneTree, rulesToTree, sameProfileAccess, treeToRules } from "./profile-rules";
 import { ProfileTreeEditor, type TreeNode, type TreeTool } from "./profile-tree";
 import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
 
@@ -109,6 +110,10 @@ export function useServerTools(servers: Server[] | null | undefined) {
   const queries = [...capabilities, ...presets];
   return {
     pending: queries.some((query) => query.isPending),
+    /** Only complete rows may turn a server rule into a list of individual tools. */
+    ready: capabilities.map(
+      (query, index) => query.data !== undefined && presets[index]?.data !== undefined,
+    ),
     failed: queries.filter((query) => query.isError && !query.data),
     tools: capabilities.map((query) => query.data?.tools ?? []),
     presets: presets.map((query) => query.data ?? []),
@@ -250,15 +255,17 @@ type ProfileFormProps = {
   nodes: TreeNode[];
   /** Clients that use the profile. */
   clients: Client[];
-  /** Tree of the stored rules, or an empty tree for a new profile. */
-  initialTree: ProfileTree;
+  /** Discovery status for each server in the tree. */
+  discovery: ReturnType<typeof useServerTools>;
 };
 
 /**
  * Profile form: Name, Description, the tree editor, the Signalbox tools level, the summary card,
  * and the sticky save bar.
  */
-function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps) {
+function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: ProfileFormProps) {
+  /** A background refetch must not move the baseline of an open draft. */
+  const [profile, setProfile] = useState(initialProfile);
   /** Query client that refreshes profile data after a save. */
   const queryClient = useQueryClient();
   /** Navigation function for Cancel and the redirect after create. */
@@ -274,7 +281,10 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
     defaultValues: {
       name: profile?.name ?? "",
       description: profile?.description ?? "",
-      tree: initialTree,
+      tree: rulesToTree(
+        profile?.rules ?? [],
+        nodes.map((node) => ({ id: node.id, tools: node.tools.map((tool) => tool.name) })),
+      ),
       signalboxTools: profile?.signalboxTools ?? ("off" as ProfileSignalboxTools),
     },
     onSubmit: async ({ value }) => {
@@ -288,7 +298,15 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
       };
       try {
         if (profile) {
-          await update.mutateAsync({ id: profile.id, data });
+          /** Server creation can add a rule without updating the profile timestamp. */
+          const current = await getProfile(profile.id);
+          if (!sameProfileAccess(profile, current)) {
+            setRuleErrors([
+              "Profile access changed. Copy your edits, then reload to review the current rules.",
+            ]);
+            return;
+          }
+          setProfile(await update.mutateAsync({ id: profile.id, data }));
         } else {
           /** Created profile with its new ID. */
           const created = await create.mutateAsync({ data });
@@ -372,11 +390,12 @@ function ProfileForm({ profile, nodes, clients, initialTree }: ProfileFormProps)
               {message}
             </p>
           ))}
+          {discovery.failed.length > 0 ? <LoadError queries={discovery.failed} /> : null}
           <form.Field name="tree">
             {(field) => (
               <ProfileTreeEditor
                 tree={field.state.value}
-                nodes={nodes}
+                nodes={nodes.filter((_, index) => discovery.ready[index])}
                 onChange={(next) => {
                   setRuleErrors([]);
                   field.handleChange(next);
@@ -486,6 +505,8 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
       tools: [...tools, ...presetTools],
     };
   });
+  /** Only the initial discovery can replace the form and its navigation guard with a skeleton. */
+  const [opened, setOpened] = useState(false);
   /** True while the delete confirmation is open. */
   const [deleteOpen, setDeleteOpen] = useState(false);
   /** Navigation function that leaves the editor after a delete. */
@@ -505,8 +526,7 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
     !servers.data ||
     !clients.data ||
     !settings.data ||
-    serverTools.pending ||
-    serverTools.failed.length > 0 ||
+    (!opened && (serverTools.pending || serverTools.failed.length > 0)) ||
     (profileId !== undefined && !profile.data)
   ) {
     /** Queries that the editor needs; the profile query stays idle for a new profile. */
@@ -515,6 +535,9 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
       return <LoadError queries={required} />;
     }
     return <DetailHeaderSkeleton />;
+  }
+  if (!opened) {
+    setOpened(true);
   }
   /** Clients that use the profile. */
   const using = visibleClients(clients.data, settings.data.clientAuthMode).filter(
@@ -539,15 +562,7 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
           ) : undefined
         }
       />
-      <ProfileForm
-        profile={profile.data}
-        nodes={nodes}
-        clients={using}
-        initialTree={rulesToTree(
-          profile.data?.rules ?? [],
-          nodes.map((node) => ({ id: node.id, tools: node.tools.map((tool) => tool.name) })),
-        )}
-      />
+      <ProfileForm profile={stored} nodes={nodes} clients={using} discovery={serverTools} />
       <DeleteProfileDialog
         profile={stored}
         open={deleteOpen}

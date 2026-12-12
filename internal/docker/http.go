@@ -31,8 +31,8 @@ type HTTPContainer struct {
 	Done <-chan struct{}
 	// stop removes the container and its network from the daemon.
 	stop func(ctx context.Context) error
-	// untrack removes the container from StopAll tracking.
-	untrack func()
+	// finishStop reports the stop outcome to the runtime.
+	finishStop func(error)
 	// logsCancel stops the runtime-owned log pump for this container.
 	logsCancel context.CancelFunc
 	// stopMu serializes Stop and records success for idempotence.
@@ -160,10 +160,9 @@ func (r *Runtime) StartHTTP(ctx context.Context, spec ContainerSpec) (*HTTPConta
 	return c, nil
 }
 
-// trackHTTP sets c.untrack, then publishes c to StopAll tracking, so StopAll
-// never sees a tracked container with a nil untrack.
+// trackHTTP registers the stop callback before publishing c to StopAll.
 func (r *Runtime) trackHTTP(c *HTTPContainer) {
-	c.untrack = func() { r.untrack(c.ID) }
+	c.finishStop = func(err error) { r.finishStop(c.ID, err) }
 	r.track(c.ID, c.Stop)
 }
 
@@ -180,15 +179,12 @@ func (c *HTTPContainer) Stop(ctx context.Context) error {
 		c.logsCancel()
 	}
 	// stopErr reports the daemon stop and network cleanup outcome.
-	if stopErr := c.stop(ctx); stopErr != nil {
-		return stopErr
+	stopErr := c.stop(ctx)
+	c.stopped = stopErr == nil
+	if c.finishStop != nil {
+		c.finishStop(stopErr)
 	}
-	c.stopped = true
-	if c.untrack != nil {
-		c.untrack()
-		c.untrack = nil
-	}
-	return nil
+	return stopErr
 }
 
 // ensureNetwork creates the bridge network when it is not present.

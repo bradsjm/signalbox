@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -452,7 +453,7 @@ func (s *service) callStats(ctx context.Context, in *CallStatsInput) (*CallStats
 // p95Ms returns the nearest-rank 95th percentile of the non-empty durations
 // ds in milliseconds. It sorts ds in place.
 func p95Ms(ds []int64) float64 {
-	sort.Slice(ds, func(a, b int) bool { return ds[a] < ds[b] })
+	slices.Sort(ds)
 	// rank is the one-based nearest rank: ceil(0.95 * n).
 	rank := (len(ds)*95 + 99) / 100
 	return float64(ds[rank-1])

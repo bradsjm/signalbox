@@ -40,7 +40,7 @@ export function NewClientDialog({ onCreated, onClose }: NewClientDialogProps) {
             /** Created client with its token. */
             const created = await create.mutateAsync({ data: values });
             create.reset();
-            await queryClient.invalidateQueries({ queryKey: getListClientsQueryKey() });
+            void queryClient.invalidateQueries({ queryKey: getListClientsQueryKey() });
             onClose();
             onCreated({ id: created.id, token: created.token });
           }}

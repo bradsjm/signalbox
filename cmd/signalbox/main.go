@@ -331,6 +331,7 @@ func runServe() error {
 	}()
 	upstreamMgr = upstream.New(st, dockerRT, st.RevealSecret,
 		func(serverID string) {
+			tel.CapabilitiesChanged(serverID)
 			slog.Info("upstream capabilities changed", "server", serverID)
 			if gw != nil {
 				// capsCtx bounds the downstream re-sync after a capability change.

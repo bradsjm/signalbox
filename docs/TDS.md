@@ -405,7 +405,7 @@ Legacy upstream elicitation bridge (`internal/gateway/pending.go`):
 
 1. A tool, prompt, or resource call to a legacy upstream from a downstream request that declares elicitation runs as a pending call: the upstream call runs in a goroutine with the server call timeout, without the downstream cancellation, under a new ULID. Other calls to a legacy upstream, including admin console calls, run directly, and the registry counts them.
 2. An upstream `elicitation/create` goes to the pending call of that server that waits on the upstream, if it is the only in-flight call to the server that can have caused it. With zero or more than one candidate, the gateway cannot know which call asked, so it answers `decline` and logs a warning.
-3. The handler of the matched call returns an input-required result with `inputRequests: { e1: <elicitation params> }` and a sealed state with `p` = pending call ID.
+3. The handler of the matched call returns an input-required result with `inputRequests: { e1: <elicitation params> }` and a sealed state with a new pending call ID in `p` for this round. A retry or expiry from an earlier round cannot answer or end a later one.
 4. The retry with that state attaches to the pending call and hands `inputResponses.e1` to the upstream. A missing or ended pending call is `-32602` ("Invalid requestState."); an `e1` that is not an elicitation result is `-32602` and does not consume the round. The handler then waits again, so an upstream can ask more than once.
 5. A pending call ends when the upstream call ends, or 10 min after an elicitation without a retry. Then the bridge answers `cancel` and the gateway cancels the upstream call. A downstream cancel while a handler waits on the call cancels the upstream call. After an elicitation was returned, the upstream call keeps running until the retry or the 10 min limit. `DisconnectClient` and shutdown end the pending calls of their clients.
 6. The server call timeout covers the whole upstream call, including the time the user takes to answer.
@@ -479,7 +479,7 @@ stateDiagram-v2
 
 When a server becomes `Ready`, the gateway fetches all pages of `tools/list`, `prompts/list`, `resources/list`, and `resources/templates/list`. It stores the lists and the upstream `instructions` in `server_capabilities` with a content hash. The hash also covers the instructions, so changed instructions alone update the profile instructions. It compares the new lists with the previous lists and writes an activity event, for example "3 tools added, 1 removed". The UI shows cached lists while a server is not `Ready` and marks them as cached.
 
-When an upstream cannot send list-change notifications, the gateway refreshes its lists after `ttlMs` (minimum 60 s).
+When an upstream cannot send list-change notifications, the gateway refreshes its lists after `ttlMs` (minimum 60 s). Without periodic refresh, the gateway retries a failed notification fetch with backoff until it succeeds or the session ends. A changed list triggers a live server update even if the server stays `Ready`.
 
 #### 5.3.6 Upstream OAuth
 
@@ -576,7 +576,7 @@ M0 spike 1 ran this flow through a direct socket, the Tecnativa proxy (HAProxy i
 
 1. At startup, list containers with label `dev.signalbox.install=<install ID>` and remove them.
 2. Start all enabled servers.
-3. Every 5 min, remove labeled containers that have exited, and containers whose server is deleted or disabled. Wizard test containers have the label `dev.signalbox.role=test`. The gateway removes them when the test ends, and the sweep removes them after 10 min.
+3. Every 5 min, remove abandoned containers of this installation, including running containers left after a failed stop or startup cleanup. Skip containers that are active or starting. Wizard test containers have the label `dev.signalbox.role=test`. The gateway removes them when the test ends, and the sweep removes them after 10 min.
 4. The same sweep removes `sb-cache-*` volumes of this install whose server no longer exists and that are older than 10 min. The age limit keeps the cache of a wizard test until the user creates the server. The daemon refuses to remove a volume in use; the next sweep tries again.
 5. Settings → Docker has a "Remove orphaned containers" action that runs the sweep now. It also removes `sb-net-*` networks without containers and the volumes of step 4.
 6. Shutdown: on `SIGTERM` or `SIGINT`, the gateway stops the HTTP listener, then stops and removes all its containers in parallel (10 s grace each, 15 s total), flushes the call recorder, and closes SQLite. Thus `docker compose down` leaves no MCP containers on the host daemon. Startup cleanup (step 1) catches containers that a crash leaves.
@@ -1336,7 +1336,7 @@ Fixed values in M1 (constants, not settings): legacy session idle timeout 30 min
 
 ### 6.6 Real-time behavior
 
-- The UI opens one SSE connection after login. A small external store (`web/src/live`, read with `useSyncExternalStore`) applies the snapshot and deltas, so all views read one source. It is not part of the TanStack Query cache, because the live state is a stream, not a fetched resource. Deltas invalidate the REST queries that they affect: `/servers` on server changes, `/activity`, the call list, and 1 h call statistics at most every 5 s; 24 h and 7 d call statistics and totals at most every 60 s. A reconnect snapshot invalidates all three. The Activity page feeds do not reload on deltas, so their rows stay still; they merge live items, and they reload once 1.5 s after every snapshot (after the 1 s call batch is stored), so calls from before the stream opened appear.
+- The UI opens one SSE connection after login. A small external store (`web/src/live`, read with `useSyncExternalStore`) applies the snapshot and deltas, so all views read one source. It is not part of the TanStack Query cache, because the live state is a stream, not a fetched resource. Deltas invalidate the REST queries that they affect: `/servers` on server changes, `/activity`, the call list, and 1 h call statistics at most every 5 s; call statistics and totals for 24 h or longer at most every 60 s. A reconnect snapshot invalidates all three. Reads of stored calls wait 1.5 s for the 1 s call batch to be stored. The Activity feeds merge live items to keep their rows still. They reload after a snapshot or when a delta is truncated or exceeds the 200-item live buffer.
 - On reconnect, the UI applies the new snapshot without notifications.
 - New rows in live tables show a highlight for 1 s.
 - Above 4 pulses per second on one edge, the graph shows a steady glow and the call rate instead of single pulses.

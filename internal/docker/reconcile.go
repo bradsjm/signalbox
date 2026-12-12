@@ -29,9 +29,8 @@ type Event struct {
 }
 
 // RemoveOrphans force-removes the labeled containers of this installation
-// that this runtime does not track. A tracked container belongs to a running
-// supervisor; a late Connect can run RemoveOrphans after supervisors started
-// containers, and removing those would kill live upstreams.
+// that this runtime does not own. A late Connect can run RemoveOrphans
+// after supervisors have already started their containers.
 func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 	// cli holds the connected engine client.
 	// cliOK reports whether the runtime is connected.
@@ -56,7 +55,7 @@ func (r *Runtime) RemoveOrphans(ctx context.Context) error {
 			continue
 		}
 		// removeErr reports the per-container force-remove failure.
-		if _, removeErr := cli.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true}); removeErr != nil && !errdefs.IsNotFound(removeErr) {
+		if _, removeErr := r.removeOrphan(ctx, cli, item.ID); removeErr != nil {
 			errs = append(errs, fmt.Errorf("docker: remove orphan %q: %w", item.ID, removeErr))
 		}
 	}
@@ -107,14 +106,26 @@ func (r *Runtime) removeEmptyNetworks(ctx context.Context, cli *client.Client) (
 	return removed, errors.Join(errs...)
 }
 
-// owned reports whether this runtime started the container and still owns
-// it: it is tracked, or its start is in flight under one of its names. A start
-// creates the container before it tracks it, so the name mark covers that gap.
+// removeOrphan removes one abandoned container by ID and reports whether it
+// was still present. A failed Stop can leave the handle tracked for StopAll.
+func (r *Runtime) removeOrphan(ctx context.Context, cli *client.Client, id string) (bool, error) {
+	// err reports whether the daemon removed the container.
+	_, err := cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true})
+	if err != nil && !errdefs.IsNotFound(err) {
+		return false, err
+	}
+	r.finishStop(id, nil)
+	return err == nil, nil
+}
+
+// owned protects tracked containers until a stop fails. A start creates the
+// container before it tracks it, so the name mark covers that gap.
 func (r *Runtime) owned(id string, names []string) bool {
 	// mu guards the tracked and starting map reads.
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.tracked[id]; ok {
+	// tracked holds the stop outcome for a container this runtime started.
+	if tracked := r.tracked[id]; tracked != nil && !tracked.stopFailed {
 		return true
 	}
 	// n holds one raw daemon container name for the in-flight check.
@@ -145,12 +156,11 @@ type SweepResult struct {
 	Volumes int
 }
 
-// Sweep removes exited and dead labeled containers, test containers older
-// than 10 min, empty managed sb-net-* networks, and cache volumes older than
-// 10 min whose server no longer exists, all of this installation. live
-// reports containers the caller still wants; keepServer reports server slugs
-// that still exist. The result counts what was removed, also when an error
-// reports other failures.
+// Sweep removes abandoned containers of this install, even if still running.
+// Running wizard tests get 10 min. Sweep also removes empty managed sb-net-*
+// networks and cache volumes older than 10 min whose server no longer exists.
+// live reports containers the caller still wants; keepServer reports server
+// slugs that still exist. The result includes removals before a failure.
 func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool, keepServer func(slug string) bool) (SweepResult, error) {
 	// res counts the removed containers and networks.
 	var res SweepResult
@@ -173,17 +183,14 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool, keepSe
 	var errs []error
 	// item holds one listed container for the sweep decision.
 	for _, item := range found.Items {
-		// names holds the container names without the leading slash.
-		names := make([]string, 0, len(item.Names))
-		// n holds one raw daemon container name for slash trimming.
-		for _, n := range item.Names {
-			names = append(names, strings.TrimPrefix(n, "/"))
+		if item.Labels[LabelInstall] != r.installID || r.owned(item.ID, item.Names) {
+			continue
 		}
 		// wanted stays true when the caller still owns any container name.
 		wanted := false
-		// n holds one trimmed container name for the liveness check.
-		for _, n := range names {
-			if live != nil && live(n) {
+		// n holds one daemon container name for the liveness check.
+		for _, n := range item.Names {
+			if live != nil && live(strings.TrimPrefix(n, "/")) {
 				wanted = true
 				break
 			}
@@ -191,18 +198,16 @@ func (r *Runtime) Sweep(ctx context.Context, live func(name string) bool, keepSe
 		if wanted {
 			continue
 		}
-		// staleTest is true for test containers older than 10 min.
-		staleTest := item.Labels[LabelRole] == LabelValueTest &&
-			time.Since(time.Unix(item.Created, 0)) > testContainerMaxAge
-		if string(item.State) == "exited" || string(item.State) == "dead" || staleTest {
-			// removeErr reports the per-container force-remove failure.
-			_, removeErr := cli.ContainerRemove(ctx, item.ID, client.ContainerRemoveOptions{Force: true})
-			switch {
-			case removeErr == nil:
-				res.Containers++
-			case !errdefs.IsNotFound(removeErr):
-				errs = append(errs, fmt.Errorf("docker: sweep %q: %w", item.ID, removeErr))
-			}
+		if item.Labels[LabelRole] == LabelValueTest && item.State != "exited" && item.State != "dead" &&
+			time.Since(time.Unix(item.Created, 0)) <= testContainerMaxAge {
+			continue
+		}
+		// removed reports a successful removal; removeErr reports a daemon failure.
+		removed, removeErr := r.removeOrphan(ctx, cli, item.ID)
+		if removeErr != nil {
+			errs = append(errs, fmt.Errorf("docker: sweep %q: %w", item.ID, removeErr))
+		} else if removed {
+			res.Containers++
 		}
 	}
 	// removedNets counts the removed empty networks; netErr reports the failures.

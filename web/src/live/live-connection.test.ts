@@ -3,7 +3,7 @@
  * until the first snapshot, live after each snapshot, reconnecting when the stream ends or fails,
  * offline after 30 s without a stream), retries after 1, 2, 4, 8, then 15 s and restarts that
  * schedule after a snapshot, stops on 401, and `reconnect` retries at once. `throttleTrailing`
- * runs at once, then at most once per period, with one trailing run.
+ * runs at most once per period, with an optional delay for the recorder to store the batch.
  * Defect: a wrong schedule floods a gateway that is down or leaves the page stale for minutes; a
  * schedule that never resets stays slow after recovery; a 401 that retries forever never reaches
  * the login page; a throttle that drops the trailing call leaves call lists stale.
@@ -183,6 +183,25 @@ describe("throttleTrailing", () => {
     expect(runs).toBe(2);
     throttled.call();
     expect(runs).toBe(3);
+  });
+
+  it("waits for storage even on the last call of a burst and cancels pending reads", async () => {
+    const runs: number[] = [];
+    vi.setSystemTime(0);
+    const throttled = throttleTrailing(() => runs.push(Date.now()), 5000, 1500);
+    throttled.call();
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(runs).toEqual([]);
+    throttled.call();
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(runs).toEqual([1500, 6500]);
+    await vi.advanceTimersByTimeAsync(5000);
+    throttled.call();
+    throttled.cancel();
+    await vi.advanceTimersByTimeAsync(500);
+    throttled.call();
+    await vi.advanceTimersByTimeAsync(6500);
+    expect(runs).toEqual([1500, 6500, 13500]);
   });
 
   it("cancel drops the trailing run", async () => {

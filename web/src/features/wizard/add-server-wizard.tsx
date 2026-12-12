@@ -33,6 +33,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { resetServerProfiles } from "../profiles/profile-cache";
 import { ConfigurationFields } from "./configuration-fields";
 import { IdentityFields } from "./identity-fields";
 import {
@@ -126,8 +127,10 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
   const form = useServerForm(defaultFormValues());
   /** Server test run of step 4. */
   const test = useServerTest();
-  /** Current step. */
-  const [step, setStep] = useState<WizardStep>(1);
+  /** Undefined until the first advance, so returning to Source cannot clear the discard guard. */
+  const [visitedStep, setStep] = useState<WizardStep>();
+  /** Current step, starting at Source. */
+  const step = visitedStep ?? 1;
   /** Step form, which holds the controls that can be invalid. */
   const stepForm = useRef<HTMLFormElement>(null);
   /** Slugs of existing servers. */
@@ -238,7 +241,10 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
   /** Creates the server, closes the wizard, and refreshes the grid. */
   const submit = async (enabled: boolean) => {
     try {
-      await create.mutateAsync({ data: buildCreateBody(form.state.values, enabled) });
+      /** Submitted profile IDs determine which cached rules are obsolete. */
+      const data = buildCreateBody(form.state.values, enabled);
+      await create.mutateAsync({ data });
+      void resetServerProfiles(queryClient, data.profileIds ?? []);
       void queryClient.invalidateQueries({ queryKey: getListServersQueryKey() });
       toast.success("Server created.");
       onClose();
@@ -304,7 +310,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
 
   /** Asks before a close drops the input: after step 1, or with snippet text (A3). */
   const guard = useDiscardGuard({
-    dirty: step > 1 || snippetText.trim() !== "",
+    dirty: visitedStep !== undefined || snippetText.trim() !== "",
     title: "Discard this server?",
     onDiscard: () => {
       test.abort();

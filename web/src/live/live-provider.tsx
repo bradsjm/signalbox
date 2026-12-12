@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { PROFILE_PREVIEW_KEY } from "@/features/profiles/use-profile-preview";
 import { redirectToLogin } from "@/lib/session-redirect";
 import { type LiveConnection, startLiveConnection, throttleTrailing } from "./live-connection";
-import { applyDelta, applySnapshot, emptyLive } from "./live-state";
+import { applyDelta, applySnapshot, emptyLive, MAX_RECENT } from "./live-state";
 import { getLive, setLive, setLiveStatus } from "./live-store";
 import { type LiveEvents, streamSSE } from "./sse";
 
@@ -18,11 +18,11 @@ const INVALIDATE_MS = 5000;
 export const LONG_WINDOW_INVALIDATE_MS = 60_000;
 
 /**
- * Milliseconds after a snapshot before the Activity feeds load again. It is longer than the 1 s
+ * Milliseconds before reading stored calls after a snapshot or delta. It is longer than the 1 s
  * batch interval in which the gateway stores finished calls, so calls that finished just before
  * the stream opened are stored by then.
  */
-const FEED_REFETCH_MS = 1500;
+const RECORDER_DELAY_MS = 1500;
 
 /** Connection that the mounted provider runs, or undefined when none runs. */
 let current: LiveConnection | undefined;
@@ -33,8 +33,8 @@ export function reconnectLive(): void {
 }
 
 /**
- * Reports whether `queryKey` belongs to a 24 h or 7 d call statistics or summary query. The key is
- * `["/calls/stats" | "/calls/summary", { window }]`; a missing window means 1 h on the server.
+ * Reports whether `queryKey` belongs to a long-window call statistics or summary query. The key is
+ * `["/calls/stats" | "/calls/summary", { window }]`. Activity uses `from` for its 14-day range.
  */
 export function isLongWindowCallQuery(queryKey: readonly unknown[]): boolean {
   /** First element of the query key. */
@@ -48,8 +48,8 @@ export function isLongWindowCallQuery(queryKey: readonly unknown[]): boolean {
     return false;
   }
   /** Time window that the query asks for. */
-  const window = (params as { window?: unknown }).window;
-  return window === "24h" || window === "7d";
+  const { window, from } = params as { window?: unknown; from?: unknown };
+  return window === "24h" || window === "7d" || (head === "/calls/summary" && !!from);
 }
 
 /**
@@ -105,11 +105,13 @@ export function LiveProvider() {
     const calls = throttleTrailing(
       () => invalidatePrefix(queryClient, "/calls", (key) => !isLongWindowCallQuery(key)),
       INVALIDATE_MS,
+      RECORDER_DELAY_MS,
     );
-    /** Invalidation of the 24 h and 7 d call statistics, throttled. */
+    /** Invalidation of statistics and totals over a day or longer, throttled. */
     const longCalls = throttleTrailing(
       () => invalidatePrefix(queryClient, "/calls", isLongWindowCallQuery),
       LONG_WINDOW_INVALIDATE_MS,
+      RECORDER_DELAY_MS,
     );
     /** Invalidation of activity queries, throttled. */
     const activity = throttleTrailing(
@@ -117,9 +119,11 @@ export function LiveProvider() {
       INVALIDATE_MS,
     );
     /** Invalidation of the Activity feeds after a delta lost calls, throttled. */
-    const feeds = throttleTrailing(() => invalidatePrefix(queryClient, "feed-"), INVALIDATE_MS);
-    /** Timer of the delayed feed reload after a snapshot, if one is pending. */
-    let feedTimer: ReturnType<typeof setTimeout> | undefined;
+    const feeds = throttleTrailing(
+      () => invalidatePrefix(queryClient, "feed-"),
+      INVALIDATE_MS,
+      RECORDER_DELAY_MS,
+    );
     /** Connection that this effect owns. */
     const connection = startLiveConnection({
       stream: (opts) => streamSSE<LiveEvents>("/live", opts),
@@ -130,22 +134,38 @@ export function LiveProvider() {
           invalidatePrefix(queryClient, "/servers");
           // Profile previews list server tools, so a server change makes them stale too.
           invalidatePrefix(queryClient, PROFILE_PREVIEW_KEY);
-          invalidatePrefix(queryClient, "/calls");
           invalidatePrefix(queryClient, "/activity");
         }
-        // The Activity feeds skip the per-delta refresh to keep their rows still. A snapshot carries
-        // no calls, so items that finished before this stream opened (on page load or during a
-        // reconnect gap) reach the feeds only through one reload after the gateway stored them.
-        clearTimeout(feedTimer);
-        feedTimer = setTimeout(() => invalidatePrefix(queryClient, "feed-"), FEED_REFETCH_MS);
+        // Snapshots omit calls. Replace pending reads with one after the recorder flush.
+        feeds.cancel();
+        feeds.call();
+        /** On first load, only recent traffic could still be waiting in the recorder. */
+        const cutoff = Date.parse(snapshot.at) - RECORDER_DELAY_MS;
+        if (!first || snapshot.clients?.some((client) => Date.parse(client.lastSeen) >= cutoff)) {
+          calls.cancel();
+          longCalls.cancel();
+          calls.call();
+          longCalls.call();
+        }
       },
       onDelta: (delta) => {
-        setLive(applyDelta(getLive(), delta, Date.now()));
+        /** State before this event, for the same replay check as the live store. */
+        const previous = getLive();
+        /** State after the delta, or the previous state for an old sequence. */
+        const next = applyDelta(previous, delta, Date.now());
+        if (next === previous) {
+          return;
+        }
+        setLive(next);
         if (delta.servers && delta.servers.length > 0) {
           invalidateServers(queryClient, new Set(delta.servers.map((server) => server.id)));
           invalidatePrefix(queryClient, PROFILE_PREVIEW_KEY);
         }
-        if (delta.callsTruncated) {
+        if (
+          delta.callsTruncated ||
+          (delta.calls?.length ?? 0) > MAX_RECENT ||
+          (delta.activity?.length ?? 0) > MAX_RECENT
+        ) {
           feeds.call();
         }
         if (delta.calls && delta.calls.length > 0) {
@@ -161,7 +181,6 @@ export function LiveProvider() {
     current = connection;
     return () => {
       connection.stop();
-      clearTimeout(feedTimer);
       calls.cancel();
       longCalls.cancel();
       activity.cancel();

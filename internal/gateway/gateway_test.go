@@ -8,6 +8,10 @@
 // or keep a stale description mislead the client's model. No stronger test
 // covers it: policy tests stop at the view, and upstream tests stop at the
 // cached lists.
+//
+// Progress must stay on its own live stream when clients reuse a token.
+// Keying by that token alone crosses streams. The prompt and resource
+// cases use separate tokens and do not test concurrent calls.
 package gateway
 
 import (
@@ -1303,6 +1307,23 @@ func TestGateway_ProgressRelay(t *testing.T) {
 	env := newTestEnv(t, 1)
 	env.addClient(t, "ca", "default", "token-prog-a")
 	env.addClient(t, "cb", "default", "token-prog-b")
+	// The SDK queues notifications but delivers the result directly. Hold
+	// both routes open until the clients have observed the live progress,
+	// rather than relying on the fixture's pacing to delay each result.
+	hold, release := context.WithCancel(t.Context())
+	defer release()
+	env.upstreams["srv-aaa"].fixture.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			result, err := next(ctx, method, req)
+			if method == "tools/call" && err == nil {
+				select {
+				case <-hold.Done():
+				case <-ctx.Done():
+				}
+			}
+			return result, err
+		}
+	})
 	// chA collects the progress of client A; chB of client B.
 	chA := make(chan progressNote, 16)
 	chB := make(chan progressNote, 16)
@@ -1342,6 +1363,7 @@ func TestGateway_ProgressRelay(t *testing.T) {
 	// A cross-delivered notification would starve one side and time out.
 	notesA := readProgress(t, "A", chA, 2)
 	notesB := readProgress(t, "B", chB, 3)
+	release()
 	// resA holds the completion of A; resB of B.
 	resA := waitForOut(t, "A", outA)
 	resB := waitForOut(t, "B", outB)

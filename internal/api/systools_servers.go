@@ -53,8 +53,8 @@ func nameKey(serverID, name string) string {
 
 // callTotals counts the calls from from until now.
 func (t *sysTools) callTotals(ctx context.Context, from time.Time) (callTotals, error) {
-	// rows holds every call of the range.
-	rows, err := t.s.Store.ListCallSummaryRows(ctx, db.ListCallSummaryRowsParams{FromMs: from.UnixMilli(), ToMs: t.now().UnixMilli()})
+	// rows holds the counts of matching calls, grouped before they leave SQLite.
+	rows, err := t.s.Store.ListCallTotals(ctx, db.ListCallTotalsParams{FromMs: from.UnixMilli(), ToMs: t.now().UnixMilli()})
 	if err != nil {
 		return callTotals{}, err
 	}
@@ -63,32 +63,34 @@ func (t *sysTools) callTotals(ctx context.Context, from time.Time) (callTotals, 
 		byServer: map[string]callCount{}, byClient: map[string]callCount{}, byName: map[string]callCount{},
 		clientNames: map[string]map[string]int{}, denied: map[string]map[string]int{},
 	}
-	// add counts one call into one map entry.
-	add := func(m map[string]callCount, key string, isErr bool) {
+	// add accumulates one group of calls into a map entry.
+	add := func(m map[string]callCount, key string, calls int, isErr bool) {
 		// c holds the counts of the key.
 		c := m[key]
-		c.calls++
+		c.calls += calls
 		if isErr {
-			c.errors++
+			c.errors += calls
 		}
 		m[key] = c
 	}
-	// r holds one call.
+	// r holds one group of calls.
 	for _, r := range rows {
+		// calls is the weight of this group in each total.
+		calls := int(r.Calls)
 		// isErr reports an error outcome.
 		isErr := telemetry.IsErrorOutcome(r.Outcome)
-		add(out.byServer, r.ServerID, isErr)
-		add(out.byClient, r.ClientID, isErr)
-		add(out.byName, nameKey(r.ServerID, r.Name), isErr)
+		add(out.byServer, r.ServerID, calls, isErr)
+		add(out.byClient, r.ClientID, calls, isErr)
+		add(out.byName, nameKey(r.ServerID, r.Name), calls, isErr)
 		if out.clientNames[r.ClientID] == nil {
 			out.clientNames[r.ClientID] = map[string]int{}
 		}
-		out.clientNames[r.ClientID][r.Name]++
+		out.clientNames[r.ClientID][r.Name] += calls
 		if r.Outcome == "denied" {
 			if out.denied[r.ClientID] == nil {
 				out.denied[r.ClientID] = map[string]int{}
 			}
-			out.denied[r.ClientID][r.Name]++
+			out.denied[r.ClientID][r.Name] += calls
 		}
 	}
 	return out, nil

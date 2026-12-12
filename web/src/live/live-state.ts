@@ -119,7 +119,9 @@ function updatePulses(
   for (const call of calls) {
     /** Edge of the call. */
     const key = edgeKey(call.clientId, call.serverId);
-    out[key] = [...(out[key] ?? []), nowMs];
+    // Only append to the fresh arrays above, never to a previous snapshot.
+    out[key] ??= [];
+    out[key].push(nowMs);
   }
   return out;
 }
@@ -137,6 +139,13 @@ export function applyDelta(state: LiveState, delta: LiveDelta, nowMs: number): L
   const calls = delta.calls ?? [];
   /** Activity items of the delta; the gateway lists them oldest first. */
   const activity = delta.activity ?? [];
+  /** Tool edges expire when their last call leaves the longest snapshot window. */
+  const toolEdges = mergeBy(state.toolEdges, delta.toolEdges, toolEdgeKey);
+  for (const edge of delta.toolEdges ?? []) {
+    if (edge.calls60m === 0) {
+      delete toolEdges[toolEdgeKey(edge)];
+    }
+  }
   return {
     ...state,
     seq: delta.seq,
@@ -144,7 +153,7 @@ export function applyDelta(state: LiveState, delta: LiveDelta, nowMs: number): L
     clients: mergeBy(state.clients, delta.clients, (c) => c.id),
     servers: mergeBy(state.servers, delta.servers, (s) => s.id),
     edges: mergeBy(state.edges, delta.edges, (e) => edgeKey(e.clientId, e.serverId)),
-    toolEdges: mergeBy(state.toolEdges, delta.toolEdges, toolEdgeKey),
+    toolEdges,
     recentCalls:
       calls.length > 0
         ? calls.toReversed().concat(state.recentCalls).slice(0, MAX_RECENT)

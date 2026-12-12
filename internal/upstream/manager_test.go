@@ -19,6 +19,10 @@
 // matched a server without a container. No stronger test covers this: other
 // tests give each container a distinct name and a non-empty ID.
 //
+// Contract: short Ready disconnects and evictions back off once per exit.
+// Defect: either exit could redial immediately, including when the other
+// cause left a wake queued. Dial failure tests never enter Ready first.
+//
 // Contract (Docker outage): a dial that fails because Docker is not reachable
 // retries with its own capped backoff and does not count toward the latch, so
 // the server recovers when Docker returns; server failures still latch. Defect: an outage longer than the backoff schedule latched
@@ -242,6 +246,28 @@ func (fx *testFixture) waitArmsTotal(t *testing.T, n int) {
 			fx.armsWaited++
 		case <-time.After(5 * time.Second):
 			t.Fatalf("only %d timer arms, want %d", fx.armsWaited, n)
+		}
+	}
+}
+
+// advanceReadyBackoff checks that the supervisor waits before it dials again.
+func (fx *testFixture) advanceReadyBackoff(t *testing.T, want time.Duration) {
+	t.Helper()
+	for {
+		select {
+		case n := <-fx.dials:
+			t.Fatalf("dial %d before the %s backoff", n, want)
+		case <-fx.clock.signals:
+			wait := fx.clock.Waits()[fx.armsWaited]
+			fx.armsWaited++
+			if wait == 30*time.Second || wait == time.Minute {
+				continue // Ready health and refresh timers.
+			}
+			if wait != want {
+				t.Fatalf("Ready backoff = %s, want %s", wait, want)
+			}
+			fx.clock.Advance(want)
+			return
 		}
 	}
 }
@@ -695,6 +721,7 @@ func TestStaleDieEventIgnored(t *testing.T) {
 		t.Errorf("Status().ContainerName = %q during the stop, want empty", got.ContainerName)
 	}
 	close(allowStop)
+	fx.advanceReadyBackoff(t, time.Second)
 	// The restart proceeds with a fresh container instead of aborting,
 	// and no stale eviction tears down the new Ready.
 	fx.waitDial(t)
@@ -723,6 +750,7 @@ func TestStaleDieEventIgnored(t *testing.T) {
 	}
 	// A die event for the live container restarts it through the same path.
 	fx.manager.handleDockerEvent("id-c-new")
+	fx.advanceReadyBackoff(t, 2*time.Second)
 	fx.waitDial(t)
 	fx.waitState(t, StateReady)
 	<-fx.refreshes
@@ -778,6 +806,7 @@ func TestStaleDieEventWithReusedContainerNameIgnored(t *testing.T) {
 	<-fx.refreshes
 	// Dropping the connection replaces cid-1 with cid-2 under the same name.
 	close(done1)
+	fx.advanceReadyBackoff(t, time.Second)
 	fx.waitDial(t)
 	fx.waitState(t, StateReady)
 	<-fx.refreshes
@@ -800,6 +829,7 @@ func TestStaleDieEventWithReusedContainerNameIgnored(t *testing.T) {
 	}
 	// An event for the live container still restarts it.
 	fx.manager.handleDockerEvent("cid-2")
+	fx.advanceReadyBackoff(t, 2*time.Second)
 	if got := fx.waitDial(t); got != 3 {
 		t.Fatalf("restart dial = %d, want 3", got)
 	}
@@ -1395,11 +1425,14 @@ func TestEvictionLatchReportsFailed(t *testing.T) {
 		_ = fx.manager.Stop(context.Background())
 	}()
 	// Five Ready-then-evict cycles inside 5 min of fake time latch the supervisor.
-	for range 5 {
+	for i := range 5 {
 		fx.waitDial(t)
 		fx.waitState(t, StateReady)
 		<-fx.refreshes
 		fx.manager.handleDockerEvent("id-evict")
+		if i < 4 {
+			fx.advanceReadyBackoff(t, time.Second<<i)
+		}
 	}
 	// ev holds the Failed event the latch must report.
 	ev := fx.waitState(t, StateFailed)
@@ -1436,11 +1469,12 @@ func TestEvictionWithDisableIsNotAFailure(t *testing.T) {
 		_ = fx.manager.Stop(context.Background())
 	}()
 	// Four evictions bring the supervisor one failure short of the latch.
-	for range 4 {
+	for i := range 4 {
 		fx.waitDial(t)
 		fx.waitState(t, StateReady)
 		<-fx.refreshes
 		fx.manager.handleDockerEvent("id-evict")
+		fx.advanceReadyBackoff(t, time.Second<<i)
 	}
 	fx.waitDial(t)
 	fx.waitState(t, StateReady)

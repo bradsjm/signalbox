@@ -83,12 +83,17 @@ function ActivityPage() {
   const servers = useListServers();
   /** Settings; the anonymous client shows in the filter only in auth mode `none`. */
   const settings = useGetSettings();
-  /** Tools, prompts, and resources called in the range, most calls first, for the tool filter. */
-  const called = useGetCallSummary({
-    groupBy: "name",
-    from: useRangeStart(search.range),
-    serverId: search.server,
-  });
+  /** Explicit start for the 14-day range, which has no named summary window. */
+  const from = useRangeStart(search.range);
+  /** Only the calls tab needs the tool filter and its summary scan. */
+  const called = useGetCallSummary(
+    {
+      groupBy: "name",
+      ...(search.range === "14d" ? { from } : { window: search.range }),
+      serverId: search.server,
+    },
+    { query: { enabled: search.tab === "calls" } },
+  );
 
   /** Changes search parameters in place, without a history entry, and keeps the others. */
   const update = (next: Partial<typeof search>) =>

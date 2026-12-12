@@ -32,6 +32,19 @@ export type TreeServer = {
  */
 export type ServerScope = "off" | "selected" | "all";
 
+/** Compares stored permissions independently of the order in which the API lists rules. */
+export function sameProfileAccess(before: Profile, current: Profile): boolean {
+  /** Sorted rule identities keep tool names distinct even when they contain punctuation. */
+  const identities = (profile: Profile) =>
+    (profile.rules ?? [])
+      .map(({ kind, serverId, toolName }) => JSON.stringify([kind, serverId, toolName]))
+      .sort();
+  return (
+    before.signalboxTools === current.signalboxTools &&
+    JSON.stringify(identities(before)) === JSON.stringify(identities(current))
+  );
+}
+
 /** Returns the rules as a tree. A server rule replaces the tool rules of the same server. */
 export function rulesToTree(rules: Rule[] | null, servers: TreeServer[]): ProfileTree {
   /** Tree under construction. */

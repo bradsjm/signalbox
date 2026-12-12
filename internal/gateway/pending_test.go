@@ -3,17 +3,19 @@
 // back to the upstream (A9 with a legacy upstream); an ambiguous elicitation
 // is declined; an elicitation that the upstream withdraws frees its call
 // for the next one, and the retry answer of the withdrawn round never
-// answers the next one; a pending call expires after 10 min without a retry; a retry
+// answers the next one; each retry and timer applies to just one round;
+// a detached call ends with its upstream or after 10 min without a retry; a retry
 // for an ended pending call or with a wrong answer type is -32602; a
 // downstream cancel ends the upstream call; completion/complete routes
 // prompt and template references to their upstream.
 // Defect: a lost or misrouted elicitation answer, an elicitation delivered
 // to another client's call, a withdrawn elicitation that blocks the next one, an answer that
 // reaches another elicitation than the one its round showed, a pending call that never ends, a replayed state
-// that resumes a finished call, or a completion sent to the wrong server or
+// that resumes a finished call or answers a later question, or a completion sent to the wrong server or
 // name.
 // No stronger test covers it: TestGateway_MRTR uses modern upstreams only,
-// which never send elicitation/create, and no other test calls completions.
+// which never send elicitation/create. The legacy echo asks only once and
+// waits for an answer. No other test calls completions.
 package gateway
 
 import (
@@ -21,6 +23,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -203,6 +206,107 @@ func TestGateway_PendingRetry(t *testing.T) {
 	if code := callCode(t, err); code != -32602 {
 		t.Fatalf("expired retry code = %d, want -32602", code)
 	}
+}
+
+// TestGateway_PendingRounds checks that neither a duplicate answer nor a late
+// timer from round A can consume round B of the same call.
+func TestGateway_PendingRounds(t *testing.T) {
+	// timers lets A's callback run after B detaches.
+	timers := &fakeExpiry{fired: make(chan expiryTimer, 2)}
+	// g uses a fixed zero key for sealing and verifying retry states.
+	g := &Gateway{store: &store.Store{}}
+	g.pending.afterFunc = timers.after
+	// fc binds both questions to one call.
+	fc := forwardCall{serverID: "s1", clientID: "c1", method: methodCallTool, name: "srv__ask", timeout: time.Minute}
+	// p asks twice and returns the answers in order to the attached handler.
+	p := g.pending.start(t.Context(), fc, func(ctx context.Context) (any, error) {
+		// answers records which reply each upstream question received.
+		var answers []string
+		for _, message := range []string{"A", "B"} {
+			// reply holds the answer delivered by the bridge.
+			reply, err := g.BridgeElicitation(ctx, "s1", &mcp.ElicitParams{Message: message})
+			if err != nil {
+				return nil, err
+			}
+			answers = append(answers, reply.Action)
+		}
+		return answers, nil
+	})
+	defer g.pending.end(p)
+	// retry answers one sealed round through the forwarding path.
+	retry := func(step forwardStep, message, action string) (forwardStep, error) {
+		t.Helper()
+		// ask identifies the question shown to the client.
+		ask, ok := step.requests["e1"].(*mcp.ElicitParams)
+		if !ok || ask.Message != message || step.state == "" {
+			t.Fatalf("round = %+v, want question %s with state", step, message)
+		}
+		// state carries the verified lookup ID from the client.
+		state, err := g.mrtrUnwrap(step.state, "c1", methodCallTool, "srv__ask", "s1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.forward(t.Context(), fc, state, mcp.InputResponseMap{"e1": &mcp.ElicitResult{Action: action}}, nil)
+	}
+	// first and second hold the questions returned to the downstream client.
+	first, err := g.awaitPending(t.Context(), p, fc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := retry(first, "A", "accept")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := retry(first, "A", "accept"); callCode(t, err) != -32602 {
+		t.Fatalf("replay = %v, want -32602", err)
+	}
+	(<-timers.fired).f()
+	// final must contain B's own answer, not the replay of A.
+	final, err := retry(second, "B", "decline")
+	if err != nil || final.err != nil || !reflect.DeepEqual(final.res, []string{"accept", "decline"}) {
+		t.Fatalf("final = %+v, %v, want accept then decline", final, err)
+	}
+}
+
+// TestGateway_PendingUpstreamTimeout checks that the server timeout ends a
+// detached call, cancels the bridge and prevents a retry taking the outcome.
+func TestGateway_PendingUpstreamTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// g needs only the registry for this detached call.
+		g := &Gateway{}
+		// fc gives the upstream a shorter deadline than the retry limit.
+		fc := forwardCall{serverID: "s1", clientID: "c1", method: methodCallTool, name: "srv__ask", timeout: time.Minute}
+		// timedOut signals the upstream deadline on the virtual clock.
+		timedOut := make(chan struct{})
+		// p ends while its elicitation is still waiting for an answer.
+		p := g.pending.start(t.Context(), fc, func(ctx context.Context) (any, error) {
+			<-ctx.Done()
+			close(timedOut)
+			return nil, ctx.Err()
+		})
+		defer g.pending.end(p)
+		// answer receives the upstream bridge result, independent of the call deadline.
+		answer := make(chan *mcp.ElicitResult, 1)
+		go func() {
+			// res is the answer to the outstanding elicitation.
+			res, err := g.BridgeElicitation(t.Context(), "s1", &mcp.ElicitParams{Message: "A"})
+			if err != nil {
+				t.Error(err)
+			}
+			answer <- res
+		}()
+		g.pending.detach(p, <-p.elicit)
+		<-timedOut
+		synctest.Wait()
+		// err must reject a late retry instead of returning the buffered timeout.
+		_, err := g.forward(t.Context(), fc, mrtrState{P: p.id}, mcp.InputResponseMap{"e1": &mcp.ElicitResult{Action: "accept"}}, nil)
+		if callCode(t, err) != -32602 {
+			t.Fatalf("late retry = %v, want -32602", err)
+		}
+		if got := <-answer; got == nil || got.Action != "cancel" {
+			t.Fatalf("bridge = %+v, want cancel", got)
+		}
+	})
 }
 
 // TestGateway_PendingCancel checks that a downstream cancel of a pending

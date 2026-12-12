@@ -59,7 +59,7 @@ func (m *Manager) newUpstreamClient(id string) *mcp.Client {
 			},
 		},
 	)
-	client.AddSendingMiddleware(clientSpans(id))
+	client.AddSendingMiddleware(m.clientSpans(id))
 	return client
 }
 

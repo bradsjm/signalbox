@@ -3,7 +3,8 @@
 // outcome rule, takes the p95 from the last 64 durations, keeps the top 50
 // tool edges, derives presence from the last request, and publishes deltas
 // with increasing Seq that never block the producer. A deleted server or
-// client leaves the snapshot together with its edges.
+// client leaves the snapshot together with its edges. A capability change
+// must reach subscribers even when the server stays Ready, or tools go stale.
 //
 // Defects that fail these tests: a stale ring slot that is reused without
 // being cleared or a window off by one slot, cancelled or input_required
@@ -201,6 +202,26 @@ func TestLive_ServerStateInSnapshot(t *testing.T) {
 	if len(snap.Servers) != 2 || snap.Servers[0] != (ServerLive{ID: "s1", State: "Ready", Healthy: true}) ||
 		snap.Servers[1] != (ServerLive{ID: "s2", State: "Ready", Healthy: true}) {
 		t.Fatalf("servers = %+v", snap.Servers)
+	}
+}
+
+func TestLive_CapabilitiesChangeWhileReady(t *testing.T) {
+	l := newLive(func() time.Time { return t0 })
+	l.ServerState("a", "Ready", true)
+	l.ServerState("b", "Ready", true)
+	l.emitDelta()
+	deltas, cancel := l.Subscribe()
+	defer cancel()
+	l.CapabilitiesChanged("a")
+	l.CapabilitiesChanged("a")
+	l.emitDelta()
+	select {
+	case d := <-deltas:
+		if len(d.Servers) != 1 || d.Servers[0] != (ServerLive{ID: "a", State: "Ready", Healthy: true}) {
+			t.Fatalf("server delta = %+v", d.Servers)
+		}
+	default:
+		t.Fatal("no capability delta")
 	}
 }
 

@@ -28,8 +28,8 @@ type StdioContainer struct {
 	Done <-chan struct{}
 	// stop removes the container from the daemon.
 	stop func(ctx context.Context) error
-	// untrack removes the container from StopAll tracking.
-	untrack func()
+	// finishStop reports the stop outcome to the runtime.
+	finishStop func(error)
 	// stopMu serializes Stop and records success for idempotence.
 	stopMu sync.Mutex
 	// stopped is true after a successful Stop.
@@ -145,10 +145,9 @@ func (r *Runtime) StartStdio(ctx context.Context, spec ContainerSpec) (*StdioCon
 	return c, nil
 }
 
-// trackStdio sets c.untrack, then publishes c to StopAll tracking, so StopAll
-// never sees a tracked container with a nil untrack.
+// trackStdio registers the stop callback before publishing c to StopAll.
 func (r *Runtime) trackStdio(c *StdioContainer) {
-	c.untrack = func() { r.untrack(c.ID) }
+	c.finishStop = func(err error) { r.finishStop(c.ID, err) }
 	r.track(c.ID, c.Stop)
 }
 
@@ -162,17 +161,16 @@ func (c *StdioContainer) Stop(ctx context.Context) error {
 		return nil
 	}
 	// stopErr reports the daemon stop and remove outcome.
-	if stopErr := c.stop(ctx); stopErr != nil {
-		return stopErr
-	}
+	stopErr := c.stop(ctx)
+	// Release the attach stream even on failure. A sweep retries by ID
+	// and cannot close the pipes on this handle.
 	_ = c.Stdout.Close()
 	_ = c.Stdin.Close()
-	c.stopped = true
-	if c.untrack != nil {
-		c.untrack()
-		c.untrack = nil
+	c.stopped = stopErr == nil
+	if c.finishStop != nil {
+		c.finishStop(stopErr)
 	}
-	return nil
+	return stopErr
 }
 
 // logLineWriter splits a byte stream into lines for the ring buffer.

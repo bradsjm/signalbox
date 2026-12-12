@@ -64,14 +64,23 @@ export function useIssueToken(): IssueToken {
       /** Focus target on close, recorded before the pending state or the refresh re-renders the control. */
       const finalFocus = returnFocusOf(document.activeElement);
       try {
-        /** Client with its new token. */
-        const result = await mutateAsync({ id: client.id });
-        reset();
+        /** Keep the one-time token out of both client queries. */
+        const { token, ...updated } = await mutateAsync({ id: client.id });
+        /** Detail and list reads started before issuance can still report an empty prefix. */
+        const detailKey = getGetClientQueryKey(client.id);
+        /** List cache shared by the grid and client selectors. */
+        const listKey = getListClientsQueryKey();
         await Promise.all([
-          queryClient.invalidateQueries({ queryKey: getGetClientQueryKey(client.id) }),
-          queryClient.invalidateQueries({ queryKey: getListClientsQueryKey() }),
+          queryClient.cancelQueries({ queryKey: detailKey }),
+          queryClient.cancelQueries({ queryKey: listKey }),
         ]);
-        setIssued({ clientId: client.id, token: result.token, finalFocus });
+        queryClient.setQueryData<Client>(detailKey, updated);
+        queryClient.setQueryData<Client[] | null>(listKey, (rows) =>
+          rows?.map((row) => (row.id === client.id ? updated : row)),
+        );
+        reset();
+        setIssued({ clientId: client.id, token, finalFocus });
+        void queryClient.invalidateQueries({ queryKey: listKey });
       } catch (error) {
         if (verb === undefined) {
           throw error;

@@ -37,6 +37,14 @@ LIMIT CAST(sqlc.arg(row_limit) AS INTEGER);
 -- name: GetCallRecord :one
 SELECT * FROM call_records WHERE id = ?;
 
+-- name: ListCallTotals :many
+-- The built-in tools count calls by server, client, name, and outcome. Keep
+-- repeated calls in SQLite instead of returning one full row per duration.
+SELECT client_id, server_id, name, outcome, count(*) AS calls FROM call_records
+WHERE started_at >= CAST(sqlc.arg(from_ms) AS INTEGER)
+  AND started_at <= CAST(sqlc.arg(to_ms) AS INTEGER)
+GROUP BY client_id, server_id, name, outcome;
+
 -- name: ListCallSummaryRows :many
 -- Returns the grouping fields, duration, and outcome of every call in the window
 -- for aggregation; filters match when their argument is empty.

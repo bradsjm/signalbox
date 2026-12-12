@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -318,10 +319,8 @@ func (e *edgeState) counts(now time.Time) counts {
 	return c
 }
 
-// stats returns the edge statistics at time now.
-func (e *edgeState) stats(now time.Time) EdgeStats {
-	// c holds the window sums.
-	c := e.counts(now)
+// stats combines the window sums with the last call and latency samples.
+func (e *edgeState) stats(c counts) EdgeStats {
 	return EdgeStats{
 		Calls60s: c.calls60s, Errors60s: c.errors60s,
 		Calls60m: c.calls60m, Errors60m: c.errors60m,
@@ -335,10 +334,9 @@ func (e *edgeState) p95Ms() float64 {
 	if e.durCount == 0 {
 		return 0
 	}
-	// sorted holds a sorted copy of the valid durations.
-	sorted := make([]time.Duration, e.durCount)
-	copy(sorted, e.durations[:e.durCount])
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	// sorted holds a local copy so sorting cannot change the next sample to evict.
+	sorted := e.durations
+	slices.Sort(sorted[:e.durCount])
 	// rank is the one-based nearest rank: ceil(0.95 * n).
 	rank := (e.durCount*95 + 99) / 100
 	return float64(sorted[rank-1]) / float64(time.Millisecond)
@@ -643,6 +641,16 @@ func (l *live) ServerState(serverID, state string, healthy bool) {
 	}
 }
 
+// CapabilitiesChanged schedules a server delta even if the connection stayed Ready.
+func (l *live) CapabilitiesChanged(serverID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// The UI refetches the cached lists of each server in the delta.
+	if ss := l.servers[serverID]; ss != nil {
+		ss.dirty = true
+	}
+}
+
 // ServerStats records one container statistics sample of a Ready server and
 // marks the server changed. Samples of unknown, deleted, or not Ready
 // servers are ignored, so a late sample cannot outlive the state change that
@@ -745,10 +753,10 @@ func (l *live) Snapshot() LiveSnapshot {
 	var tools []ToolEdgeLive
 	// tk and te hold one tool edge key and state.
 	for tk, te := range l.tools {
-		// st holds the tool edge statistics.
-		st := te.stats(now)
-		if st.Calls60m > 0 {
-			tools = append(tools, ToolEdgeLive{ClientID: tk.client, ServerID: tk.server, Tool: tk.tool, EdgeStats: st})
+		// c holds the tool window sums. Only active tools need a percentile.
+		c := te.counts(now)
+		if c.calls60m > 0 {
+			tools = append(tools, ToolEdgeLive{ClientID: tk.client, ServerID: tk.server, Tool: tk.tool, EdgeStats: te.stats(c)})
 		}
 	}
 	sort.Slice(tools, func(i, j int) bool {
@@ -783,6 +791,10 @@ func collectLocked[K comparable, T any](now time.Time, m map[K]*edgeState, chang
 	out := []T{}
 	// k and e hold one key and state.
 	for k, e := range m {
+		// Empty windows stay empty until observe or InFlight marks the edge dirty.
+		if changedOnly && !e.dirty && e.announced == (counts{}) {
+			continue
+		}
 		// c holds the current window counters.
 		c := e.counts(now)
 		if changedOnly {
@@ -792,7 +804,7 @@ func collectLocked[K comparable, T any](now time.Time, m map[K]*edgeState, chang
 			e.dirty = false
 			e.announced = c
 		}
-		out = append(out, build(k, e, e.stats(now)))
+		out = append(out, build(k, e, e.stats(c)))
 	}
 	sort.Slice(out, func(i, j int) bool { return less(out[i], out[j]) })
 	return out

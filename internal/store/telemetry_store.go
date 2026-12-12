@@ -50,6 +50,11 @@ func (s *Store) ListCallStatRows(ctx context.Context, p db.ListCallStatRowsParam
 	return s.reads.ListCallStatRows(ctx, p)
 }
 
+// ListCallTotals returns counts by client, server, name, and outcome in the inclusive range.
+func (s *Store) ListCallTotals(ctx context.Context, p db.ListCallTotalsParams) ([]db.ListCallTotalsRow, error) {
+	return s.reads.ListCallTotals(ctx, p)
+}
+
 // ListCallSummaryRows returns the grouping fields, duration, and outcome of
 // every call in the window of p.
 func (s *Store) ListCallSummaryRows(ctx context.Context, p db.ListCallSummaryRowsParams) ([]db.ListCallSummaryRowsRow, error) {

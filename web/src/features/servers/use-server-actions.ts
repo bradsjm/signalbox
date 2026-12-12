@@ -11,6 +11,7 @@ import {
   useStartServer,
   useStopServer,
 } from "@/api/gen/signalbox";
+import { resetServerProfiles } from "../profiles/profile-cache";
 
 /** Server fields that the actions need. */
 type ServerRef = { id: string; displayName: string };
@@ -87,7 +88,7 @@ export function useServerActions(): ServerActions {
       restart: (server) => run("Restart", server, () => sendRestart({ id: server.id })),
       remove: async (server) => {
         await sendRemove({ id: server.id });
-        await refresh(server.id, true);
+        await Promise.all([refresh(server.id, true), resetServerProfiles(queryClient)]);
       },
     };
   }, [queryClient, sendStart, sendStop, sendRestart, sendRemove]);

@@ -14,6 +14,8 @@
  * names: unchecking them under a server rule keeps the other tools as tool rules, and checking
  * them never writes a server rule. Defect: a filtered "Select all" also removes or adds hidden
  * tools, or turns a hand selection into access to tools that the server adds later.
+ * A save must detect intervening permission changes, including an assignment with no timestamp
+ * change. The profile e2e tests cover one editor, not a second writer changing its access.
  * No stronger test exists: the Go tests cover rule evaluation, not the editor conversion.
  */
 import { describe, expect, it } from "vitest";
@@ -25,6 +27,7 @@ import {
   profilesIncluding,
   pruneTree,
   rulesToTree,
+  sameProfileAccess,
   serverScope,
   setServerScope,
   setToolsChecked,
@@ -273,7 +276,7 @@ describe("orphan tool rules", () => {
   });
 });
 
-describe("profilesIncluding", () => {
+describe("stored profile access", () => {
   /** Builds a profile with the given rules. */
   const profile = (name: string, rules: Rule[] | null): Profile => ({
     builtIn: false,
@@ -284,6 +287,18 @@ describe("profilesIncluding", () => {
     rules,
     signalboxTools: "off",
     updatedAt: "2026-01-01T00:00:00Z",
+  });
+
+  it("distinguishes access changes from rule reordering even at the same timestamp", () => {
+    const tool: Rule = { kind: "tool", serverId: "gh", toolName: "read" };
+    const server: Rule = { kind: "server", serverId: "pg" };
+    const before = profile("A", [tool]);
+    const assigned = profile("A", [tool, server]);
+    expect(sameProfileAccess(before, assigned)).toBe(false);
+    expect(sameProfileAccess(assigned, before)).toBe(false);
+    expect(sameProfileAccess(assigned, profile("A", [server, tool]))).toBe(true);
+    expect(sameProfileAccess(before, profile("A", [{ ...tool, toolName: "write" }]))).toBe(false);
+    expect(sameProfileAccess(before, { ...before, signalboxTools: "manage" })).toBe(false);
   });
 
   it("lists profiles with an all rule, a server rule, or a matching tool rule", () => {

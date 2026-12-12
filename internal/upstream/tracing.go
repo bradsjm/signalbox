@@ -33,8 +33,8 @@ func tracer() trace.Tracer {
 // when one is in the context, and the propagator writes the span context
 // into params._meta so the upstream continues the trace. A tool result with
 // isError marks the span failed with error.type _OTHER. id is empty for a
-// wizard test.
-func clientSpans(id string) mcp.Middleware {
+// wizard test. Call health is recorded even when no spans are exported.
+func (m *Manager) clientSpans(id string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			// name and attrs hold the span name and target attributes of the method.
@@ -57,6 +57,14 @@ func clientSpans(id string) mcp.Middleware {
 			}
 			// res and err hold the upstream answer.
 			res, err := next(ctx, method, req)
+			switch method {
+			case "tools/call", "prompts/get", "resources/read":
+				// Caller cancellation says nothing about the upstream. A tool
+				// result with isError is still a successful protocol exchange.
+				if !errors.Is(err, context.Canceled) && ctx.Err() != context.Canceled {
+					m.recordCall(id, req.GetSession(), err != nil)
+				}
+			}
 			if err != nil {
 				tracing.SetError(span, err)
 			} else if tool, ok := res.(*mcp.CallToolResult); ok && tool.IsError {

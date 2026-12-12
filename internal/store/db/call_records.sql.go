@@ -319,3 +319,54 @@ func (q *Queries) ListCallSummaryRows(ctx context.Context, arg ListCallSummaryRo
 	}
 	return items, nil
 }
+
+const listCallTotals = `-- name: ListCallTotals :many
+SELECT client_id, server_id, name, outcome, count(*) AS calls FROM call_records
+WHERE started_at >= CAST(?1 AS INTEGER)
+  AND started_at <= CAST(?2 AS INTEGER)
+GROUP BY client_id, server_id, name, outcome
+`
+
+type ListCallTotalsParams struct {
+	FromMs int64
+	ToMs   int64
+}
+
+type ListCallTotalsRow struct {
+	ClientID string
+	ServerID string
+	Name     string
+	Outcome  string
+	Calls    int64
+}
+
+// The built-in tools count calls by server, client, name, and outcome. Keep
+// repeated calls in SQLite instead of returning one full row per duration.
+func (q *Queries) ListCallTotals(ctx context.Context, arg ListCallTotalsParams) ([]ListCallTotalsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listCallTotals, arg.FromMs, arg.ToMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCallTotalsRow
+	for rows.Next() {
+		var i ListCallTotalsRow
+		if err := rows.Scan(
+			&i.ClientID,
+			&i.ServerID,
+			&i.Name,
+			&i.Outcome,
+			&i.Calls,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

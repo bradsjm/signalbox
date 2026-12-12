@@ -3,7 +3,7 @@
  * the gateway stream: a stale delta is ignored, entries merge by key, the call and activity feeds
  * keep the newest 200 items newest first, pulses last 2 s, and a wire `null` list counts as empty.
  * Defect: applying a replayed delta would roll a client or edge back; a wrong merge key would drop
- * or duplicate an edge; an unbounded feed would grow memory; a pulse that never expires would
+ * or duplicate an edge; an expired tool would linger until reconnect; a pulse that never expires would
  * keep an edge animated forever.
  * No stronger test covers this: no other test reads the live state.
  */
@@ -32,7 +32,7 @@ const edge = (clientId: string, serverId: string, calls60s: number) => ({
   errors60s: 0,
   calls5m: 0,
   errors5m: 0,
-  calls60m: 0,
+  calls60m: calls60s,
   errors60m: 0,
   inFlight: 0,
   p95Ms: 0,
@@ -151,6 +151,17 @@ describe("applyDelta", () => {
     expect(next.servers).toBe(base.servers);
     expect(next.recentCalls).toBe(base.recentCalls);
     expect(next.activity).toBe(base.activity);
+  });
+
+  it("removes only the expired tool without changing previous snapshots", () => {
+    const base = applySnapshot(
+      emptyLive(),
+      snapshot(1, { toolEdges: [toolEdge("c", "s", "a", 1), toolEdge("c", "s", "b", 1)] }),
+      0,
+    );
+    const next = applyDelta(base, delta(2, { toolEdges: [toolEdge("c", "s", "a", 0)] }), 1);
+    expect(Object.keys(next.toolEdges)).toEqual(["c|s|b"]);
+    expect(base.toolEdges["c|s|a"]?.calls60m).toBe(1);
   });
 
   it("puts newest calls and activity first and keeps at most 200", () => {

@@ -15,6 +15,10 @@
 // fetch closure of the old session. No stronger test covers this: the manager
 // tests stub the refresh path and never overlap fetches.
 //
+// Contract: without a TTL refresh, even a queued notification must retry
+// until success or cancellation. A successful first fetch could clear the
+// retry for the next one. Other flight tests never fail a queued fetch.
+//
 // Contract (pagination): a list fetch stops with an error after 100 pages.
 // Defect: an upstream that never ends its cursor chain loops the refresh
 // forever. No stronger test covers this: no other test pages a list.
@@ -30,6 +34,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -105,6 +110,56 @@ func (fx *flightFixture) fetch(context.Context, string, *mcp.ClientSession) erro
 
 func (fx *flightFixture) run(retry bool) {
 	fx.done = startFlight(fx.m, "s1", retry)
+}
+
+// TestNotificationRetry checks the only recovery path for notifying lists.
+func TestNotificationRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fx := newFlightFixture(t)
+		clock := newFakeClock()
+		fx.m.after = clock.After
+		sup := fx.m.sups["s1"]
+		sup.status.State, sup.listChanged = StateReady, true
+		calls := 0
+		fx.m.fetchFn = func(context.Context, string, *mcp.ClientSession) error {
+			calls++
+			switch calls {
+			case 1:
+				<-fx.release
+				return nil
+			case 3:
+				return nil
+			}
+			return errTestBoom
+		}
+		fx.m.refreshFor("s1", fx.sess, true)
+		synctest.Wait()
+		fx.m.scheduleRefresh("s1")
+		synctest.Wait()
+		clock.Advance(500 * time.Millisecond)
+		synctest.Wait()
+		close(fx.release)
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatalf("before backoff: %d fetches, want 2", calls)
+		}
+		clock.Advance(time.Second)
+		synctest.Wait()
+		if calls != 3 || !flagsIdle(fx.m, "s1") {
+			t.Fatalf("after backoff: %d fetches, want 3 and idle", calls)
+		}
+		fx.m.scheduleRefresh("s1")
+		synctest.Wait()
+		clock.Advance(500 * time.Millisecond)
+		synctest.Wait()
+		fx.cancelRC()
+		synctest.Wait()
+		clock.Advance(time.Minute)
+		synctest.Wait()
+		if calls != 4 || !flagsIdle(fx.m, "s1") {
+			t.Fatalf("after cancellation: %d fetches, want 4 and idle", calls)
+		}
+	})
 }
 
 func TestRefreshOnDemandRunsPendingOnce(t *testing.T) {

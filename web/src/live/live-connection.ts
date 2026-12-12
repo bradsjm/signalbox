@@ -157,15 +157,28 @@ export function startLiveConnection(options: LiveConnectionOptions): LiveConnect
 }
 
 /**
- * Wraps `run` so that it runs at once on the first call and then at most once per `ms`. A call
+ * Schedules `run` on the first call and then at most once per `ms`. A call
  * inside the quiet period is not lost: one trailing run happens when the period ends.
- * `cancel` drops a pending trailing run.
+ * `delay` shifts each run past the recorder flush without delaying live events. It must be less
+ * than `ms`. `cancel` drops both the scheduled run and any pending trailing run.
  */
-export function throttleTrailing(run: () => void, ms: number) {
+export function throttleTrailing(run: () => void, ms: number, delay = 0) {
+  /** Timer for a read that must wait until the gateway stores its batch. */
+  let delayed: ReturnType<typeof setTimeout> | undefined;
   /** Time of the last run. */
   let last = Number.NEGATIVE_INFINITY;
   /** Timer of the pending trailing run. */
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Starts a new throttle period and schedules its read. */
+  function schedule() {
+    timer = undefined;
+    last = Date.now();
+    if (delay > 0) {
+      delayed = setTimeout(run, delay);
+    } else {
+      run();
+    }
+  }
   return {
     /** Requests a run. */
     call: (): void => {
@@ -175,20 +188,17 @@ export function throttleTrailing(run: () => void, ms: number) {
       /** Milliseconds until the quiet period ends. */
       const wait = last + ms - Date.now();
       if (wait <= 0) {
-        last = Date.now();
-        run();
-        return;
+        schedule();
+      } else {
+        timer = setTimeout(schedule, wait);
       }
-      timer = setTimeout(() => {
-        timer = undefined;
-        last = Date.now();
-        run();
-      }, wait);
     },
-    /** Drops a pending trailing run. */
+    /** Drops pending work and lets the next request start a new period. */
     cancel: (): void => {
       clearTimeout(timer);
+      clearTimeout(delayed);
       timer = undefined;
+      last = Number.NEGATIVE_INFINITY;
     },
   };
 }

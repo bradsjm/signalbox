@@ -1,0 +1,32 @@
+/**
+ * After server creation or deletion, a reopened editor must wait for current profile rules.
+ * Merely marking cached data stale lets a fast description edit drop a grant or submit a deleted
+ * server ID. The profile editor e2e tests do not reopen a warm profile across server mutations.
+ */
+import { QueryClient } from "@tanstack/react-query";
+import { expect, it } from "vitest";
+import { getGetProfileQueryKey, getListProfilesQueryKey } from "@/api/gen/signalbox";
+import { resetServerProfiles } from "./profile-cache";
+
+it("withholds stale profile lists and details before an immediate edit", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  const list = getListProfilesQueryKey();
+  const assigned = getGetProfileQueryKey("assigned");
+  const other = getGetProfileQueryKey("other");
+  const original = { rules: [{ kind: "tool", serverId: "old", toolName: "read" }] };
+  const updated = { rules: [...original.rules, { kind: "server", serverId: "new" }] };
+  client.setQueryData(list, [original]);
+  client.setQueryData(assigned, original);
+  client.setQueryData(other, original);
+
+  await resetServerProfiles(client, ["assigned"]);
+  expect(client.getQueryData(list)).toBeUndefined();
+  expect(client.getQueryData(assigned)).toBeUndefined();
+  expect(client.getQueryData(other)).toEqual(original);
+
+  client.setQueryData(list, [updated]);
+  client.setQueryData(assigned, updated);
+  await resetServerProfiles(client);
+  expect(client.getQueryData(list)).toBeUndefined();
+  expect(client.getQueryData(assigned)).toBeUndefined();
+});

@@ -11,8 +11,10 @@ const logRingCapacity = 5000
 type LogRing struct {
 	// mu guards lines and subscribers.
 	mu sync.Mutex
-	// lines holds the newest logRingCapacity lines in arrival order.
+	// lines holds the newest logRingCapacity lines in a circular buffer.
 	lines []string
+	// oldest indexes the first retained line, zero until the buffer wraps.
+	oldest int
 	// subscribers receives live lines; drops for slow readers.
 	subscribers map[chan string]struct{}
 }
@@ -27,11 +29,12 @@ func (l *LogRing) Push(line string) {
 	// mu guards the ring and subscriber fan-out.
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.lines) == logRingCapacity {
-		copy(l.lines, l.lines[1:])
-		l.lines = l.lines[:len(l.lines)-1]
+	if len(l.lines) < logRingCapacity {
+		l.lines = append(l.lines, line)
+	} else {
+		l.lines[l.oldest] = line
+		l.oldest = (l.oldest + 1) % logRingCapacity
 	}
-	l.lines = append(l.lines, line)
 	for ch := range l.subscribers {
 		select {
 		case ch <- line:
@@ -45,10 +48,15 @@ func (l *LogRing) Lines() []string {
 	// mu guards the ring read.
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	// out holds the copied lines for the caller.
-	out := make([]string, len(l.lines))
-	copy(out, l.lines)
-	return out
+	return l.linesLocked()
+}
+
+// linesLocked copies both parts of the ring in arrival order while the caller holds mu.
+func (l *LogRing) linesLocked() []string {
+	// out keeps the snapshot independent of later writes.
+	out := make([]string, 0, len(l.lines))
+	out = append(out, l.lines[l.oldest:]...)
+	return append(out, l.lines[:l.oldest]...)
 }
 
 // Follow returns the buffered lines oldest first together with a live
@@ -60,8 +68,7 @@ func (l *LogRing) Follow() ([]string, <-chan string, func()) {
 	// mu guards the ring copy and the subscriber registration.
 	l.mu.Lock()
 	// backlog holds the copied buffered lines.
-	backlog := make([]string, len(l.lines))
-	copy(backlog, l.lines)
+	backlog := l.linesLocked()
 	l.subscribers[ch] = struct{}{}
 	l.mu.Unlock()
 	// cancel removes the subscriber and drains its channel.
