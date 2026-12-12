@@ -219,11 +219,8 @@ function edgeStyle(
 function allowedServers(client: Client, profiles: Profile[], servers: Server[]): Set<string> {
   /** Profile of the client; a missing profile allows nothing. */
   const profile = profiles.find((candidate) => candidate.id === client.profileId);
-  /** Rules as a tree; the tree knows each server and keeps no tool names here. */
-  const tree = rulesToTree(
-    profile?.rules ?? null,
-    servers.map((server) => ({ id: server.id, tools: [] })),
-  );
+  /** Only the listed servers below can contribute an edge. */
+  const tree = rulesToTree(profile?.rules ?? null);
   return new Set(
     servers
       .filter((server) => {

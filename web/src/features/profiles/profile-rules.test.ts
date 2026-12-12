@@ -16,6 +16,7 @@
  * tools, or turns a hand selection into access to tools that the server adds later.
  * A save must detect changes to editable fields, including an assignment with no timestamp
  * change. The profile e2e tests cover one editor, not a second writer changing its access.
+ * Late discovery must not create a second copy of a grant, which could survive revocation.
  * No stronger test exists: the Go tests cover rule evaluation, not the editor conversion.
  */
 import { describe, expect, it } from "vitest";
@@ -25,7 +26,7 @@ import {
   orphanTools,
   type ProfileTree,
   profilesIncluding,
-  reconcileTree,
+  pruneTree,
   rulesToTree,
   sameProfileValues,
   serverScope,
@@ -42,78 +43,51 @@ const servers = [
 ];
 
 describe("rulesToTree and treeToRules", () => {
-  it("turns each rule kind into the matching tree part", () => {
-    /** Rules with a server rule, tool rules, and a rule of a deleted server. */
+  it("preserves every grant before its server appears, including through a reverted edit", () => {
     const rules: Rule[] = [
       { kind: "server", serverId: "gh" },
       { kind: "tool", serverId: "pg", toolName: "query" },
       { kind: "tool", serverId: "gone", toolName: "x" },
     ];
-    expect(rulesToTree(rules, servers)).toEqual({
-      all: false,
-      servers: { gh: { full: true, tools: [] }, pg: { full: false, tools: ["query"] } },
-      unknown: [{ kind: "tool", serverId: "gone", toolName: "x" }],
-    });
-    expect(rulesToTree([{ kind: "all" }], servers)).toEqual({
-      all: true,
-      servers: {},
-      unknown: [],
-    });
-    expect(rulesToTree(null, servers)).toEqual({ all: false, servers: {}, unknown: [] });
+    const tree = rulesToTree(rules);
+    expect(serverScope(tree, "gh")).toBe("all");
+    expect(serverScope(tree, "gone")).toBe("selected");
+    const all = { ...tree, all: true };
+    expect(treeToRules(all)).toEqual([{ kind: "all" }]);
+    expect(treeToRules({ ...all, all: false })).toEqual(rules);
+    expect(treeToRules(rulesToTree([{ kind: "all" }]))).toEqual([{ kind: "all" }]);
+    expect(treeToRules(rulesToTree(null))).toEqual([]);
   });
 
   it("lets a server rule replace tool rules of the same server in either order", () => {
-    expect(
-      rulesToTree(
-        [
-          { kind: "tool", serverId: "gh", toolName: "search" },
-          { kind: "server", serverId: "gh" },
-          { kind: "tool", serverId: "gh", toolName: "create" },
-        ],
-        servers,
-      ).servers,
-    ).toEqual({ gh: { full: true, tools: [] } });
-  });
-
-  it("writes one server rule for a full server, tool rules for a partial one, and keeps unknown rules", () => {
-    /** Tree with one full server, one partial server, and one unknown rule. */
-    const tree: ProfileTree = {
-      all: false,
-      servers: { gh: { full: true, tools: [] }, pg: { full: false, tools: ["query", "execute"] } },
-      unknown: [{ kind: "server", serverId: "gone" }],
-    };
-    expect(treeToRules(tree)).toEqual([
+    const tree = rulesToTree([
+      { kind: "tool", serverId: "gh", toolName: "search" },
       { kind: "server", serverId: "gh" },
-      { kind: "tool", serverId: "pg", toolName: "query" },
-      { kind: "tool", serverId: "pg", toolName: "execute" },
-      { kind: "server", serverId: "gone" },
+      { kind: "tool", serverId: "gh", toolName: "create" },
     ]);
+    expect(treeToRules(tree)).toEqual([{ kind: "server", serverId: "gh" }]);
   });
 
   it("edits a grant received before the server list without keeping hidden access", () => {
-    const initial = rulesToTree([{ kind: "server", serverId: "gh" }], []);
-    const discovered = reconcileTree(initial, servers);
-    expect(serverScope(discovered, "gh")).toBe("all");
+    const tree = rulesToTree([{ kind: "server", serverId: "gh" }]);
     const server = { id: "gh", tools: ["read", "write"] };
-    const limited = setToolsChecked(discovered, server, ["write"], false);
+    const limited = setToolsChecked(tree, server, ["write"], false);
     expect(treeToRules(limited)).toEqual([{ kind: "tool", serverId: "gh", toolName: "read" }]);
-    expect(treeToRules(setServerScope(discovered, server, "off"))).toEqual([]);
+    expect(treeToRules(setServerScope(tree, server, "off"))).toEqual([]);
   });
 
-  it("drops selections of servers that are no longer in the server list", () => {
-    /** Tree with selections of a listed server and of a server deleted while the editor was open. */
-    const tree: ProfileTree = {
-      all: false,
-      servers: { gh: { full: true, tools: [] }, deleted: { full: false, tools: ["x"] } },
-      unknown: [],
-    };
-    expect(treeToRules(reconcileTree(tree, servers))).toEqual([{ kind: "server", serverId: "gh" }]);
-  });
-
-  it("writes only the all rule when the all-servers box is set", () => {
-    expect(
-      treeToRules({ all: true, servers: { gh: { full: true, tools: [] } }, unknown: [] }),
-    ).toEqual([{ kind: "all" }]);
+  it("omits deleted selections but preserves grants that have not appeared in the server list", () => {
+    const tree = rulesToTree([
+      { kind: "server", serverId: "gh" },
+      { kind: "tool", serverId: "waiting", toolName: "x" },
+      { kind: "server", serverId: "deleted" },
+    ]);
+    const active = new Set(["gh"]);
+    expect(treeToRules(pruneTree(tree, active, ["waiting"]))).toEqual([
+      { kind: "server", serverId: "gh" },
+      { kind: "tool", serverId: "waiting", toolName: "x" },
+    ]);
+    expect(treeToRules(pruneTree(tree, active, []))).toEqual([{ kind: "server", serverId: "gh" }]);
   });
 
   it("keeps rules stable over a round trip, with a no-tool server rule", () => {
@@ -125,7 +99,7 @@ describe("rulesToTree and treeToRules", () => {
       { kind: "tool", serverId: "pg", toolName: "query" },
       { kind: "server", serverId: "gone" },
     ];
-    expect(treeToRules(rulesToTree(rules, servers))).toEqual(rules);
+    expect(treeToRules(rulesToTree(rules))).toEqual(rules);
   });
 });
 
@@ -134,7 +108,6 @@ describe("tree operations", () => {
   const base: ProfileTree = {
     all: false,
     servers: { gh: { full: true, tools: [] }, pg: { full: false, tools: ["query"] } },
-    unknown: [],
   };
   /** Server `gh` with three tools. */
   const gh = servers[0] as (typeof servers)[number];
@@ -233,7 +206,6 @@ describe("select all read-only on servers that need no change", () => {
     const tree: ProfileTree = {
       all: false,
       servers: { empty: { full: true, tools: [] }, gh: { full: true, tools: [] } },
-      unknown: [],
     };
     /** Tree after adding no read-only tool to `empty`, and one tool that `gh` already includes. */
     const after = setToolsChecked(
@@ -254,7 +226,6 @@ describe("orphan tool rules", () => {
   const tree: ProfileTree = {
     all: false,
     servers: { gh: { full: false, tools: ["gone"] } },
-    unknown: [],
   };
 
   it("keeps the server in the selected scope and lists the orphan name", () => {

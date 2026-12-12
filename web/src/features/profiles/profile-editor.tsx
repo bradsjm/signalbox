@@ -54,7 +54,7 @@ import { DEFAULT_PROFILE_ID } from "../clients/client-form";
 import { visibleClients } from "../clients/visible-clients";
 import { CautionLine } from "../settings/inset-rows";
 import { DeleteProfileDialog } from "./delete-profile-dialog";
-import { reconcileTree, rulesToTree, sameProfileValues, treeToRules } from "./profile-rules";
+import { pruneTree, rulesToTree, sameProfileValues, treeToRules } from "./profile-rules";
 import { ProfileTreeEditor, type TreeNode, type TreeTool } from "./profile-tree";
 import { PROFILE_PREVIEW_KEY, useProfilePreview } from "./use-profile-preview";
 
@@ -248,17 +248,25 @@ function SummaryCard({
   );
 }
 
-/** Editable values for a new profile or a stored version of an existing one. */
-function profileValues(profile: Profile | undefined, nodes: TreeNode[]) {
+/** Keep discovery history outside the form so listing a granted server is never a user edit. */
+function profileBaseline(profile: Profile | undefined, listed: Set<string>) {
+  /** One selection per server even if the profile arrived before the server list. */
+  const tree = rulesToTree(profile?.rules ?? []);
   return {
-    /** Name shown in the profile list. */
-    name: profile?.name ?? "",
-    /** Optional description shown when assigning a client. */
-    description: profile?.description ?? "",
-    /** Permissions for known servers and any rules still waiting for discovery. */
-    tree: rulesToTree(profile?.rules ?? [], nodes),
-    /** Access to built-in tools starts disabled. */
-    signalboxTools: profile?.signalboxTools ?? ("off" as ProfileSignalboxTools),
+    /** Stored version for the preflight comparison. */
+    profile,
+    /** Grants that have never appeared in a server list. */
+    pending: Object.keys(tree.servers).filter((id) => !listed.has(id)),
+    /** Only editable fields participate in the form's dirty check. */
+    defaults: {
+      /** Name shown in the profile list. */
+      name: profile?.name ?? "",
+      /** Optional description shown when assigning a client. */
+      description: profile?.description ?? "",
+      tree,
+      /** Access to built-in tools starts disabled. */
+      signalboxTools: profile?.signalboxTools ?? ("off" as ProfileSignalboxTools),
+    },
   };
 }
 
@@ -279,8 +287,12 @@ type ProfileFormProps = {
  * and the sticky save bar.
  */
 function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: ProfileFormProps) {
-  /** A background refetch must not move the baseline of an open draft. */
-  const [profile, setProfile] = useState(initialProfile);
+  /** Listing a server and loading its tools are separate steps. */
+  const listed = new Set(nodes.map((node) => node.id));
+  /** The saved values stay fixed while the user edits, even if server discovery continues. */
+  const [baseline, setBaseline] = useState(() => profileBaseline(initialProfile, listed));
+  /** The profile and its saved grants can arrive before the server list. */
+  const { profile, pending, defaults } = baseline;
   /** Router for an expired session during the direct preflight read. */
   const router = useRouter();
   /** Query client that refreshes profile data after a save. */
@@ -295,14 +307,14 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
   const [ruleErrors, setRuleErrors] = useState<string[]>([]);
   /** Form state with the name, description, tree, and Signalbox tools level. */
   const form = useForm({
-    defaultValues: profileValues(profile, nodes),
+    defaultValues: defaults,
     onSubmit: async ({ value }) => {
       setRuleErrors([]);
       /** Body of the save request; the API sets an omitted level to off, so the body always has it. */
       const data = {
         name: value.name,
         description: value.description,
-        rules: treeToRules(reconcileTree(value.tree, nodes)),
+        rules: treeToRules(pruneTree(value.tree, listed, pending)),
         signalboxTools: value.signalboxTools,
       };
       try {
@@ -361,11 +373,16 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
   const pristine = useStore(form.store, (state) => state.isDefaultValue);
   useLayoutEffect(() => {
     if (pristine && !saving && profile !== initialProfile) {
-      setProfile(initialProfile);
-      form.reset(profileValues(initialProfile, nodes));
+      /** Replace clean values and defaults together, even if a field has lost focus. */
+      const next = profileBaseline(initialProfile, listed);
+      setBaseline(next);
+      form.reset(next.defaults);
       setRuleErrors([]);
+    } else if (pending.some((id) => listed.has(id))) {
+      // Once listed, a grant must not reappear if its server is later deleted.
+      setBaseline({ ...baseline, pending: pending.filter((id) => !listed.has(id)) });
     }
-  }, [form, initialProfile, nodes, pristine, profile, saving]);
+  }, [baseline, form, initialProfile, listed, pending, pristine, profile, saving]);
   /** A long tool tree can put the explanation of a rejected save outside the viewport. */
   const ruleAlert = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -381,7 +398,7 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
   /** Preview of the edits for the summary card and, below 1024px, the save bar. */
   const summary = useSummary(
     profile?.id ?? DEFAULT_PROFILE_ID,
-    treeToRules(reconcileTree(tree, nodes)),
+    treeToRules(pruneTree(tree, listed, pending)),
     signalboxTools,
   );
   return (
@@ -433,7 +450,7 @@ function ProfileForm({ profile: initialProfile, nodes, clients, discovery }: Pro
           <form.Field name="tree">
             {(field) => (
               <ProfileTreeEditor
-                tree={reconcileTree(field.state.value, nodes)}
+                tree={field.state.value}
                 nodes={nodes.filter((_, index) => discovery.ready[index])}
                 onChange={(next) => {
                   setRuleErrors([]);

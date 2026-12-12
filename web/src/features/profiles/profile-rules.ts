@@ -12,10 +12,8 @@ export type ServerSelection = {
 export type ProfileTree = {
   /** True for the all-servers rule; the per-server selections are kept but ignored while it is set. */
   all: boolean;
-  /** Selection by server ID, in rule order. */
+  /** One selection per server, including those that have not appeared in discovery yet. */
   servers: Record<string, ServerSelection>;
-  /** Rules of servers that the tree does not know; they pass through unchanged. */
-  unknown: Rule[];
 };
 
 /** Server and the names of its tools, as the tree operations need them. */
@@ -47,12 +45,10 @@ export function sameProfileValues(before: Profile, current: Profile): boolean {
   );
 }
 
-/** Returns the rules as a tree. A server rule replaces the tool rules of the same server. */
-export function rulesToTree(rules: Rule[] | null, servers: { id: string }[]): ProfileTree {
+/** Group grants by ID independently of discovery. A server rule replaces individual tools. */
+export function rulesToTree(rules: Rule[] | null): ProfileTree {
   /** Tree under construction. */
-  const tree: ProfileTree = { all: false, servers: {}, unknown: [] };
-  /** IDs of the servers that the tree knows. */
-  const known = new Set(servers.map((server) => server.id));
+  const tree: ProfileTree = { all: false, servers: {} };
   /** One rule of the profile. */
   for (const rule of rules ?? []) {
     if (rule.kind === "all") {
@@ -61,10 +57,6 @@ export function rulesToTree(rules: Rule[] | null, servers: { id: string }[]): Pr
     }
     /** Server that the rule names. */
     const id = rule.serverId ?? "";
-    if (!known.has(id)) {
-      tree.unknown.push(rule);
-      continue;
-    }
     if (rule.kind === "server") {
       tree.servers[id] = { full: true, tools: [] };
       continue;
@@ -79,29 +71,20 @@ export function rulesToTree(rules: Rule[] | null, servers: { id: string }[]): Pr
   return tree;
 }
 
-/**
- * Moves grants into the editor as servers appear, so an edit replaces the original grant.
- * Drops selections of servers deleted while the editor was open.
- */
-export function reconcileTree(tree: ProfileTree, servers: { id: string }[]): ProfileTree {
-  /** IDs of the servers that exist now. */
-  const known = new Set(servers.map((server) => server.id));
-  /** Grants that arrived before their server list. */
-  const discovered = rulesToTree(tree.unknown, servers);
+/** Omit deleted servers from previews and saves, but retain grants awaiting their first listing. */
+export function pruneTree(tree: ProfileTree, listed: Set<string>, pending: string[]): ProfileTree {
+  /** IDs present in the last list or granted before the list caught up. */
+  const keep = new Set([...listed, ...pending]);
   return {
-    all: tree.all,
-    servers: {
-      ...discovered.servers,
-      ...Object.fromEntries(Object.entries(tree.servers).filter(([id]) => known.has(id))),
-    },
-    unknown: discovered.unknown,
+    ...tree,
+    servers: Object.fromEntries(Object.entries(tree.servers).filter(([id]) => keep.has(id))),
   };
 }
 
 /**
  * Returns the rules of a tree. The all-servers box gives one `all` rule. Otherwise a server in the
  * `all` scope gives one `server` rule, a server in the `selected` scope gives one `tool` rule per
- * selected tool (none for an empty selection), and the rules of unknown servers follow unchanged.
+ * selected tool (none for an empty selection).
  */
 export function treeToRules(tree: ProfileTree): Rule[] {
   if (tree.all) {
@@ -120,7 +103,7 @@ export function treeToRules(tree: ProfileTree): Rule[] {
       rules.push({ kind: "tool", serverId, toolName });
     }
   }
-  return [...rules, ...tree.unknown];
+  return rules;
 }
 
 /** Returns the names of the tools of a server that the tree includes. */
