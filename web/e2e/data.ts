@@ -1,5 +1,7 @@
 // Fixture data shared by the end-to-end specs. The specs run in one order against one
 // gateway (see playwright.config.ts), so later specs reuse what earlier specs created.
+// A4 checks every recorded API response for leaked secrets. Only the browser sees the full set;
+// stopping while a response is in flight can miss it or dispose its body before the check.
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
 
 /** Admin password that the setup spec sets and every later spec logs in with. */
@@ -33,7 +35,7 @@ export async function recordApiBodies(page: Page): Promise<() => Promise<string[
   /** Bodies of the recorded responses, in arrival order. */
   const bodies: string[] = [];
   /** Route handler that fetches one API response, keeps its body, and fulfills the request. */
-  const handler = async (route: Route) => {
+  const record = async (route: Route) => {
     if (route.request().headers().accept?.includes("text/event-stream")) {
       await route.fallback();
       return;
@@ -43,9 +45,18 @@ export async function recordApiBodies(page: Page): Promise<() => Promise<string[
     bodies.push(await response.text());
     await route.fulfill({ response });
   };
+  /** Removing this route stops new recordings but does not wait for existing handlers. */
+  const recordings: Promise<void>[] = [];
+  /** Track each handler through fulfillment so the page cannot close during a body read. */
+  const handler = (route: Route) => {
+    const recording = record(route);
+    recordings.push(recording);
+    return recording;
+  };
   await page.route("**/api/**", handler);
   return async () => {
     await page.unroute("**/api/**", handler);
+    await Promise.all(recordings);
     return bodies;
   };
 }
