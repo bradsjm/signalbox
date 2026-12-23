@@ -202,6 +202,8 @@ type ConfigClient struct {
 	Description string `json:"description,omitempty"`
 	// BuiltIn marks the built-in Anonymous client.
 	BuiltIn bool `json:"builtIn,omitempty"`
+	// Exposure selects the client presentation. Older documents omit it.
+	Exposure string `json:"exposure,omitempty" enum:"auto,direct,deferred"`
 	// Profile is the name of the client's profile.
 	Profile string `json:"profile" minLength:"1" maxLength:"128"`
 }
@@ -346,7 +348,7 @@ func (s *service) buildConfig(ctx context.Context) (ConfigDocument, error) {
 	// c holds one client row.
 	for _, c := range clients {
 		doc.Clients = append(doc.Clients, ConfigClient{
-			Name: c.Name, Description: c.Description, BuiltIn: c.ID == anonymousClientID, Profile: profileNames[c.ProfileID],
+			Name: c.Name, Description: c.Description, BuiltIn: c.ID == anonymousClientID, Profile: profileNames[c.ProfileID], Exposure: c.Exposure,
 		})
 	}
 	return doc, nil

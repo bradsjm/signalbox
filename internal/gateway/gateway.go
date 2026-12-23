@@ -1,5 +1,5 @@
 // Package gateway aggregates upstream MCP servers behind one downstream
-// endpoint: one profile server per access profile, era routing, bearer
+// endpoint: shared profile servers per exposure mode, era routing, bearer
 // auth, request forwarding with MRTR pass-through, and call events.
 package gateway
 
@@ -175,6 +175,8 @@ type SystemTool struct {
 	Name string
 	// Level is the lowest level that exposes the tool: read, operate, or manage.
 	Level string
+	// Definition supplies the schema for automatic exposure estimates.
+	Definition *mcp.Tool
 	// Install adds the tool with its handler to one profile server under
 	// the exposed name, for example signalbox__list_servers.
 	Install func(srv *mcp.Server, exposedName string)
@@ -216,7 +218,7 @@ type trackedCall struct {
 	cancel context.CancelFunc
 }
 
-// Gateway holds one profile server per access profile and forwards
+// Gateway shares servers by profile and exposure and forwards
 // downstream requests to upstream sessions.
 type Gateway struct {
 	// store reads profiles, rules, servers, capabilities, and settings.
@@ -233,14 +235,18 @@ type Gateway struct {
 	onSeen func(Seen)
 	// onInFlight receives +1 and -1 around each forwarded upstream call, or nil.
 	onInFlight func(clientID, serverID string, delta int)
-	// mu guards servers, views, revisions, and meta.
+	// mu guards servers, views, estimates, indexes and routing metadata.
 	mu sync.RWMutex
-	// servers maps profile IDs to profile servers.
-	servers map[string]*mcp.Server
+	// servers holds one server per profile presentation.
+	servers map[serverKey]*mcp.Server
 	// views maps profile IDs to the last synced exposed set.
 	views map[string]policy.ProfileView
-	// revisions maps profile IDs to the last synced revision hash.
-	revisions map[string]string
+	// exposure holds the estimates by profile ID.
+	exposure map[string]ExposurePreview
+	// indexes holds immutable indexes for profiles with a deferred server.
+	indexes map[string]toolIndex
+	// searchServers supplies server labels for lazy index creation.
+	searchServers map[string]policy.ServerCaps
 	// meta maps server IDs to routing data.
 	meta map[string]serverMeta
 	// separator is the tool separator of the last sync, which forms the
@@ -344,8 +350,8 @@ func New(st *store.Store, cache *policy.Cache, mgr *upstream.Manager, version st
 	// g holds the gateway under construction for option application.
 	g := &Gateway{
 		store: st, cache: cache, upstream: mgr, version: version,
-		servers: map[string]*mcp.Server{}, views: map[string]policy.ProfileView{},
-		revisions: map[string]string{}, meta: map[string]serverMeta{},
+		servers: map[serverKey]*mcp.Server{}, views: map[string]policy.ProfileView{},
+		exposure: map[string]ExposurePreview{}, indexes: map[string]toolIndex{}, meta: map[string]serverMeta{},
 		modern:   map[string]map[uint64]context.CancelFunc{},
 		progress: map[string]progressRoute{},
 		addrs:    map[string]string{},
@@ -362,9 +368,50 @@ func New(st *store.Store, cache *policy.Cache, mgr *upstream.Manager, version st
 // profile whose revision is unchanged is skipped.
 func (g *Gateway) SyncAll(ctx context.Context) error {
 	g.mu.Lock()
-	// dropped holds the sessions of dropped profiles, closed after the unlock.
-	dropped, err := g.syncLocked(ctx)
+	// changed marks profiles whose automatic clients must select a different server.
+	changed := map[string]bool{}
+	// dropped holds sessions of deleted profiles, closed after the unlock.
+	dropped, err := g.syncLocked(ctx, changed)
+	// stale holds sessions that still list the old Automatic presentation.
+	var stale []*mcp.ServerSession
+	if len(changed) != 0 {
+		// affected selects only automatic clients on profiles that crossed a threshold.
+		affected := func(id string) bool {
+			// profile and mode belong to the same cached client route.
+			profile, mode, ok := g.cache.ClientRoute(id)
+			return ok && mode == "auto" && changed[profile]
+		}
+		// key and srv identify the old presentation before new requests can enter it.
+		for key, srv := range g.servers {
+			if !changed[key.profileID] || key.deferred == (g.exposure[key.profileID].Automatic == "deferred") {
+				continue
+			}
+			// session is a legacy session if it has a recorded owner.
+			for session := range srv.Sessions() {
+				if owner, ok := g.sessionClient.Load(session.ID()); ok && affected(owner.(string)) {
+					stale = append(stale, session)
+				}
+			}
+		}
+		g.modernMu.Lock()
+		// id and requests identify in-flight modern calls and listen streams.
+		for id, requests := range g.modern {
+			if affected(id) {
+				// cancel interrupts one request on the old presentation.
+				for _, cancel := range requests {
+					cancel()
+				}
+			}
+		}
+		g.modernMu.Unlock()
+		g.pending.endWhere(func(p *pendingCall) bool { return affected(p.clientID) })
+	}
 	g.mu.Unlock()
+	// A Signalbox tool can trigger its own mode change. SDK Close waits for
+	// that handler to return, so never wait on those sessions in this sync.
+	if len(stale) != 0 {
+		go g.closeSessions(stale)
+	}
 	g.closeSessions(dropped)
 	return err
 }
@@ -373,12 +420,7 @@ func (g *Gateway) SyncAll(ctx context.Context) error {
 // its capabilities. Every view is rebuilt from the store, but only profiles
 // with a new revision are re-synced into their profile servers.
 func (g *Gateway) SyncServer(ctx context.Context, serverID string) error {
-	g.mu.Lock()
-	// dropped holds the sessions of dropped profiles, closed after the unlock.
-	dropped, err := g.syncLocked(ctx)
-	g.mu.Unlock()
-	g.closeSessions(dropped)
-	return err
+	return g.SyncAll(ctx)
 }
 
 // SetSystemTools stores the Signalbox tools and installs them in every
@@ -394,14 +436,18 @@ func (g *Gateway) SetSystemTools(tools []SystemTool) {
 	for _, t := range tools {
 		g.systemTools[t.Name] = t
 	}
-	// id holds one synced profile ID; view holds its exposed set.
+	// key identifies an existing presentation that needs the new handlers.
+	for key, srv := range g.servers {
+		g.installSystemTools(srv, g.views[key.profileID].SystemTools)
+	}
+	// id identifies a profile whose estimate now includes administration schemas.
 	for id, view := range g.views {
-		// srv holds the profile server of the view.
-		if srv := g.servers[id]; srv != nil {
-			g.installSystemTools(srv, view.SystemTools)
-		}
+		g.exposure[id] = EstimateExposure(view, g.separator, g.systemDefinition)
 	}
 }
+
+// systemDefinition returns the unprefixed administration schema under g.mu.
+func (g *Gateway) systemDefinition(name string) *mcp.Tool { return g.systemTools[name].Definition }
 
 // installSystemTools adds the Signalbox tools with the exposed names to one
 // profile server. The caller holds the write lock. A name without a stored
@@ -691,14 +737,29 @@ func (g *Gateway) getServer(r *http.Request) *mcp.Server {
 	if ti == nil {
 		return nil
 	}
-	// profileID holds the principal's current profile.
-	profileID, ok := g.cache.ProfileOf(ti.UserID)
+	g.mu.RLock()
+	// key identifies the current presentation of the client's profile.
+	key, ok := g.route(ti.UserID)
+	// srv is absent on the first deferred request for this profile.
+	srv := g.servers[key]
+	g.mu.RUnlock()
 	if !ok {
 		return nil
 	}
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	return g.servers[profileID]
+	if srv != nil || !key.deferred {
+		return srv
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// view holds the authorization snapshot after acquiring the write lock.
+	view, exists := g.views[key.profileID]
+	if !exists {
+		return nil
+	}
+	if g.servers[key] == nil {
+		g.syncDeferred(key, policy.ProfileView{}, view, "")
+	}
+	return g.servers[key]
 }
 
 // isModernVersion reports whether one MCP-Protocol-Version header selects
@@ -831,7 +892,7 @@ func (g *Gateway) sessionCount(clientID string) int {
 // syncLocked rebuilds every profile view from the store and syncs each
 // profile server. The caller holds the write lock. It returns the sessions
 // of dropped profiles; the caller closes them after it releases the lock.
-func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) {
+func (g *Gateway) syncLocked(ctx context.Context, changed map[string]bool) ([]*mcp.ServerSession, error) {
 	// dropped holds the sessions of dropped profiles for the caller to close.
 	var dropped []*mcp.ServerSession
 	// separator prefixes exposed names; it defaults to a double underscore.
@@ -903,7 +964,14 @@ func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) 
 		inputs = append(inputs, input)
 	}
 	g.meta = meta
+	// previousSeparator identifies old wrapper names after a separator change.
+	previousSeparator := g.separator
 	g.separator = separator
+	g.searchServers = make(map[string]policy.ServerCaps, len(inputs))
+	// input supplies search labels without unfiltered tool definitions.
+	for _, input := range inputs {
+		g.searchServers[input.ServerID] = policy.ServerCaps{Slug: input.Slug, DisplayName: input.DisplayName, Description: input.Description}
+	}
 	// seen marks the profiles that still exist for server dropping.
 	seen := map[string]bool{}
 	// profile holds one profile row for the view rebuild.
@@ -926,41 +994,73 @@ func (g *Gateway) syncLocked(ctx context.Context) ([]*mcp.ServerSession, error) 
 		view := policy.BuildProfileView(policy.Profile{
 			ID: profile.ID, Name: profile.Name, Rules: in, SignalboxTools: profile.SignalboxTools,
 		}, inputs, separator)
-		if g.revisions[profile.ID] == view.Revision {
+		// prev holds the previous authorized set, empty for a new profile.
+		prev := g.views[profile.ID]
+		if prev.Revision == view.Revision && previousSeparator == separator {
 			continue
 		}
-		// srv holds the profile server, created for a new profile.
-		srv, ok := g.servers[profile.ID]
-		if !ok {
-			srv = g.newProfileServer(profile.ID)
-			g.servers[profile.ID] = srv
+		// direct identifies the ordinary presentation of this profile.
+		direct := serverKey{profileID: profile.ID}
+		if g.servers[direct] == nil {
+			g.servers[direct] = g.newProfileServer(direct)
 		}
-		// prev holds the previously synced set, empty for a new profile.
-		prev := g.views[profile.ID]
-		g.syncProfileServer(srv, prev, view)
+		g.syncProfileServer(g.servers[direct], prev, view)
 		g.views[profile.ID] = view
-		g.revisions[profile.ID] = view.Revision
+		// estimate drives both routing and the client editor preview.
+		estimate := EstimateExposure(view, separator, g.systemDefinition)
+		if prev.Revision != "" && g.exposure[profile.ID].Automatic != estimate.Automatic {
+			changed[profile.ID] = true
+		}
+		g.exposure[profile.ID] = estimate
+		// deferred exists only after a client has requested that presentation.
+		deferred := serverKey{profile.ID, true}
+		if g.servers[deferred] != nil {
+			g.syncDeferred(deferred, prev, view, previousSeparator)
+		}
 	}
-	// id holds one synced profile ID for the drop scan.
-	for id, srv := range g.servers {
-		if seen[id] {
+	// key identifies one presentation of a possibly deleted profile.
+	for key, srv := range g.servers {
+		if seen[key.profileID] {
 			continue
 		}
 		// ss holds one session of the dropped profile for closing.
 		for ss := range srv.Sessions() {
 			dropped = append(dropped, ss)
 		}
-		delete(g.servers, id)
-		delete(g.views, id)
-		delete(g.revisions, id)
+		delete(g.servers, key)
+		delete(g.views, key.profileID)
+		delete(g.exposure, key.profileID)
+		delete(g.indexes, key.profileID)
 	}
 	return dropped, nil
+}
+
+// syncDeferred refreshes discovery data and directly exposed non-upstream items under g.mu.
+func (g *Gateway) syncDeferred(key serverKey, prev, view policy.ProfileView, oldSeparator string) {
+	// srv is shared by all deferred clients on this profile.
+	srv := g.servers[key]
+	if srv == nil {
+		srv = g.newProfileServer(key)
+		g.servers[key] = srv
+	} else if oldSeparator != g.separator {
+		// old is the prefix used by the previously registered tools.
+		old := policy.SystemServerID + oldSeparator
+		srv.RemoveTools(old+"search_tools", old+"call_tool")
+	}
+	if oldSeparator != g.separator {
+		g.installDeferred(srv, key.profileID, policy.SystemServerID+g.separator)
+	}
+	g.indexes[key.profileID] = newToolIndex(view.Tools, g.searchServers, policy.SystemServerID+g.separator)
+	prev.Tools, view.Tools = nil, nil
+	g.syncProfileServer(srv, prev, view)
 }
 
 // newProfileServer creates one profile server with listChanged capabilities,
 // completions routed to the upstreams, private list caching, and the
 // classification middleware.
-func (g *Gateway) newProfileServer(profileID string) *mcp.Server {
+func (g *Gateway) newProfileServer(key serverKey) *mcp.Server {
+	// profileID selects the same completion routes for both presentations.
+	profileID := key.profileID
 	// srv holds the profile server under construction.
 	srv := mcp.NewServer(&mcp.Implementation{Name: "signalbox", Version: g.version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{
@@ -982,7 +1082,7 @@ func (g *Gateway) newProfileServer(profileID string) *mcp.Server {
 			}
 		},
 	})
-	srv.AddReceivingMiddleware(g.receiveMiddleware(profileID))
+	srv.AddReceivingMiddleware(g.receiveMiddleware(key))
 	return srv
 }
 

@@ -190,7 +190,7 @@ func TestGateway_SystemCallRecordSurvivesLevelRace(t *testing.T) {
 			Params: &mcp.CallToolParamsRaw{Name: "signalbox__status"},
 			Extra:  &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{UserID: "c"}},
 		}
-		_, _ = env.gw.receiveMiddleware("p")(next)(env.ctx, methodCallTool, req)
+		_, _ = env.gw.receiveMiddleware(serverKey{profileID: "p"})(next)(env.ctx, methodCallTool, req)
 	}
 	// only returns the one record of the call; emit is synchronous, so every
 	// record of the call is on the channel when the middleware returns.

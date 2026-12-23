@@ -194,15 +194,27 @@ func (s *Store) GetClient(ctx context.Context, id string) (db.Client, error) {
 	return s.reads.GetClientByID(ctx, id)
 }
 
-// UpdateClient writes the editable client fields and returns the profile ID
-// that the write replaced. The read and the write share one transaction, so
-// the returned profile is the one this write changed, even when other client
-// writes run at the same time. A missing client returns sql.ErrNoRows.
+// UpdateClient writes the editable client fields, keeps the stored exposure,
+// and returns the profile ID that the write replaced. The read and the write
+// share one transaction, so the returned profile is the one this write
+// changed, even when other client writes run at the same time. A missing
+// client returns sql.ErrNoRows.
 func (s *Store) UpdateClient(ctx context.Context, id, name, description, profileID string) (string, error) {
+	// previousProfile identifies the profile replaced by this update.
+	previousProfile, _, err := s.UpdateClientWithExposure(ctx, id, name, description, profileID, "")
+	return previousProfile, err
+}
+
+// UpdateClientWithExposure writes the editable client fields and returns the
+// profile ID and exposure that the write replaced. An empty exposure keeps the
+// stored value. The read and the write share one transaction, so the returned
+// values are the ones this write changed, even when other client writes run at
+// the same time. A missing client returns sql.ErrNoRows.
+func (s *Store) UpdateClientWithExposure(ctx context.Context, id, name, description, profileID, exposure string) (string, string, error) {
 	// tx holds the write transaction for the read and the update.
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
-		return "", fmt.Errorf("begin update client: %w", err)
+		return "", "", fmt.Errorf("begin update client: %w", err)
 	}
 	// q runs the generated queries inside the transaction.
 	q := s.writes.WithTx(tx)
@@ -216,18 +228,23 @@ func (s *Store) UpdateClient(ctx context.Context, id, name, description, profile
 	// cur holds the client row before the update.
 	cur, err := q.GetClientByID(ctx, id)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	// nextExposure keeps the stored exposure when exposure is empty.
+	nextExposure := exposure
+	if nextExposure == "" {
+		nextExposure = cur.Exposure
 	}
 	if _, err := q.UpdateClient(ctx, db.UpdateClientParams{
-		Name: name, Description: description, ProfileID: profileID, UpdatedAt: nowMillis(), ID: id,
+		Name: name, Description: description, ProfileID: profileID, Exposure: nextExposure, UpdatedAt: nowMillis(), ID: id,
 	}); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("commit update client: %w", err)
+		return "", "", fmt.Errorf("commit update client: %w", err)
 	}
 	done = true
-	return cur.ProfileID, nil
+	return cur.ProfileID, cur.Exposure, nil
 }
 
 // SetClientToken replaces the token hash and prefix of one client, which

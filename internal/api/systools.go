@@ -68,7 +68,7 @@ func NewSystemTools(adminAPI huma.API, deps Deps) []gateway.SystemTool {
 	for _, spec := range sysToolSpecs {
 		// install binds the spec to the adapter.
 		install := spec.install
-		out = append(out, gateway.SystemTool{Name: spec.name, Level: spec.level, Install: func(srv *mcp.Server, exposed string) {
+		out = append(out, gateway.SystemTool{Name: spec.name, Level: spec.level, Definition: spec.tool, Install: func(srv *mcp.Server, exposed string) {
 			install(t, srv, exposed)
 		}})
 	}

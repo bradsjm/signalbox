@@ -244,6 +244,7 @@ export const GetCallResponse = zod.object({
 export const ListClientsResponseItem = zod.object({
   "createdAt": zod.iso.datetime({"offset":true}),
   "description": zod.string(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']),
   "id": zod.string(),
   "lastSeenAt": zod.iso.datetime({"offset":true}).optional(),
   "name": zod.string(),
@@ -266,6 +267,7 @@ export const createClientBodyProfileIdMin = 1;
 
 export const CreateClientBody = zod.object({
   "description": zod.string().optional(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']).optional(),
   "name": zod.string().min(createClientBodyNameMin).max(createClientBodyNameMax),
   "profileId": zod.string().min(createClientBodyProfileIdMin)
 })
@@ -273,6 +275,7 @@ export const CreateClientBody = zod.object({
 export const CreateClientResponse = zod.object({
   "createdAt": zod.iso.datetime({"offset":true}),
   "description": zod.string(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']),
   "id": zod.string(),
   "lastSeenAt": zod.iso.datetime({"offset":true}).optional(),
   "name": zod.string(),
@@ -303,6 +306,7 @@ export const GetClientParams = zod.object({
 export const GetClientResponse = zod.object({
   "createdAt": zod.iso.datetime({"offset":true}),
   "description": zod.string(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']),
   "id": zod.string(),
   "lastSeenAt": zod.iso.datetime({"offset":true}).optional(),
   "name": zod.string(),
@@ -313,7 +317,7 @@ export const GetClientResponse = zod.object({
 
 
 /**
- * @summary Change the name, description, or profile of a client
+ * @summary Change the name, description, profile, or exposure of a client
  */
 export const UpdateClientParams = zod.object({
   "id": zod.string()
@@ -328,6 +332,7 @@ export const updateClientBodyProfileIdMin = 1;
 
 export const UpdateClientBody = zod.object({
   "description": zod.string().optional(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']).optional(),
   "name": zod.string().min(updateClientBodyNameMin).max(updateClientBodyNameMax),
   "profileId": zod.string().min(updateClientBodyProfileIdMin)
 })
@@ -335,6 +340,7 @@ export const UpdateClientBody = zod.object({
 export const UpdateClientResponse = zod.object({
   "createdAt": zod.iso.datetime({"offset":true}),
   "description": zod.string(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']),
   "id": zod.string(),
   "lastSeenAt": zod.iso.datetime({"offset":true}).optional(),
   "name": zod.string(),
@@ -354,6 +360,7 @@ export const RotateClientTokenParams = zod.object({
 export const RotateClientTokenResponse = zod.object({
   "createdAt": zod.iso.datetime({"offset":true}),
   "description": zod.string(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']),
   "id": zod.string(),
   "lastSeenAt": zod.iso.datetime({"offset":true}).optional(),
   "name": zod.string(),
@@ -424,6 +431,7 @@ export const ExportConfigResponse = zod.object({
   "clients": zod.array(zod.object({
   "builtIn": zod.boolean().optional(),
   "description": zod.string().optional(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']).optional(),
   "name": zod.string().min(exportConfigResponseClientsItemNameMin).max(exportConfigResponseClientsItemNameMax),
   "profile": zod.string().min(exportConfigResponseClientsItemProfileMin).max(exportConfigResponseClientsItemProfileMax)
 })).nullable(),
@@ -589,6 +597,7 @@ export const ApplyConfigImportBody = zod.object({
   "clients": zod.array(zod.object({
   "builtIn": zod.boolean().optional(),
   "description": zod.string().optional(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']).optional(),
   "name": zod.string().min(applyConfigImportBodyDocumentClientsItemNameMin).max(applyConfigImportBodyDocumentClientsItemNameMax),
   "profile": zod.string().min(applyConfigImportBodyDocumentClientsItemProfileMin).max(applyConfigImportBodyDocumentClientsItemProfileMax)
 })).nullable(),
@@ -784,6 +793,7 @@ export const PreviewConfigImportBody = zod.object({
   "clients": zod.array(zod.object({
   "builtIn": zod.boolean().optional(),
   "description": zod.string().optional(),
+  "exposure": zod.enum(['auto', 'direct', 'deferred']).optional(),
   "name": zod.string().min(previewConfigImportBodyDocumentClientsItemNameMin).max(previewConfigImportBodyDocumentClientsItemNameMax),
   "profile": zod.string().min(previewConfigImportBodyDocumentClientsItemProfileMin).max(previewConfigImportBodyDocumentClientsItemProfileMax)
 })).nullable(),
@@ -1029,6 +1039,13 @@ export const ListProfilesResponseItem = zod.object({
   "builtIn": zod.boolean(),
   "createdAt": zod.iso.datetime({"offset":true}),
   "description": zod.string(),
+  "exposure": zod.object({
+  "automatic": zod.enum(['direct', 'deferred']),
+  "deferredTokens": zod.int(),
+  "directTokens": zod.int(),
+  "systemTools": zod.int(),
+  "upstreamTools": zod.int()
+}).optional(),
   "id": zod.string(),
   "name": zod.string(),
   "rules": zod.array(zod.object({
@@ -1065,6 +1082,13 @@ export const CreateProfileResponse = zod.object({
   "builtIn": zod.boolean(),
   "createdAt": zod.iso.datetime({"offset":true}),
   "description": zod.string(),
+  "exposure": zod.object({
+  "automatic": zod.enum(['direct', 'deferred']),
+  "deferredTokens": zod.int(),
+  "directTokens": zod.int(),
+  "systemTools": zod.int(),
+  "upstreamTools": zod.int()
+}).optional(),
   "id": zod.string(),
   "name": zod.string(),
   "rules": zod.array(zod.object({
@@ -1098,6 +1122,13 @@ export const GetProfileResponse = zod.object({
   "builtIn": zod.boolean(),
   "createdAt": zod.iso.datetime({"offset":true}),
   "description": zod.string(),
+  "exposure": zod.object({
+  "automatic": zod.enum(['direct', 'deferred']),
+  "deferredTokens": zod.int(),
+  "directTokens": zod.int(),
+  "systemTools": zod.int(),
+  "upstreamTools": zod.int()
+}).optional(),
   "id": zod.string(),
   "name": zod.string(),
   "rules": zod.array(zod.object({
@@ -1137,6 +1168,13 @@ export const UpdateProfileResponse = zod.object({
   "builtIn": zod.boolean(),
   "createdAt": zod.iso.datetime({"offset":true}),
   "description": zod.string(),
+  "exposure": zod.object({
+  "automatic": zod.enum(['direct', 'deferred']),
+  "deferredTokens": zod.int(),
+  "directTokens": zod.int(),
+  "systemTools": zod.int(),
+  "upstreamTools": zod.int()
+}).optional(),
   "id": zod.string(),
   "name": zod.string(),
   "rules": zod.array(zod.object({

@@ -295,12 +295,12 @@ Process model: one Go process and one gateway instance. Durable state lives in S
 
 Reason for two handlers: in go-sdk `v1.9.0`, the Streamable HTTP handler accepts `2026-07-28` only when `Stateless` is true, and a stateless handler cannot keep legacy sessions. A stateful handler rejects modern requests with `UnsupportedProtocolVersionError`. Legacy clients need sessions, because they receive `list_changed` notifications on the GET stream and `elicitation/create` as a server-to-client request. The spec requires the header on every modern POST, and a server may treat a request without it as legacy (M0 spike 4). M0 spike 2 ran this router with real go-sdk clients of both eras.
 
-Both handlers use the same `getServer(request)` function. It returns the profile server of the principal's profile. Thus no MCP server is built for each request.
+Both handlers use the same `getServer(request)` function. It selects a shared server by the authenticated client's profile and effective tool exposure (section 5.5.1). The gateway creates the deferred server on first use.
 
 Legacy sessions:
 
 - The SDK binds each session to `TokenInfo.UserID`, which is the client ID. A request on the session with another client's token fails.
-- A session stays on the profile server that it started with. When the admin moves a client to another profile, revokes its token, or rotates its token, the gateway closes the client's legacy sessions. The gateway finds them through `Server.Sessions()` and a session-to-client map that a receiving middleware fills. The client then sends `initialize` again.
+- A session stays on the profile server that it started with. When the admin changes a client’s profile or exposure, revokes its token, or rotates its token, the gateway closes the client's legacy sessions. The gateway finds them through `Server.Sessions()` and a session-to-client map that a receiving middleware fills. The client then sends `initialize` again.
 - The gateway closes a session after 30 min without traffic (`StreamableHTTPOptions.SessionTimeout`). It allows a maximum of 20 sessions for each client.
 
 Modern requests select the profile server on each request, so a profile move takes effect on the next request. Open `subscriptions/listen` streams stay on the old profile server, so the gateway must close them:
@@ -416,7 +416,7 @@ Capabilities: on each forwarded request to a modern upstream, the gateway sets `
 
 1. An upstream reports a list change, or the admin changes the configuration.
 2. The gateway refreshes the lists of that server (debounce 500 ms), builds new `ProfileView` objects, and syncs them into the profile servers (section 5.2.3).
-3. The SDK sends the notifications. `AddTool`, `RemoveTools`, and the matching prompt and resource methods notify all sessions of that profile server: legacy sessions on their GET stream, and modern `subscriptions/listen` streams that asked for that list type. Only clients with the changed profile get notifications, because each profile has its own server.
+3. The SDK sends the notifications. `AddTool`, `RemoveTools`, and the matching prompt and resource methods notify all sessions of that profile server: legacy sessions on their GET stream, and modern `subscriptions/listen` streams that asked for that list type. Only clients with the changed profile get notifications, because each presentation belongs to one profile. A change to the search index alone does not change the deferred tool list.
 
 Forwarding of resource subscriptions (`resourceSubscriptions`) is in M3.
 
@@ -600,7 +600,20 @@ The gateway recreates containers instead of reattaching. A legacy upstream keeps
 
 #### 5.5.1 Clients
 
-A client has a name, a description, one profile, and one active token. The UI shows the token once, at creation or rotation. Rotation revokes the previous token immediately. The confirmation dialog states this consequence.
+A client has a name, a description, one profile, a tool exposure setting, and at most one active token. The UI shows the token once, at creation or rotation. Rotation revokes the previous token immediately. The confirmation dialog states this consequence.
+
+The profile controls access. The client setting `exposure` controls how the client finds upstream tools:
+
+- **Direct** (`direct`) lists each permitted tool. Use Direct for clients with native tool search or per-tool approval rules. Existing clients keep Direct on upgrade.
+- **Deferred** (`deferred`) lists two gateway tools instead of the upstream definitions. If the client approves `call_tool`, that approval can cover all permitted upstream tools. Signalbox administration tools stay direct at the profile's level. The two wrappers are available even at level `off`. Prompts, resources, and completions use the same profile rules in both modes.
+- **Automatic** (`auto`, default for new clients) selects Deferred if the profile exposes at least 30 upstream tools or Direct costs at least 5,000 estimated tokens. In both cases Deferred must save at least 2,000 tokens. Count each exposed alias or preset once. Estimate each presentation from the bytes of its instructions and JSON tool names, descriptions, and input schemas. Divide the total by four and round up. These are initial estimates, not measurements of the client's context window or subsequent search results.
+
+Both MCP versions use the same wrappers. The names below use the default separator:
+
+1. `signalbox__search_tools` searches the current profile's upstream tools. Supply `query` (words or an exact exposed name), optional `server` (slug), `limit` (default 5, maximum 10), and `offset`. The response includes matching definitions as text and structured content. Use `nextOffset` for the next page. Search never changes `tools/list`.
+2. `signalbox__call_tool` takes the exact exposed `name` and an optional `arguments` object. No prior search is necessary. The gateway checks the current profile, then forwards through the same handler as Direct. It records the target, not a second wrapper call. Search has a separate record. Administration tools and the wrappers cannot be targets.
+
+After a profile sync, the gateway rebuilds affected indexes and estimates. If Automatic changes the effective mode, the gateway closes affected legacy sessions and cancels those clients' modern requests, including listen streams. Reconnect to receive the new list. An explicit exposure change also disconnects the client. A client update or configuration import that omits exposure preserves the stored setting.
 
 #### 5.5.2 Profiles
 
@@ -717,7 +730,7 @@ SSE protocol (`GET /api/v1/live`):
 | `tool_settings` | `server_id`, `tool_name`, `enabled`, `alias`, `description`, `description_mode` (`none`, `append`, `replace`) |
 | `tool_presets` | `id`, `server_id`, `tool_name`, `name` (unique per server), `description`, `arguments` (JSON object of fixed values), timestamps |
 | `profiles`, `profile_rules` | Profile metadata, `signalbox_tools` (`off`, `read`, `operate`, `manage`; default `off`; section 5.11), and rules (section 5.5.2) |
-| `clients` | `id`, `name`, `description`, `profile_id`, `token_hash` (NULL for a client without a token, section 5.11.5), `token_prefix`, `last_seen_at`, `agent_name`, `agent_version`, `era`, `source_ip`, `protocol_version`, `revoked_at` |
+| `clients` | `id`, `name`, `description`, `profile_id`, `exposure`, `token_hash` (NULL for a client without a token, section 5.11.5), `token_prefix`, `last_seen_at`, `agent_name`, `agent_version`, `era`, `source_ip`, `protocol_version`, `revoked_at` |
 | `secrets` | `id`, `name` (unique), `ciphertext`, `nonce`, timestamps |
 | `registry_credentials` | `id`, `registry` (unique host), `username`, `secret_id` (references `secrets`, delete restricted), timestamps |
 | `server_oauth` | `server_id`, `ciphertext`, `nonce`, `updated_at`: the encrypted OAuth client registration and token of a remote server (section 5.3.6) |
@@ -915,7 +928,7 @@ The configuration document (`ConfigDocument`, `version` 1) moves a configuration
 | `registries` | `registry`, `username`, `secretName` |
 | `servers` | `slug`, `displayName`, `description`, `icon`, `enabled`, `callTimeoutMs`, `spec`, `tools` (`name`, `enabled`, `alias`, `description`, `descriptionMode`), `presets` (`toolName`, `name`, `description`, `arguments`). The spec is `ServerSpec` with `secretName` and `clientSecretName` fields in place of `secretId` and `clientSecretId`. |
 | `profiles` | `name`, `description`, `builtIn` (the Default profile), `signalboxTools`, `rules` (`kind`, `server` slug, `tool`) |
-| `clients` | `name`, `description`, `builtIn` (the Anonymous client), `profile` name. Never tokens or token prefixes. |
+| `clients` | `name`, `description`, `builtIn` (the Anonymous client), `profile` name, `exposure`. Never tokens or token prefixes. |
 
 The document never holds `publicURL`, `extraAllowedHosts`, `clientAuthMode`, OAuth state, secret values, or client tokens. These belong to one installation. The schema rejects other keys, so an import cannot change them. Lists are in a stable order, so two exports of one configuration differ only in `exportedAt`.
 
@@ -1264,9 +1277,9 @@ Escape, the close button, or Cancel after the user left step 1 or entered text a
 
 #### 6.4.6 Clients
 
-- Grid: name, profile, token prefix, presence, agent labels, era, last seen, calls 24 h. A client without a token (created by a Signalbox tool, section 5.11.5) shows "No token" in the token column with a "Create token" icon button; the row menu has "Create token" in place of "Rotate token".
+- Grid: name, profile with effective exposure, token prefix, presence, agent labels, era, last seen, calls 24 h. A client without a token (created by a Signalbox tool, section 5.11.5) shows "No token" in the token column with a "Create token" icon button; the row menu has "Create token" in place of "Rotate token".
 - Create token: calls `rotate-client-token` with no confirmation, because no token stops working. The token dialog with the "Connect" panel follows, as after a rotation. The client page shows a "No token" badge beside the presence and a "Create token" button in the header.
-- "New client" dialog: name, description, profile. On create, a second dialog shows the token once and the "Connect" panel.
+- "New client" dialog: name, description, profile, tool exposure. The dialog and client editor compare estimated tokens and listed tool counts, and show the effective mode. On create, a second dialog shows the token once and the "Connect" panel.
 - Connect panel: a permanent "Connect" tab on the client page, and the dialog after create or rotation. After the dialog closes, snippets show `<YOUR_TOKEN>`. A toggle selects "Include token" or "Use environment variable". The dialog shows "Waiting for the first request...", which changes to the agent label and era when the `client.seen` event arrives. Snippets: copyable setup snippets for Claude Code (`.mcp.json` or `claude mcp add --transport http ... --header`), Cursor (`.cursor/mcp.json`), VS Code (`.vscode/mcp.json`), and a generic HTTP client, plus steps for a Claude Desktop custom connector ("Request headers"). All five clients accept a static `Authorization: Bearer` header (M0 spike 4). The gateway generates each snippet from a template with the endpoint URL and token. The templates live in code and need a check against each client release.
 - Client detail tabs:
   - Overview: presence, agent label with version, era, last seen, open legacy sessions. The gateway records the client protocol version and source IP (section 5.6.3); behind a reverse proxy the source IP is the proxy address. The Overview shows them after the era.

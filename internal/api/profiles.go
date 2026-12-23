@@ -2,17 +2,16 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/oklog/ulid/v2"
 
+	"signalbox/internal/gateway"
 	"signalbox/internal/policy"
 	"signalbox/internal/store"
 	"signalbox/internal/store/db"
@@ -84,6 +83,8 @@ type Profile struct {
 	Rules []Rule `json:"rules"`
 	// SignalboxTools is the Signalbox tools level of the profile's clients.
 	SignalboxTools string `json:"signalboxTools" enum:"off,read,operate,manage"`
+	// Exposure compares the two live presentations used by the client editor.
+	Exposure *gateway.ExposurePreview `json:"exposure,omitempty"`
 	// CreatedAt is the creation time.
 	CreatedAt time.Time `json:"createdAt"`
 	// UpdatedAt is the last change time.
@@ -205,7 +206,7 @@ func (s *service) profileOf(ctx context.Context, row db.Profile) (Profile, error
 	}
 	return Profile{
 		ID: row.ID, Name: row.Name, Description: row.Description, BuiltIn: row.BuiltIn != 0, Rules: rules,
-		SignalboxTools: row.SignalboxTools, CreatedAt: unixTime(row.CreatedAt), UpdatedAt: unixTime(row.UpdatedAt),
+		Exposure: s.Gateway.Exposure(row.ID), SignalboxTools: row.SignalboxTools, CreatedAt: unixTime(row.CreatedAt), UpdatedAt: unixTime(row.UpdatedAt),
 	}, nil
 }
 
@@ -411,46 +412,14 @@ func (s *service) previewProfile(ctx context.Context, in *PreviewInput) (*Previe
 	out := &PreviewOutput{}
 	out.Body.Tools = make([]string, 0, len(view.Tools)+len(view.SystemTools))
 	out.Body.Instructions = view.Instructions
-	// size sums the bytes of the instructions and the JSON definitions that the client receives.
-	size := len(view.Instructions)
-	// t holds one exposed tool.
+	// t holds one upstream tool, alias or preset visible to this profile.
 	for _, t := range view.Tools {
 		out.Body.Tools = append(out.Body.Tools, t.Name)
-		// raw holds the JSON of the name, description, and input schema of the tool.
-		raw, err := json.Marshal(toolDefinition{Name: t.Name, Description: t.Tool.Description, InputSchema: t.Tool.InputSchema})
-		if err != nil {
-			return nil, err
-		}
-		size += len(raw)
 	}
-	// name holds one exposed Signalbox tool name.
-	for _, name := range view.SystemTools {
-		out.Body.Tools = append(out.Body.Tools, name)
-		// def holds the definition of the Signalbox tool.
-		def := systemToolDef(strings.TrimPrefix(name, policy.SystemServerID+separator))
-		if def == nil {
-			continue
-		}
-		// raw holds the JSON of the name, description, and input schema of the tool.
-		raw, err := json.Marshal(toolDefinition{Name: name, Description: def.Description, InputSchema: def.InputSchema})
-		if err != nil {
-			return nil, err
-		}
-		size += len(raw)
-	}
+	out.Body.Tools = append(out.Body.Tools, view.SystemTools...)
 	sort.Strings(out.Body.Tools)
-	out.Body.TokenEstimate = (size + 3) / 4
+	out.Body.TokenEstimate = gateway.EstimateExposure(view, separator, systemToolDef).DirectTokens
 	return out, nil
-}
-
-// toolDefinition is the part of a tool that the token estimate counts.
-type toolDefinition struct {
-	// Name is the exposed tool name.
-	Name string `json:"name"`
-	// Description is the upstream description.
-	Description string `json:"description,omitempty"`
-	// InputSchema is the upstream input schema.
-	InputSchema any `json:"inputSchema"`
 }
 
 // serverCaps builds the profile view input from the store: every server with

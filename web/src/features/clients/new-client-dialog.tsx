@@ -29,11 +29,11 @@ export function NewClientDialog({ onCreated, onClose }: NewClientDialogProps) {
         <DialogHeader>
           <DialogTitle>New client</DialogTitle>
           <DialogDescription className="sr-only">
-            Name the client and choose the profile that filters its tools.
+            Name the client and choose its profile and tool exposure.
           </DialogDescription>
         </DialogHeader>
         <ClientForm
-          initial={{ name: "", description: "", profileId: DEFAULT_PROFILE_ID }}
+          initial={{ name: "", description: "", profileId: DEFAULT_PROFILE_ID, exposure: "auto" }}
           submitLabel="Create client"
           onCancel={onClose}
           onSubmit={async (values) => {

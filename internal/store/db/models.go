@@ -66,6 +66,7 @@ type Client struct {
 	Era             string
 	SourceIp        string
 	ProtocolVersion string
+	Exposure        string
 }
 
 type Profile struct {

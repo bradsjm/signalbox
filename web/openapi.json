@@ -486,6 +486,14 @@
           "description": {
             "type": "string"
           },
+          "exposure": {
+            "enum": [
+              "auto",
+              "direct",
+              "deferred"
+            ],
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -512,6 +520,7 @@
           "name",
           "description",
           "profileId",
+          "exposure",
           "tokenPrefix",
           "createdAt"
         ],
@@ -521,6 +530,14 @@
         "additionalProperties": false,
         "properties": {
           "description": {
+            "type": "string"
+          },
+          "exposure": {
+            "enum": [
+              "auto",
+              "direct",
+              "deferred"
+            ],
             "type": "string"
           },
           "name": {
@@ -595,6 +612,14 @@
           "description": {
             "type": "string"
           },
+          "exposure": {
+            "enum": [
+              "auto",
+              "direct",
+              "deferred"
+            ],
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -625,6 +650,7 @@
           "name",
           "description",
           "profileId",
+          "exposure",
           "tokenPrefix",
           "createdAt"
         ],
@@ -651,6 +677,14 @@
             "type": "boolean"
           },
           "description": {
+            "type": "string"
+          },
+          "exposure": {
+            "enum": [
+              "auto",
+              "direct",
+              "deferred"
+            ],
             "type": "string"
           },
           "name": {
@@ -1631,6 +1665,42 @@
         },
         "type": "object"
       },
+      "ExposurePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "automatic": {
+            "enum": [
+              "direct",
+              "deferred"
+            ],
+            "type": "string"
+          },
+          "deferredTokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "directTokens": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "systemTools": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "upstreamTools": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "automatic",
+          "directTokens",
+          "deferredTokens",
+          "upstreamTools",
+          "systemTools"
+        ],
+        "type": "object"
+      },
       "HeaderVar": {
         "additionalProperties": false,
         "properties": {
@@ -2040,6 +2110,9 @@
           },
           "description": {
             "type": "string"
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/ExposurePreview"
           },
           "id": {
             "type": "string"
@@ -4632,7 +4705,7 @@
             "session": []
           }
         ],
-        "summary": "Change the name, description, or profile of a client",
+        "summary": "Change the name, description, profile, or exposure of a client",
         "tags": [
           "clients"
         ]

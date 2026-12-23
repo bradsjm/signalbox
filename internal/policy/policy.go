@@ -390,8 +390,8 @@ type Cache struct {
 	mu sync.RWMutex
 	// byHash maps token hex hashes to client entries.
 	byHash map[string]cacheEntry
-	// byClient maps client IDs to profile IDs, including clients without a token.
-	byClient map[string]string
+	// byClient maps client IDs to profile and exposure routes, including clients without a token.
+	byClient map[string]clientRoute
 	// store loads the client rows on Reload.
 	store *store.Store
 	// reloadMu serializes Reload so an older snapshot never replaces a newer one.
@@ -406,9 +406,17 @@ type cacheEntry struct {
 	profileID string
 }
 
+// clientRoute is the profile and exposure of one client.
+type clientRoute struct {
+	// profileID is the client's profile ID.
+	profileID string
+	// exposure is the client's exposure mode: auto, direct, or deferred.
+	exposure string
+}
+
 // NewCache creates a token cache over the given store.
 func NewCache(st *store.Store) *Cache {
-	return &Cache{byHash: map[string]cacheEntry{}, byClient: map[string]string{}, store: st}
+	return &Cache{byHash: map[string]cacheEntry{}, byClient: map[string]clientRoute{}, store: st}
 }
 
 // Reload rebuilds the token map from the store, dropping revoked clients
@@ -423,11 +431,11 @@ func (c *Cache) Reload(ctx context.Context) error {
 	}
 	// next holds the rebuilt map swapped in under the write lock.
 	next := make(map[string]cacheEntry, len(rows))
-	// profiles holds the client to profile map, including tokenless clients.
-	profiles := make(map[string]string, len(rows))
+	// routes holds the client to profile and exposure map, including tokenless clients.
+	routes := make(map[string]clientRoute, len(rows))
 	// row holds one client row for the map entry.
 	for _, row := range rows {
-		profiles[row.ID] = row.ProfileID
+		routes[row.ID] = clientRoute{profileID: row.ProfileID, exposure: row.Exposure}
 		if len(row.TokenHash) == 0 || row.RevokedAt.Valid {
 			continue
 		}
@@ -435,7 +443,7 @@ func (c *Cache) Reload(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	c.byHash = next
-	c.byClient = profiles
+	c.byClient = routes
 	c.mu.Unlock()
 	return nil
 }
@@ -446,9 +454,20 @@ func (c *Cache) Reload(ctx context.Context) error {
 func (c *Cache) ProfileOf(clientID string) (string, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	// profileID holds the profile of the client ID.
-	profileID, ok := c.byClient[clientID]
-	return profileID, ok
+	// route holds the route of the client ID.
+	route, ok := c.byClient[clientID]
+	return route.profileID, ok
+}
+
+// ClientRoute returns the profile ID and exposure mode of one client ID,
+// including tokenless clients, under one lock so both values belong to the
+// same reloaded snapshot. It reports false when the client is unknown.
+func (c *Cache) ClientRoute(clientID string) (profileID, exposure string, ok bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	// route holds the route of the client ID.
+	route, ok := c.byClient[clientID]
+	return route.profileID, route.exposure, ok
 }
 
 // Authenticate maps one bearer token to its client and profile IDs.

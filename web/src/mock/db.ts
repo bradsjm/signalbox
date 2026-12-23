@@ -1561,7 +1561,33 @@ export class MockDb {
 
   /** Lists profiles ordered by name, like the gateway query. */
   listProfiles(): Profile[] {
-    return this.profiles.toSorted((a, b) => a.name.localeCompare(b.name));
+    return this.profiles
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+      .map((profile) => {
+        /** Direct definitions and instructions for the current rules. */
+        const preview = this.preview(profile.rules, profile.signalboxTools);
+        /** The mock approximates the two wrapper schemas and the discovery hint. */
+        const deferredTokens = Math.ceil(preview.instructions.length / 4) + 300;
+        /** Administration tools are not eligible for deferral. */
+        const systemTools = signalboxToolNames(profile.signalboxTools).length;
+        /** Eligible upstream tools, including presets. */
+        const upstreamTools = (preview.tools?.length ?? 0) - systemTools;
+        /** Direct token count shared with the mock profile preview. */
+        const directTokens = preview.tokenEstimate;
+        return {
+          ...profile,
+          exposure: {
+            automatic:
+              (upstreamTools >= 30 || directTokens >= 5000) && directTokens - deferredTokens >= 2000
+                ? "deferred"
+                : "direct",
+            directTokens,
+            deferredTokens,
+            upstreamTools,
+            systemTools,
+          },
+        };
+      });
   }
 
   /** Creates a profile. */
@@ -1701,6 +1727,7 @@ export class MockDb {
       name: body.name,
       description: body.description ?? "",
       profileId: body.profileId,
+      exposure: body.exposure ?? "auto",
       tokenPrefix: token.tokenPrefix,
       createdAt: new Date().toISOString(),
     };
@@ -1717,6 +1744,7 @@ export class MockDb {
     target.name = body.name;
     target.description = body.description ?? "";
     target.profileId = body.profileId;
+    target.exposure = body.exposure ?? target.exposure;
     this.audit("client.updated", "client", id, `Client ${body.name} updated`);
     return target;
   }
@@ -1983,6 +2011,7 @@ export class MockDb {
         description: c.description,
         builtIn: c.id === "anonymous" || undefined,
         profile: profileName.get(c.profileId) ?? "",
+        exposure: c.exposure,
       })),
     };
   }
@@ -2258,7 +2287,10 @@ export class MockDb {
       const cur = (current.clients ?? []).find((o) =>
         c.builtIn ? o.builtIn : !o.builtIn && o.name === c.name,
       );
-      clients.push({ name: c.name, action: importAction(cur, c) });
+      clients.push({
+        name: c.name,
+        action: importAction(cur, { ...c, exposure: c.exposure ?? cur?.exposure }),
+      });
       steps.push(() => this.importClient(c));
     }
 
@@ -2402,7 +2434,12 @@ export class MockDb {
       c.builtIn ? o.id === "anonymous" : o.id !== "anonymous" && o.name === c.name,
     );
     if (stored) {
-      Object.assign(stored, { name: c.name, description: c.description ?? "", profileId });
+      Object.assign(stored, {
+        name: c.name,
+        description: c.description ?? "",
+        profileId,
+        exposure: c.exposure ?? stored.exposure,
+      });
       return;
     }
     this.clients.push({
@@ -2410,6 +2447,7 @@ export class MockDb {
       name: c.name,
       description: c.description ?? "",
       profileId,
+      exposure: c.exposure ?? "auto",
       tokenPrefix: "",
       createdAt: new Date().toISOString(),
     });

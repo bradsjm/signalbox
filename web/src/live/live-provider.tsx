@@ -137,6 +137,7 @@ export function LiveProvider() {
           invalidatePrefix(queryClient, "/servers");
           // Profile previews list server tools, so a server change makes them stale too.
           invalidatePrefix(queryClient, PROFILE_PREVIEW_KEY);
+          invalidatePrefix(queryClient, "/profiles");
           invalidatePrefix(queryClient, "/activity");
         }
         // Keep scheduled reads even if the connection drops again before the batch flushes.
@@ -161,6 +162,8 @@ export function LiveProvider() {
         if (delta.servers && delta.servers.length > 0) {
           invalidateServers(queryClient, new Set(delta.servers.map((server) => server.id)));
           invalidatePrefix(queryClient, PROFILE_PREVIEW_KEY);
+          // Client exposure estimates depend on the current tools in each profile.
+          invalidatePrefix(queryClient, "/profiles");
         }
         if (delta.callsTruncated || (delta.calls?.length ?? 0) > MAX_RECENT) {
           callFeed.call();

@@ -108,7 +108,7 @@ type importPlan struct {
 	signOut []string
 	// updatedProfiles holds the IDs of updated profiles; their clients reconnect.
 	updatedProfiles map[string]bool
-	// movedClients holds the IDs of existing clients that change profile.
+	// movedClients holds clients that change profile or exposure.
 	movedClients map[string]bool
 }
 
@@ -776,8 +776,10 @@ func (s *service) planClients(ctx context.Context, p *importPlan, doc ConfigDocu
 			p.fail(loc+".profile", "must name exactly one profile of the document or the gateway")
 			continue
 		}
-		// changed reports a change of a matched client.
-		changed := exists && (cur.Name != cc.Name || cur.Description != cc.Description || cur.ProfileID != profileID)
+		// routeChanged identifies clients that must reconnect after import.
+		routeChanged := cur.ProfileID != profileID || (cc.Exposure != "" && cc.Exposure != cur.Exposure)
+		// changed also includes edits that do not require a reconnect.
+		changed := exists && (cur.Name != cc.Name || cur.Description != cc.Description || routeChanged)
 		p.preview.Clients = append(p.preview.Clients, ConfigImportItem{Name: cc.Name, Action: actionOf(!exists, changed)})
 		if exists && !changed {
 			continue
@@ -787,11 +789,11 @@ func (s *service) planClients(ctx context.Context, p *importPlan, doc ConfigDocu
 		if !exists {
 			id = ulid.Make().String()
 		}
-		if exists && cur.ProfileID != profileID {
+		if exists && routeChanged {
 			p.movedClients[id] = true
 		}
 		p.writes.Clients = append(p.writes.Clients, store.ImportClient{
-			ID: id, Create: !exists, Name: cc.Name, Description: cc.Description, ProfileID: profileID,
+			ID: id, Create: !exists, Name: cc.Name, Description: cc.Description, ProfileID: profileID, Exposure: cc.Exposure,
 		})
 	}
 	return nil

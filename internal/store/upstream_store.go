@@ -437,18 +437,25 @@ type CreateClientParams struct {
 	Description string
 	// ProfileID selects the client's profile.
 	ProfileID string
+	// Exposure is auto, direct, or deferred; empty uses auto.
+	Exposure string
 	// TokenHash is the SHA-256 hash of the bearer token.
 	TokenHash []byte
 	// TokenPrefix is the token prefix shown in the UI.
 	TokenPrefix string
 }
 
-// CreateClient inserts one client row.
+// CreateClient inserts one client row. An empty exposure stores auto.
 func (s *Store) CreateClient(ctx context.Context, p CreateClientParams) error {
 	// now holds the creation time in Unix milliseconds.
 	now := nowMillis()
+	// exposure holds the stored exposure mode.
+	exposure := p.Exposure
+	if exposure == "" {
+		exposure = "auto"
+	}
 	return s.writes.CreateClient(ctx, db.CreateClientParams{
-		ID: p.ID, Name: p.Name, Description: p.Description, ProfileID: p.ProfileID,
+		ID: p.ID, Name: p.Name, Description: p.Description, ProfileID: p.ProfileID, Exposure: exposure,
 		TokenHash: p.TokenHash, TokenPrefix: p.TokenPrefix, CreatedAt: now, UpdatedAt: now,
 	})
 }

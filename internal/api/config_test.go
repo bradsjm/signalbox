@@ -191,6 +191,42 @@ func TestConfig_ExportImportRoundTripWithoutSecrets(t *testing.T) {
 	b.noneOf(marker, token)
 }
 
+// TestConfig_Exposure verifies an exposure-only move, which a simultaneous profile
+// change would mask. Import must also preserve Deferred in older documents.
+func TestConfig_Exposure(t *testing.T) {
+	e := newEnv(t)
+	cookie := e.login()
+	_, token := newClient(t, e, cookie, "desk", "default")
+	session, err := e.dial(token, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	doc := configDoc([]ConfigServer{}, []ConfigProfile{}, []ConfigClient{
+		{Name: "desk", Profile: "Default", Exposure: "deferred"},
+		{Name: "new", Profile: "Default", Exposure: "deferred"},
+	})
+	for pass := range 2 {
+		r := e.do(http.MethodPost, "/api/v1/config/import", map[string]any{"document": doc}, cookie)
+		if r.status != http.StatusOK {
+			t.Fatalf("import %d: %d %s", pass, r.status, r.body)
+		}
+		if pass == 0 {
+			if _, err := session.ListTools(e.ctx, nil); err == nil {
+				t.Fatal("old session survived exposure change")
+			}
+		}
+		got, _ := exportDoc(t, e, cookie)
+		if len(got.Clients) != 3 || got.Clients[1].Name != "desk" || got.Clients[2].Name != "new" ||
+			got.Clients[1].Exposure != "deferred" || got.Clients[2].Exposure != "deferred" ||
+			got.Clients[1].Description != doc.Clients[0].Description {
+			t.Fatalf("import %d: %+v", pass, got.Clients)
+		}
+		doc.Clients[0].Exposure = ""
+		doc.Clients[0].Description = "renamed"
+	}
+}
+
 func TestConfig_ImportMergesAndKeepsGatewayItems(t *testing.T) {
 	e := newEnv(t)
 	cookie := e.login()

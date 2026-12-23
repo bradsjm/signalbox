@@ -22,8 +22,8 @@ func (q *Queries) CountClientsByName(ctx context.Context, name string) (int64, e
 }
 
 const createClient = `-- name: CreateClient :exec
-INSERT INTO clients (id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+INSERT INTO clients (id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, exposure)
+VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
 `
 
 type CreateClientParams struct {
@@ -35,6 +35,7 @@ type CreateClientParams struct {
 	TokenPrefix string
 	CreatedAt   int64
 	UpdatedAt   int64
+	Exposure    string
 }
 
 func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) error {
@@ -47,6 +48,7 @@ func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) erro
 		arg.TokenPrefix,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.Exposure,
 	)
 	return err
 }
@@ -64,7 +66,7 @@ func (q *Queries) DeleteClient(ctx context.Context, id string) (int64, error) {
 }
 
 const getClientByID = `-- name: GetClientByID :one
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version, exposure
 FROM clients WHERE id = ?
 `
 
@@ -87,12 +89,13 @@ func (q *Queries) GetClientByID(ctx context.Context, id string) (Client, error) 
 		&i.Era,
 		&i.SourceIp,
 		&i.ProtocolVersion,
+		&i.Exposure,
 	)
 	return i, err
 }
 
 const getClientByTokenHash = `-- name: GetClientByTokenHash :one
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version, exposure
 FROM clients WHERE token_hash = ?
 `
 
@@ -115,13 +118,14 @@ func (q *Queries) GetClientByTokenHash(ctx context.Context, tokenHash []byte) (C
 		&i.Era,
 		&i.SourceIp,
 		&i.ProtocolVersion,
+		&i.Exposure,
 	)
 	return i, err
 }
 
 const listClients = `-- name: ListClients :many
 
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version, exposure
 FROM clients ORDER BY name
 `
 
@@ -151,6 +155,7 @@ func (q *Queries) ListClients(ctx context.Context) ([]Client, error) {
 			&i.Era,
 			&i.SourceIp,
 			&i.ProtocolVersion,
+			&i.Exposure,
 		); err != nil {
 			return nil, err
 		}
@@ -166,7 +171,7 @@ func (q *Queries) ListClients(ctx context.Context) ([]Client, error) {
 }
 
 const listSeenClients = `-- name: ListSeenClients :many
-SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version
+SELECT id, name, description, profile_id, token_hash, token_prefix, last_seen_at, revoked_at, created_at, updated_at, agent_name, agent_version, era, source_ip, protocol_version, exposure
 FROM clients WHERE last_seen_at IS NOT NULL ORDER BY id
 `
 
@@ -195,6 +200,7 @@ func (q *Queries) ListSeenClients(ctx context.Context) ([]Client, error) {
 			&i.Era,
 			&i.SourceIp,
 			&i.ProtocolVersion,
+			&i.Exposure,
 		); err != nil {
 			return nil, err
 		}
@@ -210,13 +216,14 @@ func (q *Queries) ListSeenClients(ctx context.Context) ([]Client, error) {
 }
 
 const updateClient = `-- name: UpdateClient :execrows
-UPDATE clients SET name = ?, description = ?, profile_id = ?, updated_at = ? WHERE id = ?
+UPDATE clients SET name = ?, description = ?, profile_id = ?, exposure = ?, updated_at = ? WHERE id = ?
 `
 
 type UpdateClientParams struct {
 	Name        string
 	Description string
 	ProfileID   string
+	Exposure    string
 	UpdatedAt   int64
 	ID          string
 }
@@ -226,6 +233,7 @@ func (q *Queries) UpdateClient(ctx context.Context, arg UpdateClientParams) (int
 		arg.Name,
 		arg.Description,
 		arg.ProfileID,
+		arg.Exposure,
 		arg.UpdatedAt,
 		arg.ID,
 	)

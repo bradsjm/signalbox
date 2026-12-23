@@ -33,7 +33,9 @@ import (
 // A Signalbox tool call gets its record from one view snapshot and the
 // handler outcome, so a SyncAll between the snapshot and the SDK lookup
 // cannot drop the record or log a level-down call as a protocol error.
-func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
+func (g *Gateway) receiveMiddleware(key serverKey) mcp.Middleware {
+	// profileID selects the shared authorization and telemetry scope.
+	profileID := key.profileID
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, callErr error) {
 			// clientID holds the authenticated downstream client.
@@ -57,8 +59,11 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 			// A profile move that raced with session creation leaves the
 			// session on its old profile server: end it and refuse the request.
 			if clientID != "" {
-				// current holds the client's present profile.
-				if current, ok := g.cache.ProfileOf(clientID); !ok || current != profileID {
+				g.mu.RLock()
+				// current also detects a session that raced an exposure change.
+				current, ok := g.route(clientID)
+				g.mu.RUnlock()
+				if !ok || current != key {
 					if sess != nil && sess.ID() != "" {
 						go g.closeSessions([]*mcp.ServerSession{sess})
 					}
@@ -81,9 +86,20 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 					SourceIP: g.clientAddr(clientID), ProtocolVersion: protocolVersion,
 				})
 			}
-			// outcome holds denied or unknown for names outside the view;
-			// system holds the name of a Signalbox tool call in the same view.
-			outcome, owner, system := g.classify(profileID, method, req)
+			// prefix selects the two discovery names and their instructions.
+			var prefix string
+			if key.deferred {
+				g.mu.RLock()
+				prefix = policy.SystemServerID + g.separator
+				g.mu.RUnlock()
+			}
+			// name identifies wrappers whose handlers record discovery or the actual upstream call.
+			name, _ := requestName(method, req)
+			// outcome, owner and system classify requests other than the two wrappers.
+			var outcome, owner, system string
+			if !key.deferred || method != methodCallTool || !wrapperName(prefix, name) {
+				outcome, owner, system = g.classify(key, method, req)
+			}
 			if system != "" {
 				defer g.trackInFlight(clientID, signalboxServerID)()
 			}
@@ -109,14 +125,20 @@ func (g *Gateway) receiveMiddleware(profileID string) mcp.Middleware {
 			}
 			// The SDK fills instructions from fixed server options; the
 			// profile view holds the current text, so set it on each answer.
+			// instructions points to the response field for the negotiated protocol era.
+			var instructions *string
 			switch r := res.(type) {
 			case *mcp.InitializeResult:
-				if view, ok := g.ProfileView(profileID); ok {
-					r.Instructions = view.Instructions
-				}
+				instructions = &r.Instructions
 			case *mcp.DiscoverResult:
+				instructions = &r.Instructions
+			}
+			if instructions != nil {
 				if view, ok := g.ProfileView(profileID); ok {
-					r.Instructions = view.Instructions
+					*instructions = view.Instructions
+					if key.deferred {
+						*instructions = deferredInstructions(prefix, *instructions)
+					}
 				}
 			}
 			if callErr != nil && (outcome == OutcomeDenied || outcome == OutcomeUnknown) {
@@ -359,8 +381,8 @@ func (g *Gateway) watchSession(sess *mcp.ServerSession) {
 // and names inside the view report empty. The owner server ID is set for
 // denied. system holds the name of a Signalbox tool call in the view, read
 // from the same view snapshot as the outcome. The middleware checked before
-// that the client's current profile is profileID.
-func (g *Gateway) classify(profileID, method string, req mcp.Request) (outcome, owner, system string) {
+// that the client still uses this profile and presentation.
+func (g *Gateway) classify(key serverKey, method string, req mcp.Request) (outcome, owner, system string) {
 	// name holds the exposed name or URI; kind holds its call kind.
 	name, kind := requestName(method, req)
 	if name == "" {
@@ -369,11 +391,15 @@ func (g *Gateway) classify(profileID, method string, req mcp.Request) (outcome, 
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	// own holds the profile's exposed set.
-	own, ok := g.views[profileID]
+	own, ok := g.views[key.profileID]
 	if ok && kind == KindTool && slices.Contains(own.SystemTools, name) {
 		return "", "", name
 	}
-	if ok && viewContains(own, kind, name) {
+	if server, found := viewOwner(own, kind, name); found {
+		// Deferred registers only discovery wrappers and permitted administration tools.
+		if key.deferred && kind == KindTool {
+			return OutcomeDenied, server, ""
+		}
 		return "", "", ""
 	}
 	// A Signalbox tool above the level of the profile is denied, also when
@@ -383,7 +409,7 @@ func (g *Gateway) classify(profileID, method string, req mcp.Request) (outcome, 
 	}
 	// id holds one other profile ID for the denied scan.
 	for id, view := range g.views {
-		if id == profileID {
+		if id == key.profileID {
 			continue
 		}
 		// ownerID holds the owning server of the name; found reports a match.
@@ -431,13 +457,6 @@ func requestName(method string, req mcp.Request) (name, kind string) {
 	default:
 		return "", ""
 	}
-}
-
-// viewContains reports whether one exposed set serves a name of a kind,
-// counting template matches for resource URIs.
-func viewContains(view policy.ProfileView, kind, name string) bool {
-	_, found := viewOwner(view, kind, name)
-	return found
 }
 
 // viewOwner returns the owning server of a name of a kind in one exposed

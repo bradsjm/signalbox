@@ -29,6 +29,8 @@ import {
   hasNoToken,
   useIssueToken,
 } from "./client-action-dialogs";
+import { type EffectiveExposure, effectiveExposure } from "./exposure";
+import { ExposureBadge } from "./exposure-preview";
 import { NewClientDialog } from "./new-client-dialog";
 import { TokenDialog } from "./token-dialog";
 import { ANONYMOUS_CLIENT_ID, visibleClients } from "./visible-clients";
@@ -55,13 +57,15 @@ type ClientRow = Client & {
   calls24h: number;
   /** Name of the client's profile, or the profile ID when the profile is unknown. */
   profileName: string;
+  /** Exposure mode that the gateway applies, or undefined when it is unknown. */
+  effectiveExposure: EffectiveExposure | undefined;
 };
 
 /** Clients page: the client grid with search, the New client dialog, and the one-time token dialog. */
 export function ClientsPage() {
   /** Client list. */
   const clients = useListClients();
-  /** Profiles, for the Profile column. */
+  /** Profiles, for the profile name and the exposure chip of the Profile column. */
   const profiles = useListProfiles();
   /** Live facts of each client by ID: presence, agent, era, and last seen. */
   const liveClients = useLive((state) => state.clients);
@@ -89,6 +93,11 @@ export function ClientsPage() {
 
   /** Profile names by ID. */
   const profileNames = useMemo(() => namesById(profiles.data ?? []), [profiles.data]);
+  /** Exposure estimates by profile ID, for the clients in Automatic mode. */
+  const estimates = useMemo(
+    () => new Map((profiles.data ?? []).map((profile) => [profile.id, profile.exposure])),
+    [profiles.data],
+  );
   /** Call count of the last 24 hours by client ID; a client without calls has no entry. */
   const calls24h = useMemo(
     () => new Map((summary.data?.items ?? []).map((item) => [item.clientId, item.calls])),
@@ -127,6 +136,19 @@ export function ClientsPage() {
         accessorFn: (row) => row.profileName,
         sortFn: "text",
         meta: { hideBelow: "md" },
+        // The exposure chip sits under the profile name: a separate column makes the grid wider than
+        // the page at 1440 px. The 16px chip keeps the two lines in the 36px block of the Name cell.
+        cell: ({ row }) => (
+          <div className="flex h-9 flex-col justify-center">
+            <span>{row.original.profileName}</span>
+            {row.original.effectiveExposure ? (
+              <span className="flex">
+                <span className="sr-only">Tool exposure: </span>
+                <ExposureBadge exposure={row.original.effectiveExposure} className="min-h-4" />
+              </span>
+            ) : null}
+          </div>
+        ),
       },
       {
         id: "tokenPrefix",
@@ -283,9 +305,10 @@ export function ClientsPage() {
           lastSeen: live?.lastSeen,
           calls24h: calls24h.get(client.id) ?? 0,
           profileName: profileNames.get(client.profileId) ?? client.profileId,
+          effectiveExposure: effectiveExposure(client.exposure, estimates.get(client.profileId)),
         };
       });
-  }, [clients.data, settings.data, search, liveClients, calls24h, profileNames]);
+  }, [clients.data, settings.data, search, liveClients, calls24h, profileNames, estimates]);
 
   if (!clients.data || !settings.data) {
     /** Queries that the grid needs. */

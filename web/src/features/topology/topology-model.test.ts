@@ -23,6 +23,7 @@ const client = (id: string, name: string, profileId: string): Client => ({
   id,
   name,
   profileId,
+  exposure: "direct",
   tokenPrefix: "",
 });
 

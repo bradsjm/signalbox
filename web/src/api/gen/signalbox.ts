@@ -172,9 +172,19 @@ export interface ChangePasswordInputBody {
   newPassword: string;
 }
 
+export type ClientExposure = typeof ClientExposure[keyof typeof ClientExposure];
+
+
+export const ClientExposure = {
+  auto: 'auto',
+  direct: 'direct',
+  deferred: 'deferred',
+} as const;
+
 export interface Client {
   createdAt: string;
   description: string;
+  exposure: ClientExposure;
   id: string;
   lastSeenAt?: string;
   name: string;
@@ -183,8 +193,18 @@ export interface Client {
   tokenPrefix: string;
 }
 
+export type ClientBodyExposure = typeof ClientBodyExposure[keyof typeof ClientBodyExposure];
+
+
+export const ClientBodyExposure = {
+  auto: 'auto',
+  direct: 'direct',
+  deferred: 'deferred',
+} as const;
+
 export interface ClientBody {
   description?: string;
+  exposure?: ClientBodyExposure;
   /**
      * @minLength 1
      * @maxLength 128
@@ -206,9 +226,19 @@ export interface ClientLive {
   sourceIp: string;
 }
 
+export type ClientWithTokenExposure = typeof ClientWithTokenExposure[keyof typeof ClientWithTokenExposure];
+
+
+export const ClientWithTokenExposure = {
+  auto: 'auto',
+  direct: 'direct',
+  deferred: 'deferred',
+} as const;
+
 export interface ClientWithToken {
   createdAt: string;
   description: string;
+  exposure: ClientWithTokenExposure;
   id: string;
   lastSeenAt?: string;
   name: string;
@@ -226,9 +256,19 @@ export interface CompleteSignInInputBody {
   redirectUrl: string;
 }
 
+export type ConfigClientExposure = typeof ConfigClientExposure[keyof typeof ConfigClientExposure];
+
+
+export const ConfigClientExposure = {
+  auto: 'auto',
+  direct: 'direct',
+  deferred: 'deferred',
+} as const;
+
 export interface ConfigClient {
   builtIn?: boolean;
   description?: string;
+  exposure?: ConfigClientExposure;
   /**
      * @minLength 1
      * @maxLength 128
@@ -761,6 +801,22 @@ export interface ErrorModel {
   type?: string;
 }
 
+export type ExposurePreviewAutomatic = typeof ExposurePreviewAutomatic[keyof typeof ExposurePreviewAutomatic];
+
+
+export const ExposurePreviewAutomatic = {
+  direct: 'direct',
+  deferred: 'deferred',
+} as const;
+
+export interface ExposurePreview {
+  automatic: ExposurePreviewAutomatic;
+  deferredTokens: number;
+  directTokens: number;
+  systemTools: number;
+  upstreamTools: number;
+}
+
 export interface ServerLive {
   cpuPercent?: number;
   healthy: boolean;
@@ -911,6 +967,7 @@ export interface Profile {
   builtIn: boolean;
   createdAt: string;
   description: string;
+  exposure?: ExposurePreview;
   id: string;
   name: string;
   /** @nullable */
@@ -2947,7 +3004,7 @@ export const getUpdateClientUrl = (id: string,) => {
 }
 
 /**
- * @summary Change the name, description, or profile of a client
+ * @summary Change the name, description, profile, or exposure of a client
  */
 export const updateClient = async (id: string,
     clientBody: ClientBody, options?: Parameters<typeof apiFetch>[1]): Promise<Client> => {
@@ -2999,7 +3056,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateClientMutationError = ErrorType<ErrorModel>
     export type UpdateClientMutationVariables = {id: string;data: ClientBody}
 
-    /** @summary Change the name, description, or profile of a client */
+    /** @summary Change the name, description, profile, or exposure of a client */
 export const useUpdateClient = <TError = ErrorType<ErrorModel>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateClient>>, TError,UpdateClientMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<

@@ -33,6 +33,8 @@ type Client struct {
 	Description string `json:"description"`
 	// ProfileID is the profile that filters the client's tools.
 	ProfileID string `json:"profileId"`
+	// Exposure controls how the client sees profile tools: auto, direct, or deferred.
+	Exposure string `json:"exposure" enum:"auto,direct,deferred"`
 	// TokenPrefix is the first characters of the token, for recognition.
 	TokenPrefix string `json:"tokenPrefix"`
 	// LastSeenAt is the last authenticated request time, when known.
@@ -59,6 +61,8 @@ type ClientBody struct {
 	Description string `json:"description,omitempty"`
 	// ProfileID is the profile that filters the client's tools.
 	ProfileID string `json:"profileId" minLength:"1"`
+	// Exposure controls how the client sees profile tools: auto, direct, or deferred; omitted keeps the stored value.
+	Exposure string `json:"exposure,omitempty" enum:"auto,direct,deferred"`
 }
 
 // ClientOutput wraps one client.
@@ -111,7 +115,7 @@ func (s *service) registerClients(api huma.API) {
 	}, s.getClient)
 	huma.Register(api, huma.Operation{
 		OperationID: "update-client", Method: http.MethodPut, Path: "/clients/{id}",
-		Summary: "Change the name, description, or profile of a client", Tags: []string{"clients"}, Security: authed,
+		Summary: "Change the name, description, profile, or exposure of a client", Tags: []string{"clients"}, Security: authed,
 		Errors: []int{http.StatusNotFound},
 	}, s.updateClient)
 	huma.Register(api, huma.Operation{
@@ -129,7 +133,7 @@ func (s *service) registerClients(api huma.API) {
 // clientOf converts a client row to the response type.
 func clientOf(row db.Client) Client {
 	return Client{
-		ID: row.ID, Name: row.Name, Description: row.Description, ProfileID: row.ProfileID,
+		ID: row.ID, Name: row.Name, Description: row.Description, ProfileID: row.ProfileID, Exposure: row.Exposure,
 		TokenPrefix: row.TokenPrefix, LastSeenAt: optTime(row.LastSeenAt), RevokedAt: optTime(row.RevokedAt),
 		CreatedAt: unixTime(row.CreatedAt),
 	}
@@ -222,7 +226,7 @@ func (s *service) createClient(ctx context.Context, in *CreateClientInput) (*Cli
 	// id holds the new client ID.
 	id := ulid.Make().String()
 	if err := s.Store.CreateClient(ctx, store.CreateClientParams{
-		ID: id, Name: in.Body.Name, Description: in.Body.Description, ProfileID: in.Body.ProfileID,
+		ID: id, Name: in.Body.Name, Description: in.Body.Description, ProfileID: in.Body.ProfileID, Exposure: in.Body.Exposure,
 		TokenHash: hash, TokenPrefix: prefix,
 	}); err != nil {
 		return nil, err
@@ -240,9 +244,9 @@ func (s *service) createClient(ctx context.Context, in *CreateClientInput) (*Cli
 }
 
 // updateClient changes a client and always reloads the token cache, so the
-// cache never keeps a profile that the database no longer holds. It ends the
-// client's sessions when the write changed the profile or the cache served
-// another profile; a rename keeps them.
+// cache never keeps a profile or exposure that the database no longer holds.
+// It ends the client's sessions when the write changed the profile or exposure,
+// or the cache served another route; a rename keeps them.
 func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*ClientOutput, error) {
 	// An unknown client is 404 before the profile check can reject the body.
 	if _, err := s.Store.GetClient(ctx, in.ID); err != nil {
@@ -251,13 +255,19 @@ func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*Cli
 	if err := s.requireProfile(ctx, in.Body.ProfileID); err != nil {
 		return nil, err
 	}
-	// served holds the profile that the token cache serves to open sessions
-	// before this write; cached reports a cached client.
-	served, cached := s.Policy.ProfileOf(in.ID)
-	// previous holds the profile that this write replaced in the database.
-	previous, err := s.Store.UpdateClient(ctx, in.ID, in.Body.Name, in.Body.Description, in.Body.ProfileID)
+	// servedProfile, servedExposure, and cached hold the route that the token
+	// cache serves to open sessions before this write.
+	servedProfile, servedExposure, cached := s.Policy.ClientRoute(in.ID)
+	// previousProfile and previousExposure hold the route that this write
+	// replaced in the database.
+	previousProfile, previousExposure, err := s.Store.UpdateClientWithExposure(ctx, in.ID, in.Body.Name, in.Body.Description, in.Body.ProfileID, in.Body.Exposure)
 	if err != nil {
 		return nil, notFound(err, "client")
+	}
+	// targetExposure holds the stored exposure after the write.
+	targetExposure := in.Body.Exposure
+	if targetExposure == "" {
+		targetExposure = previousExposure
 	}
 	// reloadCtx outlives a request that is cancelled after the commit.
 	reloadCtx, cancel := postCommitContext(ctx)
@@ -265,10 +275,11 @@ func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*Cli
 	if err := s.Policy.Reload(reloadCtx); err != nil {
 		return nil, err
 	}
-	// A profile change in the database or a stale cache ends sessions; a
-	// rename keeps them. Another reload between the write and this one can
-	// refresh the cache, so the database comparison decides on its own.
-	if previous != in.Body.ProfileID || !cached || served != in.Body.ProfileID {
+	// A profile or exposure change in the database or a stale cache ends
+	// sessions; a rename keeps them. Another reload between the write and this
+	// one can refresh the cache, so the database comparison decides on its own.
+	if previousProfile != in.Body.ProfileID || previousExposure != targetExposure || !cached ||
+		servedProfile != in.Body.ProfileID || servedExposure != targetExposure {
 		s.Gateway.DisconnectClient(in.ID)
 	}
 	s.audit(ctx, "client.updated", "client", in.ID, "Client "+in.Body.Name+" updated")

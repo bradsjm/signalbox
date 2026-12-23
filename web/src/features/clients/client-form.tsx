@@ -6,20 +6,31 @@ import { type ClientBody, useListProfiles } from "@/api/gen/signalbox";
 import { CreateClientBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
 import { FormActionBar } from "@/components/form-action-bar";
-import { ControlField, TextareaField, TextField } from "@/components/form-fields";
+import { ControlField, SegmentedField, TextareaField, TextField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
 import { FormRoot, SubmitButton } from "@/components/submit-form";
 import { Button } from "@/components/ui/button";
 import { Combobox } from "@/components/ui/combobox";
+import type { SegmentedOption } from "@/components/ui/segmented-control";
+import { Skeleton } from "@/components/ui/skeleton";
 import { InsetBlock } from "@/features/settings/inset-rows";
 import { zodCheck } from "@/lib/zod-check";
+import { EXPOSURE_LABELS, type ExposureMode } from "./exposure";
+import { EXPOSURE_HINTS, ExposurePreview } from "./exposure-preview";
 
 /** ID of the built-in Default profile that a new client starts with. */
 export const DEFAULT_PROFILE_ID = "default";
 
+/** Options of the Tool exposure control in display order. */
+const EXPOSURE_OPTIONS: SegmentedOption<ExposureMode>[] = [
+  { value: "auto", label: EXPOSURE_LABELS.auto },
+  { value: "direct", label: EXPOSURE_LABELS.direct },
+  { value: "deferred", label: EXPOSURE_LABELS.deferred },
+];
+
 /** Props of `ClientForm`. */
 type ClientFormProps = {
-  /** Name, description, and profile ID that the form starts with. */
+  /** Name, description, profile ID, and exposure mode that the form starts with. */
   initial: Required<ClientBody>;
   /** Label of the submit button. */
   submitLabel: string;
@@ -33,11 +44,12 @@ type ClientFormProps = {
 };
 
 /**
- * Form with the Name, Description, and Profile fields of a client, for creating and editing. The
- * Profile picker filters as the admin types and shows each profile description on a second line.
+ * Form with the Name, Description, Profile, and Tool exposure fields of a client, for creating and
+ * editing. The Profile picker filters as the admin types and shows each profile description on a
+ * second line. A preview shows the effect of the selected profile and exposure mode.
  */
 export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientFormProps) {
-  /** Profiles for the Profile select. */
+  /** Profiles for the Profile select and the exposure preview. */
   const profiles = useListProfiles();
   /** Saved fields on which the current draft is based. Token changes do not affect them. */
   const [baseline, setBaseline] = useState(initial);
@@ -45,8 +57,9 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
   const changed =
     initial.name !== baseline.name ||
     initial.description !== baseline.description ||
-    initial.profileId !== baseline.profileId;
-  /** Form state with the three fields. */
+    initial.profileId !== baseline.profileId ||
+    initial.exposure !== baseline.exposure;
+  /** Form state with the four fields. */
   const form = useForm({
     defaultValues: baseline,
     onSubmit: async ({ value }) => {
@@ -74,6 +87,10 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
       form.reset(initial);
     }
   }, [changed, form, initial, pristine, saving]);
+  /** Profile ID in the draft, for the exposure preview. */
+  const profileId = useStore(form.store, (state) => state.values.profileId);
+  /** Exposure mode in the draft, for the exposure preview. */
+  const exposure = useStore(form.store, (state) => state.values.exposure);
   /** Wrapper of each field: an inset row on a page, none in a dialog. */
   const Row = onCancel ? Fragment : InsetBlock;
   return (
@@ -139,6 +156,32 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
             )}
           </form.Field>
         </Row>
+        {/* On a page, the inset field is its own row, with the control at the right of its label. */}
+        <form.Field name="exposure">
+          {(field) => (
+            <SegmentedField
+              field={field}
+              id="client-exposure"
+              label="Tool exposure"
+              hint={EXPOSURE_HINTS[field.state.value]}
+              inset={!onCancel}
+              options={EXPOSURE_OPTIONS}
+            />
+          )}
+        </form.Field>
+        {/* Without profile data after a failed load, the load error below replaces the preview. */}
+        {profiles.data ? (
+          <Row>
+            <ExposurePreview
+              mode={exposure}
+              estimate={profiles.data.find((profile) => profile.id === profileId)?.exposure}
+            />
+          </Row>
+        ) : profiles.isPending ? (
+          <Row>
+            <Skeleton className="h-32" />
+          </Row>
+        ) : null}
       </div>
       {profiles.isError ? <LoadError queries={[profiles]} /> : null}
       {onCancel ? (

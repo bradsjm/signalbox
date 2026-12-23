@@ -116,6 +116,8 @@ type ImportClient struct {
 	Description string
 	// ProfileID is the client's profile.
 	ProfileID string
+	// Exposure is auto, direct, or deferred; empty uses auto on create and keeps the stored value on update.
+	Exposure string
 }
 
 // ApplyImport writes the plan in one write transaction, in dependency order:
@@ -401,16 +403,31 @@ func importClients(ctx context.Context, q *db.Queries, clients []ImportClient, n
 			if err := nameFree(item, func() (int64, error) { return q.CountClientsByName(ctx, c.Name) }); err != nil {
 				return err
 			}
+			// exposure holds the new client's exposure mode.
+			exposure := c.Exposure
+			if exposure == "" {
+				exposure = "auto"
+			}
 			if err := q.CreateClient(ctx, db.CreateClientParams{
-				ID: c.ID, Name: c.Name, Description: c.Description, ProfileID: c.ProfileID, CreatedAt: now, UpdatedAt: now,
+				ID: c.ID, Name: c.Name, Description: c.Description, ProfileID: c.ProfileID, Exposure: exposure, CreatedAt: now, UpdatedAt: now,
 			}); err != nil {
 				return importWriteError(item, err)
 			}
 			continue
 		}
+		// cur holds the stored client whose exposure the update keeps when exposure is empty.
+		cur, err := q.GetClientByID(ctx, c.ID)
+		if err != nil {
+			return checkRows(item, 0, err)
+		}
+		// exposure holds the client's exposure mode after the update.
+		exposure := c.Exposure
+		if exposure == "" {
+			exposure = cur.Exposure
+		}
 		// rows holds the updated row count.
 		rows, err := q.UpdateClient(ctx, db.UpdateClientParams{
-			Name: c.Name, Description: c.Description, ProfileID: c.ProfileID, UpdatedAt: now, ID: c.ID,
+			Name: c.Name, Description: c.Description, ProfileID: c.ProfileID, Exposure: exposure, UpdatedAt: now, ID: c.ID,
 		})
 		if err := checkRows(item, rows, err); err != nil {
 			return err

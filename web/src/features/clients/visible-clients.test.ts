@@ -16,6 +16,7 @@ const client = (id: string): Client => ({
   id,
   name: id,
   profileId: "default",
+  exposure: "direct",
   tokenPrefix: "",
 });
 

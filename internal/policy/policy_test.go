@@ -3,7 +3,7 @@
 // instructions that list exactly the included servers with capped upstream
 // text, and a revision hash that tracks the exposed set and the
 // instructions; Authenticate maps tokens to clients through the reloaded
-// cache.
+// cache, and ClientRoute returns a client's profile and exposure together.
 // Defect: a wrong rule evaluation leaks tools to another profile or hides
 // allowed tools; an unstable revision causes endless downstream resyncs; two
 // servers that expose the same tool or prompt name route calls to whichever
@@ -450,7 +450,7 @@ func TestAuthenticate(t *testing.T) {
 	raw := "sb_test-token-value"
 	sum := sha256.Sum256([]byte(raw))
 	if err := st.CreateClient(ctx, store.CreateClientParams{
-		ID: "c1", Name: "cursor", ProfileID: "default", TokenHash: sum[:], TokenPrefix: "sb_t",
+		ID: "c1", Name: "cursor", ProfileID: "default", Exposure: "deferred", TokenHash: sum[:], TokenPrefix: "sb_t",
 	}); err != nil {
 		t.Fatalf("CreateClient() = %v", err)
 	}
@@ -469,6 +469,25 @@ func TestAuthenticate(t *testing.T) {
 	}
 	if _, _, ok := cache.Authenticate(""); ok {
 		t.Fatalf("Authenticate(empty) = true, want false")
+	}
+	// ClientRoute returns the profile and exposure of token and tokenless clients.
+	if profileID, exposure, ok := cache.ClientRoute("anonymous"); !ok || profileID != "default" || exposure != "direct" {
+		t.Fatalf("ClientRoute(anonymous) = (%q, %q, %v), want (default, direct, true)", profileID, exposure, ok)
+	}
+	if profileID, exposure, ok := cache.ClientRoute("c1"); !ok || profileID != "default" || exposure != "deferred" {
+		t.Fatalf("ClientRoute(c1) = (%q, %q, %v), want (default, deferred, true)", profileID, exposure, ok)
+	}
+	if _, _, ok := cache.ClientRoute("missing"); ok {
+		t.Fatalf("ClientRoute(missing) = true, want false")
+	}
+	if _, _, err := st.UpdateClientWithExposure(ctx, "c1", "cursor", "", "default", "direct"); err != nil {
+		t.Fatalf("UpdateClientWithExposure() = %v", err)
+	}
+	if err := cache.Reload(ctx); err != nil {
+		t.Fatalf("Reload() = %v", err)
+	}
+	if profileID, exposure, ok := cache.ClientRoute("c1"); !ok || profileID != "default" || exposure != "direct" {
+		t.Fatalf("ClientRoute(c1) after reload = (%q, %q, %v), want (default, direct, true)", profileID, exposure, ok)
 	}
 	// want holds the known SHA-256 hex of "abc".
 	want := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

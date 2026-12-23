@@ -8,6 +8,7 @@ import {
   getListClientsQueryKey,
   useGetProfile,
   useGetSettings,
+  useListProfiles,
   useListServers,
   useUpdateClient,
 } from "@/api/gen/signalbox";
@@ -25,6 +26,8 @@ import { SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
 import { groupTools } from "./access-groups";
 import { ClientForm } from "./client-form";
+import { EXPOSURE_LABELS, effectiveExposure } from "./exposure";
+import { ExposureBadge } from "./exposure-preview";
 
 /** Props of every client detail tab. */
 export type ClientTabProps = {
@@ -36,8 +39,10 @@ export type ClientTabProps = {
 export function ClientOverviewTab({ client }: ClientTabProps) {
   /** Query client that refreshes the client after a save. */
   const queryClient = useQueryClient();
-  /** Mutation that saves the name, description, and profile. */
+  /** Mutation that saves the name, description, profile, and exposure mode. */
   const update = useUpdateClient();
+  /** Profiles, for the automatic exposure mode; the edit form shows their load error. */
+  const profiles = useListProfiles();
   /** Live facts of the client; undefined until the gateway has seen a request from it. */
   const live = useLive((state) => state.clients[client.id]);
   /** Fact rows of the inset group; the header shows the presence. */
@@ -59,6 +64,20 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
       </span>,
     ],
     ["Created", <RelativeTime key="created" iso={client.createdAt} />],
+    [
+      "Effective tool exposure",
+      <span key="exposure" className="inline-flex flex-wrap items-center justify-end gap-2">
+        {client.exposure === "auto" ? (
+          <span className="text-muted-foreground">{EXPOSURE_LABELS.auto}</span>
+        ) : null}
+        <ExposureBadge
+          exposure={effectiveExposure(
+            client.exposure,
+            profiles.data?.find((profile) => profile.id === client.profileId)?.exposure,
+          )}
+        />
+      </span>,
+    ],
   ];
   return (
     <section className="grid max-w-2xl gap-6" aria-labelledby="client-overview-heading">
@@ -71,18 +90,19 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
           name: client.name,
           description: client.description,
           profileId: client.profileId,
+          exposure: client.exposure,
         }}
         submitLabel="Save"
         onSubmit={async (values) => {
           /** Keep the saved values if the refresh fails, without overwriting a new token prefix. */
-          const { name, description, profileId } = await update.mutateAsync({
+          const { name, description, profileId, exposure } = await update.mutateAsync({
             id: client.id,
             data: values,
           });
           /** Detail key shared with the token dialog. */
           const queryKey = getGetClientQueryKey(client.id);
           queryClient.setQueryData<Client>(queryKey, (row) =>
-            row ? { ...row, name, description, profileId } : row,
+            row ? { ...row, name, description, profileId, exposure } : row,
           );
           await Promise.all([
             queryClient.invalidateQueries({ queryKey }),
