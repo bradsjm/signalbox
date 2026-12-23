@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">Signalbox MCP Gateway</title>
+  <desc id="hero-desc">Signalbox connects AI apps and agents through one /mcp URL to local Docker containers, npm and PyPI packages, and remote MCP servers.</desc>
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#141518"/>
+      <stop offset="55%" stop-color="#171A21"/>
+      <stop offset="100%" stop-color="#141518"/>
+    </linearGradient>
+    <radialGradient id="hub-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1F63E6" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#1F63E6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="line-left" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#6E9EF8" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#2F74F5" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="line-right" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2F74F5" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#4CC47A" stop-opacity="0.75"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#FFFFFF" stroke-opacity="0.03" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- Outer frame -->
+  <rect x="0.5" y="0.5" width="1199" height="359" rx="16" fill="url(#bg-grad)" stroke="#2D3137" stroke-width="1"/>
+  <rect x="1" y="1" width="1198" height="358" rx="16" fill="url(#grid)"/>
+
+  <!-- Subtle radial glow behind center hub -->
+  <ellipse cx="600" cy="186" rx="220" ry="130" fill="url(#hub-glow)"/>
+
+  <!-- Top bar accent -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', system-ui, sans-serif">
+    <circle cx="44" cy="34" r="4.5" fill="#2FA35A"/>
+    <text x="58" y="38" fill="#959BA4" font-size="12" font-weight="500" letter-spacing="0.02em">SELF-HOSTED MCP GATEWAY</text>
+    <text x="1156" y="38" text-anchor="end" fill="#666C75" font-size="12" font-family="'JetBrains Mono', ui-monospace, Menlo, monospace">POST /mcp</text>
+  </g>
+  <line x1="24" y1="54" x2="1176" y2="54" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+
+  <!-- Left column label -->
+  <text x="56" y="84" fill="#959BA4" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600" letter-spacing="0.06em">AI APPS AND AGENTS</text>
+
+  <!-- Right column label -->
+  <text x="1144" y="84" text-anchor="end" fill="#959BA4" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="600" letter-spacing="0.06em">UPSTREAM MCP SERVERS</text>
+
+  <!-- Connection paths: Left clients to Center hub -->
+  <g fill="none" stroke="url(#line-left)" stroke-width="2" stroke-linecap="round">
+    <path d="M 276 122 C 350 122, 360 176, 444 176"/>
+    <path d="M 276 184 C 350 184, 360 188, 444 188"/>
+    <path d="M 276 246 C 350 246, 360 200, 444 200"/>
+    <path d="M 276 308 C 350 308, 360 212, 444 212"/>
+  </g>
+
+  <!-- Connection paths: Center hub to Right servers -->
+  <g fill="none" stroke="url(#line-right)" stroke-width="2" stroke-linecap="round">
+    <path d="M 756 176 C 840 176, 850 122, 924 122"/>
+    <path d="M 756 188 C 840 188, 850 184, 924 184"/>
+    <path d="M 756 200 C 840 200, 850 246, 924 246"/>
+    <path d="M 756 212 C 840 212, 850 308, 924 308"/>
+  </g>
+
+  <!-- Left Client Cards -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', system-ui, sans-serif">
+    <!-- Card 1 -->
+    <rect x="56" y="100" width="220" height="44" rx="10" fill="#1C1E22" stroke="#2D3137" stroke-width="1"/>
+    <circle cx="76" cy="122" r="4" fill="#6E9EF8"/>
+    <text x="90" y="120" fill="#ECEDEF" font-size="13" font-weight="600">Claude Code &amp; Desktop</text>
+    <text x="90" y="135" fill="#959BA4" font-size="11">URL endpoint + token</text>
+
+    <!-- Card 2 -->
+    <rect x="56" y="162" width="220" height="44" rx="10" fill="#1C1E22" stroke="#2D3137" stroke-width="1"/>
+    <circle cx="76" cy="184" r="4" fill="#6E9EF8"/>
+    <text x="90" y="182" fill="#ECEDEF" font-size="13" font-weight="600">Cursor &amp; VS Code</text>
+    <text x="90" y="197" fill="#959BA4" font-size="11">URL endpoint + token</text>
+
+    <!-- Card 3 -->
+    <rect x="56" y="224" width="220" height="44" rx="10" fill="#1C1E22" stroke="#2D3137" stroke-width="1"/>
+    <circle cx="76" cy="246" r="4" fill="#6E9EF8"/>
+    <text x="90" y="244" fill="#ECEDEF" font-size="13" font-weight="600">Web &amp; Mobile Apps</text>
+    <text x="90" y="259" fill="#959BA4" font-size="11">URL-only MCP clients</text>
+
+    <!-- Card 4 -->
+    <rect x="56" y="286" width="220" height="44" rx="10" fill="#1C1E22" stroke="#2D3137" stroke-width="1"/>
+    <circle cx="76" cy="308" r="4" fill="#6E9EF8"/>
+    <text x="90" y="306" fill="#ECEDEF" font-size="13" font-weight="600">Custom Agents</text>
+    <text x="90" y="321" fill="#959BA4" font-size="11">Modern or legacy MCP</text>
+  </g>
+
+  <!-- Center Signalbox Hub -->
+  <g>
+    <rect x="444" y="102" width="312" height="196" rx="14" fill="#1C1E22" stroke="#2F74F5" stroke-opacity="0.65" stroke-width="1.5"/>
+
+    <!-- Brand mark (matching web/public/favicon.svg) -->
+    <g transform="translate(576, 122) scale(1.714)">
+      <rect width="28" height="28" rx="8" fill="#1F63E6"/>
+      <path d="M6 8.5c5 0 5.5 5.5 10.5 5.5M6 19.5c5 0 5.5-5.5 10.5-5.5M6 14h16" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="16.5" cy="14" r="2.7" fill="#FFFFFF"/>
+    </g>
+
+    <text x="600" y="198" text-anchor="middle" fill="#ECEDEF" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', system-ui, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.02em">Signalbox</text>
+    <text x="600" y="220" text-anchor="middle" fill="#B9BDC4" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', system-ui, sans-serif" font-size="13">One URL for all your MCP tools</text>
+
+    <!-- Status pills inside hub -->
+    <rect x="466" y="242" width="84" height="24" rx="6" fill="#25282D" stroke="#2D3137" stroke-width="1"/>
+    <text x="508" y="258" text-anchor="middle" fill="#B9BDC4" font-family="-apple-system, BlinkMacSystemFont, 'Inter', system-ui, sans-serif" font-size="11" font-weight="500">Web UI</text>
+
+    <rect x="558" y="242" width="84" height="24" rx="6" fill="#25282D" stroke="#2D3137" stroke-width="1"/>
+    <text x="600" y="258" text-anchor="middle" fill="#B9BDC4" font-family="-apple-system, BlinkMacSystemFont, 'Inter', system-ui, sans-serif" font-size="11" font-weight="500">Profiles</text>
+
+    <rect x="650" y="242" width="84" height="24" rx="6" fill="#25282D" stroke="#2D3137" stroke-width="1"/>
+    <text x="692" y="258" text-anchor="middle" fill="#B9BDC4" font-family="-apple-system, BlinkMacSystemFont, 'Inter', system-ui, sans-serif" font-size="11" font-weight="500">Live Logs</text>
+
+    <!-- Port dots -->
+    <circle cx="444" cy="194" r="4" fill="#2F74F5"/>
+    <circle cx="756" cy="194" r="4" fill="#2F74F5"/>
+  </g>
+
+  <!-- Right Server Cards -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', system-ui, sans-serif">
+    <!-- Card 1 -->
+    <rect x="924" y="100" width="220" height="44" rx="10" fill="#1C1E22" stroke="#2D3137" stroke-width="1"/>
+    <circle cx="944" cy="122" r="4" fill="#2FA35A"/>
+    <text x="958" y="120" fill="#ECEDEF" font-size="13" font-weight="600">Docker image (stdio)</text>
+    <text x="958" y="135" fill="#959BA4" font-size="11">Isolated container, no host setup</text>
+
+    <!-- Card 2 -->
+    <rect x="924" y="162" width="220" height="44" rx="10" fill="#1C1E22" stroke="#2D3137" stroke-width="1"/>
+    <circle cx="944" cy="184" r="4" fill="#2FA35A"/>
+    <text x="958" y="182" fill="#ECEDEF" font-size="13" font-weight="600">Docker image (HTTP)</text>
+    <text x="958" y="197" fill="#959BA4" font-size="11">Managed HTTP MCP container</text>
+
+    <!-- Card 3 -->
+    <rect x="924" y="224" width="220" height="44" rx="10" fill="#1C1E22" stroke="#2D3137" stroke-width="1"/>
+    <circle cx="944" cy="246" r="4" fill="#2FA35A"/>
+    <text x="958" y="244" fill="#ECEDEF" font-size="13" font-weight="600">npm &amp; PyPI packages</text>
+    <text x="958" y="259" fill="#959BA4" font-size="11">npx and uvx inside containers</text>
+
+    <!-- Card 4 -->
+    <rect x="924" y="286" width="220" height="44" rx="10" fill="#1C1E22" stroke="#2D3137" stroke-width="1"/>
+    <circle cx="944" cy="308" r="4" fill="#2FA35A"/>
+    <text x="958" y="306" fill="#ECEDEF" font-size="13" font-weight="600">Remote MCP servers</text>
+    <text x="958" y="321" fill="#959BA4" font-size="11">Streamable HTTP, SSE, OAuth</text>
+  </g>
+</svg>
