@@ -29,7 +29,7 @@ import {
   hasNoToken,
   useIssueToken,
 } from "./client-action-dialogs";
-import { type EffectiveExposure, effectiveExposure } from "./exposure";
+import { clientEstimate, type EffectiveExposure, effectiveExposure } from "./exposure";
 import { ExposureBadge } from "./exposure-preview";
 import { NewClientDialog } from "./new-client-dialog";
 import { TokenDialog } from "./token-dialog";
@@ -305,7 +305,10 @@ export function ClientsPage() {
           lastSeen: live?.lastSeen,
           calls24h: calls24h.get(client.id) ?? 0,
           profileName: profileNames.get(client.profileId) ?? client.profileId,
-          effectiveExposure: effectiveExposure(client.exposure, estimates.get(client.profileId)),
+          effectiveExposure: effectiveExposure(
+            client.exposure,
+            clientEstimate(estimates.get(client.profileId), client.pinnedTools),
+          ),
         };
       });
   }, [clients.data, settings.data, search, liveClients, calls24h, profileNames, estimates]);

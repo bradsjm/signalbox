@@ -15,8 +15,9 @@ import type { SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { InsetBlock } from "@/features/settings/inset-rows";
 import { zodCheck } from "@/lib/zod-check";
-import { EXPOSURE_LABELS, type ExposureMode } from "./exposure";
+import { clientEstimate, EXPOSURE_LABELS, type ExposureMode } from "./exposure";
 import { EXPOSURE_HINTS, ExposurePreview } from "./exposure-preview";
+import { PinnedToolsPicker } from "./pinned-tools-picker";
 
 /** ID of the built-in Default profile that a new client starts with. */
 export const DEFAULT_PROFILE_ID = "default";
@@ -30,7 +31,7 @@ const EXPOSURE_OPTIONS: SegmentedOption<ExposureMode>[] = [
 
 /** Props of `ClientForm`. */
 type ClientFormProps = {
-  /** Name, description, profile ID, and exposure mode that the form starts with. */
+  /** Name, description, profile ID, exposure mode, and always-direct tools that the form starts with. */
   initial: Required<ClientBody>;
   /** Label of the submit button. */
   submitLabel: string;
@@ -44,9 +45,9 @@ type ClientFormProps = {
 };
 
 /**
- * Form with the Name, Description, Profile, and Tool exposure fields of a client, for creating and
- * editing. The Profile picker filters as the admin types and shows each profile description on a
- * second line. A preview shows the effect of the selected profile and exposure mode.
+ * Form with the Name, Description, Profile, Tool exposure, and Pinned tools fields of a
+ * client, for creating and editing. The Profile picker filters as the admin types and shows each
+ * profile description on a second line. A preview shows the effect of the last three fields.
  */
 export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientFormProps) {
   /** Profiles for the Profile select and the exposure preview. */
@@ -58,8 +59,9 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
     initial.name !== baseline.name ||
     initial.description !== baseline.description ||
     initial.profileId !== baseline.profileId ||
-    initial.exposure !== baseline.exposure;
-  /** Form state with the four fields. */
+    initial.exposure !== baseline.exposure ||
+    JSON.stringify(initial.pinnedTools) !== JSON.stringify(baseline.pinnedTools);
+  /** Form state with the five fields. */
   const form = useForm({
     defaultValues: baseline,
     onSubmit: async ({ value }) => {
@@ -91,6 +93,10 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
   const profileId = useStore(form.store, (state) => state.values.profileId);
   /** Exposure mode in the draft, for the exposure preview. */
   const exposure = useStore(form.store, (state) => state.values.exposure);
+  /** Always-direct tools in the draft, for the exposure preview. */
+  const pinnedTools = useStore(form.store, (state) => state.values.pinnedTools);
+  /** Estimate of the draft profile, for the always-direct tools and the exposure preview. */
+  const estimate = profiles.data?.find((profile) => profile.id === profileId)?.exposure;
   /** Wrapper of each field: an inset row on a page, none in a dialog. */
   const Row = onCancel ? Fragment : InsetBlock;
   return (
@@ -169,13 +175,33 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
             />
           )}
         </form.Field>
+        {/* The field also shows in Direct mode, so a mode change never hides a saved selection. */}
+        <Row>
+          <form.Field name="pinnedTools">
+            {(field) => (
+              <ControlField
+                field={field}
+                id="client-pinned-tools"
+                label="Pinned tools"
+                hint="List these tools directly even in Deferred mode. The profile still controls access."
+                optional
+              >
+                {(control) => (
+                  <PinnedToolsPicker
+                    control={control}
+                    value={field.state.value}
+                    onChange={field.handleChange}
+                    estimate={estimate}
+                  />
+                )}
+              </ControlField>
+            )}
+          </form.Field>
+        </Row>
         {/* Without profile data after a failed load, the load error below replaces the preview. */}
         {profiles.data ? (
           <Row>
-            <ExposurePreview
-              mode={exposure}
-              estimate={profiles.data.find((profile) => profile.id === profileId)?.exposure}
-            />
+            <ExposurePreview mode={exposure} estimate={clientEstimate(estimate, pinnedTools)} />
           </Row>
         ) : profiles.isPending ? (
           <Row>

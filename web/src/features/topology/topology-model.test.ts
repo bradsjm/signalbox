@@ -24,6 +24,7 @@ const client = (id: string, name: string, profileId: string): Client => ({
   name,
   profileId,
   exposure: "direct",
+  pinnedTools: [],
   tokenPrefix: "",
 });
 

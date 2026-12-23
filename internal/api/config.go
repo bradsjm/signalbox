@@ -11,6 +11,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"signalbox/internal/store"
 	"signalbox/internal/store/db"
 	"signalbox/internal/upstream"
 )
@@ -204,6 +205,10 @@ type ConfigClient struct {
 	BuiltIn bool `json:"builtIn,omitempty"`
 	// Exposure selects the client presentation. Older documents omit it.
 	Exposure string `json:"exposure,omitempty" enum:"auto,direct,deferred"`
+	// PinnedTools selects exact exposed upstream tool names for deferred mode;
+	// an import keeps the stored set when it is omitted, an empty array clears,
+	// and export always writes the array.
+	PinnedTools *[]string `json:"pinnedTools,omitempty"`
 	// Profile is the name of the client's profile.
 	Profile string `json:"profile" minLength:"1" maxLength:"128"`
 }
@@ -347,8 +352,10 @@ func (s *service) buildConfig(ctx context.Context) (ConfigDocument, error) {
 	}
 	// c holds one client row.
 	for _, c := range clients {
+		// pins holds the canonical pinned tool names; the pointer keeps an empty array in the export.
+		pins := store.ParsePinnedTools(c.PinnedTools)
 		doc.Clients = append(doc.Clients, ConfigClient{
-			Name: c.Name, Description: c.Description, BuiltIn: c.ID == anonymousClientID, Profile: profileNames[c.ProfileID], Exposure: c.Exposure,
+			Name: c.Name, Description: c.Description, BuiltIn: c.ID == anonymousClientID, Profile: profileNames[c.ProfileID], Exposure: c.Exposure, PinnedTools: &pins,
 		})
 	}
 	return doc, nil

@@ -104,8 +104,8 @@ func TestClients_ExposureModeChangeDisconnects(t *testing.T) {
 	if _, err := cs.ListTools(e.ctx, nil); err != nil {
 		t.Fatalf("session ended after rename: %v", err)
 	}
-	if profileID, exposure, ok := e.cache.ClientRoute(id); !ok || profileID != "default" || exposure != "auto" {
-		t.Fatalf("cache route after rename = (%q, %q, %v), want (default, auto, true)", profileID, exposure, ok)
+	if profileID, exposure, pins, ok := e.cache.ClientRoute(id); !ok || profileID != "default" || exposure != "auto" || len(pins) != 0 {
+		t.Fatalf("cache route after rename = (%q, %q, %v, %v), want (default, auto, [], true)", profileID, exposure, pins, ok)
 	}
 	// An exposure change ends the session and updates the cache route.
 	r = e.do(http.MethodPut, "/api/v1/clients/"+id, map[string]string{"name": "renamed", "profileId": "default", "exposure": "deferred"}, cookie)
@@ -115,8 +115,8 @@ func TestClients_ExposureModeChangeDisconnects(t *testing.T) {
 	if _, err := cs.ListTools(e.ctx, nil); err == nil {
 		t.Fatalf("session survived an exposure change")
 	}
-	if profileID, exposure, ok := e.cache.ClientRoute(id); !ok || profileID != "default" || exposure != "deferred" {
-		t.Fatalf("cache route after exposure change = (%q, %q, %v), want (default, deferred, true)", profileID, exposure, ok)
+	if profileID, exposure, pins, ok := e.cache.ClientRoute(id); !ok || profileID != "default" || exposure != "deferred" || len(pins) != 0 {
+		t.Fatalf("cache route after exposure change = (%q, %q, %v, %v), want (default, deferred, [], true)", profileID, exposure, pins, ok)
 	}
 }
 
@@ -134,7 +134,7 @@ func TestClients_ExposureStaleCacheDisconnects(t *testing.T) {
 	if _, _, err := e.st.UpdateClientWithExposure(e.ctx, id, "stale", "", "default", "deferred"); err != nil {
 		t.Fatalf("UpdateClientWithExposure() = %v", err)
 	}
-	if _, exposure, ok := e.cache.ClientRoute(id); !ok || exposure != "auto" {
+	if _, exposure, _, ok := e.cache.ClientRoute(id); !ok || exposure != "auto" {
 		t.Fatalf("cache exposure before PUT = %q, %v; want auto, true", exposure, ok)
 	}
 	// The PUT omits exposure, so the write keeps deferred while the cache is stale.
@@ -149,7 +149,7 @@ func TestClients_ExposureStaleCacheDisconnects(t *testing.T) {
 	if got.Exposure != "deferred" {
 		t.Fatalf("exposure after PUT = %q, want deferred", got.Exposure)
 	}
-	if _, exposure, ok := e.cache.ClientRoute(id); !ok || exposure != "deferred" {
+	if _, exposure, _, ok := e.cache.ClientRoute(id); !ok || exposure != "deferred" {
 		t.Fatalf("cache exposure after PUT = %q, %v; want deferred, true", exposure, ok)
 	}
 	if _, err := cs.ListTools(e.ctx, nil); err == nil {

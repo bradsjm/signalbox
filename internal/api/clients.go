@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -35,6 +37,8 @@ type Client struct {
 	ProfileID string `json:"profileId"`
 	// Exposure controls how the client sees profile tools: auto, direct, or deferred.
 	Exposure string `json:"exposure" enum:"auto,direct,deferred"`
+	// PinnedTools lists exact exposed upstream tool names kept visible in deferred mode, sorted and deduplicated.
+	PinnedTools []string `json:"pinnedTools" nullable:"false"`
 	// TokenPrefix is the first characters of the token, for recognition.
 	TokenPrefix string `json:"tokenPrefix"`
 	// LastSeenAt is the last authenticated request time, when known.
@@ -63,6 +67,28 @@ type ClientBody struct {
 	ProfileID string `json:"profileId" minLength:"1"`
 	// Exposure controls how the client sees profile tools: auto, direct, or deferred; omitted keeps the stored value.
 	Exposure string `json:"exposure,omitempty" enum:"auto,direct,deferred"`
+	// PinnedTools selects exact exposed upstream tool names for deferred mode;
+	// omitted keeps the stored set on update and defaults empty on create, and an empty array clears.
+	PinnedTools *[]string `json:"pinnedTools,omitempty"`
+}
+
+// Resolve reports an empty pinned tool name at its list index.
+func (b *ClientBody) Resolve(_ huma.Context, prefix *huma.PathBuffer) []error {
+	if b.PinnedTools == nil {
+		return nil
+	}
+	// errs collects one error per empty name.
+	var errs []error
+	// i and name hold one pinned tool name with its index.
+	for i, name := range *b.PinnedTools {
+		if name == "" {
+			errs = append(errs, &huma.ErrorDetail{
+				Location: prefix.With("pinnedTools[" + strconv.Itoa(i) + "]"),
+				Message:  "must not be empty",
+			})
+		}
+	}
+	return errs
 }
 
 // ClientOutput wraps one client.
@@ -134,6 +160,7 @@ func (s *service) registerClients(api huma.API) {
 func clientOf(row db.Client) Client {
 	return Client{
 		ID: row.ID, Name: row.Name, Description: row.Description, ProfileID: row.ProfileID, Exposure: row.Exposure,
+		PinnedTools: store.ParsePinnedTools(row.PinnedTools),
 		TokenPrefix: row.TokenPrefix, LastSeenAt: optTime(row.LastSeenAt), RevokedAt: optTime(row.RevokedAt),
 		CreatedAt: unixTime(row.CreatedAt),
 	}
@@ -225,9 +252,14 @@ func (s *service) createClient(ctx context.Context, in *CreateClientInput) (*Cli
 	}
 	// id holds the new client ID.
 	id := ulid.Make().String()
+	// pins holds the requested pinned tool names, empty when omitted.
+	var pins []string
+	if in.Body.PinnedTools != nil {
+		pins = *in.Body.PinnedTools
+	}
 	if err := s.Store.CreateClient(ctx, store.CreateClientParams{
 		ID: id, Name: in.Body.Name, Description: in.Body.Description, ProfileID: in.Body.ProfileID, Exposure: in.Body.Exposure,
-		TokenHash: hash, TokenPrefix: prefix,
+		PinnedTools: pins, TokenHash: hash, TokenPrefix: prefix,
 	}); err != nil {
 		return nil, err
 	}
@@ -244,9 +276,10 @@ func (s *service) createClient(ctx context.Context, in *CreateClientInput) (*Cli
 }
 
 // updateClient changes a client and always reloads the token cache, so the
-// cache never keeps a profile or exposure that the database no longer holds.
-// It ends the client's sessions when the write changed the profile or exposure,
-// or the cache served another route; a rename keeps them.
+// cache never keeps a profile, exposure, or pinned set that the database no
+// longer holds. It ends the client's sessions when the write changed the
+// profile, exposure, or pinned tools, or the cache served another route; a
+// rename keeps them.
 func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*ClientOutput, error) {
 	// An unknown client is 404 before the profile check can reject the body.
 	if _, err := s.Store.GetClient(ctx, in.ID); err != nil {
@@ -255,19 +288,28 @@ func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*Cli
 	if err := s.requireProfile(ctx, in.Body.ProfileID); err != nil {
 		return nil, err
 	}
-	// servedProfile, servedExposure, and cached hold the route that the token
-	// cache serves to open sessions before this write.
-	servedProfile, servedExposure, cached := s.Policy.ClientRoute(in.ID)
-	// previousProfile and previousExposure hold the route that this write
-	// replaced in the database.
-	previousProfile, previousExposure, err := s.Store.UpdateClientWithExposure(ctx, in.ID, in.Body.Name, in.Body.Description, in.Body.ProfileID, in.Body.Exposure)
+	// servedProfile, servedExposure, servedPins, and cached hold the route
+	// that the token cache serves to open sessions before this write.
+	servedProfile, servedExposure, servedPins, cached := s.Policy.ClientRoute(in.ID)
+	// pins holds the requested pinned names; nil lets the store keep the stored set.
+	var pins []string
+	if in.Body.PinnedTools != nil {
+		pins = *in.Body.PinnedTools
+	}
+	// previousProfile, previousExposure, and previousPins hold the route
+	// that this write replaced in the database.
+	previousProfile, previousExposure, previousPins, err := s.Store.UpdateClientWithExposureAndPins(ctx, in.ID, in.Body.Name, in.Body.Description, in.Body.ProfileID, in.Body.Exposure, pins)
 	if err != nil {
 		return nil, notFound(err, "client")
 	}
-	// targetExposure holds the stored exposure after the write.
+	// targetExposure and targetPins hold the stored route after the write.
 	targetExposure := in.Body.Exposure
 	if targetExposure == "" {
 		targetExposure = previousExposure
+	}
+	targetPins := previousPins
+	if in.Body.PinnedTools != nil {
+		targetPins = store.CanonicalPinnedTools(*in.Body.PinnedTools)
 	}
 	// reloadCtx outlives a request that is cancelled after the commit.
 	reloadCtx, cancel := postCommitContext(ctx)
@@ -275,11 +317,12 @@ func (s *service) updateClient(ctx context.Context, in *UpdateClientInput) (*Cli
 	if err := s.Policy.Reload(reloadCtx); err != nil {
 		return nil, err
 	}
-	// A profile or exposure change in the database or a stale cache ends
-	// sessions; a rename keeps them. Another reload between the write and this
-	// one can refresh the cache, so the database comparison decides on its own.
-	if previousProfile != in.Body.ProfileID || previousExposure != targetExposure || !cached ||
-		servedProfile != in.Body.ProfileID || servedExposure != targetExposure {
+	// A profile, exposure, or pinned set change in the database or a stale
+	// cache ends sessions; a rename keeps them. Another reload between the
+	// write and this one can refresh the cache, so the database comparison
+	// decides on its own.
+	if previousProfile != in.Body.ProfileID || previousExposure != targetExposure || !slices.Equal(previousPins, targetPins) ||
+		!cached || servedProfile != in.Body.ProfileID || servedExposure != targetExposure || !slices.Equal(servedPins, targetPins) {
 		s.Gateway.DisconnectClient(in.ID)
 	}
 	s.audit(ctx, "client.updated", "client", in.ID, "Client "+in.Body.Name+" updated")

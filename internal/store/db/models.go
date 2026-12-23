@@ -67,6 +67,7 @@ type Client struct {
 	SourceIp        string
 	ProtocolVersion string
 	Exposure        string
+	PinnedTools     string
 }
 
 type Profile struct {

@@ -188,6 +188,7 @@ export interface Client {
   id: string;
   lastSeenAt?: string;
   name: string;
+  pinnedTools: string[];
   profileId: string;
   revokedAt?: string;
   tokenPrefix: string;
@@ -210,6 +211,7 @@ export interface ClientBody {
      * @maxLength 128
      */
   name: string;
+  pinnedTools?: string[];
   /** @minLength 1 */
   profileId: string;
 }
@@ -242,6 +244,7 @@ export interface ClientWithToken {
   id: string;
   lastSeenAt?: string;
   name: string;
+  pinnedTools: string[];
   profileId: string;
   revokedAt?: string;
   token: string;
@@ -274,6 +277,7 @@ export interface ConfigClient {
      * @maxLength 128
      */
   name: string;
+  pinnedTools?: string[];
   /**
      * @minLength 1
      * @maxLength 128
@@ -809,11 +813,15 @@ export const ExposurePreviewAutomatic = {
   deferred: 'deferred',
 } as const;
 
+export type ExposurePreviewToolBytes = {[key: string]: number};
+
 export interface ExposurePreview {
   automatic: ExposurePreviewAutomatic;
+  deferredBytes: number;
   deferredTokens: number;
   directTokens: number;
   systemTools: number;
+  toolBytes: ExposurePreviewToolBytes;
   upstreamTools: number;
 }
 

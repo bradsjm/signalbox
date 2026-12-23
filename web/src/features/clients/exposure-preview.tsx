@@ -6,9 +6,9 @@ import { compactCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   automaticReason,
+  type ClientEstimate,
   type EffectiveExposure,
   EXPOSURE_LABELS,
-  type ExposureEstimate,
   type ExposureMode,
   effectiveExposure,
   listedTools,
@@ -19,14 +19,14 @@ const COMPARED_MODES: EffectiveExposure[] = ["direct", "deferred"];
 
 /** Hint of each exposure mode, for the Tool exposure field. */
 export const EXPOSURE_HINTS: Record<ExposureMode, ReactNode> = {
-  auto: "Selects Direct or Deferred from the size of the profile. The mode can change when the profile or its server tools change.",
+  auto: "Selects Direct or Deferred based on the profile size and estimated savings after pinning.",
   direct:
     "Lists every profile tool. Use it for clients with native tool search or per-tool approvals.",
   deferred: (
     <>
       Lists <span className="font-mono">search_tools</span> and{" "}
-      <span className="font-mono">call_tool</span> in place of the server tools. Allowed Signalbox
-      tools stay in the list.
+      <span className="font-mono">call_tool</span> alongside pinned tools and permitted Signalbox
+      tools.
     </>
   ),
 };
@@ -52,8 +52,8 @@ export function ExposureBadge({ exposure, className }: ExposureBadgeProps) {
 type ExposurePreviewProps = {
   /** Mode selected in the form. */
   mode: ExposureMode;
-  /** Estimate of the selected profile; undefined when the API reports none. */
-  estimate: ExposureEstimate | undefined;
+  /** Estimate for the selected profile and always-direct tools; undefined when the API reports none. */
+  estimate: ClientEstimate | undefined;
 };
 
 /**
@@ -95,8 +95,8 @@ function ExposureComparison({
   estimate,
   effective,
 }: {
-  /** Estimate of the selected profile. */
-  estimate: ExposureEstimate;
+  /** Estimate for the selected profile and always-direct tools. */
+  estimate: ClientEstimate;
   /** Mode whose row is emphasized. */
   effective: EffectiveExposure | undefined;
 }) {
@@ -107,7 +107,7 @@ function ExposureComparison({
     direct: estimate.directTokens,
     deferred: estimate.deferredTokens,
   };
-  /** Tokens that Deferred saves; negative when its two tools cost more than the server tools. */
+  /** Tokens that Deferred saves; negative when its list costs more than the server tools. */
   const savings = tokens.direct - tokens.deferred;
   return (
     <div className="grid gap-2 tabular-nums">

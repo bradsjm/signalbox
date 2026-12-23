@@ -396,8 +396,8 @@ func (g *Gateway) classify(key serverKey, method string, req mcp.Request) (outco
 		return "", "", name
 	}
 	if server, found := viewOwner(own, kind, name); found {
-		// Deferred registers only discovery wrappers and permitted administration tools.
-		if key.deferred && kind == KindTool {
+		// Deferred registers upstream handlers only for authorized pins.
+		if key.deferred && kind == KindTool && !slices.Contains(key.pinnedNames(), name) {
 			return OutcomeDenied, server, ""
 		}
 		return "", "", ""

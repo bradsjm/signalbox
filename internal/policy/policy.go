@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -406,12 +407,14 @@ type cacheEntry struct {
 	profileID string
 }
 
-// clientRoute is the profile and exposure of one client.
+// clientRoute is the profile, exposure, and pinned tools of one client.
 type clientRoute struct {
 	// profileID is the client's profile ID.
 	profileID string
 	// exposure is the client's exposure mode: auto, direct, or deferred.
 	exposure string
+	// pins holds canonical sorted pinned tool names and must not be modified.
+	pins []string
 }
 
 // NewCache creates a token cache over the given store.
@@ -435,7 +438,7 @@ func (c *Cache) Reload(ctx context.Context) error {
 	routes := make(map[string]clientRoute, len(rows))
 	// row holds one client row for the map entry.
 	for _, row := range rows {
-		routes[row.ID] = clientRoute{profileID: row.ProfileID, exposure: row.Exposure}
+		routes[row.ID] = clientRoute{profileID: row.ProfileID, exposure: row.Exposure, pins: store.ParsePinnedTools(row.PinnedTools)}
 		if len(row.TokenHash) == 0 || row.RevokedAt.Valid {
 			continue
 		}
@@ -459,15 +462,36 @@ func (c *Cache) ProfileOf(clientID string) (string, bool) {
 	return route.profileID, ok
 }
 
-// ClientRoute returns the profile ID and exposure mode of one client ID,
-// including tokenless clients, under one lock so both values belong to the
-// same reloaded snapshot. It reports false when the client is unknown.
-func (c *Cache) ClientRoute(clientID string) (profileID, exposure string, ok bool) {
+// ClientRoute returns the profile ID, exposure mode, and canonical sorted
+// pinned tool names of one client ID, including tokenless clients, under one
+// lock so all values belong to the same reloaded snapshot. The returned pins
+// slice is read-only and must not be modified. It reports false when the
+// client is unknown.
+func (c *Cache) ClientRoute(clientID string) (profileID, exposure string, pins []string, ok bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	// route holds the route of the client ID.
 	route, ok := c.byClient[clientID]
-	return route.profileID, route.exposure, ok
+	if !ok {
+		return "", "", nil, false
+	}
+	return route.profileID, route.exposure, route.pins, true
+}
+
+// UsesPins reports whether any non-direct client of profileID has exactly
+// the given pinned tool set. The gateway uses it to evict pinned views.
+func (c *Cache) UsesPins(profileID string, pins []string) bool {
+	// want holds the canonical form of the candidate pinned set.
+	want := store.CanonicalPinnedTools(pins)
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	// route holds one client route of the cache.
+	for _, route := range c.byClient {
+		if route.profileID == profileID && route.exposure != "direct" && slices.Equal(route.pins, want) {
+			return true
+		}
+	}
+	return false
 }
 
 // Authenticate maps one bearer token to its client and profile IDs.

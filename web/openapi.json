@@ -504,6 +504,12 @@
           "name": {
             "type": "string"
           },
+          "pinnedTools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "profileId": {
             "type": "string"
           },
@@ -521,6 +527,7 @@
           "description",
           "profileId",
           "exposure",
+          "pinnedTools",
           "tokenPrefix",
           "createdAt"
         ],
@@ -544,6 +551,12 @@
             "maxLength": 128,
             "minLength": 1,
             "type": "string"
+          },
+          "pinnedTools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "profileId": {
             "minLength": 1,
@@ -630,6 +643,12 @@
           "name": {
             "type": "string"
           },
+          "pinnedTools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "profileId": {
             "type": "string"
           },
@@ -651,6 +670,7 @@
           "description",
           "profileId",
           "exposure",
+          "pinnedTools",
           "tokenPrefix",
           "createdAt"
         ],
@@ -691,6 +711,12 @@
             "maxLength": 128,
             "minLength": 1,
             "type": "string"
+          },
+          "pinnedTools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "profile": {
             "maxLength": 128,
@@ -1675,6 +1701,10 @@
             ],
             "type": "string"
           },
+          "deferredBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
           "deferredTokens": {
             "format": "int64",
             "type": "integer"
@@ -1687,6 +1717,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "toolBytes": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
           "upstreamTools": {
             "format": "int64",
             "type": "integer"
@@ -1696,6 +1733,8 @@
           "automatic",
           "directTokens",
           "deferredTokens",
+          "deferredBytes",
+          "toolBytes",
           "upstreamTools",
           "systemTools"
         ],

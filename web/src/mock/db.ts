@@ -1567,7 +1567,9 @@ export class MockDb {
         /** Direct definitions and instructions for the current rules. */
         const preview = this.preview(profile.rules, profile.signalboxTools);
         /** The mock approximates the two wrapper schemas and the discovery hint. */
-        const deferredTokens = Math.ceil(preview.instructions.length / 4) + 300;
+        const deferredBytes = preview.instructions.length + 1200;
+        /** Base cost before client pins. */
+        const deferredTokens = Math.ceil(deferredBytes / 4);
         /** Administration tools are not eligible for deferral. */
         const systemTools = signalboxToolNames(profile.signalboxTools).length;
         /** Eligible upstream tools, including presets. */
@@ -1583,6 +1585,8 @@ export class MockDb {
                 : "direct",
             directTokens,
             deferredTokens,
+            deferredBytes,
+            toolBytes: preview.toolBytes,
             upstreamTools,
             systemTools,
           },
@@ -1643,7 +1647,13 @@ export class MockDb {
    * Returns the exposed tool names and the token estimate of candidate rules with the Signalbox
    * tools of a level. The mock counts only the names of the Signalbox tools, not their definitions.
    */
-  preview(rules: Rule[] | null, level: SignalboxLevel = "off"): PreviewOutputBody {
+  preview(
+    rules: Rule[] | null,
+    level: SignalboxLevel = "off",
+  ): PreviewOutputBody & {
+    /** Definition costs for the client pin selector. */
+    toolBytes: Record<string, number>;
+  } {
     this.checkRules(rules);
     /** Exposed tools. */
     const tools = this.exposedTools(rules);
@@ -1651,17 +1661,21 @@ export class MockDb {
     const system = signalboxToolNames(level).map(
       (name) => `signalbox${this.settings.toolSeparator}${name}`,
     );
-    /** JSON size of the tool definitions that a client receives. */
-    const size = tools.reduce(
-      (sum, t) =>
-        sum +
-        JSON.stringify({
-          name: t.name,
-          description: t.tool.description,
-          inputSchema: t.tool.inputSchema,
-        }).length,
-      0,
+    /** Names and sizes come from the profile, never from saved client pins. */
+    const toolBytes = Object.fromEntries(
+      tools.map((t) => [
+        t.name,
+        new TextEncoder().encode(
+          JSON.stringify({
+            name: t.name,
+            description: t.tool.description,
+            inputSchema: t.tool.inputSchema,
+          }),
+        ).length,
+      ]),
     );
+    /** Direct includes each definition once. */
+    const size = Object.values(toolBytes).reduce((sum, bytes) => sum + bytes, 0);
     /** Servers that own an exposed tool, in slug order, without repeats. */
     const servers = [...new Set(tools.map((t) => t.entry.server))];
     /**
@@ -1683,6 +1697,7 @@ export class MockDb {
     return {
       tools: [...tools.map((t) => t.name), ...system].toSorted(),
       instructions,
+      toolBytes,
       tokenEstimate: Math.ceil((size + instructions.length) / 4),
     };
   }
@@ -1728,6 +1743,7 @@ export class MockDb {
       description: body.description ?? "",
       profileId: body.profileId,
       exposure: body.exposure ?? "auto",
+      pinnedTools: body.pinnedTools ?? [],
       tokenPrefix: token.tokenPrefix,
       createdAt: new Date().toISOString(),
     };
@@ -1745,6 +1761,7 @@ export class MockDb {
     target.description = body.description ?? "";
     target.profileId = body.profileId;
     target.exposure = body.exposure ?? target.exposure;
+    target.pinnedTools = body.pinnedTools ?? target.pinnedTools;
     this.audit("client.updated", "client", id, `Client ${body.name} updated`);
     return target;
   }
@@ -2012,6 +2029,7 @@ export class MockDb {
         builtIn: c.id === "anonymous" || undefined,
         profile: profileName.get(c.profileId) ?? "",
         exposure: c.exposure,
+        pinnedTools: c.pinnedTools,
       })),
     };
   }
@@ -2289,7 +2307,11 @@ export class MockDb {
       );
       clients.push({
         name: c.name,
-        action: importAction(cur, { ...c, exposure: c.exposure ?? cur?.exposure }),
+        action: importAction(cur, {
+          ...c,
+          exposure: c.exposure ?? cur?.exposure,
+          pinnedTools: c.pinnedTools ?? cur?.pinnedTools,
+        }),
       });
       steps.push(() => this.importClient(c));
     }
@@ -2439,6 +2461,7 @@ export class MockDb {
         description: c.description ?? "",
         profileId,
         exposure: c.exposure ?? stored.exposure,
+        pinnedTools: c.pinnedTools ?? stored.pinnedTools,
       });
       return;
     }
@@ -2448,6 +2471,7 @@ export class MockDb {
       description: c.description ?? "",
       profileId,
       exposure: c.exposure ?? "auto",
+      pinnedTools: c.pinnedTools ?? [],
       tokenPrefix: "",
       createdAt: new Date().toISOString(),
     });

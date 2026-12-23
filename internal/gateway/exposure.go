@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,8 +18,36 @@ import (
 type serverKey struct {
 	// profileID identifies the shared authorization view.
 	profileID string
-	// deferred replaces upstream definitions with the discovery and invocation tools.
+	// deferred lists discovery and invocation tools alongside any pins.
 	deferred bool
+	// pins encodes sorted unique names as JSON, or is empty for a plain presentation.
+	pins string
+}
+
+// pinnedNames decodes a key produced by route, never arbitrary request data.
+func (k serverKey) pinnedNames() []string {
+	// names is empty for clients without pins.
+	var names []string
+	if k.pins != "" {
+		_ = json.Unmarshal([]byte(k.pins), &names)
+	}
+	return names
+}
+
+// pinnedTools intersects a client's names with one authorized snapshot.
+func pinnedTools(tools []policy.ExposedTool, names []string, separator string) []policy.ExposedTool {
+	if len(names) == 0 {
+		return nil
+	}
+	// pinned retains the original owners, schemas and presets.
+	var pinned []policy.ExposedTool
+	// tool is an upstream definition from this profile only.
+	for _, tool := range tools {
+		if _, ok := slices.BinarySearch(names, tool.Name); ok && !wrapperName(policy.SystemServerID+separator, tool.Name) {
+			pinned = append(pinned, tool)
+		}
+	}
+	return pinned
 }
 
 // ExposurePreview estimates the initial context of both presentations.
@@ -29,6 +58,10 @@ type ExposurePreview struct {
 	DirectTokens int `json:"directTokens"`
 	// DeferredTokens counts instructions, wrappers and permitted administration tools.
 	DeferredTokens int `json:"deferredTokens"`
+	// DeferredBytes is the unrounded cost before client pins.
+	DeferredBytes int `json:"deferredBytes"`
+	// ToolBytes maps eligible upstream names to their model-facing definition sizes.
+	ToolBytes map[string]int `json:"toolBytes"`
 	// UpstreamTools includes aliases and presets visible to this profile.
 	UpstreamTools int `json:"upstreamTools"`
 	// SystemTools counts administration tools that stay direct in both modes.
@@ -41,6 +74,16 @@ func (p ExposurePreview) automaticMode() string {
 		return "deferred"
 	}
 	return "direct"
+}
+
+// automaticWithPins rounds once after adding definitions visible to this client.
+func (p ExposurePreview) automaticWithPins(pins []string) string {
+	// name contributes zero if unavailable or outside the profile.
+	for _, name := range pins {
+		p.DeferredBytes += p.ToolBytes[name]
+	}
+	p.DeferredTokens = (p.DeferredBytes + 3) / 4
+	return p.automaticMode()
 }
 
 // deferredInstructions explains how to use upstream names without changing the server catalog.
@@ -76,9 +119,16 @@ func EstimateExposure(view policy.ProfileView, separator string, systemDef func(
 	}
 	// direct counts every exposed upstream definition.
 	direct := common + len(view.Instructions)
+	// sizes supplies the client editor and router with the same pin candidates.
+	sizes := make(map[string]int, len(view.Tools))
 	// tool includes the exposed alias or preset name.
 	for _, tool := range view.Tools {
-		direct += definitionBytes(tool.Name, tool.Tool)
+		// size is counted once even for tools that cannot be pinned.
+		size := definitionBytes(tool.Name, tool.Tool)
+		direct += size
+		if !wrapperName(prefix, tool.Name) {
+			sizes[tool.Name] = size
+		}
 	}
 	// deferred counts the same definitions that the deferred server registers.
 	deferred := common + len(deferredInstructions(prefix, view.Instructions))
@@ -87,12 +137,16 @@ func EstimateExposure(view policy.ProfileView, separator string, systemDef func(
 		deferred += definitionBytes(wrapper.Name, wrapper)
 	}
 	// preview rounds the total bytes once per presentation.
-	preview := ExposurePreview{DirectTokens: (direct + 3) / 4, DeferredTokens: (deferred + 3) / 4, UpstreamTools: len(view.Tools), SystemTools: len(view.SystemTools)}
+	preview := ExposurePreview{
+		DirectTokens: (direct + 3) / 4, DeferredTokens: (deferred + 3) / 4,
+		UpstreamTools: len(view.Tools), SystemTools: len(view.SystemTools),
+		DeferredBytes: deferred, ToolBytes: sizes,
+	}
 	preview.Automatic = preview.automaticMode()
 	return preview
 }
 
-// Exposure returns a copy of the estimate used by the live router.
+// Exposure returns the live estimate. Its tool sizes are read-only.
 func (g *Gateway) Exposure(profileID string) *ExposurePreview {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
@@ -106,12 +160,19 @@ func (g *Gateway) Exposure(profileID string) *ExposurePreview {
 
 // route resolves the configured mode against the current view. The caller holds g.mu.
 func (g *Gateway) route(clientID string) (serverKey, bool) {
-	// id and mode come from one authenticated cache snapshot.
-	id, mode, ok := g.cache.ClientRoute(clientID)
+	// id, mode and pins come from one authenticated cache snapshot.
+	id, mode, pins, ok := g.cache.ClientRoute(clientID)
 	if mode == "auto" {
-		mode = g.exposure[id].Automatic
+		mode = g.exposure[id].automaticWithPins(pins)
 	}
-	return serverKey{id, mode == "deferred"}, ok
+	// key shares the direct server regardless of a client's saved pins.
+	key := serverKey{profileID: id, deferred: mode == "deferred"}
+	if key.deferred && len(pins) != 0 {
+		// encoded is unambiguous even for names containing delimiters.
+		encoded, _ := json.Marshal(pins)
+		key.pins = string(encoded)
+	}
+	return key, ok
 }
 
 // wrapperName reserves discovery names even for older upstreams with the signalbox slug.
@@ -175,7 +236,7 @@ func (g *Gateway) installDeferred(srv *mcp.Server, id, prefix string) {
 			}
 		}
 		// outcome distinguishes unknown targets from names visible to another profile.
-		outcome, owner, system := g.classify(serverKey{id, true}, methodCallTool, &target)
+		outcome, owner, system := g.classify(serverKey{profileID: id, deferred: true}, methodCallTool, &target)
 		if system != "" {
 			outcome, owner = OutcomeDenied, signalboxServerID
 		} else if outcome == "" {

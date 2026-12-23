@@ -33,7 +33,13 @@ export function NewClientDialog({ onCreated, onClose }: NewClientDialogProps) {
           </DialogDescription>
         </DialogHeader>
         <ClientForm
-          initial={{ name: "", description: "", profileId: DEFAULT_PROFILE_ID, exposure: "auto" }}
+          initial={{
+            name: "",
+            description: "",
+            profileId: DEFAULT_PROFILE_ID,
+            exposure: "auto",
+            pinnedTools: [],
+          }}
           submitLabel="Create client"
           onCancel={onClose}
           onSubmit={async (values) => {

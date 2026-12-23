@@ -118,6 +118,9 @@ type ImportClient struct {
 	ProfileID string
 	// Exposure is auto, direct, or deferred; empty uses auto on create and keeps the stored value on update.
 	Exposure string
+	// PinnedTools holds exact exposed upstream tool names; nil keeps the stored
+	// set on update and starts empty on create, and a non-nil empty slice clears.
+	PinnedTools []string
 }
 
 // ApplyImport writes the plan in one write transaction, in dependency order:
@@ -409,7 +412,8 @@ func importClients(ctx context.Context, q *db.Queries, clients []ImportClient, n
 				exposure = "auto"
 			}
 			if err := q.CreateClient(ctx, db.CreateClientParams{
-				ID: c.ID, Name: c.Name, Description: c.Description, ProfileID: c.ProfileID, Exposure: exposure, CreatedAt: now, UpdatedAt: now,
+				ID: c.ID, Name: c.Name, Description: c.Description, ProfileID: c.ProfileID, Exposure: exposure,
+				PinnedTools: encodePinnedTools(c.PinnedTools), CreatedAt: now, UpdatedAt: now,
 			}); err != nil {
 				return importWriteError(item, err)
 			}
@@ -425,9 +429,15 @@ func importClients(ctx context.Context, q *db.Queries, clients []ImportClient, n
 		if exposure == "" {
 			exposure = cur.Exposure
 		}
+		// pinnedTools keeps the stored pinned tools when the import omits them.
+		pinnedTools := cur.PinnedTools
+		if c.PinnedTools != nil {
+			pinnedTools = encodePinnedTools(c.PinnedTools)
+		}
 		// rows holds the updated row count.
 		rows, err := q.UpdateClient(ctx, db.UpdateClientParams{
-			Name: c.Name, Description: c.Description, ProfileID: c.ProfileID, Exposure: exposure, UpdatedAt: now, ID: c.ID,
+			Name: c.Name, Description: c.Description, ProfileID: c.ProfileID, Exposure: exposure,
+			PinnedTools: pinnedTools, UpdatedAt: now, ID: c.ID,
 		})
 		if err := checkRows(item, rows, err); err != nil {
 			return err

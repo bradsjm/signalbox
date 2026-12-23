@@ -26,7 +26,7 @@ import { SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
 import { groupTools } from "./access-groups";
 import { ClientForm } from "./client-form";
-import { EXPOSURE_LABELS, effectiveExposure } from "./exposure";
+import { clientEstimate, EXPOSURE_LABELS, effectiveExposure } from "./exposure";
 import { ExposureBadge } from "./exposure-preview";
 
 /** Props of every client detail tab. */
@@ -39,7 +39,7 @@ export type ClientTabProps = {
 export function ClientOverviewTab({ client }: ClientTabProps) {
   /** Query client that refreshes the client after a save. */
   const queryClient = useQueryClient();
-  /** Mutation that saves the name, description, profile, and exposure mode. */
+  /** Mutation that saves the name, description, profile, exposure mode, and always-direct tools. */
   const update = useUpdateClient();
   /** Profiles, for the automatic exposure mode; the edit form shows their load error. */
   const profiles = useListProfiles();
@@ -73,7 +73,10 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
         <ExposureBadge
           exposure={effectiveExposure(
             client.exposure,
-            profiles.data?.find((profile) => profile.id === client.profileId)?.exposure,
+            clientEstimate(
+              profiles.data?.find((profile) => profile.id === client.profileId)?.exposure,
+              client.pinnedTools,
+            ),
           )}
         />
       </span>,
@@ -91,18 +94,19 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
           description: client.description,
           profileId: client.profileId,
           exposure: client.exposure,
+          pinnedTools: client.pinnedTools,
         }}
         submitLabel="Save"
         onSubmit={async (values) => {
           /** Keep the saved values if the refresh fails, without overwriting a new token prefix. */
-          const { name, description, profileId, exposure } = await update.mutateAsync({
+          const { name, description, profileId, exposure, pinnedTools } = await update.mutateAsync({
             id: client.id,
             data: values,
           });
           /** Detail key shared with the token dialog. */
           const queryKey = getGetClientQueryKey(client.id);
           queryClient.setQueryData<Client>(queryKey, (row) =>
-            row ? { ...row, name, description, profileId, exposure } : row,
+            row ? { ...row, name, description, profileId, exposure, pinnedTools } : row,
           );
           await Promise.all([
             queryClient.invalidateQueries({ queryKey }),

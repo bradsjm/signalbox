@@ -368,22 +368,24 @@ func New(st *store.Store, cache *policy.Cache, mgr *upstream.Manager, version st
 // profile whose revision is unchanged is skipped.
 func (g *Gateway) SyncAll(ctx context.Context) error {
 	g.mu.Lock()
-	// changed marks profiles whose automatic clients must select a different server.
-	changed := map[string]bool{}
+	// changed retains prior estimates because pin costs can change independently.
+	changed := map[string]ExposurePreview{}
 	// dropped holds sessions of deleted profiles, closed after the unlock.
 	dropped, err := g.syncLocked(ctx, changed)
 	// stale holds sessions that still list the old Automatic presentation.
 	var stale []*mcp.ServerSession
 	if len(changed) != 0 {
-		// affected selects only automatic clients on profiles that crossed a threshold.
+		// affected selects only clients whose own savings crossed a threshold.
 		affected := func(id string) bool {
-			// profile and mode belong to the same cached client route.
-			profile, mode, ok := g.cache.ClientRoute(id)
-			return ok && mode == "auto" && changed[profile]
+			// profile, mode and pins belong to the same cached client route.
+			profile, mode, pins, ok := g.cache.ClientRoute(id)
+			// old is the estimate before this profile sync.
+			old, updated := changed[profile]
+			return ok && updated && mode == "auto" && old.automaticWithPins(pins) != g.exposure[profile].automaticWithPins(pins)
 		}
-		// key and srv identify the old presentation before new requests can enter it.
+		// key and srv identify a presentation with a new estimate.
 		for key, srv := range g.servers {
-			if !changed[key.profileID] || key.deferred == (g.exposure[key.profileID].Automatic == "deferred") {
+			if _, updated := changed[key.profileID]; !updated {
 				continue
 			}
 			// session is a legacy session if it has a recorded owner.
@@ -526,6 +528,24 @@ func (g *Gateway) DisconnectClient(clientID string) {
 		}
 	}
 	g.closeSessions(owned)
+	// Remove obsolete pin sets after the last client switches away or is deleted.
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	// key identifies a presentation shared by clients with identical pins.
+	for key, srv := range g.servers {
+		if key.pins == "" || g.cache.UsesPins(key.profileID, key.pinnedNames()) {
+			continue
+		}
+		// active protects sessions of other clients awaiting their own disconnect.
+		active := false
+		for range srv.Sessions() {
+			active = true
+			break
+		}
+		if !active {
+			delete(g.servers, key)
+		}
+	}
 }
 
 // Close cancels all in-flight modern requests and closes all legacy
@@ -751,6 +771,10 @@ func (g *Gateway) getServer(r *http.Request) *mcp.Server {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// Recheck the route before allocating a presentation after a concurrent edit.
+	if current, valid := g.route(ti.UserID); !valid || current != key {
+		return nil
+	}
 	// view holds the authorization snapshot after acquiring the write lock.
 	view, exists := g.views[key.profileID]
 	if !exists {
@@ -892,7 +916,7 @@ func (g *Gateway) sessionCount(clientID string) int {
 // syncLocked rebuilds every profile view from the store and syncs each
 // profile server. The caller holds the write lock. It returns the sessions
 // of dropped profiles; the caller closes them after it releases the lock.
-func (g *Gateway) syncLocked(ctx context.Context, changed map[string]bool) ([]*mcp.ServerSession, error) {
+func (g *Gateway) syncLocked(ctx context.Context, changed map[string]ExposurePreview) ([]*mcp.ServerSession, error) {
 	// dropped holds the sessions of dropped profiles for the caller to close.
 	var dropped []*mcp.ServerSession
 	// separator prefixes exposed names; it defaults to a double underscore.
@@ -1006,16 +1030,16 @@ func (g *Gateway) syncLocked(ctx context.Context, changed map[string]bool) ([]*m
 		}
 		g.syncProfileServer(g.servers[direct], prev, view)
 		g.views[profile.ID] = view
-		// estimate drives both routing and the client editor preview.
-		estimate := EstimateExposure(view, separator, g.systemDefinition)
-		if prev.Revision != "" && g.exposure[profile.ID].Automatic != estimate.Automatic {
-			changed[profile.ID] = true
+		if prev.Revision != "" {
+			changed[profile.ID] = g.exposure[profile.ID]
 		}
-		g.exposure[profile.ID] = estimate
-		// deferred exists only after a client has requested that presentation.
-		deferred := serverKey{profile.ID, true}
-		if g.servers[deferred] != nil {
-			g.syncDeferred(deferred, prev, view, previousSeparator)
+		g.exposure[profile.ID] = EstimateExposure(view, separator, g.systemDefinition)
+		delete(g.indexes, profile.ID)
+		// key identifies one lazy deferred presentation of the changed profile.
+		for key := range g.servers {
+			if key.profileID == profile.ID && key.deferred {
+				g.syncDeferred(key, prev, view, previousSeparator)
+			}
 		}
 	}
 	// key identifies one presentation of a possibly deleted profile.
@@ -1035,9 +1059,9 @@ func (g *Gateway) syncLocked(ctx context.Context, changed map[string]bool) ([]*m
 	return dropped, nil
 }
 
-// syncDeferred refreshes discovery data and directly exposed non-upstream items under g.mu.
+// syncDeferred updates the shared search index and this presentation under g.mu.
 func (g *Gateway) syncDeferred(key serverKey, prev, view policy.ProfileView, oldSeparator string) {
-	// srv is shared by all deferred clients on this profile.
+	// srv is shared by clients with the same profile and configured pins.
 	srv := g.servers[key]
 	if srv == nil {
 		srv = g.newProfileServer(key)
@@ -1047,12 +1071,17 @@ func (g *Gateway) syncDeferred(key serverKey, prev, view policy.ProfileView, old
 		old := policy.SystemServerID + oldSeparator
 		srv.RemoveTools(old+"search_tools", old+"call_tool")
 	}
+	if _, ready := g.indexes[key.profileID]; !ready {
+		g.indexes[key.profileID] = newToolIndex(view.Tools, g.searchServers, policy.SystemServerID+g.separator)
+	}
+	// names are intersected independently so a withdrawn pin loses its handler.
+	names := key.pinnedNames()
+	prev.Tools = pinnedTools(prev.Tools, names, oldSeparator)
+	view.Tools = pinnedTools(view.Tools, names, g.separator)
+	g.syncProfileServer(srv, prev, view)
 	if oldSeparator != g.separator {
 		g.installDeferred(srv, key.profileID, policy.SystemServerID+g.separator)
 	}
-	g.indexes[key.profileID] = newToolIndex(view.Tools, g.searchServers, policy.SystemServerID+g.separator)
-	prev.Tools, view.Tools = nil, nil
-	g.syncProfileServer(srv, prev, view)
 }
 
 // newProfileServer creates one profile server with listChanged capabilities,

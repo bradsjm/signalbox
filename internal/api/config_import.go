@@ -108,7 +108,7 @@ type importPlan struct {
 	signOut []string
 	// updatedProfiles holds the IDs of updated profiles; their clients reconnect.
 	updatedProfiles map[string]bool
-	// movedClients holds clients that change profile or exposure.
+	// movedClients holds clients that change profile, exposure, or pinned tools.
 	movedClients map[string]bool
 }
 
@@ -126,9 +126,9 @@ func (s *service) previewConfigImport(ctx context.Context, in *ConfigImportPrevi
 
 // applyConfigImport merges a document into the gateway in one store
 // transaction and then applies the changes: the token cache, the profile
-// views, the changed servers, and the sessions of clients whose profile
-// changed. It returns 422 with the preview errors, or when a missing secret
-// has no value.
+// views, the changed servers, and the sessions of clients whose profile,
+// exposure, or pinned tools changed. It returns 422 with the preview
+// errors, or when a missing secret has no value.
 func (s *service) applyConfigImport(ctx context.Context, in *ConfigImportInput) (*ConfigImportPreviewOutput, error) {
 	// p holds the checked plan with the store writes.
 	p, err := s.planImport(ctx, in.Body.Document, in.Body.SecretValues, true)
@@ -750,6 +750,22 @@ func (s *service) planClients(ctx context.Context, p *importPlan, doc ConfigDocu
 			continue
 		}
 		seen[cc.Name] = true
+		// pins holds the requested pinned names; nil keeps the stored set on update.
+		var pins []string
+		if cc.PinnedTools != nil {
+			// valid reports whether every pinned name is non-empty.
+			valid := true
+			for j, name := range *cc.PinnedTools {
+				if name == "" {
+					p.fail(loc+".pinnedTools["+strconv.Itoa(j)+"]", "must not be empty")
+					valid = false
+				}
+			}
+			if !valid {
+				continue
+			}
+			pins = store.CanonicalPinnedTools(*cc.PinnedTools)
+		}
 		// cur holds the matched client; exists reports a match.
 		var cur db.Client
 		exists := false
@@ -776,8 +792,10 @@ func (s *service) planClients(ctx context.Context, p *importPlan, doc ConfigDocu
 			p.fail(loc+".profile", "must name exactly one profile of the document or the gateway")
 			continue
 		}
+		// pinsChanged reports a changed pinned set on an existing client.
+		pinsChanged := exists && pins != nil && !slices.Equal(store.ParsePinnedTools(cur.PinnedTools), pins)
 		// routeChanged identifies clients that must reconnect after import.
-		routeChanged := cur.ProfileID != profileID || (cc.Exposure != "" && cc.Exposure != cur.Exposure)
+		routeChanged := cur.ProfileID != profileID || (cc.Exposure != "" && cc.Exposure != cur.Exposure) || pinsChanged
 		// changed also includes edits that do not require a reconnect.
 		changed := exists && (cur.Name != cc.Name || cur.Description != cc.Description || routeChanged)
 		p.preview.Clients = append(p.preview.Clients, ConfigImportItem{Name: cc.Name, Action: actionOf(!exists, changed)})
@@ -793,7 +811,7 @@ func (s *service) planClients(ctx context.Context, p *importPlan, doc ConfigDocu
 			p.movedClients[id] = true
 		}
 		p.writes.Clients = append(p.writes.Clients, store.ImportClient{
-			ID: id, Create: !exists, Name: cc.Name, Description: cc.Description, ProfileID: profileID, Exposure: cc.Exposure,
+			ID: id, Create: !exists, Name: cc.Name, Description: cc.Description, ProfileID: profileID, Exposure: cc.Exposure, PinnedTools: pins,
 		})
 	}
 	return nil
