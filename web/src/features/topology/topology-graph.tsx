@@ -35,6 +35,7 @@ import {
   buildTopology,
   type ClientNodeData,
   type RouteEdgeData,
+  relatedIds,
   type ServerNodeData,
   type ToolNodeData,
   type TopologyEdge,
@@ -62,16 +63,26 @@ const GLOW_WINDOW_MS = 1000;
  */
 const FIT_OPTIONS = { padding: { top: 24, x: 32, bottom: 56 }, maxZoom: 1 } as const;
 
-/** Selection state that the node cards and edges read; the graph provides it. */
+/** Selection and isolation state that the node cards and edges read; the graph provides it. */
 type SelectState = {
   /** Select handler that the node cards and edge labels call. */
   onSelect: (selection: TopologySelection) => void;
   /** Item that the side panel shows, or undefined when the panel is closed. */
   selected?: TopologySelection;
+  /** Isolates the routes of a client or server node while the user points at it; undefined ends it. */
+  onIsolate: (nodeId: string | undefined) => void;
+  /** IDs of the nodes and edges that keep their look; undefined while no node is isolated. */
+  isolated?: Set<string>;
 };
 
 /** Selection state of the graph; the default is a graph without a panel. */
-const SelectContext = createContext<SelectState>({ onSelect: () => {} });
+const SelectContext = createContext<SelectState>({ onSelect: () => {}, onIsolate: () => {} });
+
+/** Classes of a node, edge line, or edge label that fades while other routes are isolated. */
+const FADE = "transition-opacity duration-150";
+
+/** Classes of a faded item. */
+const FADED = "opacity-20";
 
 /** True when two selections name the same client, server, or route. */
 function sameSelection(a: TopologySelection, b: TopologySelection | undefined): boolean {
@@ -192,8 +203,8 @@ function RouteEdge({
   data,
   interactionWidth,
 }: EdgeProps<TopologyEdge>) {
-  /** Select handler and the selected item of the graph. */
-  const { onSelect, selected } = useContext(SelectContext);
+  /** Select handler, the selected item, and the isolated routes of the graph. */
+  const { onSelect, selected, isolated } = useContext(SelectContext);
   /** Pulse animation state of this edge. */
   const { dots, glow } = useEdgePulses(data?.pulses ?? []);
   /** SVG path and the label spot. */
@@ -207,8 +218,16 @@ function RouteEdge({
   const selection: TopologySelection | undefined = data.clientId
     ? { kind: "edge", clientId: data.clientId, serverId: data.serverId }
     : undefined;
-  /** Class of the line: Selection Blue while the side panel shows this route. */
+  /** True while other routes are isolated. */
+  const faded = isolated !== undefined && !isolated.has(id);
+  /**
+   * Class of the line: Selection Blue while the side panel shows this route, and Ink 2 while it is
+   * isolated, except that a line with errors stays red.
+   */
   const lineClass = cn(
+    FADE,
+    faded && FADED,
+    isolated?.has(id) && data.errors60s === 0 && "sb-edge-isolated",
     selection && sameSelection(selection, selected) && "sb-edge-selected",
     glow && "edge-glow",
   );
@@ -251,7 +270,10 @@ function RouteEdge({
         </circle>
       ))}
       <EdgeLabelRenderer>
-        <div className="nodrag nopan pointer-events-auto absolute" style={labelStyle}>
+        <div
+          className={cn("nodrag nopan pointer-events-auto absolute", FADE, faded && FADED)}
+          style={labelStyle}
+        >
           <Tooltip>
             {selection ? (
               <TooltipTrigger
@@ -287,6 +309,8 @@ function RouteEdge({
 
 /** Props of `NodeCard`. */
 type NodeCardProps = {
+  /** ID of the graph node. */
+  nodeId: string;
   /** Selection that a click, Enter, or Space makes. */
   selection: TopologySelection;
   /** Content of the card. */
@@ -295,17 +319,34 @@ type NodeCardProps = {
 
 /**
  * Card of a client or server node: one button named by its content, so the keyboard reaches it
- * with Tab and opens the details with Enter or Space, as a click does.
+ * with Tab and opens the details with Enter or Space, as a click does. While the pointer or the
+ * keyboard focus is on the card, the graph isolates its routes.
  */
-function NodeCard({ selection, children }: NodeCardProps) {
-  /** Select handler and the selected item of the graph. */
-  const { onSelect, selected } = useContext(SelectContext);
+function NodeCard({ nodeId, selection, children }: NodeCardProps) {
+  /** Select handler, the selected item, and the isolated routes of the graph. */
+  const { onSelect, selected, onIsolate, isolated } = useContext(SelectContext);
   return (
     <button
       type="button"
       aria-current={sameSelection(selection, selected) || undefined}
-      className="block min-h-14 w-60 cursor-pointer rounded-md border border-border bg-card px-3 py-2 text-left text-card-foreground shadow-1 outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring aria-[current=true]:border-selection aria-[current=true]:bg-selection-soft"
+      className={cn(
+        "block min-h-14 w-60 cursor-pointer rounded-md border border-border bg-card px-3 py-2 text-left text-card-foreground shadow-1 outline-none transition-[color,background-color,border-color,opacity] duration-150 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring aria-[current=true]:border-selection aria-[current=true]:bg-selection-soft",
+        isolated && !isolated.has(nodeId) && FADED,
+      )}
       onClick={() => onSelect(selection)}
+      onPointerEnter={(event) => {
+        // A tap opens the details; a fade for the time of the tap would only flicker.
+        if (event.pointerType !== "touch") {
+          onIsolate(nodeId);
+        }
+      }}
+      onPointerLeave={() => onIsolate(undefined)}
+      onFocus={(event) => {
+        if (event.currentTarget.matches(":focus-visible")) {
+          onIsolate(nodeId);
+        }
+      }}
+      onBlur={() => onIsolate(undefined)}
     >
       {children}
     </button>
@@ -313,12 +354,12 @@ function NodeCard({ selection, children }: NodeCardProps) {
 }
 
 /** Client node: name, agent label, presence, and era. */
-function ClientNode({ data }: NodeProps<TopologyNode>) {
+function ClientNode({ id, data }: NodeProps<TopologyNode>) {
   /** Typed data of the node. */
   const client = data as ClientNodeData;
   return (
     <>
-      <NodeCard selection={{ kind: "client", clientId: client.clientId }}>
+      <NodeCard nodeId={id} selection={{ kind: "client", clientId: client.clientId }}>
         <span className="flex items-center justify-between gap-2">
           <span className="truncate font-medium">{client.name}</span>
           <EraBadge era={client.era} />
@@ -335,10 +376,10 @@ function ClientNode({ data }: NodeProps<TopologyNode>) {
 
 /**
  * Server node: icon, name, kind icon, state, and tool count. The built-in Signalbox tools show the
- * brand mark and "Built-in tools" instead, because the gateway serves them and their tool count
+ * brand mark and "Built-in" instead, because the gateway serves them and their tool count
  * depends on the profile of each client.
  */
-function ServerNode({ data }: NodeProps<TopologyNode>) {
+function ServerNode({ id, data }: NodeProps<TopologyNode>) {
   /** Typed data of the node. */
   const server = data as ServerNodeData;
   /** Icon of the server source kind. */
@@ -346,7 +387,7 @@ function ServerNode({ data }: NodeProps<TopologyNode>) {
   return (
     <>
       <Handle type="target" position={Position.Left} isConnectable={false} className="opacity-0" />
-      <NodeCard selection={{ kind: "server", serverId: server.serverId }}>
+      <NodeCard nodeId={id} selection={{ kind: "server", serverId: server.serverId }}>
         {server.builtIn ? (
           <>
             <span className="flex items-center gap-2">
@@ -354,7 +395,7 @@ function ServerNode({ data }: NodeProps<TopologyNode>) {
               <span className="truncate font-medium">{server.name}</span>
             </span>
             <span className="flex min-h-5.5 items-center text-xs text-muted-foreground">
-              Built-in tools
+              Built-in
             </span>
           </>
         ) : (
@@ -380,11 +421,19 @@ function ServerNode({ data }: NodeProps<TopologyNode>) {
 }
 
 /** Tool node: the tool name. */
-function ToolNode({ data }: NodeProps<TopologyNode>) {
+function ToolNode({ id, data }: NodeProps<TopologyNode>) {
+  /** Isolated routes of the graph. */
+  const { isolated } = useContext(SelectContext);
   /** Typed data of the node. */
   const tool = data as ToolNodeData;
   return (
-    <div className="flex min-h-14 w-60 items-center rounded-md border border-border bg-card px-3 text-card-foreground shadow-1">
+    <div
+      className={cn(
+        "flex min-h-14 w-60 items-center rounded-md border border-border bg-card px-3 text-card-foreground shadow-1",
+        FADE,
+        isolated && !isolated.has(id) && FADED,
+      )}
+    >
       <Handle type="target" position={Position.Left} isConnectable={false} className="opacity-0" />
       <span className="truncate font-mono text-xs">{tool.tool}</span>
     </div>
@@ -492,8 +541,25 @@ export function TopologyGraph({
     .filter((node) => node.type !== "tool")
     .map((node) => node.id)
     .join(",")}`;
-  /** Selection state for the node cards and edges; a new object only when an input changes. */
-  const selectState = useMemo(() => ({ onSelect, selected }), [onSelect, selected]);
+  /**
+   * Node whose routes are isolated, with the layout it belongs to: after a change of the shown
+   * nodes, the pointer leaves the old card without an event, so the old isolation must not apply.
+   */
+  const [isolation, setIsolation] = useState<{ nodeId: string; layoutKey: string }>();
+  /** Selection and isolation state for the node cards and edges; a new object only when an input changes. */
+  const selectState = useMemo(
+    () => ({
+      onSelect,
+      selected,
+      onIsolate: (nodeId: string | undefined) =>
+        setIsolation(nodeId ? { nodeId, layoutKey } : undefined),
+      isolated:
+        isolation?.layoutKey === layoutKey
+          ? relatedIds(topology.edges, isolation.nodeId)
+          : undefined,
+    }),
+    [onSelect, selected, isolation, layoutKey, topology.edges],
+  );
   return (
     <SelectContext.Provider value={selectState}>
       {/* The graph fills the height that the parent flex column leaves. */}

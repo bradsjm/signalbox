@@ -74,7 +74,8 @@ function SidebarNav({ rail, onNavigate }: SidebarNavProps) {
   const attentionCount = (servers.data ?? []).filter(needsAttention).length;
 
   return (
-    <nav aria-label="Main" className="sb-scroll min-h-0 flex-1 overflow-y-auto p-2">
+    // No scrollbar gutter: the list rarely scrolls, and a gutter would push the items off center.
+    <nav aria-label="Main" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
       <ul className="grid gap-0.5">
         {ITEMS.map((item) => {
           /** Attention count shown on the Servers entry; undefined for other entries or zero. */

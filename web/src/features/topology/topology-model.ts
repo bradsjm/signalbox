@@ -414,6 +414,27 @@ export function buildTopology(input: TopologyInput): Topology {
   };
 }
 
+/**
+ * Returns the IDs of a client or server node, its routes, and the nodes at their other ends. The
+ * tool edges and tool nodes of a server in the set belong to it too.
+ */
+export function relatedIds(edges: TopologyEdge[], nodeId: string): Set<string> {
+  /** IDs found so far. */
+  const related = new Set([nodeId]);
+  // The client-to-server edges come first in the graph, so the servers are in the set before the
+  // tool edges are read.
+  for (const edge of edges) {
+    if (
+      edge.source === nodeId ||
+      edge.target === nodeId ||
+      (edge.data?.tool && related.has(edge.source))
+    ) {
+      related.add(edge.id).add(edge.source).add(edge.target);
+    }
+  }
+  return related;
+}
+
 /** Smallest distance between the centers of two edge labels in each axis, so that they do not overlap: a label of up to five digits plus " calls" and the 24 px label height, with a margin. */
 const LABEL_GAP = { x: 88, y: 28 } as const;
 

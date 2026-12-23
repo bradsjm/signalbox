@@ -5,6 +5,7 @@ import type { DockerStatus, Server, Settings } from "@/api/gen/signalbox";
 import { BANNER_TITLE, bannerClass } from "@/components/banner";
 import { Button } from "@/components/ui/button";
 import { usesOAuth } from "@/features/server-detail/sign-in";
+import { SecretLink } from "@/features/servers/secret-link";
 import { needsAttention } from "@/lib/state-display";
 
 /** Most server rows that the strip lists; the rest are behind a link to the Servers filter. */
@@ -145,10 +146,6 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
         {shown.map((server) => {
           /** True when the fix is an OAuth sign-in, which the server Overview starts. */
           const needsSignIn = server.status.state === "NeedsAuth" && usesOAuth(server);
-          /** True when the fix is a secret or a configuration value. */
-          const needsSecret =
-            !needsSignIn &&
-            (server.status.state === "NeedsAuth" || server.status.state === "NeedsConfig");
           /** True when the server is a remote server, which has no logs. */
           const remote = server.spec.kind === "remote";
           return (
@@ -171,12 +168,7 @@ export function AttentionStrip({ servers, settings, docker }: AttentionStripProp
                         />,
                       )
                     : null}
-                  {needsSecret
-                    ? linkButton(
-                        "Open secrets",
-                        <Link to="/settings" search={{ section: "secrets" }} />,
-                      )
-                    : null}
+                  <SecretLink server={server} />
                   {linkButton(
                     remote ? "Server settings" : "View logs",
                     <Link

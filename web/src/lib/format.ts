@@ -53,6 +53,14 @@ const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
   hourCycle: "h23",
 });
 
+/** Day of a feed heading in the user's locale, for example "Mon, Dec 21, 2026". */
+const dayFormat = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
 /** 24-hour wall-clock time with seconds, for example "21:45:07". */
 const clockFormat = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
@@ -76,6 +84,19 @@ const preciseClockFormat = new Intl.DateTimeFormat(undefined, {
  */
 export function formatDateTime(iso: string): string {
   return dateTimeFormat.format(new Date(iso));
+}
+
+/** Formats the local calendar day of a timestamp: "Today", "Yesterday", or the date. */
+export function formatDay(iso: string, now: Date = new Date()): string {
+  /** Local date text of the timestamp; two times of one day give the same text. */
+  const day = new Date(iso).toDateString();
+  /** Same clock time on the day before; `setDate` stays correct over a clock change. */
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (day === now.toDateString()) {
+    return "Today";
+  }
+  return day === yesterday.toDateString() ? "Yesterday" : dayFormat.format(new Date(iso));
 }
 
 /** Formats the local wall-clock time of a timestamp, with milliseconds when `precise` is true. */

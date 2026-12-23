@@ -7,7 +7,7 @@ import type { Server } from "@/api/gen/signalbox";
 export const SIGNALBOX_SERVER_ID = "signalbox";
 
 /** Display name of the built-in Signalbox tools wherever the UI shows a server name. */
-export const SIGNALBOX_SERVER_NAME = "Signalbox";
+export const SIGNALBOX_SERVER_NAME = "Signalbox tools";
 
 /** Returns the name of each item by ID, for example of each client or profile. */
 export function namesById(items: { id: string; name: string }[]): Map<string, string> {

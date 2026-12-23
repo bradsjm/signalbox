@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import {
   getGetSettingsQueryOptions,
   getListClientsQueryOptions,
@@ -9,9 +10,10 @@ import {
   useListServers,
 } from "@/api/gen/signalbox";
 import { LoadError } from "@/components/load-error";
-import { OUTCOME_LABELS } from "@/components/outcome";
+import { isErrorOutcome, OUTCOME_LABELS } from "@/components/outcome";
 import { ClearFilters } from "@/components/search-field";
 import { Combobox } from "@/components/ui/combobox";
+import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectContent,
@@ -34,6 +36,21 @@ const OUTCOME_OPTIONS = [
   { value: "error", label: "Any error" },
   ...Object.entries(OUTCOME_LABELS).map(([value, label]) => ({ value, label })),
 ];
+
+/**
+ * Quick filter in front of the outcome filter. No option is selected while the outcome filter names
+ * an outcome that is not an error, for example `cancelled`.
+ */
+const QUICK_OPTIONS: SegmentedOption<"all" | "error" | "other">[] = [
+  { value: "all", label: "All" },
+  { value: "error", label: "Errors" },
+];
+
+/** Classes of the toolbar: a two-column grid on a phone, and one wrapping line from `sm`. */
+const TOOLBAR = "grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap";
+
+/** Classes of a toolbar filter. */
+const FILTER = "w-full sm:w-36";
 
 /** Event types that the Type select offers, with their labels. */
 const EVENT_TYPES: { value: EventType; label: string }[] = [
@@ -97,6 +114,8 @@ function ActivityPage() {
     { query: { enabled: search.tab === "calls" } },
   );
 
+  /** Toolbar element of the open tab that takes the controls of its feed. */
+  const [controls, setControls] = useState<HTMLElement | null>(null);
   /** Changes search parameters in place, without a history entry, and keeps the others. */
   const update = (next: Partial<typeof search>) =>
     void navigate({ search: (previous) => ({ ...previous, ...next }), replace: true });
@@ -120,7 +139,7 @@ function ActivityPage() {
       value={search.range}
       onValueChange={(value) => update({ range: value as ActivityRange })}
     >
-      <SelectTrigger aria-label="Range" className="w-full sm:w-40">
+      <SelectTrigger aria-label="Range" className={FILTER}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -144,10 +163,21 @@ function ActivityPage() {
           <TabsTrigger value="events">System events</TabsTrigger>
         </TabsList>
         <TabsContent value="calls" className="grid gap-3">
-          <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center">
+          <div className={TOOLBAR}>
+            <SegmentedControl
+              aria-label="Calls to show"
+              options={QUICK_OPTIONS}
+              value={
+                // `isErrorOutcome` is also true for `error`, the filter value of any error.
+                !search.outcome ? "all" : isErrorOutcome(search.outcome) ? "error" : "other"
+              }
+              onValueChange={(value) =>
+                update({ outcome: value === "error" ? "error" : undefined })
+              }
+            />
             <Combobox
               aria-label="Client filter"
-              className="w-full sm:w-44"
+              className={FILTER}
               items={[
                 { value: "", label: "All clients" },
                 ...visibleClients(clients.data, settings.data.clientAuthMode).map((client) => ({
@@ -163,7 +193,7 @@ function ActivityPage() {
             />
             <Combobox
               aria-label="Server filter"
-              className="w-full sm:w-44"
+              className={FILTER}
               items={[
                 { value: "", label: "All servers" },
                 ...servers.data.map((server) => ({ value: server.id, label: server.displayName })),
@@ -178,7 +208,7 @@ function ActivityPage() {
             />
             <Combobox
               aria-label="Outcome filter"
-              className="w-full sm:w-44"
+              className={FILTER}
               items={OUTCOME_OPTIONS}
               value={search.outcome ?? ""}
               onValueChange={(value) => update({ outcome: value || undefined })}
@@ -188,7 +218,7 @@ function ActivityPage() {
             />
             <Combobox
               aria-label="Tool filter"
-              className="w-full sm:w-44"
+              className={FILTER}
               items={[
                 { value: "", label: "All tools" },
                 ...[...new Set(called.data?.items?.map((item) => item.name))].map((name) => ({
@@ -205,6 +235,7 @@ function ActivityPage() {
             />
             {rangeSelect}
             {callsFiltered ? <ClearFilters onClick={clearCallFilters} /> : null}
+            <div ref={setControls} className="sm:ml-auto" />
           </div>
           <CallsFeed
             // A filter change mounts a new feed, which starts at the top and unfrozen.
@@ -214,9 +245,9 @@ function ActivityPage() {
               serverId: search.server,
               outcome: search.outcome,
               tool: search.tool,
-              range: search.range,
               from,
             }}
+            controls={controls}
             clients={clients.data}
             servers={servers.data}
             onClearFilters={callsFiltered ? clearCallFilters : undefined}
@@ -224,12 +255,12 @@ function ActivityPage() {
           />
         </TabsContent>
         <TabsContent value="events" className="grid gap-3">
-          <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-center">
+          <div className={TOOLBAR}>
             <Select
               value={search.type}
               onValueChange={(value) => update({ type: value as EventType })}
             >
-              <SelectTrigger aria-label="Type filter" className="w-full sm:w-44">
+              <SelectTrigger aria-label="Type filter" className={FILTER}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -244,12 +275,15 @@ function ActivityPage() {
             {search.type === "all" ? null : (
               <ClearFilters onClick={() => update({ type: "all" })} />
             )}
+            <div ref={setControls} className="sm:ml-auto" />
           </div>
           <EventsFeed
             // A filter change mounts a new feed, which starts at the top and unfrozen.
             key={`${search.type}|${search.range}`}
             type={search.type}
             range={search.range}
+            servers={servers.data}
+            controls={controls}
           />
         </TabsContent>
       </Tabs>

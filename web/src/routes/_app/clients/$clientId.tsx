@@ -26,6 +26,7 @@ import {
   ClientAccessTab,
   ClientConnectTab,
   ClientOverviewTab,
+  ClientSettingsTab,
 } from "@/features/clients/client-tabs";
 import { ClientUsageTab } from "@/features/clients/client-usage-tab";
 import { ANONYMOUS_CLIENT_ID } from "@/features/clients/visible-clients";
@@ -36,16 +37,19 @@ import { oneOf } from "@/routes/-search";
 const TABS = [
   { id: "overview", label: "Overview" },
   { id: "usage", label: "Usage" },
-  { id: "connect", label: "Connect" },
   { id: "access", label: "Access" },
+  { id: "connect", label: "Connect" },
   { id: "activity", label: "Activity" },
+  { id: "settings", label: "Settings" },
 ] as const;
 
 /** Client detail route; the search parameter `tab` selects the open tab. */
 export const Route = createFileRoute("/_app/clients/$clientId")({
   /** Search parameter `tab` defaults to Overview. */
   validateSearch: (search: Record<string, unknown>) => ({
-    tab: oneOf(search.tab, ["overview", "usage", "connect", "access", "activity"]) ?? "overview",
+    tab:
+      oneOf(search.tab, ["overview", "usage", "access", "connect", "activity", "settings"]) ??
+      "overview",
   }),
   /**
    * Starts the client and the lists that its tabs need.
@@ -171,19 +175,23 @@ function ClientPage() {
           ))}
         </TabsList>
         <TabsContent value="overview">
-          <ClientOverviewTab key={data.id} client={data} />
+          <ClientOverviewTab client={data} />
         </TabsContent>
         <TabsContent value="usage">
           <ClientUsageTab client={data} />
         </TabsContent>
-        <TabsContent value="connect">
-          <ClientConnectTab />
-        </TabsContent>
         <TabsContent value="access">
           <ClientAccessTab client={data} />
         </TabsContent>
+        <TabsContent value="connect">
+          <ClientConnectTab />
+        </TabsContent>
         <TabsContent value="activity">
           <SubjectActivity subjectId={data.id} />
+        </TabsContent>
+        <TabsContent value="settings">
+          {/* The key remounts the form for another client, so it starts from its values. */}
+          <ClientSettingsTab key={data.id} client={data} />
         </TabsContent>
       </Tabs>
       {tokens.dialog}

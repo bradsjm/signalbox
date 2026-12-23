@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
-import type { CallStats } from "@/api/gen/signalbox";
+import type { CallStats, StatsBucket } from "@/api/gen/signalbox";
 import { LoadError, type LoadErrorQuery } from "@/components/load-error";
 import {
   type ChartConfig,
@@ -36,6 +36,37 @@ function tickLabel(iso: string, window: string): string {
     : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
+/** One chart row: the counts of a bucket, and its p95 duration when it has calls. */
+type ChartRow = {
+  /** RFC 3339 start of the bucket, the unique key of the row. */
+  start: string;
+  /** All calls of the bucket. */
+  calls: number;
+  /** Successful calls. */
+  ok: number;
+  /** Calls with an error. */
+  errors: number;
+  /** p95 duration in milliseconds, or null without calls, because then nothing was measured. */
+  p95Ms: number | null;
+  /** True when no neighbor bucket has calls, so the p95 value has no line and needs a dot. */
+  isolated: boolean;
+};
+
+/**
+ * Returns the chart rows of the statistics buckets. A bucket without calls has no p95, so the p95
+ * line breaks there instead of falling to zero.
+ */
+export function chartRows(buckets: StatsBucket[]): ChartRow[] {
+  return buckets.map((bucket, index) => ({
+    start: bucket.start,
+    calls: bucket.calls,
+    ok: bucket.calls - bucket.errors,
+    errors: bucket.errors,
+    p95Ms: bucket.calls > 0 ? Math.round(bucket.p95Ms) : null,
+    isolated: bucket.calls > 0 && !buckets[index - 1]?.calls && !buckets[index + 1]?.calls,
+  }));
+}
+
 /**
  * Two charts of the call statistics: stacked bars of calls and errors, and a line of the p95
  * duration. A bucket's errors are a part of its calls, so the bars stack the successful calls
@@ -48,18 +79,8 @@ export function CallsChart({ query }: CallsChartProps) {
   const stats = query.data;
   /** Window of the statistics, which decides the tick format. */
   const span = stats?.window ?? "";
-  /** Chart rows: one per bucket, keyed by its unique start time, with the successful call count. */
-  const rows = useMemo(
-    () =>
-      (stats?.buckets ?? []).map((bucket) => ({
-        start: bucket.start,
-        calls: bucket.calls,
-        ok: bucket.calls - bucket.errors,
-        errors: bucket.errors,
-        p95Ms: Math.round(bucket.p95Ms),
-      })),
-    [stats],
-  );
+  /** Chart rows, one per bucket. */
+  const rows = useMemo(() => chartRows(stats?.buckets ?? []), [stats]);
   /** Formats a bucket start for an axis tick. */
   const tick = (iso: string) => tickLabel(iso, span);
   /** Formats the tooltip heading of the call chart: the bucket start and the total calls of the bucket. */
@@ -115,7 +136,12 @@ export function CallsChart({ query }: CallsChartProps) {
               type="monotone"
               stroke="var(--color-p95Ms)"
               strokeWidth={1.5}
-              dot={false}
+              // A value between two gaps has no line segment, so only it shows a dot.
+              dot={({ cx, cy, index, payload }) =>
+                (payload as ChartRow).isolated ? (
+                  <circle key={index} cx={cx} cy={cy} r={1.5} fill="var(--color-p95Ms)" />
+                ) : null
+              }
               isAnimationActive={false}
             />
           </LineChart>

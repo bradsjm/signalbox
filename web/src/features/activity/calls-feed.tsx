@@ -1,19 +1,23 @@
 import { useCallback, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { type CallRecord, type Client, listCalls, type Server } from "@/api/gen/signalbox";
-import { FeedTable } from "@/components/feed-table";
+import { type FeedColumn, FeedTable } from "@/components/feed-table";
 import { LoadError } from "@/components/load-error";
 import { LoadMore } from "@/components/load-more";
 import { isErrorOutcome, Outcome } from "@/components/outcome";
 import { emptyText } from "@/components/search-field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentLabel } from "@/lib/agent";
-import { formatClock, formatDateTime, formatLatency } from "@/lib/format";
+import { formatClock, formatLatency } from "@/lib/format";
 import { namesById, serverNames as serverNamesOf } from "@/lib/server-names";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { useLive } from "@/live/live-store";
 import { CallDetailsSheet } from "./call-details-sheet";
 import { FeedBar } from "./feed-bar";
-import type { ActivityRange } from "./range";
 import { useLiveFeed } from "./use-live-feed";
+
+/** Media query of a screen too narrow for the Client and Server columns, which hide below a 41rem table. */
+const COMPACT_QUERY = "(max-width: 43.99rem)";
 
 /** Filters of the call feed. */
 export type CallFilters = {
@@ -25,8 +29,6 @@ export type CallFilters = {
   outcome: string | undefined;
   /** Exposed tool name to keep, or undefined for all tools. */
   tool: string | undefined;
-  /** Time range of the feed. */
-  range: ActivityRange;
   /** Lower bound shared with the tool filter. */
   from: string;
 };
@@ -43,6 +45,11 @@ type CallsFeedProps = {
   onFilterTool: (call: CallRecord) => void;
   /** Removes the filters; undefined while no filter is set. */
   onClearFilters: (() => void) | undefined;
+  /**
+   * Toolbar element that takes the feed controls. A filter change remounts the feed, so the
+   * toolbar with the focused filter stays outside it. Null until the toolbar renders.
+   */
+  controls: HTMLElement | null;
 };
 
 /** Returns the ID of a call. */
@@ -50,6 +57,13 @@ const callId = (call: CallRecord): string => call.id;
 
 /** Returns the start time of a call. */
 const callTime = (call: CallRecord): string => call.startedAt;
+
+/** Returns an exposed name without its server prefix, or the whole name when the slug does not start it. */
+function withoutPrefix(name: string, slug: string): string {
+  /** Text after the slug, which starts with the separator that was set when the call ran. */
+  const rest = slug !== "" && name.startsWith(slug) ? name.slice(slug.length) : "";
+  return /^(__|-)(.+)$/.exec(rest)?.[2] ?? name;
+}
 
 /**
  * Tool calls tab: the call log with filters, 50 calls per page, and live calls on top. A call
@@ -63,6 +77,7 @@ export function CallsFeed({
   servers,
   onFilterTool,
   onClearFilters,
+  controls,
 }: CallsFeedProps) {
   /** Fixed start for both paging and matching live calls. */
   const { from } = filters;
@@ -106,9 +121,8 @@ export function CallsFeed({
   const [selected, setSelected] = useState<CallRecord>();
   /** Position of the selected call in the feed, or -1 when it is not in the feed. */
   const selectedIndex = selected ? feed.rows.findIndex((call) => call.id === selected.id) : -1;
-  /** Formats the start of a call: the clock time up to a day back, else the date and time. */
-  const startText = (iso: string) =>
-    filters.range === "1h" || filters.range === "24h" ? formatClock(iso) : formatDateTime(iso);
+  /** True on a phone, where one cell holds the tool, the client, and the server. */
+  const compact = useMediaQuery(COMPACT_QUERY);
   /** Name of each client by ID. */
   const clientNames = useMemo(() => namesById(clients), [clients]);
   /** Display name of each server by ID, with the built-in Signalbox tools. */
@@ -118,73 +132,117 @@ export function CallsFeed({
   if (!query.data) {
     return query.isError ? <LoadError queries={[query]} /> : <Skeleton className="h-64" />;
   }
+  /** Start time of a call as the button that opens its details; the day heading holds the date. */
+  const timeColumn: FeedColumn<CallRecord> = {
+    id: "time",
+    header: "Time",
+    cell: (call) => (
+      <button
+        type="button"
+        className="text-ink-2 tabular-nums hover:underline"
+        onClick={() => setSelected(call)}
+      >
+        <time dateTime={call.startedAt}>{formatClock(call.startedAt)}</time>
+      </button>
+    ),
+  };
+  /** Outcome of a call. */
+  const outcomeColumn: FeedColumn<CallRecord> = {
+    id: "outcome",
+    header: "Outcome",
+    cell: (call) => <Outcome outcome={call.outcome} />,
+  };
   return (
     <div className="grid grid-cols-1 gap-3">
-      <FeedBar
-        stream={feed.stream}
-        onStream={feed.setStream}
-        pending={feed.pending}
-        noun="calls"
-        onFlush={feed.flush}
-      />
+      {controls
+        ? createPortal(
+            <FeedBar
+              stream={feed.stream}
+              onStream={feed.setStream}
+              pending={feed.pending}
+              noun="calls"
+              onFlush={feed.flush}
+            />,
+            controls,
+          )
+        : null}
       <FeedTable
         caption="Tool calls"
         rows={feed.rows}
         getId={callId}
+        getTime={callTime}
+        twoLine={compact}
         freshIds={feed.freshIds}
         scrollerRef={feed.scroller}
         onScrollTop={feed.onScrollTop}
         onRowClick={setSelected}
         selectedId={selected?.id}
         empty={emptyText(onClearFilters, "No calls match the filters.", "No calls in this range.")}
-        columns={[
-          {
-            id: "time",
-            header: "Time",
-            cell: (call) => (
-              <button
-                type="button"
-                className="text-ink-2 tabular-nums hover:underline"
-                onClick={() => setSelected(call)}
-              >
-                <time dateTime={call.startedAt}>{startText(call.startedAt)}</time>
-              </button>
-            ),
-          },
-          {
-            id: "client",
-            header: "Client",
-            hideBelow: "md",
-            cell: (call) => clientNames.get(call.clientId) ?? call.clientId,
-          },
-          {
-            id: "agent",
-            header: "Agent",
-            hideBelow: "xl",
-            cell: (call) => agentLabel(call.agentName, call.agentVersion),
-          },
-          {
-            id: "server",
-            header: "Server",
-            hideBelow: "md",
-            cell: (call) => serverNames.get(call.serverId) ?? call.serverId,
-          },
-          {
-            id: "name",
-            header: "Name",
-            // A phone shows Time, Name, and Outcome; a long name is cut to keep Outcome in view.
-            className: "max-w-32 truncate md:max-w-none",
-            cell: (call) => <span className="font-mono text-xs">{call.name}</span>,
-          },
-          {
-            id: "duration",
-            header: "Duration",
-            align: "end",
-            hideBelow: "md",
-            cell: (call) => <span className="tabular-nums">{formatLatency(call.durationMs)}</span>,
-          },
-          { id: "outcome", header: "Outcome", cell: (call) => <Outcome outcome={call.outcome} /> },
-        ]}
+        columns={
+          compact
+            ? [
+                timeColumn,
+                {
+                  id: "call",
+                  header: "Call",
+                  // The cell takes the free width and cuts its lines, so Outcome stays in view.
+                  className: "w-full max-w-0",
+                  cell: (call) => {
+                    /** Slug of the server, whose prefix the second line makes redundant. */
+                    const slug =
+                      servers.find((server) => server.id === call.serverId)?.slug ?? call.serverId;
+                    return (
+                      <>
+                        <div className="truncate font-mono text-xs">
+                          {withoutPrefix(call.name, slug)}
+                        </div>
+                        <div className="truncate text-xs text-muted-foreground">
+                          {clientNames.get(call.clientId) ?? call.clientId} to{" "}
+                          {serverNames.get(call.serverId) ?? (call.serverId || "unknown server")}
+                        </div>
+                      </>
+                    );
+                  },
+                },
+                outcomeColumn,
+              ]
+            : [
+                timeColumn,
+                {
+                  id: "client",
+                  header: "Client",
+                  hideBelow: "md",
+                  cell: (call) => clientNames.get(call.clientId) ?? call.clientId,
+                },
+                {
+                  id: "agent",
+                  header: "Agent",
+                  hideBelow: "xl",
+                  cell: (call) => agentLabel(call.agentName, call.agentVersion),
+                },
+                {
+                  id: "server",
+                  header: "Server",
+                  hideBelow: "md",
+                  cell: (call) => serverNames.get(call.serverId) ?? call.serverId,
+                },
+                {
+                  id: "name",
+                  header: "Name",
+                  cell: (call) => <span className="font-mono text-xs">{call.name}</span>,
+                },
+                {
+                  id: "duration",
+                  header: "Duration",
+                  align: "end",
+                  hideBelow: "md",
+                  cell: (call) => (
+                    <span className="tabular-nums">{formatLatency(call.durationMs)}</span>
+                  ),
+                },
+                outcomeColumn,
+              ]
+        }
       />
       <LoadMore query={query} />
       <CallDetailsSheet

@@ -1,10 +1,11 @@
 import { useForm, useStore } from "@tanstack/react-form";
 import { Link } from "@tanstack/react-router";
-import { Fragment, useLayoutEffect, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useState } from "react";
 import { toast } from "sonner";
 import { type ClientBody, useListProfiles } from "@/api/gen/signalbox";
 import { CreateClientBody } from "@/api/gen/signalbox.zod";
 import { reportSubmitError } from "@/api/submit-error";
+import { Disclosure } from "@/components/disclosure";
 import { FormActionBar } from "@/components/form-action-bar";
 import { ControlField, SegmentedField, TextareaField, TextField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
@@ -16,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { InsetBlock } from "@/features/settings/inset-rows";
 import { zodCheck } from "@/lib/zod-check";
 import { clientEstimate, EXPOSURE_LABELS, type ExposureMode } from "./exposure";
-import { EXPOSURE_HINTS, ExposurePreview } from "./exposure-preview";
+import { EXPOSURE_HINTS, ExposurePreview, ExposureSummary } from "./exposure-preview";
 import { PinnedToolsPicker } from "./pinned-tools-picker";
 
 /** ID of the built-in Default profile that a new client starts with. */
@@ -47,7 +48,8 @@ type ClientFormProps = {
 /**
  * Form with the Name, Description, Profile, Tool exposure, and Pinned tools fields of a
  * client, for creating and editing. The Profile picker filters as the admin types and shows each
- * profile description on a second line. A preview shows the effect of the last three fields.
+ * profile description on a second line. A preview shows the effect of the last three fields. In the
+ * dialog, Name and Profile come first with a short result, and an Advanced section holds the rest.
  */
 export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientFormProps) {
   /** Profiles for the Profile select and the exposure preview. */
@@ -99,6 +101,90 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
   const estimate = profiles.data?.find((profile) => profile.id === profileId)?.exposure;
   /** Wrapper of each field: an inset row on a page, none in a dialog. */
   const Row = onCancel ? Fragment : InsetBlock;
+  /** True while a field of the Advanced section has an error, so the section must be visible. */
+  const advancedError = useStore(form.store, (state) =>
+    (["description", "exposure", "pinnedTools"] as const).some(
+      (name) => (state.fieldMeta[name]?.errors.length ?? 0) > 0,
+    ),
+  );
+  /** True while the Advanced section of the dialog is open; an error opens it. */
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  useEffect(() => {
+    if (advancedError) {
+      setAdvancedOpen(true);
+    }
+  }, [advancedError]);
+  /** Description field. */
+  const description = (
+    <Row>
+      <form.Field name="description">
+        {(field) => (
+          <TextareaField
+            field={field}
+            id="client-description"
+            label="Description"
+            optional
+            rows={2}
+          />
+        )}
+      </form.Field>
+    </Row>
+  );
+  /** Tool exposure and Pinned tools fields with their preview. */
+  const exposureFields = (
+    <>
+      {/* On a page, the inset field is its own row, with the control at the right of its label. */}
+      <form.Field name="exposure">
+        {(field) => (
+          <SegmentedField
+            field={field}
+            id="client-exposure"
+            label="Tool exposure"
+            hint={EXPOSURE_HINTS[field.state.value]}
+            inset={!onCancel}
+            options={EXPOSURE_OPTIONS}
+          />
+        )}
+      </form.Field>
+      {/* The field also shows in Direct mode, so a mode change never hides a saved selection. */}
+      <Row>
+        <form.Field name="pinnedTools">
+          {(field) => (
+            <ControlField
+              field={field}
+              id="client-pinned-tools"
+              label="Pinned tools"
+              hint="List these tools directly even in Deferred mode. The profile still controls access."
+              optional
+            >
+              {(control) => (
+                <PinnedToolsPicker
+                  control={control}
+                  value={field.state.value}
+                  onChange={field.handleChange}
+                  estimate={estimate}
+                />
+              )}
+            </ControlField>
+          )}
+        </form.Field>
+      </Row>
+      {/* Without profile data after a failed load, the load error below replaces the preview. */}
+      {profiles.data ? (
+        <Row>
+          <ExposurePreview
+            mode={exposure}
+            estimate={clientEstimate(estimate, pinnedTools)}
+            caution={!onCancel}
+          />
+        </Row>
+      ) : profiles.isPending ? (
+        <Row>
+          <Skeleton className="h-32" />
+        </Row>
+      ) : null}
+    </>
+  );
   return (
     <FormRoot form={form} className="grid gap-4">
       <div className={onCancel ? "contents" : "sb-inset-group"} inert={saving}>
@@ -114,19 +200,7 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
             )}
           </form.Field>
         </Row>
-        <Row>
-          <form.Field name="description">
-            {(field) => (
-              <TextareaField
-                field={field}
-                id="client-description"
-                label="Description"
-                optional
-                rows={2}
-              />
-            )}
-          </form.Field>
-        </Row>
+        {onCancel ? null : description}
         <Row>
           <form.Field name="profileId">
             {(field) => (
@@ -162,52 +236,17 @@ export function ClientForm({ initial, submitLabel, onSubmit, onCancel }: ClientF
             )}
           </form.Field>
         </Row>
-        {/* On a page, the inset field is its own row, with the control at the right of its label. */}
-        <form.Field name="exposure">
-          {(field) => (
-            <SegmentedField
-              field={field}
-              id="client-exposure"
-              label="Tool exposure"
-              hint={EXPOSURE_HINTS[field.state.value]}
-              inset={!onCancel}
-              options={EXPOSURE_OPTIONS}
-            />
-          )}
-        </form.Field>
-        {/* The field also shows in Direct mode, so a mode change never hides a saved selection. */}
-        <Row>
-          <form.Field name="pinnedTools">
-            {(field) => (
-              <ControlField
-                field={field}
-                id="client-pinned-tools"
-                label="Pinned tools"
-                hint="List these tools directly even in Deferred mode. The profile still controls access."
-                optional
-              >
-                {(control) => (
-                  <PinnedToolsPicker
-                    control={control}
-                    value={field.state.value}
-                    onChange={field.handleChange}
-                    estimate={estimate}
-                  />
-                )}
-              </ControlField>
-            )}
-          </form.Field>
-        </Row>
-        {/* Without profile data after a failed load, the load error below replaces the preview. */}
-        {profiles.data ? (
-          <Row>
-            <ExposurePreview mode={exposure} estimate={clientEstimate(estimate, pinnedTools)} />
-          </Row>
-        ) : profiles.isPending ? (
-          <Row>
-            <Skeleton className="h-32" />
-          </Row>
-        ) : null}
+        {onCancel ? (
+          <>
+            <ExposureSummary mode={exposure} estimate={clientEstimate(estimate, pinnedTools)} />
+            <Disclosure title="Advanced" open={advancedOpen} onOpenChange={setAdvancedOpen}>
+              {description}
+              {exposureFields}
+            </Disclosure>
+          </>
+        ) : (
+          exposureFields
+        )}
       </div>
       {profiles.isError ? <LoadError queries={[profiles]} /> : null}
       {onCancel ? (

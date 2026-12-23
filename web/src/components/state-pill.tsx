@@ -44,12 +44,15 @@ type StampProps = {
   children: ReactNode;
 };
 
-/** Stamp: a 16px glyph and a Label strong text, 6px apart; the class adds the color or the pill fill. */
+/**
+ * Stamp: a 16px glyph and a Label strong text, 6px apart; the class adds the color or the pill fill.
+ * `align-middle` centers it on the text of a table cell instead of sitting on the baseline.
+ */
 export function Stamp({ className, children }: StampProps) {
   return (
     <span
       className={cn(
-        "inline-flex w-fit shrink-0 items-center gap-1.5 text-xs font-medium whitespace-nowrap [&>svg]:size-4 [&>svg]:shrink-0",
+        "inline-flex w-fit shrink-0 items-center gap-1.5 align-middle text-xs font-medium whitespace-nowrap [&>svg]:size-4 [&>svg]:shrink-0",
         className,
       )}
     >
@@ -75,7 +78,7 @@ export function StatePill({ state, healthy }: StatePillProps) {
   /** Icon component of the badge, when the state has one. */
   const BadgeIcon = display.badge ? ICONS[display.badge.icon] : undefined;
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
+    <span className="inline-flex flex-wrap items-center gap-1.5 align-middle">
       <Stamp className={LOOKS[display.tone]}>
         <Icon className={cn(display.spin && "motion-safe:animate-spin")} aria-hidden="true" />
         {display.label}

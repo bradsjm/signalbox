@@ -12,7 +12,7 @@ import {
   useListServers,
   useUpdateClient,
 } from "@/api/gen/signalbox";
-import { EraBadge } from "@/components/era-badge";
+import { FactGrid } from "@/components/fact-grid";
 import { LoadError } from "@/components/load-error";
 import { RelativeTime } from "@/components/relative-time";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,7 +20,6 @@ import { ConnectPanel } from "@/features/connect/connect-panel";
 import { useServerTools } from "@/features/profiles/profile-editor";
 import { DestructiveCount, ToolChips } from "@/features/profiles/tool-chips";
 import { useProfilePreview } from "@/features/profiles/use-profile-preview";
-import { InsetFacts } from "@/features/settings/inset-rows";
 import { agentLabel } from "@/lib/agent";
 import { SIGNALBOX_SERVER_NAME } from "@/lib/server-names";
 import { useLive } from "@/live/live-store";
@@ -35,27 +34,42 @@ export type ClientTabProps = {
   client: Client;
 };
 
-/** Overview tab: the stored and live facts of the client, then the edit form. */
+/** Overview tab: the stored and live facts of the client. */
 export function ClientOverviewTab({ client }: ClientTabProps) {
-  /** Query client that refreshes the client after a save. */
-  const queryClient = useQueryClient();
-  /** Mutation that saves the name, description, profile, exposure mode, and always-direct tools. */
-  const update = useUpdateClient();
-  /** Profiles, for the automatic exposure mode; the edit form shows their load error. */
+  /** Profiles, for the profile name and the automatic exposure mode. */
   const profiles = useListProfiles();
+  /** Profile of the client; undefined while the list loads. */
+  const profile = profiles.data?.find((candidate) => candidate.id === client.profileId);
   /** Live facts of the client; undefined until the gateway has seen a request from it. */
   const live = useLive((state) => state.clients[client.id]);
-  /** Fact rows of the inset group; the header shows the presence. */
+  /** Fact rows; the header shows the presence. */
   const facts: [string, ReactNode][] = [
+    [
+      "Profile",
+      profile ? (
+        <Link
+          key="profile"
+          to="/profiles/$profileId"
+          params={{ profileId: profile.id }}
+          className="text-link hover:underline"
+        >
+          {profile.name}
+        </Link>
+      ) : (
+        "-"
+      ),
+    ],
     ["Agent", agentLabel(live?.agentName, live?.agentVersion)],
-    ["Era", <EraBadge key="era" era={live?.era} />],
+    [
+      "Protocol",
+      live?.protocolVersion ? `${live.protocolVersion} (${live.era})` : live?.era || "-",
+    ],
     [
       "Source IP",
       <span key="ip" className="font-mono tabular-nums">
         {live?.sourceIp || "-"}
       </span>,
     ],
-    ["Protocol version", live?.protocolVersion || "-"],
     ["Last seen", <RelativeTime key="seen" iso={live?.lastSeen} />],
     [
       "Open sessions",
@@ -65,29 +79,41 @@ export function ClientOverviewTab({ client }: ClientTabProps) {
     ],
     ["Created", <RelativeTime key="created" iso={client.createdAt} />],
     [
-      "Effective tool exposure",
-      <span key="exposure" className="inline-flex flex-wrap items-center justify-end gap-2">
+      "Tool exposure",
+      <span key="exposure" className="inline-flex flex-wrap items-center gap-2">
         {client.exposure === "auto" ? (
           <span className="text-muted-foreground">{EXPOSURE_LABELS.auto}</span>
         ) : null}
         <ExposureBadge
           exposure={effectiveExposure(
             client.exposure,
-            clientEstimate(
-              profiles.data?.find((profile) => profile.id === client.profileId)?.exposure,
-              client.pinnedTools,
-            ),
+            clientEstimate(profile?.exposure, client.pinnedTools),
           )}
         />
       </span>,
     ],
   ];
   return (
-    <section className="grid max-w-2xl gap-6" aria-labelledby="client-overview-heading">
+    <section aria-labelledby="client-overview-heading">
       <h2 id="client-overview-heading" className="sr-only">
         Overview
       </h2>
-      <InsetFacts rows={facts} />
+      <FactGrid rows={facts} />
+    </section>
+  );
+}
+
+/** Settings tab: the edit form of the client. */
+export function ClientSettingsTab({ client }: ClientTabProps) {
+  /** Query client that refreshes the client after a save. */
+  const queryClient = useQueryClient();
+  /** Mutation that saves the name, description, profile, exposure mode, and pinned tools. */
+  const update = useUpdateClient();
+  return (
+    <section className="max-w-2xl" aria-labelledby="client-settings-heading">
+      <h2 id="client-settings-heading" className="sr-only">
+        Settings
+      </h2>
       <ClientForm
         initial={{
           name: client.name,

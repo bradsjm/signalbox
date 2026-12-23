@@ -1,12 +1,13 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Bot, Cpu, User } from "lucide-react";
 import type { Ref } from "react";
-import { type ActivityEvent, listActivity } from "@/api/gen/signalbox";
+import { type ActivityEvent, listActivity, type Server } from "@/api/gen/signalbox";
 import { FeedTable } from "@/components/feed-table";
 import { LoadError } from "@/components/load-error";
 import { LoadMore } from "@/components/load-more";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatClock, formatDateTime } from "@/lib/format";
+import { formatClock } from "@/lib/format";
 
 /**
  * Visible label and icon of each event actor; any other actor shows its raw value with the gateway
@@ -18,6 +19,9 @@ const ACTORS: Record<string, { label: string; icon: typeof User }> = {
   client: { label: "Client", icon: Bot },
 };
 
+/** Returns the time of an event. */
+const eventTime = (event: ActivityEvent): string => event.at;
+
 /** Props of `ActivityTable`. */
 type ActivityTableProps = {
   /** Events to list, newest first. */
@@ -28,23 +32,24 @@ type ActivityTableProps = {
   scrollerRef?: Ref<HTMLElement>;
   /** Called on every scroll with true when the table is at the top. */
   onScrollTop?: (atTop: boolean) => void;
-  /** `clock` shows only the time of day, for a feed of the last day or less; the default shows the date too. */
-  timeFormat?: "clock" | "dateTime";
+  /** Servers whose events link to the server page; omit it on the page of the subject itself. */
+  servers?: Server[];
 };
 
-/** Table of activity events: time, actor, type, and summary. */
+/** Table of activity events under day headings: time, actor, type, and summary. */
 export function ActivityTable({
   rows,
   freshIds,
   scrollerRef,
   onScrollTop,
-  timeFormat = "dateTime",
+  servers,
 }: ActivityTableProps) {
   return (
     <FeedTable
       caption="Activity events"
       rows={rows}
       getId={(event) => event.id}
+      getTime={eventTime}
       freshIds={freshIds}
       scrollerRef={scrollerRef}
       onScrollTop={onScrollTop}
@@ -55,7 +60,7 @@ export function ActivityTable({
           header: "Time",
           cell: (event) => (
             <time dateTime={event.at} className="whitespace-nowrap text-ink-2 tabular-nums">
-              {timeFormat === "clock" ? formatClock(event.at) : formatDateTime(event.at)}
+              {formatClock(event.at)}
             </time>
           ),
         },
@@ -66,7 +71,7 @@ export function ActivityTable({
             /** Label and icon of the actor: a person for admin actions, a chip for the gateway. */
             const actor = ACTORS[event.actor] ?? { label: event.actor, icon: Cpu };
             return (
-              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5 align-middle whitespace-nowrap">
                 <actor.icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 {actor.label}
               </span>
@@ -82,7 +87,20 @@ export function ActivityTable({
           id: "summary",
           header: "Summary",
           className: "max-w-xl truncate",
-          cell: (event) => event.summary,
+          cell: (event) =>
+            // A deleted server has no page, so its events stay plain text.
+            servers?.some((server) => server.id === event.subjectId) ? (
+              <Link
+                to="/servers/$serverId"
+                params={{ serverId: event.subjectId }}
+                search={{ tab: "overview" }}
+                className="text-link hover:underline"
+              >
+                {event.summary}
+              </Link>
+            ) : (
+              event.summary
+            ),
         },
       ]}
     />

@@ -12,10 +12,14 @@
 // Contract: `errorRateTone` is undefined below 1% or without calls, `warning` from 1%, and
 // `danger` from 5%. Defect: a wrong boundary colours a healthy server red, or leaves a failing
 // server uncoloured in the Servers grid and on the dashboard.
+// Contract: `formatDay` names the local day of a feed heading: Today, Yesterday, or the date.
+// Defect: a comparison by elapsed hours calls 23:50 of the day before "Today", so the user reads
+// the time of a call on the wrong day.
 import { describe, expect, it } from "vitest";
 import {
   compactCount,
   errorRateTone,
+  formatDay,
   formatErrorRate,
   formatLatency,
   formatUptime,
@@ -34,6 +38,17 @@ describe("formatUptime", () => {
 
   it("treats a negative duration as zero", () => {
     expect(formatUptime(-5_000)).toBe("0m");
+  });
+});
+
+describe("formatDay", () => {
+  it("names days by the local calendar, not by the elapsed hours", () => {
+    /** Ten minutes after local midnight on the first of a month. */
+    const now = new Date(2026, 2, 1, 0, 10);
+    expect(formatDay(new Date(2026, 2, 1, 0, 0).toISOString(), now)).toBe("Today");
+    expect(formatDay(new Date(2026, 1, 28, 23, 50).toISOString(), now)).toBe("Yesterday");
+    expect(formatDay(new Date(2026, 1, 28, 0, 0).toISOString(), now)).toBe("Yesterday");
+    expect(formatDay(new Date(2026, 1, 27, 23, 59).toISOString(), now)).toMatch(/27.*2026/);
   });
 });
 

@@ -53,7 +53,7 @@ async function finishWizard(
   readyMs: number,
 ) {
   await dialog.getByRole("button", { name: "Next" }).click();
-  await dialog.getByLabel("Slug", { exact: true }).fill(server.slug);
+  await dialog.getByLabel("Tool prefix", { exact: true }).fill(server.slug);
   await dialog.getByLabel("Display name", { exact: true }).fill(server.displayName);
   await dialog.getByRole("button", { name: "Next" }).click();
 
@@ -151,11 +151,11 @@ test("npm package server from a pasted npx snippet", async ({ page }) => {
   await page.goto("/servers");
   await page.getByRole("button", { name: "Add server" }).click();
   const dialog = page.getByRole("dialog", { name: "Add server" });
-  await dialog.getByRole("button", { name: "Paste a snippet" }).click();
   await dialog
-    .getByLabel("Command or config", { exact: true })
+    .getByLabel("Paste a command, URL, or MCP config", { exact: true })
     .fill(`npx -y ${NPM_PACKAGE.name}@${NPM_PACKAGE.version}`);
-  await dialog.getByRole("button", { name: "Fill in" }).click();
+  await expect(dialog.getByTestId("snippet-result")).toContainText(NPM_PACKAGE.name);
+  await dialog.getByRole("button", { name: "Next" }).click();
   // The gateway parser fills step 2 with the package of the snippet.
   await expect(dialog.getByRole("heading", { name: "Configuration" })).toBeVisible();
   await expect(dialog.getByLabel("Package name", { exact: true })).toHaveValue(NPM_PACKAGE.name);

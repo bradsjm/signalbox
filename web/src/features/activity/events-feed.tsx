@@ -1,5 +1,11 @@
 import { useCallback, useMemo } from "react";
-import { type ActivityEvent, type ActivityItem, listActivity } from "@/api/gen/signalbox";
+import { createPortal } from "react-dom";
+import {
+  type ActivityEvent,
+  type ActivityItem,
+  listActivity,
+  type Server,
+} from "@/api/gen/signalbox";
 import { ActivityTable } from "@/components/activity-list";
 import { LoadError } from "@/components/load-error";
 import { LoadMore } from "@/components/load-more";
@@ -28,6 +34,10 @@ type EventsFeedProps = {
   type: EventType;
   /** Time range of the feed. */
   range: ActivityRange;
+  /** All servers, for the links of the server events. */
+  servers: Server[];
+  /** Toolbar element that takes the feed controls, as in `CallsFeed`. */
+  controls: HTMLElement | null;
 };
 
 /** Returns the ID of an event. */
@@ -40,7 +50,7 @@ const eventTime = (event: ActivityEvent): string => event.at;
  * System events tab: the activity log with a type filter, 50 events per page, and live events on
  * top, under the same rules as the call feed.
  */
-export function EventsFeed({ type, range }: EventsFeedProps) {
+export function EventsFeed({ type, range, servers, controls }: EventsFeedProps) {
   /** Actors to keep as a comma-separated list, or undefined for all actors. */
   const actor = ACTOR_OF_TYPE[type];
   /** Start of the time range; it changes only when the range changes. */
@@ -72,19 +82,24 @@ export function EventsFeed({ type, range }: EventsFeedProps) {
   }
   return (
     <div className="grid grid-cols-1 gap-3">
-      <FeedBar
-        stream={feed.stream}
-        onStream={feed.setStream}
-        pending={feed.pending}
-        noun="events"
-        onFlush={feed.flush}
-      />
+      {controls
+        ? createPortal(
+            <FeedBar
+              stream={feed.stream}
+              onStream={feed.setStream}
+              pending={feed.pending}
+              noun="events"
+              onFlush={feed.flush}
+            />,
+            controls,
+          )
+        : null}
       <ActivityTable
         rows={feed.rows}
+        servers={servers}
         freshIds={feed.freshIds}
         scrollerRef={feed.scroller}
         onScrollTop={feed.onScrollTop}
-        timeFormat={range === "1h" || range === "24h" ? "clock" : "dateTime"}
       />
       <LoadMore query={query} />
     </div>

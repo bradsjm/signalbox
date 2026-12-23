@@ -232,8 +232,8 @@ function ToolDetail({ tool, onViewJson, onTry, presets }: ToolDetailProps) {
 }
 
 /**
- * Tools tab: the tool grid with annotation chips, the enabled switch, and the profiles that include
- * each tool. Edit opens the tool settings sheet; an expanded row lists the presets of the tool.
+ * Tools tab: the tool grid with the name, annotation chips, and description of each tool, the
+ * enabled switch, and the profiles that include it. Edit opens the tool settings sheet; an expanded row lists the presets of the tool.
  */
 export function ToolsTab({ server }: ServerTabProps) {
   /** Cached tools of the server. */
@@ -313,9 +313,16 @@ export function ToolsTab({ server }: ServerTabProps) {
         accessorFn: (row) => row.name,
         sortFn: "text",
         cell: ({ row }) => (
-          <div className="grid gap-0.5">
-            <span className="flex items-center gap-2">
-              <span className="font-mono">{row.original.name}</span>
+          // The text wraps, so the column shrinks before the table scrolls sideways.
+          <div className="grid max-w-prose gap-0.5 whitespace-normal">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-mono font-medium wrap-anywhere">{row.original.name}</span>
+              {row.original.title ? <span className="text-ink-2">{row.original.title}</span> : null}
+              {annotationChips(row.original).map((chip) => (
+                <Chip key={chip} tone={chip === "Destructive" ? "caution" : "neutral"}>
+                  {chip}
+                </Chip>
+              ))}
               {row.original.presets?.length ? (
                 <Pill>
                   {row.original.presets.length === 1
@@ -326,37 +333,17 @@ export function ToolsTab({ server }: ServerTabProps) {
             </span>
             {row.original.alias ? (
               <span className="text-xs text-muted-foreground">
-                Alias <span className="font-mono">{row.original.alias}</span>
+                Alias <span className="font-mono wrap-anywhere">{row.original.alias}</span>
+              </span>
+            ) : null}
+            {row.original.description ? (
+              // The expanded row shows a long description in full.
+              <span className="line-clamp-2 text-xs text-muted-foreground">
+                {row.original.description}
               </span>
             ) : null}
           </div>
         ),
-      },
-      {
-        id: "title",
-        header: "Title",
-        accessorFn: (row) => row.title ?? "",
-        sortFn: "text",
-        meta: { hideBelow: "lg" },
-        cell: ({ row }) => row.original.title || "-",
-      },
-      {
-        id: "annotations",
-        header: "Annotations",
-        enableSorting: false,
-        meta: { hideBelow: "md" },
-        cell: ({ row }) =>
-          annotationChips(row.original).length === 0 ? (
-            "-"
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {annotationChips(row.original).map((chip) => (
-                <Chip key={chip} tone={chip === "Destructive" ? "caution" : "neutral"}>
-                  {chip}
-                </Chip>
-              ))}
-            </div>
-          ),
       },
       {
         id: "enabled",
@@ -447,10 +434,9 @@ export function ToolsTab({ server }: ServerTabProps) {
         }
       : undefined;
   return (
-    <section className="grid gap-3" aria-labelledby="tools-heading">
-      <h2 id="tools-heading" className="sr-only">
-        Tools
-      </h2>
+    // Not a named section: the table region has the same name, and landmark names must differ.
+    <div className="grid grid-cols-1 gap-3">
+      <h2 className="sr-only">Tools</h2>
       <div className="flex flex-wrap items-center gap-2.5">
         <SearchField
           label="Search tools"
@@ -566,6 +552,6 @@ export function ToolsTab({ server }: ServerTabProps) {
         exposedName={`${server.slug}${separator}${deleting?.name ?? ""}`}
         onClose={() => setDeleting(undefined)}
       />
-    </section>
+    </div>
   );
 }

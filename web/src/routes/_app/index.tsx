@@ -1,5 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { CheckCircle2, Circle } from "lucide-react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import {
   type GetCallSummaryWindow,
@@ -14,9 +13,10 @@ import {
 import { LoadError } from "@/components/load-error";
 import { SegmentedControl, type SegmentedOption } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ANONYMOUS_CLIENT_ID, visibleClients } from "@/features/clients/visible-clients";
+import { visibleClients } from "@/features/clients/visible-clients";
 import { ActiveRoutesCard } from "@/features/dashboard/active-routes-card";
 import { AttentionStrip } from "@/features/dashboard/attention-strip";
+import { FirstRun, firstRunDone } from "@/features/dashboard/first-run";
 import { KpiCards } from "@/features/dashboard/kpi-cards";
 import { RecentCallsCard } from "@/features/dashboard/recent-calls-card";
 import { ServerHealth } from "@/features/dashboard/server-health";
@@ -51,21 +51,10 @@ export const Route = createFileRoute("/_app/")({
   component: Dashboard,
 });
 
-/** One first-run checklist item. */
-type ChecklistItem = {
-  /** Item label. */
-  label: string;
-  /** True when the step is complete. */
-  done: boolean;
-  /** Page that completes the step. */
-  to: "/servers" | "/clients";
-  /** True when the link opens the create dialog of the page. */
-  add: boolean;
-};
-
 /**
  * Triage-first Dashboard: attention list, health strip, server fleet and recent calls, then active
- * routes and top tools.
+ * routes and top tools. The first-run steps take the place of the empty panels until a client has
+ * sent a request.
  */
 function Dashboard() {
   /** Window of the totals. */
@@ -80,34 +69,29 @@ function Dashboard() {
   const settings = useGetSettings();
   /** Docker status for the runtime disconnect banner. */
   const docker = useGetDockerStatus();
-  /** True when the live stream reports an active or idle client. */
-  const liveConnected = useLive((state) =>
-    Object.values(state.clients).some((client) => client.presence !== "offline"),
-  );
   /** Clients visible under the current authentication mode. */
   const shown = useMemo(
     () => visibleClients(clients.data ?? [], settings.data?.clientAuthMode),
     [clients.data, settings.data],
   );
-  /** First-run checklist once both lists have loaded. */
-  const items: ChecklistItem[] | undefined =
-    servers.data && clients.data
-      ? [
-          { label: "Add a server", done: servers.data.length > 0, to: "/servers", add: true },
-          {
-            label: "Create a client",
-            done: clients.data.some((client) => client.id !== ANONYMOUS_CLIENT_ID),
-            to: "/clients",
-            add: true,
-          },
-          {
-            label: "Connect your client",
-            done: liveConnected || clients.data.some((client) => client.lastSeenAt),
-            to: "/clients",
-            add: false,
-          },
-        ]
-      : undefined;
+  /**
+   * True after a listed client sent a request. The live state is newer than the list, and it can
+   * still hold a deleted client, so only listed clients count.
+   */
+  const connected = useLive((state) =>
+    shown.some(
+      (client) =>
+        client.lastSeenAt || (state.clients[client.id]?.presence ?? "offline") !== "offline",
+    ),
+  );
+  /** Inputs of the first-run steps. */
+  const setup = {
+    servers: servers.data ?? [],
+    clients: shown,
+    connected,
+  };
+  /** True when the lists have loaded and a first-run step is open. */
+  const firstRun = Boolean(servers.data && clients.data && settings.data && !firstRunDone(setup));
   /** Required queries for the main dashboard surfaces. */
   const required = [servers, clients, settings];
   /** True when any required query failed. */
@@ -117,59 +101,35 @@ function Dashboard() {
     <div className="grid grid-cols-1 gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="sb-title text-foreground">Dashboard</h1>
-        <SegmentedControl
-          aria-label="Window"
-          options={WINDOWS}
-          value={window}
-          onValueChange={(value) => void navigate({ search: { window: value }, replace: true })}
-        />
+        {/* The first-run steps have no figures, so the window has no effect there. */}
+        {firstRun ? null : (
+          <SegmentedControl
+            aria-label="Window"
+            options={WINDOWS}
+            value={window}
+            onValueChange={(value) => void navigate({ search: { window: value }, replace: true })}
+          />
+        )}
       </div>
-
-      {items === undefined ? (
-        failed ? null : (
-          <Skeleton className="h-28 max-w-md" />
-        )
-      ) : items.every((item) => item.done) ? null : (
-        <section aria-labelledby="onboarding-heading" className="sb-surface max-w-md p-4">
-          <h2 id="onboarding-heading" className="sb-heading mb-2.5 text-foreground">
-            Get started
-          </h2>
-          <ol className="grid gap-2">
-            {items.map((item) => (
-              <li key={item.label} className="flex items-center gap-2.5 text-sm">
-                {item.done ? (
-                  <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden="true" />
-                ) : (
-                  <Circle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                )}
-                <Link
-                  to={item.to}
-                  search={item.add ? { add: true } : {}}
-                  className="font-medium text-link hover:underline"
-                >
-                  {item.label}
-                </Link>
-                {item.done ? (
-                  <span className="ml-auto text-xs text-muted-foreground">Done</span>
-                ) : null}
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
 
       {servers.data && clients.data && settings.data ? (
         <>
           <AttentionStrip servers={servers.data} settings={settings.data} docker={docker.data} />
-          <KpiCards servers={servers.data} clients={shown} window={window} />
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-            <ServerHealth servers={servers.data} window={window} />
-            <RecentCallsCard clients={shown} />
-          </div>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
-            <ActiveRoutesCard clients={shown} servers={servers.data} />
-            <TopToolsCard window={window} />
-          </div>
+          {firstRun ? (
+            <FirstRun {...setup} />
+          ) : (
+            <>
+              <KpiCards servers={servers.data} clients={shown} window={window} />
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+                <ServerHealth servers={servers.data} window={window} />
+                <RecentCallsCard clients={shown} />
+              </div>
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+                <ActiveRoutesCard clients={shown} servers={servers.data} />
+                <TopToolsCard window={window} />
+              </div>
+            </>
+          )}
         </>
       ) : failed ? (
         <LoadError queries={required} />

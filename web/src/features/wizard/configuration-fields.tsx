@@ -1,6 +1,6 @@
 import type { DeepKeysOfType } from "@tanstack/react-form";
-import { ChevronRight } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
+import { Disclosure } from "@/components/disclosure";
 import { ControlField, SegmentedField, StepperField, TextField } from "@/components/form-fields";
 import { SuggestInput, type Suggestion } from "@/components/suggest-input";
 import { Label } from "@/components/ui/label";
@@ -452,185 +452,177 @@ export function ConfigurationFields({ form, errors, dockerMode }: ConfigurationF
                   />
                 )}
               </form.Field>
-              <details
+              <Disclosure
+                title="Advanced"
                 open={advancedOpen}
-                onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
-                className="group/advanced border-t pt-3"
+                onOpenChange={setAdvancedOpen}
+                className="border-t pt-3"
               >
-                <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-xs text-sm font-medium outline-none select-none focus-visible:ring-3 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                  <ChevronRight
-                    className="size-4 text-muted-foreground group-open/advanced:rotate-90 motion-safe:transition-transform motion-safe:duration-150"
-                    aria-hidden="true"
-                  />
-                  Advanced
-                </summary>
-                <div className="mt-4 grid gap-4">
-                  {spec.kind === "package" ? (
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <form.Field name="spec.package.runtimeVersion">
-                        {(field) => {
-                          /** Runtime versions of the selected ecosystem. */
-                          const versions = runtimeVersionsOf(spec.package.ecosystem);
-                          /** Select items: the default, then each version by its number. */
-                          const items: Record<string, string> = { [DEFAULT_RUNTIME]: "Default" };
-                          for (const version of versions) {
-                            items[version] = runtimeVersionNumber(version);
-                          }
-                          /** Stored value, or the default when it belongs to the other ecosystem. */
-                          const value =
-                            versions.find((v) => v === field.state.value) ?? DEFAULT_RUNTIME;
-                          return (
-                            <ControlField
-                              field={field}
-                              label={
-                                spec.package.ecosystem === "pypi"
-                                  ? "Python version"
-                                  : "Node.js version"
-                              }
-                              error={errors[field.name]}
-                            >
-                              {(control) => (
-                                <Select
-                                  items={items}
-                                  value={value}
-                                  onValueChange={(next) => {
-                                    field.handleChange(versions.find((v) => v === next) ?? "");
-                                  }}
-                                >
-                                  <SelectTrigger {...control} className="w-full max-w-40">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {Object.entries(items).map(([key, label]) => (
-                                      <SelectItem key={key} value={key}>
-                                        {label}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              )}
-                            </ControlField>
-                          );
-                        }}
-                      </form.Field>
-                      <form.Field name="spec.package.imageVariant">
-                        {(field) => (
-                          <SegmentedField
-                            field={field}
-                            label="Runner image"
-                            hint="Full has tools such as git and xz that some packages need to install. Larger download."
-                            error={errors[field.name]}
-                            options={[
-                              { value: "slim", label: "Slim" },
-                              { value: "full", label: "Full" },
-                            ]}
-                          />
-                        )}
-                      </form.Field>
-                    </div>
-                  ) : null}
+                {spec.kind === "package" ? (
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <form.Field name="spec.runtime.cpus">
-                      {(field) => (
-                        <StepperField
-                          field={field}
-                          label="CPU limit"
-                          hint="0.25 to 8 CPUs."
-                          error={errors[field.name]}
-                          unit="CPUs"
-                          min={0.25}
-                          max={8}
-                          step={0.25}
-                          format={{ useGrouping: false, maximumFractionDigits: 2 }}
-                        />
-                      )}
+                    <form.Field name="spec.package.runtimeVersion">
+                      {(field) => {
+                        /** Runtime versions of the selected ecosystem. */
+                        const versions = runtimeVersionsOf(spec.package.ecosystem);
+                        /** Select items: the default, then each version by its number. */
+                        const items: Record<string, string> = { [DEFAULT_RUNTIME]: "Default" };
+                        for (const version of versions) {
+                          items[version] = runtimeVersionNumber(version);
+                        }
+                        /** Stored value, or the default when it belongs to the other ecosystem. */
+                        const value =
+                          versions.find((v) => v === field.state.value) ?? DEFAULT_RUNTIME;
+                        return (
+                          <ControlField
+                            field={field}
+                            label={
+                              spec.package.ecosystem === "pypi"
+                                ? "Python version"
+                                : "Node.js version"
+                            }
+                            error={errors[field.name]}
+                          >
+                            {(control) => (
+                              <Select
+                                items={items}
+                                value={value}
+                                onValueChange={(next) => {
+                                  field.handleChange(versions.find((v) => v === next) ?? "");
+                                }}
+                              >
+                                <SelectTrigger {...control} className="w-full max-w-40">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {Object.entries(items).map(([key, label]) => (
+                                    <SelectItem key={key} value={key}>
+                                      {label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
+                          </ControlField>
+                        );
+                      }}
                     </form.Field>
-                    <form.Field name="spec.runtime.memoryMiB">
-                      {(field) => (
-                        <StepperField
-                          field={field}
-                          label="Memory limit"
-                          hint="128 to 16384 MiB."
-                          error={errors[field.name]}
-                          unit="MiB"
-                          min={128}
-                          max={16384}
-                          step={128}
-                          format={{ useGrouping: false }}
-                        />
-                      )}
-                    </form.Field>
-                  </div>
-                  {spec.kind === "container-http" ? (
-                    // HTTP containers always need the network, so the choice is fixed.
-                    <div className="grid gap-1.5">
-                      <span className="text-sm font-medium">Network</span>
-                      <span>Network access</span>
-                      <span className="text-xs text-muted-foreground">
-                        HTTP containers require network access.
-                      </span>
-                    </div>
-                  ) : (
-                    <form.Field name="spec.runtime.network">
+                    <form.Field name="spec.package.imageVariant">
                       {(field) => (
                         <SegmentedField
                           field={field}
-                          label="Network"
-                          hint={
-                            spec.kind === "package" && field.state.value === "none"
-                              ? "The runner cannot download the package without a network."
-                              : undefined
-                          }
+                          label="Runner image"
+                          hint="Full has tools such as git and xz that some packages need to install. Larger download."
                           error={errors[field.name]}
                           options={[
-                            { value: "network", label: "Network access" },
-                            { value: "none", label: "No network" },
+                            { value: "slim", label: "Slim" },
+                            { value: "full", label: "Full" },
                           ]}
                         />
                       )}
                     </form.Field>
-                  )}
-                  <form.Field name="spec.runtime.mounts">
+                  </div>
+                ) : null}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <form.Field name="spec.runtime.cpus">
                     {(field) => (
-                      <MountsEditor
-                        hint={
-                          dockerMode === "dind"
-                            ? "A bind source is a path in the dind container. Mounts are read-only by default."
-                            : "A bind source is a path on the Docker host, not in the gateway container. Mounts are read-only by default."
-                        }
-                        error={errors[field.name] ?? errors["spec.runtime"]}
-                        value={field.state.value}
-                        onChange={field.handleChange}
+                      <StepperField
+                        field={field}
+                        label="CPU limit"
+                        hint="0.25 to 8 CPUs."
+                        error={errors[field.name]}
+                        unit="CPUs"
+                        min={0.25}
+                        max={8}
+                        step={0.25}
+                        format={{ useGrouping: false, maximumFractionDigits: 2 }}
                       />
                     )}
                   </form.Field>
-                  {textField("spec.runtime.user", {
-                    label: "User",
-                    hint: "User or UID:GID inside the container. Empty uses the image default.",
-                    optional: true,
-                  })}
-                  <form.Field name="spec.runtime.readOnlyRootFs">
+                  <form.Field name="spec.runtime.memoryMiB">
                     {(field) => (
-                      <Label className="font-normal">
-                        <Switch checked={field.state.value} onCheckedChange={field.handleChange} />
-                        Read-only root filesystem
-                        <span className="text-xs text-muted-foreground">Adds a tmpfs on /tmp.</span>
-                      </Label>
-                    )}
-                  </form.Field>
-                  <form.Field name="spec.runtime.keepDefaultCapabilities">
-                    {(field) => (
-                      <Label className="font-normal">
-                        <Switch checked={field.state.value} onCheckedChange={field.handleChange} />
-                        Keep default capabilities
-                        <span className="text-xs text-muted-foreground">
-                          Keeps the Docker default Linux capabilities instead of dropping all.
-                        </span>
-                      </Label>
+                      <StepperField
+                        field={field}
+                        label="Memory limit"
+                        hint="128 to 16384 MiB."
+                        error={errors[field.name]}
+                        unit="MiB"
+                        min={128}
+                        max={16384}
+                        step={128}
+                        format={{ useGrouping: false }}
+                      />
                     )}
                   </form.Field>
                 </div>
-              </details>
+                {spec.kind === "container-http" ? (
+                  // HTTP containers always need the network, so the choice is fixed.
+                  <div className="grid gap-1.5">
+                    <span className="text-sm font-medium">Network</span>
+                    <span>Network access</span>
+                    <span className="text-xs text-muted-foreground">
+                      HTTP containers require network access.
+                    </span>
+                  </div>
+                ) : (
+                  <form.Field name="spec.runtime.network">
+                    {(field) => (
+                      <SegmentedField
+                        field={field}
+                        label="Network"
+                        hint={
+                          spec.kind === "package" && field.state.value === "none"
+                            ? "The runner cannot download the package without a network."
+                            : undefined
+                        }
+                        error={errors[field.name]}
+                        options={[
+                          { value: "network", label: "Network access" },
+                          { value: "none", label: "No network" },
+                        ]}
+                      />
+                    )}
+                  </form.Field>
+                )}
+                <form.Field name="spec.runtime.mounts">
+                  {(field) => (
+                    <MountsEditor
+                      hint={
+                        dockerMode === "dind"
+                          ? "A bind source is a path in the dind container. Mounts are read-only by default."
+                          : "A bind source is a path on the Docker host, not in the gateway container. Mounts are read-only by default."
+                      }
+                      error={errors[field.name] ?? errors["spec.runtime"]}
+                      value={field.state.value}
+                      onChange={field.handleChange}
+                    />
+                  )}
+                </form.Field>
+                {textField("spec.runtime.user", {
+                  label: "User",
+                  hint: "User or UID:GID inside the container. Empty uses the image default.",
+                  optional: true,
+                })}
+                <form.Field name="spec.runtime.readOnlyRootFs">
+                  {(field) => (
+                    <Label className="font-normal">
+                      <Switch checked={field.state.value} onCheckedChange={field.handleChange} />
+                      Read-only root filesystem
+                      <span className="text-xs text-muted-foreground">Adds a tmpfs on /tmp.</span>
+                    </Label>
+                  )}
+                </form.Field>
+                <form.Field name="spec.runtime.keepDefaultCapabilities">
+                  {(field) => (
+                    <Label className="font-normal">
+                      <Switch checked={field.state.value} onCheckedChange={field.handleChange} />
+                      Keep default capabilities
+                      <span className="text-xs text-muted-foreground">
+                        Keeps the Docker default Linux capabilities instead of dropping all.
+                      </span>
+                    </Label>
+                  )}
+                </form.Field>
+              </Disclosure>
             </>
           ) : null}
         </div>

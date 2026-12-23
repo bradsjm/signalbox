@@ -581,7 +581,7 @@ This table decides when a signal color appears. `docs/TDS.md` section 6.2 gives 
 
 ### Data colors
 
-- **Volume** (`series-gray`): call counts in bar charts, the Top tools bars, and sparklines. It reaches 3:1 on Panel in each theme.
+- **Volume** (`series-gray`): call counts in bar charts and the Top tools bars. It reaches 3:1 on Panel in each theme.
 - **Errors:** Stop Red, stacked on the volume bar.
 - **Latency:** a 1.5px Ink 2 line.
 - **Chart frame:** Hairline grid lines, Ink 3 caption ticks, and a Pressed Fill hover band.
@@ -672,7 +672,7 @@ The app is a sidebar and a header around a scrolling page of cards. The Topology
 
 ### Tables
 
-- Single-line rows are 36px high. Rows with a secondary line (a name over its slug) are 48px high.
+- Single-line rows are 36px high. Rows with a secondary line (a name over its slug) are 48px high, and 52px in a feed on a phone.
 - The header row is 32px high, with Label strong text in Ink 3 and a hairline under it. A sort control is a ghost icon after the label.
 - Rows have hairline dividers, Inset Fill on hover, and Selection Blue Soft when a side inspector shows them (`aria-current`).
 - Numbers align right with tabular numerals. A missing value is a hyphen in Ink 3.
@@ -688,6 +688,7 @@ The app is a sidebar and a header around a scrolling page of cards. The Topology
 ### Forms
 
 - Settings forms sit in inset groups at most 672px wide. A compact control (switch, segmented control, number field, button) sits at the right of its label and hint. A text field or a text area sits under its label at the full row width. Below 640px every control moves under its label.
+- The server settings are longer forms: each section sits in a card with 16px padding under its heading. Rarely changed fields sit in a disclosure "Advanced" (`web/src/components/disclosure.tsx`).
 - The save bar sits under the form with a hairline above it. It shows "Unsaved changes" in Ink 3 when the form is dirty, then Cancel and the primary Save. It sticks to the bottom of the viewport on opaque Canvas, so Save stays in reach on a long form. Below 640px its buttons wrap. Save and Cancel use `aria-disabled` while there is nothing to save, so they keep the focus. A short edit summary can show before "Unsaved changes"; the profile editor shows the tool count and token estimate below 1024px.
 - The Add server wizard is a dialog up to 896px wide. From 640px the step list sits in a 208px (13rem) column at the left. Below 640px the step list hides.
 
@@ -791,8 +792,9 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 
 - **Card:** Panel, a hairline, the resting shadow, and 12px corners.
 - **Card header:** at least 48px high with 16px side padding: the Title, an optional caption or pill, and a link or a control at the right. A hairline separates it from a table or a list body. Other bodies use 16px padding.
-- **KPI cell:** a Label in Ink 3, then the Metric value with a Label unit or context after it ("/ 6 enabled"). One Label line follows in Ink 3, or in the signal `-text` color when the line reports attention. A sparkline sits at the right when the KPI has a trend. The whole cell links to its filtered list (TDS 6.4.1).
+- **KPI cell:** a Label in Ink 3, then the Metric value with a Label unit or context after it ("of 6"). One Label line follows: Selection Blue Text when it names the cause that the cell opens, the signal `-text` color when it reports attention, or Ink 3. The whole cell is one link (TDS 6.4.1).
 - **Inset group:** Panel, a hairline, 12px corners, and rows divided by hairlines (`.sb-inset-group`, `.sb-inset-row`). Rows are at least 44px high with 12px by 16px padding. Labels use Body in Ink 1 at 500 weight. Hints use Label in Ink 3.
+- **Fact grid** (`web/src/components/fact-grid.tsx`): a card with read-only facts. The label is Body Ink 3 in a 136px column at the left of its value. From a 640px card width the facts take two columns.
 - **Entity icon tile:** 28px (24px in rows), Inset Fill, a hairline, 8px corners (6px in rows), and a 16px icon in Ink 2.
 
 ### Inputs and fields
@@ -804,7 +806,7 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 - **Error:** a Stop Red Text border and ring, and a 12px Stop Red Text line under the field.
 - **Machine-text fields** (image reference, URL, slug, package name, variable names): the Mono face.
 - **Select:** a trigger that looks like a text field, with a 16px chevron in Ink 3. The list is a menu. A pick list that can have more than 8 options has a search field in its popup (`Combobox`).
-- **Switch:** a 32px by 18px track, Pressed Fill with a Hairline Strong border when off, Selection Blue when on, and a white 14px thumb with the resting shadow.
+- **Switch:** a 32px by 18px track, Pressed Fill with an Ink 3 border when off (3:1 against Panel), Selection Blue when on, and a white 14px thumb with the resting shadow.
 - **Checkbox:** 16px, 4px corners, a Hairline Strong border, and a Selection Blue fill with a white check when on.
 - **Segmented control:** a Pressed Fill track with 8px corners and 2px padding. The selected option sits on a Panel thumb with 6px corners and the resting shadow, and its text is Ink 1. Other options are Ink 2. The selection is neutral, because a filter or a mode is not the operator's current object. Counts inside options are Caption in Ink 3.
 - **Number field:** a text field with a unit suffix in Ink 3 and stepper buttons inside the field with 7px inner corners.
@@ -830,14 +832,14 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 - **Data table** (`web/src/components/data-table.tsx`) and **feed table** (`web/src/components/feed-table.tsx`): the table layout under Layout, inside a card.
 - **Name cell:** the entity icon tile, the display name in Body Ink 1 at 500 weight, and the slug or the tool name under it in Mono Ink 3.
 - **Time cell:** `HH:MM:SS` in Body with tabular numerals in Ink 2.
-- **Feed bar** (`web/src/features/activity/feed-bar.tsx`): the Stream switch and, while items wait, a small secondary button ("3 new calls") that shows them. New rows use the row highlight motion.
+- **Feed bar** (`web/src/features/activity/feed-bar.tsx`): the small secondary button "Pause updates" or "Resume updates" and, while items wait, a small secondary button ("3 new calls") that shows them. It sits at the end of the filter toolbar. New rows use the row highlight motion.
 - **Expanded row:** an Inset Fill area under the row with 16px padding, opened with the fold motion.
+- **Day heading:** a 36px Inset Fill row with the day in Label strong Ink 3, before the first row of each local day in a feed.
 
 ### Meters and charts
 
 - **Meter:** a 4px Pressed Fill track with round ends and a fill in Ink 3, Caution Amber, or Stop Red (status semantics). A summary card, such as the context budget, uses a 6px track. The value text sits beside the meter, so the color is never the only signal.
-- **Bar and line charts** (`web/src/components/calls-chart.tsx`, recharts): bars are Series Gray, with errors in Stop Red stacked on top. The p95 line is Ink 2, and the chart frame comes from Data colors. The tooltip is a popover with Label text and tabular values.
-- **Sparkline:** a 1.5px Series Gray line with an 8% Series Gray area under it. A sparkline has no axes.
+- **Bar and line charts** (`web/src/components/calls-chart.tsx`, recharts): bars are Series Gray, with errors in Stop Red stacked on top. The p95 line is Ink 2 and breaks where no calls ran; a value between two breaks is a 3px dot, and the chart frame comes from Data colors. The tooltip is a popover with Label text and tabular values.
 - **Top tools:** each row shows the tool name in Mono and the count at the right, over a 4px Series Gray bar on a Pressed Fill track.
 
 ### Topology diagram
@@ -847,9 +849,9 @@ The signature screen: the track diagram of the signal box.
 - **Diagram well:** Canvas, the 16px dot grid, a hairline frame, and 12px corners. On the Dashboard, the compact diagram sits in the same well inside its card.
 - **Client and server nodes:** Panel buttons, 240px wide and at least 56px high, with a hairline, the resting shadow, 12px corners, and 8px by 12px padding. The name is Body Ink 1 at 500 weight. The second line is Label Ink 3 (the agent label or the tool count) with the presence dot, era pill, or state stamp at the right. Hover uses Inset Fill. A selected node uses Selection Blue Soft and a 1px Selection Blue border.
 - **Gateway node:** a 36px Panel pill with a hairline, the 20px brand tile, and "Signalbox" in Title text.
-- **Signalbox tools node:** a server node with the 16px brand tile in place of the server icon, and "Built-in tools" on its second line.
+- **Signalbox tools node:** a server node with the 16px brand tile in place of the server icon, the name "Signalbox tools", and "Built-in" on its second line.
 - **Tool nodes:** compact nodes with the tool name in Mono.
-- **Edges:** an allowed idle route is a 1px Hairline Strong line. An active route is Ink 3, with its width from the call rate (`strokeWidth` in `web/src/features/topology/topology-model.ts`). A route with errors in the last minute is Stop Red. A hovered route is Ink 2. The selected route is Selection Blue. A busy route above 4 pulses per second shows a 4px halo in Hairline Hover.
+- **Edges:** an allowed idle route is a 1px Hairline Strong line. An active route is Ink 3, with its width from the call rate (`strokeWidth` in `web/src/features/topology/topology-model.ts`). A route with errors in the last minute is Stop Red. A hovered route is Ink 2. While the pointer or the keyboard focus is on a node, its routes without errors are Ink 2, and every other node, edge, and label fades to 20% opacity in 150 ms. The selected route is Selection Blue. A busy route above 4 pulses per second shows a 4px halo in Hairline Hover.
 - **Edge labels:** Panel chips with a hairline, Caption text in Ink 2, and tabular numerals ("3 calls").
 - **Floating controls:** zoom in, zoom out, and fit as ghost icon buttons in one Glass group with a hairline, the floating shadow, and 12px corners.
 - **Selection sheet:** a right sheet with the details, per-tool counts, recent calls, and links (TDS 6.4.2).
@@ -857,13 +859,14 @@ The signature screen: the track diagram of the signal box.
 ### Banners and the attention strip
 
 - **Banner:** 8px corners, Label text on a soft background, an optional 16px icon, a Label strong title, and optional small buttons at the right. Info uses Selection Blue Soft, pass uses Clear Green Soft, caution uses Caution Amber Soft, and failure uses Stop Red Soft. The title takes the `-text` color of the banner. The body text stays Ink 1 or Ink 2.
-- **Attention strip** (Dashboard): one caution or fail banner for each server that needs the admin. The title holds the server name. Its actions ("Sign in", "Server settings") are small secondary buttons.
+- **Attention strip** (Dashboard): one caution or fail banner for each server that needs the admin. The title holds the server name. Its actions ("Sign in", "Update secret", "Server settings") are small secondary buttons.
+- **Status block** (server Overview): the caution or fail banner with 12px by 16px padding. It holds the problem in Body at 500 weight, the reason in Mono, the start time, and the action that fixes the problem at the right.
 - **Offline banner** (Topology): a caution banner "Live data stopped. Reconnecting..." with a small secondary "Reconnect" button.
 
 ### Dialogs, sheets, and floating surfaces
 
 - **Dialog:** Panel, 16px corners, the popover shadow, and 24px padding. It is at most 448px wide, or the full width minus 32px on phones. It holds a Title, Body text, and the buttons at the bottom right: secondary Cancel first, then the primary or the Destroy action. An async confirm stays open and busy until the action ends; a failure shows as a fail banner in the dialog. A dialog or sheet with unsaved input ignores outside clicks and asks before Escape or Close discards it.
-- **Wizard:** the dialog look, up to 896px wide, with the step list at the left. The current step uses Selection Blue Text and a Selection Blue step number circle. A finished step shows a pass stamp glyph.
+- **Wizard:** the dialog look, up to 896px wide, with the step list at the left. The current step uses Selection Blue Text and a Selection Blue step number circle. A finished step shows a pass stamp glyph. Step 1 has the snippet field above the source cards, with the detected source in a Label line under it.
 - **Sheet:** Panel, the popover shadow, a hairline on its inner edge, 448px wide, and a header with the Title, a Label description, and a ghost close button.
 - **Menu and popover:** Panel, 12px corners, a hairline, the popover shadow, and 4px padding. Menu rows are 32px high with 6px corners, a 16px icon in Ink 3, and Body text. The highlighted row uses Inset Fill. A destructive menu item uses Stop Red Text.
 - **Tooltip:** Panel, 6px corners, a hairline, the popover shadow, and Label text in Ink 1, at most 320px wide.
@@ -875,11 +878,12 @@ The signature screen: the track diagram of the signal box.
 
 - **Code block** (`web/src/components/code-block.tsx`): Inset Fill, a hairline, 8px corners, and Code text. An optional header row shows the title in Mono Label Ink 3 and a ghost copy button.
 - **JSON view:** a read-only code block with a copy button (TDS 6.1). Long JSON wraps. A cut payload shows the note "Truncated at 64 KiB." in Label Ink 3 under it.
-- **Log viewer** (`web/src/features/server-detail/logs-tab.tsx`): Inset Fill, Code text, the ANSI mapping under Colors, and a toolbar above it with search, the follow switch, pause, and download.
+- **Log viewer** (`web/src/features/server-detail/logs-tab.tsx`): Inset Fill, Code text, the ANSI mapping under Colors, and a toolbar above it with search, the "Auto-scroll" switch, "Pause updates", and "Download logs".
 
 ### Loading, empty, and error states
 
 - **Skeleton:** Pressed Fill blocks with 6px corners in the shape of the content. They do not shimmer.
+- **First-run steps** (Dashboard): an inset group at most 672px wide. The current step has a Selection Blue number circle and the only button, a primary. Later steps are Ink 3, and a finished step shows a pass stamp glyph with "Done".
 - **Empty state:** Inset Fill, 12px corners, and 24px padding. It holds a 20px icon in Ink 3, a Title, one Body line in Ink 2, and the action that adds the first item.
 - **Load error** (`web/src/components/load-error.tsx`): a fail banner with the error and a small secondary "Retry" button.
 

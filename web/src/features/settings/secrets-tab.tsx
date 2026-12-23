@@ -39,8 +39,16 @@ type SecretRow = Secret & {
   useCount: number;
 };
 
+/** Props of `SecretsTab`. */
+type SecretsTabProps = {
+  /** ID of the secret whose value dialog a link opened; an unknown ID shows only the grid. */
+  updateId: string | undefined;
+  /** Called when that dialog closes, so the owner can drop the ID. */
+  onUpdateClosed: () => void;
+};
+
 /** Secrets tab: the secret grid and the dialogs for create, update value, rename, and delete. */
-export function SecretsTab() {
+export function SecretsTab({ updateId, onUpdateClosed }: SecretsTabProps) {
   /** Query client that refreshes the list after a change. */
   const queryClient = useQueryClient();
   /** Stored secrets without their values. */
@@ -55,10 +63,20 @@ export function SecretsTab() {
   const rename = useRenameSecret();
   /** Mutation that deletes a secret. */
   const remove = useDeleteSecret();
+  /** The dialog that the admin opened on this tab. */
+  const [opened, setDialog] = useState<Dialog>();
+  /** Secret whose value dialog a link opened. */
+  const linked = secrets.data?.find((secret) => secret.id === updateId);
   /** The open dialog, or undefined when none is open. */
-  const [dialog, setDialog] = useState<Dialog>();
+  const dialog: Dialog | undefined =
+    opened ?? (linked ? { kind: "value", secret: linked } : undefined);
   /** Closes the open dialog. */
-  const close = () => setDialog(undefined);
+  const close = () => {
+    setDialog(undefined);
+    if (updateId !== undefined) {
+      onUpdateClosed();
+    }
+  };
   /** Reloads the secret list. */
   const refresh = () => queryClient.invalidateQueries({ queryKey: getListSecretsQueryKey() });
 

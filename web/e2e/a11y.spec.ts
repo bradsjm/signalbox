@@ -22,7 +22,7 @@ const SCHEMES = ["light", "dark"] as const;
 const SERVER_TABS = ["overview", "tools", "prompts", "resources", "logs", "activity", "settings"];
 
 /** Client detail tabs. */
-const CLIENT_TABS = ["overview", "usage", "connect", "access", "activity"];
+const CLIENT_TABS = ["overview", "usage", "access", "connect", "activity", "settings"];
 
 /** Settings tabs. */
 const SETTINGS_SECTIONS = ["general", "security", "docker", "secrets", "data", "about"];
@@ -167,7 +167,7 @@ for (const scheme of SCHEMES) {
       await dialog.getByLabel("URL", { exact: true }).fill(REMOTE_URL);
       await audit(page, "wizard configuration remote");
       await dialog.getByRole("button", { name: "Next" }).click();
-      await dialog.getByLabel("Slug", { exact: true }).fill("e2e-axe");
+      await dialog.getByLabel("Tool prefix", { exact: true }).fill("e2e-axe");
       await audit(page, "wizard identity");
       await dialog.getByRole("button", { name: "Next" }).click();
       await expect(

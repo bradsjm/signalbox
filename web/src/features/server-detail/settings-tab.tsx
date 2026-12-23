@@ -30,7 +30,7 @@ import type { ServerTabProps } from "./server-tab-props";
 import { SignInSection, usesOAuth } from "./sign-in";
 
 /**
- * Settings tab: the wizard configuration and identity fields as one form with the shared save bar
+ * Settings tab: the wizard configuration and identity fields in cards, as one form with the shared save bar
  * and "Save and restart" (TDS 6), then the "Connection test" section. The test runs the current
  * field values, saved or not, and shows its steps and result under its button. A stored OAuth
  * server also gets the Sign-in section.
@@ -123,42 +123,43 @@ export function SettingsTab({ server }: ServerTabProps) {
   };
 
   return (
-    <FormRoot ref={formElement} form={form} className="grid max-w-2xl gap-8">
-      <section className="grid gap-4" aria-labelledby="settings-config-heading" inert={saving}>
+    <FormRoot ref={formElement} form={form} className="grid max-w-2xl gap-6">
+      <section className="grid gap-2.5" aria-labelledby="settings-config-heading" inert={saving}>
         <h2 id="settings-config-heading" className="sb-heading">
           Configuration
         </h2>
-        <ConfigurationFields form={form} errors={errors} dockerMode={docker.data?.mode ?? ""} />
+        <div className="sb-surface p-4">
+          <ConfigurationFields form={form} errors={errors} dockerMode={docker.data?.mode ?? ""} />
+        </div>
       </section>
       {usesOAuth(server) ? <SignInSection server={server} /> : null}
-      <section className="grid gap-4" aria-labelledby="settings-identity-heading" inert={saving}>
+      <section className="grid gap-2.5" aria-labelledby="settings-identity-heading" inert={saving}>
         <h2 id="settings-identity-heading" className="sb-heading">
           Identity
         </h2>
-        <IdentityFields form={form} errors={errors} existing />
+        <div className="sb-surface p-4">
+          <IdentityFields form={form} errors={errors} existing />
+        </div>
       </section>
       <section
         ref={testSection}
-        className="grid scroll-mb-20 gap-4"
+        className="grid scroll-mb-20 gap-2.5"
         aria-labelledby="settings-test-heading"
       >
-        <div className="grid gap-1">
-          <h2 id="settings-test-heading" className="sb-heading">
-            Connection test
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            Tests the values in the fields, saved or not.
-          </p>
+        <h2 id="settings-test-heading" className="sb-heading">
+          Connection test
+        </h2>
+        <div className="sb-surface flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <p className="text-ink-2">Tests the values in the fields, saved or not.</p>
+          <Button
+            type="button"
+            variant="outline"
+            busy={test.state.phase === "running"}
+            onClick={runTest}
+          >
+            Test connection
+          </Button>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          busy={test.state.phase === "running"}
-          className="justify-self-start"
-          onClick={runTest}
-        >
-          Test connection
-        </Button>
         <form.Subscribe selector={(state) => JSON.stringify(buildTestBody(state.values))}>
           {(body) =>
             test.state.phase !== "idle" && body === testedBody ? (

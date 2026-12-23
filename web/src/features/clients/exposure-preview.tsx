@@ -48,19 +48,73 @@ export function ExposureBadge({ exposure, className }: ExposureBadgeProps) {
   );
 }
 
+/** Approval risk of Deferred: one approval in the client covers all tools behind `call_tool`. */
+function ApprovalCaution() {
+  return (
+    <CautionLine>
+      Approval of <span className="font-mono">call_tool</span> in the client can cover every server
+      tool in the profile. Use Direct for per-tool approvals or native tool search.
+    </CautionLine>
+  );
+}
+
+/** Props of `ExposureSummary`. */
+type ExposureSummaryProps = Pick<ExposurePreviewProps, "mode" | "estimate">;
+
+/**
+ * Short result of the selected profile for the New client dialog: the tools that the client can
+ * use, how it gets them, and the approval risk of Deferred.
+ */
+export function ExposureSummary({ mode, estimate }: ExposureSummaryProps) {
+  /** Mode that the gateway applies after the create. */
+  const effective = effectiveExposure(mode, estimate);
+  if (!estimate || !effective) {
+    return null;
+  }
+  /** Tools that the profile lets the client call. */
+  const usable = estimate.upstreamTools + estimate.systemTools;
+  /** Tools in the tool list of the client. */
+  const listed = listedTools(estimate)[effective];
+  return (
+    // Another profile changes the text without a focus change, so it is a live region.
+    <div
+      aria-live="polite"
+      className="grid gap-1 rounded-sm bg-muted px-3 py-2.5 text-xs tabular-nums"
+      data-testid="exposure-summary"
+    >
+      <p className="text-sm font-medium">
+        {usable} {usable === 1 ? "tool" : "tools"} available
+      </p>
+      <p className="text-muted-foreground">
+        {effective === "direct" ? (
+          <>All listed directly, ≈ {compactCount(estimate.directTokens)} tokens</>
+        ) : (
+          <>
+            {listed} listed directly, ≈ {compactCount(estimate.deferredTokens)} tokens. The client
+            finds the others with <span className="font-mono">search_tools</span>.
+          </>
+        )}
+      </p>
+      {effective === "deferred" ? <ApprovalCaution /> : null}
+    </div>
+  );
+}
+
 /** Props of `ExposurePreview`. */
 type ExposurePreviewProps = {
   /** Mode selected in the form. */
   mode: ExposureMode;
   /** Estimate for the selected profile and always-direct tools; undefined when the API reports none. */
   estimate: ClientEstimate | undefined;
+  /** False where `ExposureSummary` already shows the approval risk of Deferred. */
+  caution?: boolean;
 };
 
 /**
  * Preview of the selected mode and profile: the effective mode with its reason, the listed tools
  * and token estimate of Direct and Deferred, the savings, and the approval risk of Deferred.
  */
-export function ExposurePreview({ mode, estimate }: ExposurePreviewProps) {
+export function ExposurePreview({ mode, estimate, caution = true }: ExposurePreviewProps) {
   /** Mode that the gateway applies after a save. */
   const effective = effectiveExposure(mode, estimate);
   return (
@@ -80,12 +134,7 @@ export function ExposurePreview({ mode, estimate }: ExposurePreviewProps) {
       ) : (
         <p className="text-muted-foreground">No token estimate for this profile.</p>
       )}
-      {effective === "deferred" ? (
-        <CautionLine>
-          Approval of <span className="font-mono">call_tool</span> in the client can cover every
-          server tool in the profile. Use Direct for per-tool approvals or native tool search.
-        </CautionLine>
-      ) : null}
+      {effective === "deferred" && caution ? <ApprovalCaution /> : null}
     </div>
   );
 }

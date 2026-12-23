@@ -141,7 +141,7 @@
   /* Stop Red Deep and Press: the Destroy button fill and its hover. */
   --destructive-fill: #c8372d;
   --destructive-press: #ae2e25;
-  /* Series Gray: call volume in charts and sparklines. */
+  /* Series Gray: call volume in charts. */
   --series: light-dark(#8e939a, #7d838c);
   /* ANSI magenta in the log viewer. */
   --ansi-magenta: light-dark(#8a3fd1, #b78bf0);
@@ -451,6 +451,11 @@
       }
     }
 
+    /* Without a selected option, the thumb has no anchor. */
+    &:not(:has(> [data-checked]))::before {
+      display: none;
+    }
+
     & > * {
       position: relative;
       z-index: 1;
@@ -502,7 +507,8 @@
   fill: currentColor;
 }
 
-.react-flow__edge:hover .react-flow__edge-path {
+.react-flow__edge:hover .react-flow__edge-path,
+.react-flow__edge .react-flow__edge-path.sb-edge-isolated {
   stroke: var(--ink-2) !important;
 }
 

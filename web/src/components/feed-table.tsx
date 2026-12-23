@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type ReactNode, type Ref, useEffect, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useMemo, useRef } from "react";
 import { columnClass } from "@/components/data-table";
 import {
   Table,
@@ -9,13 +9,32 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { formatDay } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Row count above which the table renders only the rows in view. */
 export const VIRTUAL_ROW_LIMIT = 200;
 
-/** Fixed height in pixels of a row; the virtualizer relies on it. */
-const ROW_HEIGHT = 37;
+/** Fixed heights in pixels of a one-line row or day heading, and of a two-line row; the virtualizer relies on them. */
+const ROW_HEIGHT = { single: 37, double: 53 } as const;
+
+/** Line of the table body: a day heading, or a row. */
+export type FeedLine<T> = { day: string } | { row: T };
+
+/** Returns the lines of the rows, newest first, with a heading before the first row of each local day. */
+export function feedLines<T>(rows: T[], getTime: (row: T) => string, now?: Date): FeedLine<T>[] {
+  /** Heading of the day that the previous row belongs to. */
+  let current = "";
+  return rows.flatMap((row) => {
+    /** Heading of the day of this row. */
+    const day = formatDay(getTime(row), now);
+    if (day === current) {
+      return [{ row }];
+    }
+    current = day;
+    return [{ day }, { row }];
+  });
+}
 
 /** Column of a feed table. */
 export type FeedColumn<T> = {
@@ -43,6 +62,10 @@ type FeedTableProps<T> = {
   rows: T[];
   /** Returns the stable ID of a row. */
   getId: (row: T) => string;
+  /** Returns the RFC 3339 time of a row, for the day headings. Keep its identity stable. */
+  getTime: (row: T) => string;
+  /** True when the cells hold two lines of text, which makes the rows higher. */
+  twoLine?: boolean;
   /** IDs of the rows that show the new-row highlight. */
   freshIds?: ReadonlySet<string>;
   /** Called when the pointer activates a row outside its links and buttons. */
@@ -58,15 +81,18 @@ type FeedTableProps<T> = {
 };
 
 /**
- * Table of rows in a scroll region. The rows have a fixed height; above `VIRTUAL_ROW_LIMIT` rows
- * only the rows in view and a few around them render, with spacer rows for the rest. The region
- * is focusable because it scrolls.
+ * Table of rows in a scroll region, with a heading row before each local day, so a time of day is
+ * never ambiguous. The rows have a fixed height; above `VIRTUAL_ROW_LIMIT` rows only the lines in
+ * view and a few around them render, with spacer rows for the rest. The region is focusable
+ * because it scrolls.
  */
 export function FeedTable<T>({
   caption,
   columns,
   rows,
   getId,
+  getTime,
+  twoLine = false,
   freshIds,
   onRowClick,
   selectedId,
@@ -78,24 +104,33 @@ export function FeedTable<T>({
   const scroller = useRef<HTMLElement | null>(null);
   /** True when the table renders only the visible rows. */
   const virtual = rows.length > VIRTUAL_ROW_LIMIT;
-  /** Virtual window over the rows; it is idle with a count of zero while the table is small. */
+  /** Rows and day headings in display order. */
+  const lines = useMemo(() => feedLines(rows, getTime), [rows, getTime]);
+  /** Height in pixels of one row. */
+  const rowHeight = twoLine ? ROW_HEIGHT.double : ROW_HEIGHT.single;
+  /** Virtual window over the lines; it is idle with a count of zero while the table is small. */
   const virtualizer = useVirtualizer({
-    count: virtual ? rows.length : 0,
+    count: virtual ? lines.length : 0,
     getScrollElement: () => scroller.current,
-    estimateSize: () => ROW_HEIGHT,
+    estimateSize: (index) => ("day" in (lines[index] ?? {}) ? ROW_HEIGHT.single : rowHeight),
     overscan: 10,
   });
+  // The virtualizer keeps its sizes until the count changes, so another row height resets them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the row height is the trigger
+  useEffect(() => virtualizer.measure(), [rowHeight, virtualizer]);
   /** Virtual items in view, or an empty list while the table is small. */
   const items = virtual ? virtualizer.getVirtualItems() : [];
-  /** Rows to render. */
-  const shown = virtual ? items.map((item) => rows[item.index] as T) : rows;
+  /** Lines to render. */
+  const shown = virtual ? items.map((item) => lines[item.index] as FeedLine<T>) : lines;
   /** Height in pixels of the spacer above the rendered rows. */
   const before = items[0]?.start ?? 0;
   /** Height in pixels of the spacer below the rendered rows. */
   const after = virtual ? virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0) : 0;
-  /** Position of the selected row, or -1; only its change scrolls the region. */
+  /** Position of the line of the selected row, or -1; only its change scrolls the region. */
   const selectedIndex =
-    selectedId === undefined ? -1 : rows.findIndex((row) => getId(row) === selectedId);
+    selectedId === undefined
+      ? -1
+      : lines.findIndex((line) => "row" in line && getId(line.row) === selectedId);
   // Keeps the selected row in view while the details sheet steps through the rows.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new selection scrolls, not new rows
   useEffect(() => {
@@ -154,7 +189,18 @@ export function FeedTable<T>({
           {before > 0 ? (
             <TableRow aria-hidden="true" className="border-0" style={{ height: before }} />
           ) : null}
-          {shown.map((row, position) => {
+          {shown.map((line, position) => {
+            if ("day" in line) {
+              return (
+                <TableRow key={`day-${line.day}`} className="h-[37px] hover:bg-transparent">
+                  <TableHead scope="colgroup" colSpan={columns.length} className="bg-muted">
+                    {line.day}
+                  </TableHead>
+                </TableRow>
+              );
+            }
+            /** Item of the row. */
+            const { row } = line;
             /** ID of the row. */
             const id = getId(row);
             return (
@@ -164,7 +210,7 @@ export function FeedTable<T>({
                 data-row-index={virtual ? items[position]?.index : position}
                 aria-current={selectedId === id ? "true" : undefined}
                 className={cn(
-                  "h-[37px]",
+                  twoLine ? "h-[53px]" : "h-[37px]",
                   onRowClick && "cursor-pointer",
                   freshIds?.has(id) && "row-new",
                 )}

@@ -287,7 +287,7 @@ export function SignInSection({ server }: SignInSectionProps) {
   };
 
   return (
-    <section className="grid gap-4" aria-labelledby="settings-signin-heading">
+    <section className="grid gap-2.5" aria-labelledby="settings-signin-heading">
       <h2 id="settings-signin-heading" className="sb-heading">
         Sign-in
       </h2>

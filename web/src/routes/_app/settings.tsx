@@ -7,7 +7,7 @@ import { DockerTab } from "@/features/settings/docker-tab";
 import { GeneralTab } from "@/features/settings/general-tab";
 import { SecretsTab } from "@/features/settings/secrets-tab";
 import { SecurityTab } from "@/features/settings/security-tab";
-import { oneOf } from "@/routes/-search";
+import { oneOf, optional, text } from "@/routes/-search";
 
 /** Settings sections in tab order with their labels. */
 const SECTIONS = [
@@ -19,13 +19,17 @@ const SECTIONS = [
   { id: "about", label: "About" },
 ] as const;
 
-/** Settings route; the search parameter `section` selects the tab. */
+/**
+ * Settings route; the search parameter `section` selects the tab, and `secret` opens the value
+ * dialog of a secret on the Secrets tab.
+ */
 export const Route = createFileRoute("/_app/settings")({
   /** Search parameter `section` names the open tab and defaults to General. */
   validateSearch: (search: Record<string, unknown>) => ({
     section:
       oneOf(search.section, ["general", "security", "docker", "secrets", "data", "about"]) ??
       "general",
+    ...optional({ secret: text(search.secret) }),
   }),
   /**
    * Starts the settings that most sections read.
@@ -40,8 +44,8 @@ export const Route = createFileRoute("/_app/settings")({
 
 /** Settings page with one tab for each section. */
 function SettingsPage() {
-  /** Open section from the search parameter. */
-  const { section } = Route.useSearch();
+  /** Open section and the secret to update from the search parameters. */
+  const { section, secret } = Route.useSearch();
   /** Navigation function that changes the search parameter. */
   const navigate = useNavigate({ from: Route.fullPath });
   return (
@@ -71,7 +75,10 @@ function SettingsPage() {
           <DockerTab />
         </TabsContent>
         <TabsContent value="secrets">
-          <SecretsTab />
+          <SecretsTab
+            updateId={secret}
+            onUpdateClosed={() => void navigate({ search: { section }, replace: true })}
+          />
         </TabsContent>
         <TabsContent value="data">
           <DataTab />

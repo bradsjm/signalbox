@@ -1,10 +1,12 @@
 import { type ReactNode, useState } from "react";
 import { type Server, useGetCallStats, useGetSettings } from "@/api/gen/signalbox";
+import { BANNER_TITLE, bannerClass } from "@/components/banner";
 import { LazyCallsChart, type StatsWindow, WindowSelect } from "@/components/calls-chart-lazy";
+import { FactGrid } from "@/components/fact-grid";
 import { RelativeTime } from "@/components/relative-time";
-import { StatePill } from "@/components/state-pill";
+import { SecretLink } from "@/features/servers/secret-link";
 import { kindLabel } from "@/features/wizard/server-form";
-import { stateDisplay } from "@/lib/state-display";
+import { needsAttention, stateDisplay } from "@/lib/state-display";
 import { cn } from "@/lib/utils";
 import type { ServerTabProps } from "./server-tab-props";
 import { SignInAction, usesOAuth } from "./sign-in";
@@ -37,9 +39,66 @@ function CallsSection({ server }: ServerTabProps) {
   );
 }
 
+/** Title of the status block for each state that needs the admin. */
+const STATUS_TITLES: Record<string, string> = {
+  NeedsAuth: "Authentication required",
+  NeedsConfig: "Configuration required",
+  Failed: "Server failed",
+  Ready: "Health check failed",
+};
+
 /**
- * Overview tab: the reason of a server that is not ready, "Sign in" for an OAuth server that
- * needs it, the connection facts, the container limits of a local server, and the call charts.
+ * Status block of a server that needs the admin or reports a reason: the problem, its reason, and
+ * the action that fixes it. For an OAuth server the block stays mounted without its look in every
+ * state, so the sign-in dialog stays open while the server restarts.
+ */
+function StatusBlock({ server }: ServerTabProps) {
+  /** Server status. */
+  const status = server.status;
+  /** True when the block shows. */
+  const shown = needsAttention(server) || (status.state !== "Ready" && status.reason !== "");
+  /** True when an OAuth sign-in is the fix; the title and the button then say all of the reason. */
+  const signIn = usesOAuth(server) && status.state === "NeedsAuth";
+  if (!shown && !usesOAuth(server)) {
+    return null;
+  }
+  /** Label and tone of the state. */
+  const display = stateDisplay(status.state, status.healthy);
+  /** Tone of the banner: a failure is red, and every other state is amber. */
+  const tone = display.tone === "danger" ? "fail" : "caution";
+  return (
+    <div
+      className={
+        shown
+          ? bannerClass(tone, "flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3")
+          : "contents"
+      }
+      data-testid={shown ? "server-status-block" : undefined}
+    >
+      {shown ? (
+        <div className="grid min-w-0 flex-1 basis-64 gap-1">
+          <h3 className={cn("text-sm font-medium", BANNER_TITLE[tone])}>
+            {STATUS_TITLES[status.state] ?? display.label}
+          </h3>
+          {status.reason && !signIn ? (
+            <pre className="m-0 max-h-64 overflow-auto font-mono text-xs whitespace-pre-wrap break-words">
+              {status.reason}
+            </pre>
+          ) : null}
+          <p className="text-ink-2">
+            Started <RelativeTime iso={status.changedAt} />
+          </p>
+        </div>
+      ) : null}
+      {usesOAuth(server) ? <SignInAction server={server} /> : null}
+      {shown ? <SecretLink server={server} /> : null}
+    </div>
+  );
+}
+
+/**
+ * Overview tab: the status block of a server that needs the admin, the call charts, then the
+ * connection facts and the container limits of a local server. The page header shows the state.
  */
 export function OverviewTab({ server }: ServerTabProps) {
   /** Server status. */
@@ -48,8 +107,6 @@ export function OverviewTab({ server }: ServerTabProps) {
   const settings = useGetSettings();
   /** True for a remote server, which has no container. */
   const remote = server.spec.kind === "remote";
-  /** True when the state is an error, so the reason uses the danger tone instead of the warning tone. */
-  const danger = stateDisplay(status.state, status.healthy).tone === "danger";
   /** Call timeout as text: the server value, or the default with its current value when unset. */
   const callTimeoutText =
     server.callTimeoutMs > 0
@@ -61,30 +118,32 @@ export function OverviewTab({ server }: ServerTabProps) {
   const runtime = server.spec.runtime;
   /** Label and value of each fact row; rows that do not apply to the kind are left out. */
   const rows: [string, ReactNode][] = [
-    ["State", <StatePill key="state" state={status.state} healthy={status.healthy} />],
-    ["Last change", <RelativeTime key="change" iso={status.changedAt} />],
-    ["Era", status.era || "-"],
-    ["Protocol version", status.protocolVersion || "-"],
+    ["Kind", kindLabel(server.spec)],
+    [
+      remote ? "URL" : "Image or package",
+      <code key="src" className="font-mono text-xs">
+        {sourceOf(server)}
+      </code>,
+    ],
+    [
+      "Protocol",
+      status.protocolVersion ? `${status.protocolVersion} (${status.era})` : status.era || "-",
+    ],
     [
       "Server info",
       server.capabilities.serverInfo.name
         ? `${server.capabilities.serverInfo.title || server.capabilities.serverInfo.name} ${server.capabilities.serverInfo.version}`
         : "-",
     ],
-    ["Kind", kindLabel(server.spec)],
-    [
-      remote ? "URL" : "Image or package",
-      <code key="src" className="font-mono text-xs break-all">
-        {sourceOf(server)}
-      </code>,
-    ],
+    ["Last change", <RelativeTime key="change" iso={status.changedAt} />],
+    ["Call timeout", callTimeoutText],
     ...(remote
       ? []
       : ([
           [
             "Container name",
             status.containerName ? (
-              <code key="cn" className="font-mono text-xs break-all">
+              <code key="cn" className="font-mono text-xs">
                 {status.containerName}
               </code>
             ) : (
@@ -94,42 +153,18 @@ export function OverviewTab({ server }: ServerTabProps) {
           ["CPU limit", runtime ? `${runtime.cpus} CPU` : "-"],
           ["Memory limit", runtime ? `${runtime.memoryMiB} MiB` : "-"],
         ] satisfies [string, ReactNode][])),
-    ["Call timeout", callTimeoutText],
   ];
   return (
-    <div className="grid gap-8">
-      <section className="grid max-w-3xl gap-4" aria-labelledby="overview-heading">
-        <h2 id="overview-heading" className="sr-only">
-          Overview
-        </h2>
-        {status.state !== "Ready" && status.reason ? (
-          <div className="grid gap-1.5">
-            <h3 className="sb-heading">Reason</h3>
-            <pre
-              className={cn(
-                "m-0 max-h-64 overflow-auto rounded-sm p-3 font-mono text-xs whitespace-pre-wrap break-words",
-                danger ? "bg-destructive-soft text-destructive" : "bg-warning-soft text-warning",
-              )}
-            >
-              {status.reason}
-            </pre>
-          </div>
-        ) : null}
-        {/* Outside the reason block, so the sign-in dialog stays open while the server restarts. */}
-        {usesOAuth(server) ? <SignInAction server={server} /> : null}
-        <dl className="sb-inset-group m-0">
-          {rows.map(([label, value]) => (
-            <div
-              key={label}
-              className="sb-inset-row grid grid-cols-[minmax(7rem,11rem)_1fr] items-center gap-4 px-4 py-2.5"
-            >
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="m-0 min-w-0">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+    <div className="grid grid-cols-1 gap-6">
+      <h2 className="sr-only">Overview</h2>
+      <StatusBlock server={server} />
       <CallsSection server={server} />
+      <section className="grid grid-cols-1 gap-3" aria-labelledby="server-details-heading">
+        <h3 id="server-details-heading" className="sb-heading">
+          Details
+        </h3>
+        <FactGrid rows={rows} />
+      </section>
     </div>
   );
 }

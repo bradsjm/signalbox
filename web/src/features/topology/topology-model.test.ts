@@ -9,12 +9,20 @@
  * user a topology that does not match the gateway. Two edge labels on one spot hide each other, so
  * the user cannot read or click the lower one. Signalbox tool calls dropped as an unknown server,
  * or a Signalbox node for a gateway where no client can use them, misreport who uses them.
+ * `relatedIds` names the part of the graph that stays visible while the user points at a node.
+ * Defect: the routes of another client stay in view, or a related server fades, so the isolation
+ * shows a false answer to "what can this client use".
  * No stronger test exists: the model is pure logic; no Go or browser test checks these rules.
  */
 import { describe, expect, it } from "vitest";
 import type { Client, EdgeLive, Profile, Rule, Server, ToolEdgeLive } from "@/api/gen/signalbox";
 import { emptyLive, type LiveState } from "@/live/live-state";
-import { buildTopology, type TopologyInput, type TopologyWindow } from "./topology-model";
+import {
+  buildTopology,
+  relatedIds,
+  type TopologyInput,
+  type TopologyWindow,
+} from "./topology-model";
 
 /** Builds a client with the given ID, name, and profile. */
 const client = (id: string, name: string, profileId: string): Client => ({
@@ -360,5 +368,42 @@ describe("buildTopology", () => {
         expect(Math.abs(a.x - b.x) >= 88 || Math.abs(a.y - b.y) >= 28).toBe(true);
       }
     }
+  });
+});
+
+describe("relatedIds", () => {
+  /** Edges of the shared lists with the tool column of `s1`. */
+  const { edges } = buildTopology(
+    input({
+      toolsOf: "s1",
+      live: liveOf(
+        [edge("c-all", "s1", { calls5m: 1 })],
+        [toolEdge("c-all", "s1", "echo", { calls5m: 1 })],
+      ),
+    }),
+  );
+
+  it("returns the routes of a client with their servers and the tools of those servers", () => {
+    expect([...relatedIds(edges, "client:c-srv")].sort()).toEqual([
+      "client:c-srv",
+      "route:c-srv|s1",
+      "server:s1",
+      "tool:s1|echo",
+      "toolroute:s1|echo",
+    ]);
+  });
+
+  it("returns the clients of a server, but not the other servers of those clients", () => {
+    expect([...relatedIds(edges, "server:s2")].sort()).toEqual([
+      "client:c-all",
+      "client:c-tool",
+      "route:c-all|s2",
+      "route:c-tool|s2",
+      "server:s2",
+    ]);
+  });
+
+  it("returns only the node of a client without routes", () => {
+    expect([...relatedIds(edges, "client:c-none")]).toEqual(["client:c-none"]);
   });
 });

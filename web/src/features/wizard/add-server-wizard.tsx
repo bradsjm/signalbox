@@ -1,23 +1,15 @@
-import { useQueryClient } from "@tanstack/react-query";
-import {
-  Box,
-  Boxes,
-  ChevronDown,
-  CircleCheck,
-  ClipboardPaste,
-  Globe,
-  Package,
-  Terminal,
-} from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Box, Boxes, CircleCheck, Globe, Package, Terminal } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   getListServersQueryKey,
+  parseServerSnippet,
+  type SnippetResult,
   useCreateServer,
   useGetDockerStatus,
   useGetSettings,
   useListServers,
-  useParseServerSnippet,
 } from "@/api/gen/signalbox";
 import { reportSubmitError } from "@/api/submit-error";
 import { bannerClass } from "@/components/banner";
@@ -32,6 +24,7 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useDebounced } from "@/lib/use-debounced";
 import { cn } from "@/lib/utils";
 import { resetServerProfiles } from "../profiles/profile-cache";
 import { ConfigurationFields } from "./configuration-fields";
@@ -102,6 +95,34 @@ const CARDS: SourceCard[] = [
   },
 ];
 
+/** Wait after the last keystroke before the gateway reads the snippet text, in milliseconds. */
+const DETECT_DEBOUNCE_MS = 300;
+
+/**
+ * Query of the server definition in a snippet text. The text can hold a secret value, so the cache
+ * drops an unused result at once, and a text that the gateway cannot read is not retried.
+ */
+function snippetQuery(text: string) {
+  return {
+    queryKey: ["parse-snippet", text],
+    queryFn: ({ signal }: { signal: AbortSignal }) => parseServerSnippet({ text }, { signal }),
+    retry: false,
+    gcTime: 0,
+    staleTime: Number.POSITIVE_INFINITY,
+  };
+}
+
+/** Returns the source card title and the source of a snippet server, for example "npm package" and its name. */
+function detected(result: SnippetResult): { title: string; source: string } {
+  /** Key of the source card for the result. */
+  const key = result.kind === "package" ? result.spec.package?.ecosystem : result.kind;
+  return {
+    title: CARDS.find((card) => card.key === key)?.title ?? "",
+    source:
+      result.spec.package?.name ?? result.spec.container?.image ?? result.spec.remote?.url ?? "",
+  };
+}
+
 /** Props of `AddServerWizard`. */
 type AddServerWizardProps = {
   /** Closes the wizard. */
@@ -147,12 +168,25 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
   const [slugEdited, setSlugEdited] = useState(false);
   /** Slug that the wizard last proposed; the display name follows it while it matches. */
   const autoSlug = useRef("");
-  /** Mutation that parses a pasted snippet into a server definition. */
-  const parseSnippet = useParseServerSnippet();
-  /** True while the snippet panel of step 1 is open. */
-  const [snippetOpen, setSnippetOpen] = useState(false);
   /** Text in the snippet field. */
   const [snippetText, setSnippetText] = useState("");
+  /**
+   * True while Next reads the snippet; typing in the field sets it. False while Next uses the
+   * selected source card, which a card selection and a filled snippet set.
+   */
+  const [useSnippet, setUseSnippet] = useState(false);
+  /** True while Next waits for the gateway to read the snippet. */
+  const [filling, setFilling] = useState(false);
+  /** Snippet text after a typing pause, for the detected source. */
+  const settledText = useDebounced(snippetText, DETECT_DEBOUNCE_MS);
+  /** Server that the gateway reads from the snippet; an unreadable text shows its error on Next. */
+  const detection = useQuery({
+    ...snippetQuery(settledText),
+    enabled: step === 1 && settledText.trim() !== "",
+  });
+  /** Detected source of the current text; undefined while the user types or without a result. */
+  const source =
+    detection.data && settledText === snippetText ? detected(detection.data) : undefined;
   /** Error under the snippet field, empty when there is none. */
   const [snippetError, setSnippetError] = useState("");
   /** Warnings of the last filled snippet; step 2 shows them. */
@@ -206,7 +240,11 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
   /** Validates the current step and moves forward. */
   const next = () => {
     if (step === 1) {
-      setStep(2);
+      if (useSnippet) {
+        void fillFromSnippet();
+      } else {
+        setStep(2);
+      }
       return;
     }
     if (step === 2 || step === 3) {
@@ -255,6 +293,8 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
 
   /** Selects a source card and sets the kind and ecosystem. */
   const selectCard = (key: SourceCard["key"]) => {
+    setUseSnippet(false);
+    setSnippetError("");
     /** Kind that the card stands for. */
     const kind: ServerKind = key === "npm" || key === "pypi" ? "package" : key;
     form.setFieldValue("spec.kind", kind);
@@ -273,17 +313,14 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
    * name. Then it opens step 2 with the snippet warnings.
    */
   const fillFromSnippet = async () => {
-    if (parseSnippet.isPending) {
+    if (filling) {
       return;
     }
     setSnippetError("");
-    if (snippetText.trim() === "") {
-      setSnippetError("Paste a command or config.");
-      return;
-    }
+    setFilling(true);
     try {
       /** Server definition that the gateway read from the snippet. */
-      const result = await parseSnippet.mutateAsync({ data: { text: snippetText } });
+      const result = await queryClient.fetchQuery(snippetQuery(snippetText));
       if (noDocker && result.kind !== "remote") {
         setSnippetError("The snippet runs a container, which requires Docker access.");
         return;
@@ -299,12 +336,19 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
       setSlugEdited(true);
       autoSlug.current = result.slug;
       setSnippetWarnings(result.warnings ?? []);
+      // Back and Next then keep the edits of step 2 instead of filling the form again.
+      setUseSnippet(false);
       setStep(2);
     } catch (error) {
       // The gateway reports text that it cannot read as a field error of `text`.
-      reportSubmitError(error, "Fill in", undefined, {
-        onUnmatched: (fields) => setSnippetError(Object.values(fields).join(" ")),
+      reportSubmitError(error, "Reading the snippet", undefined, {
+        onUnmatched: (fields) => {
+          setSnippetError(Object.values(fields).join(" "));
+          document.getElementById(`${snippetId}-text`)?.focus();
+        },
       });
+    } finally {
+      setFilling(false);
     }
   };
 
@@ -403,14 +447,60 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
               {STEP_NAMES[step - 1]}
             </h3>
             {step === 1 ? (
+              <div className="mb-5 grid gap-1.5">
+                <Label htmlFor={`${snippetId}-text`}>Paste a command, URL, or MCP config</Label>
+                <Textarea
+                  id={`${snippetId}-text`}
+                  value={snippetText}
+                  spellCheck={false}
+                  aria-invalid={snippetError !== ""}
+                  aria-describedby={`${snippetId}-result ${snippetId}-error`}
+                  className="max-h-64 min-h-20 font-mono text-xs"
+                  placeholder="npx -y @modelcontextprotocol/server-everything"
+                  onChange={(event) => {
+                    setSnippetText(event.target.value);
+                    setUseSnippet(event.target.value.trim() !== "");
+                    setSnippetError("");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && useSnippet) {
+                      event.preventDefault();
+                      void fillFromSnippet();
+                    }
+                  }}
+                />
+                <p
+                  id={`${snippetId}-result`}
+                  role="status"
+                  className="text-xs text-muted-foreground empty:hidden"
+                  data-testid="snippet-result"
+                >
+                  {source ? (
+                    <>
+                      <span className="font-medium text-foreground">{source.title}</span>{" "}
+                      <span className="font-mono wrap-anywhere">{source.source}</span>
+                    </>
+                  ) : null}
+                </p>
+                <p
+                  id={`${snippetId}-error`}
+                  aria-live="polite"
+                  className="text-xs text-destructive empty:hidden"
+                >
+                  {snippetError}
+                </p>
+              </div>
+            ) : null}
+            {step === 1 ? (
               <fieldset className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                <legend className="sr-only">Source</legend>
+                <legend className="mb-2.5 text-sm font-medium">Or choose a source</legend>
                 {CARDS.map((card) => {
-                  /** True when this card matches the form state. */
+                  /** True when Next uses this card: it matches the form state, and no snippet waits. */
                   const selected =
-                    card.key === "npm" || card.key === "pypi"
+                    !useSnippet &&
+                    (card.key === "npm" || card.key === "pypi"
                       ? values.spec.kind === "package" && values.spec.package.ecosystem === card.key
-                      : values.spec.kind === card.key;
+                      : values.spec.kind === card.key);
                   /** True when the card runs a container, which requires Docker access. */
                   const disabled = card.key !== "remote" && noDocker;
                   return (
@@ -462,83 +552,6 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                 })}
               </fieldset>
             ) : null}
-            {step === 1 ? (
-              <div className="mt-2.5 rounded-md border bg-card shadow-1">
-                {/* The button holds only the title, so its name is its visible text; its overlay
-                    makes the whole header clickable, and the description stays outside it. */}
-                <div className="relative flex items-start gap-2 rounded-md p-3.5 transition-colors hover:bg-muted has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
-                  <ClipboardPaste aria-hidden="true" className="mt-0.5" />
-                  <div className="grid flex-1 gap-1">
-                    <button
-                      type="button"
-                      aria-expanded={snippetOpen}
-                      aria-controls={`${snippetId}-panel`}
-                      aria-describedby={`${snippetId}-description`}
-                      className="cursor-pointer text-left font-medium outline-none after:absolute after:inset-0 after:rounded-md"
-                      onClick={() => {
-                        setSnippetOpen(!snippetOpen);
-                        if (!snippetOpen) {
-                          requestAnimationFrame(() =>
-                            document.getElementById(`${snippetId}-text`)?.focus(),
-                          );
-                        }
-                      }}
-                    >
-                      Paste a snippet
-                    </button>
-                    <p id={`${snippetId}-description`} className="text-xs text-muted-foreground">
-                      Fills the next steps from a docker run, npx, or uvx command, a URL, or an MCP
-                      JSON config.
-                    </p>
-                  </div>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={cn("mt-0.5 transition-transform", snippetOpen && "rotate-180")}
-                  />
-                </div>
-                {snippetOpen ? (
-                  <div id={`${snippetId}-panel`} className="grid gap-1.5 border-t p-3.5">
-                    <Label htmlFor={`${snippetId}-text`}>Command or config</Label>
-                    <Textarea
-                      id={`${snippetId}-text`}
-                      value={snippetText}
-                      spellCheck={false}
-                      aria-invalid={snippetError !== ""}
-                      aria-describedby={`${snippetId}-error`}
-                      className="max-h-64 min-h-24 font-mono text-xs"
-                      placeholder="npx -y @modelcontextprotocol/server-everything"
-                      onChange={(event) => {
-                        setSnippetText(event.target.value);
-                        setSnippetError("");
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-                          event.preventDefault();
-                          void fillFromSnippet();
-                        }
-                      }}
-                    />
-                    <p
-                      id={`${snippetId}-error`}
-                      aria-live="polite"
-                      className="text-xs text-destructive empty:hidden"
-                    >
-                      {snippetError}
-                    </p>
-                    <div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        busy={parseSnippet.isPending}
-                        onClick={() => void fillFromSnippet()}
-                      >
-                        Fill in
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
             {step === 2 && snippetWarnings.length > 0 ? (
               <div role="status" className={bannerClass("caution", "mb-4 grid gap-1")}>
                 <p className="font-medium text-warning">Snippet warnings</p>
@@ -586,7 +599,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
             </Button>
           ) : null}
           {step < 4 ? (
-            <Button type="submit" form={formId}>
+            <Button type="submit" form={formId} busy={filling}>
               Next
             </Button>
           ) : (

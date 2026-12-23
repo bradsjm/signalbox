@@ -283,7 +283,7 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
         }
       : undefined;
   /** Text of the pause button: it freezes the view, or returns it to the live lines. */
-  const pauseLabel = frozen === undefined ? "Pause" : "Resume";
+  const pauseLabel = frozen === undefined ? "Pause updates" : "Resume updates";
   /** Freezes the view on a copy of the lines, or returns it to the live lines. */
   const togglePause = () =>
     setFrozen((current) => (current === undefined ? [...lines] : undefined));
@@ -295,7 +295,7 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
           <Button
             variant="outline"
             size={compact ? "icon-sm" : "sm"}
-            aria-label={compact ? `${label} logs` : undefined}
+            aria-label={compact ? label : undefined}
             disabled={disabled}
             onClick={onClick}
           />
@@ -350,12 +350,12 @@ export function LogsTab({ server, compact = false }: LogsTabProps) {
           ) : null}
           <Label className="min-h-7.5 px-1 text-xs">
             <Switch size="sm" checked={follow} onCheckedChange={setFollow} />
-            Follow
+            Auto-scroll
           </Label>
           {/* The inspector pane is narrow, so there the tool buttons show only their icons. */}
           <div className="ml-auto flex items-center gap-1.5">
             {toolButton(pauseLabel, frozen === undefined ? <Pause /> : <Play />, togglePause)}
-            {toolButton("Download", <Download />, download, lines.length === 0)}
+            {toolButton("Download logs", <Download />, download, lines.length === 0)}
           </div>
         </div>
       )}

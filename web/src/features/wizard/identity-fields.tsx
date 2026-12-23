@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { useGetSettings, useListProfiles } from "@/api/gen/signalbox";
+import { useGetSettings, useListClients, useListProfiles } from "@/api/gen/signalbox";
 import { StepperField, TextareaField, TextField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
+import { visibleClients } from "@/features/clients/visible-clients";
 import { SERVER_ICONS, ServerIcon } from "@/features/servers/server-icon";
 import { cn } from "@/lib/utils";
 import { MACHINE_TEXT } from "./list-editors";
@@ -105,7 +106,22 @@ type ProfileRow = {
   includesAll: boolean;
   /** True when the list has no profile with this ID, for example after a delete. */
   unlisted: boolean;
+  /** Names of the clients with this profile. */
+  clients: string[];
 };
+
+/** Most client names that a profile row lists. */
+const MAX_CLIENT_NAMES = 3;
+
+/** Returns the note of a profile row: "Includes all servers" and the clients with the profile. */
+function profileNote({ includesAll, clients }: ProfileRow): string {
+  /** Client names, then the number of clients that do not fit. */
+  const names =
+    clients.length > MAX_CLIENT_NAMES
+      ? `${clients.slice(0, MAX_CLIENT_NAMES).join(", ")}, and ${clients.length - MAX_CLIENT_NAMES} more`
+      : clients.join(", ") || "No clients";
+  return includesAll ? `Includes all servers. ${names}` : names;
+}
 
 /**
  * Step 3 fields: slug, display name, icon, description, profiles that include the server, and
@@ -120,8 +136,15 @@ export function IdentityFields({
 }: IdentityFieldsProps) {
   /** Profiles that can include the server. */
   const profiles = useListProfiles();
-  /** Settings with the tool name separator and the default call timeout. */
+  /** Settings with the tool name separator, the default call timeout, and the client auth mode. */
   const settings = useGetSettings();
+  /** Clients, which each profile row lists; the wizard only needs them for a new server. */
+  const clients = useListClients({ query: { enabled: !existing } });
+  /** Clients that the UI shows; undefined until both lists have loaded. */
+  const shownClients =
+    clients.data && settings.data
+      ? visibleClients(clients.data, settings.data.clientAuthMode)
+      : undefined;
   return (
     <div className="grid gap-4">
       <form.Field
@@ -142,12 +165,12 @@ export function IdentityFields({
           <TextField
             {...MACHINE_TEXT}
             field={field}
-            label="Slug"
+            label="Tool prefix"
             hint={
               <>
                 Cannot change after create. Tool names:{" "}
                 <span className="font-mono text-foreground">
-                  {field.state.value || "slug"}
+                  {field.state.value || "prefix"}
                   {settings.data?.toolSeparator ?? "__"}tool
                 </span>
               </>
@@ -188,6 +211,11 @@ export function IdentityFields({
             const selected = field.state.value;
             /** IDs of the profiles that the list returned. */
             const listed = new Set((profiles.data ?? []).map((profile) => profile.id));
+            /** Returns the names of the clients with a profile. */
+            const clientsOf = (profileId: string) =>
+              (shownClients ?? [])
+                .filter((client) => client.profileId === profileId)
+                .map((client) => client.name);
             /**
              * Rows of the list: each listed profile, then each selected ID without a listed profile,
              * for example a profile deleted after the selection, so the user can clear it.
@@ -198,14 +226,20 @@ export function IdentityFields({
                 name: profile.name,
                 includesAll: (profile.rules ?? []).some((rule) => rule.kind === "all"),
                 unlisted: false,
+                clients: clientsOf(profile.id),
               })),
               ...(profiles.data ? selected.filter((id) => !listed.has(id)) : []).map((id) => ({
                 id,
                 name: id,
                 includesAll: false,
                 unlisted: true,
+                clients: [],
               })),
             ];
+            /** Number of clients that can use the server with the current selection. */
+            const reach = rows
+              .filter((row) => row.includesAll || selected.includes(row.id))
+              .reduce((sum, row) => sum + row.clients.length, 0);
             /** First API message of the profile list or of one selected ID. */
             const error = Object.entries(errors).find(([key]) => key.startsWith("profileIds"))?.[1];
             /** Selected IDs that the API rejected; the error key `profileIds[i]` names position `i`. */
@@ -252,12 +286,25 @@ export function IdentityFields({
                         }
                       />
                       <span className={cn(row.unlisted && "font-mono")}>{row.name}</span>
-                      {row.includesAll ? (
-                        <span className="text-xs text-muted-foreground">Includes all servers</span>
+                      {shownClients && !row.unlisted ? (
+                        <span className="text-xs text-muted-foreground">{profileNote(row)}</span>
                       ) : null}
                     </Label>
                   );
                 })}
+                {/* Without any client, there is nobody to select a profile for. */}
+                {shownClients && shownClients.length > 0 && profiles.data ? (
+                  <p
+                    role="status"
+                    className={cn("text-xs", reach > 0 ? "text-muted-foreground" : "text-warning")}
+                    data-testid="server-reach"
+                    data-count={reach}
+                  >
+                    {reach > 0
+                      ? `${reach} ${reach === 1 ? "client gets" : "clients get"} this server.`
+                      : "No client gets this server. Select a profile with clients."}
+                  </p>
+                ) : null}
                 <p
                   id={errorId}
                   aria-live="polite"
