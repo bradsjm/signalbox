@@ -453,6 +453,9 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
                   id={`${snippetId}-text`}
                   value={snippetText}
                   spellCheck={false}
+                  // Next fills the form from the text that it reads, so the text must not change
+                  // while it waits. A read-only field keeps the focus.
+                  readOnly={filling}
                   aria-invalid={snippetError !== ""}
                   aria-describedby={`${snippetId}-result ${snippetId}-error`}
                   className="max-h-64 min-h-20 font-mono text-xs"
@@ -492,7 +495,7 @@ export function AddServerWizard({ onClose }: AddServerWizardProps) {
               </div>
             ) : null}
             {step === 1 ? (
-              <fieldset className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <fieldset className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3" disabled={filling}>
                 <legend className="mb-2.5 text-sm font-medium">Or choose a source</legend>
                 {CARDS.map((card) => {
                   /** True when Next uses this card: it matches the form state, and no snippet waits. */

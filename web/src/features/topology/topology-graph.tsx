@@ -265,7 +265,7 @@ function RouteEdge({
         className={lineClass}
       />
       {dots.map((start) => (
-        <circle key={start} r={4} className="fill-foreground">
+        <circle key={start} r={4} className={cn("fill-foreground", FADE, faded && FADED)}>
           <animateMotion dur={`${DOT_MS}ms`} repeatCount="1" path={path} />
         </circle>
       ))}
@@ -543,9 +543,12 @@ export function TopologyGraph({
     .join(",")}`;
   /**
    * Node whose routes are isolated, with the layout it belongs to: after a change of the shown
-   * nodes, the pointer leaves the old card without an event, so the old isolation must not apply.
+   * nodes, the pointer leaves the old card without an event, so the old isolation ends here.
    */
   const [isolation, setIsolation] = useState<{ nodeId: string; layoutKey: string }>();
+  if (isolation && isolation.layoutKey !== layoutKey) {
+    setIsolation(undefined);
+  }
   /** Selection and isolation state for the node cards and edges; a new object only when an input changes. */
   const selectState = useMemo(
     () => ({
@@ -553,10 +556,7 @@ export function TopologyGraph({
       selected,
       onIsolate: (nodeId: string | undefined) =>
         setIsolation(nodeId ? { nodeId, layoutKey } : undefined),
-      isolated:
-        isolation?.layoutKey === layoutKey
-          ? relatedIds(topology.edges, isolation.nodeId)
-          : undefined,
+      isolated: isolation && relatedIds(topology.edges, isolation.nodeId),
     }),
     [onSelect, selected, isolation, layoutKey, topology.edges],
   );

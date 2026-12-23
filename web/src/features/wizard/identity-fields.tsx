@@ -257,7 +257,10 @@ export function IdentityFields({
             return (
               <fieldset className="grid gap-1.5">
                 <legend className="text-sm font-medium">Profiles</legend>
-                {profiles.isError ? <LoadError queries={[profiles]} /> : null}
+                {/* Without the clients or the settings, the reach of the server is unknown. */}
+                {profiles.isError || clients.isError || settings.isError ? (
+                  <LoadError queries={[profiles, clients, settings]} />
+                ) : null}
                 {profiles.isPending ? (
                   <div aria-busy="true" className="grid gap-2">
                     <Skeleton className="h-5 w-40" />

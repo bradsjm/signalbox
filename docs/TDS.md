@@ -1219,7 +1219,7 @@ Purpose: show which clients use which servers and tools, live.
 - Signalbox node: the built-in Signalbox tools (section 5.11) take the first server row while a shown client's profile has a level other than `off`, or a shown client called them in the window. The node shows the brand mark, "Signalbox tools", and "Built-in". A profile level other than `off` gives the client a baseline edge to it. The side panel of the node has no server link, because no server page exists for it. The server filter lists "Signalbox tools" last.
 - Edge: width scales with calls per minute. The edge is dashed and animated while a call is in flight. A pulse runs once for each finished call, with a maximum of 4 pulses per second on an edge. Red marks an edge with errors in the last minute.
 - Hover on an edge: calls, errors, p95, last tool, last call time.
-- Hover or keyboard focus on a client or server node isolates its routes: the node, its edges, and the nodes at their other ends keep their look, and all other nodes and edges fade.
+- Hover or keyboard focus on a client or server node isolates its routes: the node, its edges, and the nodes at their other ends keep their look, and all other client, server, and tool nodes and edges fade. The gateway node stays, because every route passes through it.
 - Select a node or an edge: a side panel shows details, per-tool call counts on that path, and recent calls, with links to the client page or server page.
 - Controls: time window (1 min, 5 min, 1 h), client filter, server filter, "Show tools", zoom, fit, and a legend.
 - "View as table" shows the same edges in a data grid for screen reader users.
