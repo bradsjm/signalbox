@@ -463,14 +463,19 @@ export function formFromSnippet(result: SnippetResult): ServerFormValues {
 }
 
 /** Error of a slug that another server uses. */
-export const SLUG_TAKEN = "Slug is already in use. Choose another slug.";
+export const SLUG_TAKEN = "Another server uses this prefix. Enter a different one.";
 
 /** Characters that a slug cannot contain. */
 const SLUG_INVALID = /[^a-z0-9-]+/g;
 
+/** Start of an image or package name that says only that it is a server, for example `mcp-server-`. */
+const SERVER_PREFIX = /^(mcp[-_])?server[-_](?=.)/i;
+
 /**
  * Proposes a slug from the source field: the image name without registry, namespace, tag, and
- * digest; the package name without scope; or the host of a remote URL with dots as dashes. The
+ * digest; the package name without scope; or the host of a remote URL with dots as dashes. An
+ * image or package name loses its `server-` or `mcp-server-` start, because the slug is a part of
+ * every tool name. `trimServerPrefix` in `internal/api/snippet.go` applies the same rule. The
  * result is lower case, has every run of invalid characters replaced by one `-`, has no leading
  * `-`, and has at most 32 characters.
  */
@@ -491,6 +496,9 @@ export function slugFromSource(kind: ServerKind, source: string): string {
       name = name.split("@")[0] ?? "";
       name = name.split(":")[0] ?? "";
     }
+  }
+  if (kind !== "remote") {
+    name = name.replace(SERVER_PREFIX, "");
   }
   return name.toLowerCase().replace(SLUG_INVALID, "-").replace(/^-+/, "").slice(0, 32);
 }

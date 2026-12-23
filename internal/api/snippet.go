@@ -234,13 +234,34 @@ func (b *snippetBuilder) finish(displayName string) *SnippetResult {
 		b.spec.Runtime.Network = b.network
 		b.spec.Runtime.Mounts = b.mounts
 	}
+	// name holds the source name for the slug; a host name keeps its start.
+	name := b.name
+	if b.spec.Kind != upstream.KindRemote {
+		name = trimServerPrefix(name)
+	}
 	if displayName == "" {
-		displayName = b.name
+		displayName = name
 	}
 	return &SnippetResult{
-		Kind: b.spec.Kind, Slug: slugFromName(b.name), DisplayName: displayName,
+		Kind: b.spec.Kind, Slug: slugFromName(name), DisplayName: displayName,
 		Spec: b.spec, SecretEnv: b.secretEnv, Warnings: b.warnings,
 	}
+}
+
+// serverPrefixPattern matches the start of an image or package name that says
+// only that it is a server, for example "mcp-server-".
+var serverPrefixPattern = regexp.MustCompile(`(?i)^(?:mcp[-_])?server[-_]`)
+
+// trimServerPrefix removes the generic server start of an image or package
+// name, because the slug is a part of every tool name. A name with nothing
+// after that start stays as it is. slugFromSource in
+// web/src/features/wizard/server-form.ts applies the same rule.
+func trimServerPrefix(name string) string {
+	// rest holds the name without the generic start.
+	if rest := serverPrefixPattern.ReplaceAllString(name, ""); rest != "" {
+		return rest
+	}
+	return name
 }
 
 // slugFromName turns a source name into a slug of the server slug pattern.

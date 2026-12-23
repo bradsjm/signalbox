@@ -30,7 +30,7 @@ function words(text: string): string[] {
   return (text.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^(["'])(.*)\1$/, "$2"));
 }
 
-/** Turns a source name into a slug. */
+/** Turns a source name into a slug, as the gateway does. */
 function slug(name: string): string {
   return (
     name
@@ -118,6 +118,9 @@ export function parseSnippet(text: string): SnippetResult {
     throw new HttpError(422, "validation failed", [
       { location: "body.text", message: UNRECOGNIZED },
     ]);
+  }
+  if (spec.kind !== "remote") {
+    name = name.replace(/^(mcp[-_])?server[-_](?=.)/i, "");
   }
   return { kind: spec.kind, slug: slug(name), displayName: name, spec, secretEnv, warnings: [] };
 }

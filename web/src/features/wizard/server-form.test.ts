@@ -43,9 +43,18 @@ describe("slugFromSource", () => {
     expect(slugFromSource("container-http", "localhost:5000/team/Fetch_Tool@sha256:abc")).toBe(
       "fetch-tool",
     );
-    expect(slugFromSource("package", "@scope/server-everything")).toBe("server-everything");
-    expect(slugFromSource("package", "mcp-server-time")).toBe("mcp-server-time");
     expect(slugFromSource("remote", "https://mcp.notion.com/mcp")).toBe("mcp-notion-com");
+  });
+
+  it("drops the generic server start of an image or package name, but not of a host", () => {
+    expect(slugFromSource("package", "@scope/server-everything")).toBe("everything");
+    expect(slugFromSource("package", "mcp-server-time")).toBe("time");
+    expect(slugFromSource("container-stdio", "acme/MCP_Server_Notes:2")).toBe("notes");
+    expect(slugFromSource("package", "mcp-x-server")).toBe("mcp-x-server");
+    expect(slugFromSource("package", "server")).toBe("server");
+    expect(slugFromSource("remote", "https://server-a.example.com/mcp")).toBe(
+      "server-a-example-com",
+    );
   });
 
   it("removes a leading dash and cuts the slug at 32 characters", () => {

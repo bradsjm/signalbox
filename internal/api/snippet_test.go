@@ -68,7 +68,7 @@ func TestParseSnippet(t *testing.T) {
 		{
 			name: "npx scoped package with version",
 			text: "npx -y @modelcontextprotocol/server-filesystem@1.0.3 /tmp \"my dir\"",
-			kind: "package", slug: "server-filesystem", displayName: "server-filesystem",
+			kind: "package", slug: "filesystem", displayName: "filesystem",
 			spec: `{"kind":"package","package":{"ecosystem":"npm","name":"@modelcontextprotocol/server-filesystem","version":"1.0.3","args":["/tmp","my dir"]},"env":[],` +
 				rt("network", `[]`) + `}`,
 		},
@@ -96,7 +96,7 @@ func TestParseSnippet(t *testing.T) {
 		{
 			name: "npx with a home path argument and a package option",
 			text: "npx -p other server-filesystem ~/Documents",
-			kind: "package", slug: "server-filesystem", displayName: "server-filesystem",
+			kind: "package", slug: "filesystem", displayName: "filesystem",
 			spec:     `{"kind":"package","package":{"ecosystem":"npm","name":"server-filesystem","version":"","args":["~/Documents"]},"env":[],` + rt("network", `[]`) + `}`,
 			warnings: []string{`Ignored option "-p".`},
 		},
@@ -129,7 +129,7 @@ func TestParseSnippet(t *testing.T) {
 		{
 			name: "uvx with pinned version",
 			text: "uvx mcp-server-fetch==0.6.2 --ignore-robots-txt",
-			kind: "package", slug: "mcp-server-fetch", displayName: "mcp-server-fetch",
+			kind: "package", slug: "fetch", displayName: "fetch",
 			spec: `{"kind":"package","package":{"ecosystem":"pypi","name":"mcp-server-fetch","version":"0.6.2","args":["--ignore-robots-txt"]},"env":[],` +
 				rt("network", `[]`) + `}`,
 		},
