@@ -1271,7 +1271,7 @@ export class MockDb {
       "server.tool_updated",
       "server",
       id,
-      `Tool ${name} of ${entry.server.slug} settings changed`,
+      `Changed settings of ${name} on ${entry.server.displayName}`,
     );
   }
 

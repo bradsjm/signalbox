@@ -849,7 +849,7 @@ func (s *service) updateToolSettings(ctx context.Context, in *ToolSettingsInput)
 	if err := s.syncServer(ctx, in.ID); err != nil {
 		return nil, err
 	}
-	s.audit(ctx, "server.tool_updated", "server", in.ID, "Tool "+in.Name+" of "+row.Slug+" settings changed")
+	s.audit(ctx, "server.tool_updated", "server", in.ID, "Changed settings of "+in.Name+" on "+row.DisplayName)
 	return nil, nil
 }
 

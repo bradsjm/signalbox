@@ -1086,7 +1086,7 @@ export function typicalInstall(now: number): MockSeed {
         "server.tool_updated",
         "server",
         "01JQ8M3S0GFILESYSTEM00000B",
-        "Tool move_file of filesystem settings changed",
+        "Changed settings of move_file on Filesystem",
       ],
       [
         3 * HOUR,
