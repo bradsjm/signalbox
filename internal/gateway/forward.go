@@ -56,12 +56,18 @@ func (g *Gateway) receiveMiddleware(key serverKey) mcp.Middleware {
 			// sess holds the server session of the request: a legacy session,
 			// or the per-request session of a modern stateless request.
 			sess, _ := req.GetSession().(*mcp.ServerSession)
-			// A profile move that raced with session creation leaves the
-			// session on its old profile server: end it and refuse the request.
+			// override follows the initialize URL throughout a legacy session, even on a bare POST.
+			var override string
 			if clientID != "" {
+				override = exposureOverride(req.GetExtra().TokenInfo)
+				if sess != nil && sess.ID() != "" {
+					if owner, known := g.legacyOwner(sess.ID()); known {
+						override = owner.override
+					}
+				}
 				g.mu.RLock()
 				// current also detects a session that raced an exposure change.
-				current, ok := g.route(clientID)
+				current, ok := g.route(clientID, override)
 				g.mu.RUnlock()
 				if !ok || current != key {
 					if sess != nil && sess.ID() != "" {
@@ -77,7 +83,10 @@ func (g *Gateway) receiveMiddleware(key serverKey) mcp.Middleware {
 			}
 			defer untrack()
 			ctx = callCtx
-			g.recordSession(req, clientID)
+			g.recordSession(req, clientID, override)
+			if override != "" {
+				ctx = context.WithValue(ctx, exposureOverrideKey{}, true)
+			}
 			if clientID != "" && g.onSeen != nil {
 				// era, agentName and agentVersion describe the caller.
 				era, agentName, agentVersion, protocolVersion := requestFacts(req)
@@ -336,7 +345,7 @@ func requestClient(req mcp.Request) string {
 // recordSession maps one legacy session ID to its client. Modern requests
 // carry a calendar protocol version in _meta and use temporary sessions,
 // which are never recorded so the map stays bounded.
-func (g *Gateway) recordSession(req mcp.Request, clientID string) {
+func (g *Gateway) recordSession(req mcp.Request, clientID, override string) {
 	if clientID == "" {
 		return
 	}
@@ -361,7 +370,7 @@ func (g *Gateway) recordSession(req mcp.Request, clientID string) {
 	}
 	// loaded reports whether the session was already known; only the first
 	// request of a session starts its end watcher.
-	_, loaded := g.sessionClient.LoadOrStore(sess.ID(), clientID)
+	_, loaded := g.sessionClient.LoadOrStore(sess.ID(), sessionOwner{clientID: clientID, override: override})
 	if !loaded {
 		go g.watchSession(sess)
 	}

@@ -4,7 +4,7 @@
 // text, and a revision hash that tracks the exposed set and the
 // instructions; Authenticate maps tokens to clients through the reloaded
 // cache, and ClientRoute returns a client's profile, exposure, and pinned
-// tools together, while UsesPins finds non-direct clients by pinned set.
+// tools together, while UsesPins includes Direct clients that can request Deferred by URL.
 // Defect: a wrong rule evaluation leaks tools to another profile or hides
 // allowed tools; an unstable revision causes endless downstream resyncs; two
 // servers that expose the same tool or prompt name route calls to whichever
@@ -482,7 +482,7 @@ func TestAuthenticate(t *testing.T) {
 	if _, _, _, ok := cache.ClientRoute("missing"); ok {
 		t.Fatalf("ClientRoute(missing) = true, want false")
 	}
-	// UsesPins matches non-direct clients of the same profile by exact pinned set.
+	// UsesPins matches clients of the same profile by exact pinned set.
 	if !cache.UsesPins("default", []string{"b", "a"}) {
 		t.Fatalf("UsesPins(default, [b a]) = false, want true")
 	}
@@ -501,9 +501,9 @@ func TestAuthenticate(t *testing.T) {
 	if profileID, exposure, pins, ok := cache.ClientRoute("c1"); !ok || profileID != "default" || exposure != "direct" || !slices.Equal(pins, []string{"a", "b"}) {
 		t.Fatalf("ClientRoute(c1) after reload = (%q, %q, %v, %v), want (default, direct, [a b], true)", profileID, exposure, pins, ok)
 	}
-	// Direct clients never keep a pinned view alive.
-	if cache.UsesPins("default", []string{"a", "b"}) {
-		t.Fatalf("UsesPins(default, [a b]) with only direct clients = true, want false")
+	// A Direct client can still request its pinned presentation by URL.
+	if !cache.UsesPins("default", []string{"a", "b"}) {
+		t.Fatal("Direct client lost its pinned presentation for a Deferred URL")
 	}
 	// Another non-direct client on another profile matches only its own profile.
 	if err := st.CreateProfile(ctx, "other", "Other"); err != nil {

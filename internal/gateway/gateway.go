@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -255,12 +256,12 @@ type Gateway struct {
 	// systemTools maps Signalbox tool names without the prefix to their
 	// definitions; nil until SetSystemTools runs.
 	systemTools map[string]SystemTool
-	// sessionClient maps legacy session IDs to client IDs.
+	// sessionClient maps legacy session IDs to the client and its initial URL override.
 	sessionClient sync.Map
 	// modernMu guards modern.
 	modernMu sync.Mutex
-	// modern maps client IDs to the cancel functions of in-flight modern requests.
-	modern map[string]map[uint64]context.CancelFunc
+	// modern groups in-flight requests by client for explicit and automatic disconnects.
+	modern map[string]map[uint64]modernRequest
 	// modernSeq numbers in-flight modern requests for the cancel map.
 	modernSeq atomic.Uint64
 	// callsMu guards calls and closing.
@@ -330,15 +331,21 @@ func WithOnInFlight(fn func(clientID, serverID string, delta int)) Option {
 	return func(g *Gateway) { g.onInFlight = fn }
 }
 
+// legacyOwner returns the original client and URL choice until the session ends.
+func (g *Gateway) legacyOwner(id string) (sessionOwner, bool) {
+	// value is absent before initialization and after disconnect.
+	value, _ := g.sessionClient.Load(id)
+	// owner is immutable for the lifetime of this session.
+	owner, ok := value.(sessionOwner)
+	return owner, ok
+}
+
 // OpenSessions returns the number of open legacy sessions per client ID.
 func (g *Gateway) OpenSessions() map[string]int {
 	// out holds the session counts by client.
 	out := map[string]int{}
 	g.sessionClient.Range(func(_, v any) bool {
-		// id holds the client ID of one session.
-		if id, ok := v.(string); ok {
-			out[id]++
-		}
+		out[v.(sessionOwner).clientID]++
 		return true
 	})
 	return out
@@ -352,7 +359,7 @@ func New(st *store.Store, cache *policy.Cache, mgr *upstream.Manager, version st
 		store: st, cache: cache, upstream: mgr, version: version,
 		servers: map[serverKey]*mcp.Server{}, views: map[string]policy.ProfileView{},
 		exposure: map[string]ExposurePreview{}, indexes: map[string]toolIndex{}, meta: map[string]serverMeta{},
-		modern:   map[string]map[uint64]context.CancelFunc{},
+		modern:   map[string]map[uint64]modernRequest{},
 		progress: map[string]progressRoute{},
 		addrs:    map[string]string{},
 	}
@@ -390,7 +397,7 @@ func (g *Gateway) SyncAll(ctx context.Context) error {
 			}
 			// session is a legacy session if it has a recorded owner.
 			for session := range srv.Sessions() {
-				if owner, ok := g.sessionClient.Load(session.ID()); ok && affected(owner.(string)) {
+				if owner, ok := g.legacyOwner(session.ID()); ok && owner.override == "" && affected(owner.clientID) {
 					stale = append(stale, session)
 				}
 			}
@@ -399,14 +406,16 @@ func (g *Gateway) SyncAll(ctx context.Context) error {
 		// id and requests identify in-flight modern calls and listen streams.
 		for id, requests := range g.modern {
 			if affected(id) {
-				// cancel interrupts one request on the old presentation.
-				for _, cancel := range requests {
-					cancel()
+				// request follows Automatic only when its URL does not force a mode.
+				for _, request := range requests {
+					if !request.overridden {
+						request.cancel()
+					}
 				}
 			}
 		}
 		g.modernMu.Unlock()
-		g.pending.endWhere(func(p *pendingCall) bool { return affected(p.clientID) })
+		g.pending.endWhere(func(p *pendingCall) bool { return !p.overridden && affected(p.clientID) })
 	}
 	g.mu.Unlock()
 	// A Signalbox tool can trigger its own mode change. SDK Close waits for
@@ -499,9 +508,9 @@ func (g *Gateway) DisconnectClient(clientID string) {
 	cancels := g.modern[clientID]
 	delete(g.modern, clientID)
 	g.modernMu.Unlock()
-	// cancel ends one in-flight modern request of the client.
-	for _, cancel := range cancels {
-		cancel()
+	// request belongs to the client regardless of its URL override.
+	for _, request := range cancels {
+		request.cancel()
 	}
 	g.mu.RLock()
 	// servers holds the profile servers for the session scan.
@@ -521,8 +530,8 @@ func (g *Gateway) DisconnectClient(clientID string) {
 		// ss holds one legacy session for the ownership check.
 		for ss := range srv.Sessions() {
 			// owner holds the client ID recorded for the session.
-			owner, ok := g.sessionClient.Load(ss.ID())
-			if ok && owner == clientID {
+			owner, ok := g.legacyOwner(ss.ID())
+			if ok && owner.clientID == clientID {
 				owned = append(owned, ss)
 			}
 		}
@@ -555,7 +564,7 @@ func (g *Gateway) Close() {
 	g.modernMu.Lock()
 	// pending holds every in-flight modern cancel by client for shutdown.
 	pending := g.modern
-	g.modern = map[string]map[uint64]context.CancelFunc{}
+	g.modern = map[string]map[uint64]modernRequest{}
 	g.modernMu.Unlock()
 	// Cancel every running handler call, so the session close below does not wait for it.
 	g.cancelCalls(func(trackedCall) bool { return true })
@@ -563,9 +572,9 @@ func (g *Gateway) Close() {
 	g.pending.endWhere(func(*pendingCall) bool { return true })
 	// cancels holds one in-flight modern request for shutdown.
 	for _, cancels := range pending {
-		// cancel ends one in-flight modern request.
-		for _, cancel := range cancels {
-			cancel()
+		// request is one modern request to end.
+		for _, request := range cancels {
+			request.cancel()
 		}
 	}
 	g.mu.RLock()
@@ -643,6 +652,19 @@ func (g *Gateway) Handler() http.Handler {
 	// router sends modern POSTs to the stateless handler and everything else
 	// to the legacy handler, per TDS section 5.2.1.
 	router := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// query must not silently discard a malformed or ambiguous override.
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		// modes contains exactly one supported exposure when the option is present.
+		modes, present := query["exposure"]
+		if err != nil || present && (len(modes) != 1 || modes[0] != "direct" && modes[0] != "deferred") {
+			http.Error(w, "Use exposure=direct or exposure=deferred once, or omit exposure.", http.StatusBadRequest)
+			return
+		}
+		if present {
+			// ti is unique to this HTTP request. The SDK passes it to MCP middleware.
+			ti := auth.TokenInfoFromContext(r.Context())
+			ti.Extra = map[string]any{"exposure": modes[0]}
+		}
 		g.recordAddr(r)
 		if r.Method == http.MethodPost && isModernVersion(r.Header.Get("MCP-Protocol-Version")) {
 			tracked.ServeHTTP(w, r)
@@ -662,8 +684,8 @@ func (g *Gateway) Handler() http.Handler {
 			// A session that a token client opened before the switch to none
 			// would fail the SDK owner check with 403; closing it makes the
 			// SDK answer 404, so the client re-initializes.
-			if owner, ok := g.sessionClient.Load(r.Header.Get("Mcp-Session-Id")); ok && owner != anonymousClientID {
-				g.DisconnectClient(owner.(string))
+			if owner, ok := g.legacyOwner(r.Header.Get("Mcp-Session-Id")); ok && owner.clientID != anonymousClientID {
+				g.DisconnectClient(owner.clientID)
 			}
 		} else if fields := strings.Fields(r.Header.Get("Authorization")); len(fields) != 2 || !strings.EqualFold(fields[0], "bearer") {
 			// The SDK sends no challenge for a missing or malformed token, so
@@ -711,7 +733,7 @@ func (g *Gateway) cancelSessionCalls(r *http.Request) {
 	sessionID := r.Header.Get("Mcp-Session-Id")
 	// ti holds the verified bearer identity of the request.
 	ti := auth.TokenInfoFromContext(r.Context())
-	if owner, ok := g.sessionClient.Load(sessionID); ok && ti != nil && owner == ti.UserID {
+	if owner, ok := g.legacyOwner(sessionID); ok && ti != nil && owner.clientID == ti.UserID {
 		g.cancelCalls(func(c trackedCall) bool { return c.session != nil && c.session.ID() == sessionID })
 	}
 }
@@ -759,7 +781,7 @@ func (g *Gateway) getServer(r *http.Request) *mcp.Server {
 	}
 	g.mu.RLock()
 	// key identifies the current presentation of the client's profile.
-	key, ok := g.route(ti.UserID)
+	key, ok := g.route(ti.UserID, exposureOverride(ti))
 	// srv is absent on the first deferred request for this profile.
 	srv := g.servers[key]
 	g.mu.RUnlock()
@@ -772,7 +794,7 @@ func (g *Gateway) getServer(r *http.Request) *mcp.Server {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	// Recheck the route before allocating a presentation after a concurrent edit.
-	if current, valid := g.route(ti.UserID); !valid || current != key {
+	if current, valid := g.route(ti.UserID, exposureOverride(ti)); !valid || current != key {
 		return nil
 	}
 	// view holds the authorization snapshot after acquiring the write lock.
@@ -798,7 +820,8 @@ func (g *Gateway) trackModern(r *http.Request) (context.Context, func()) {
 	// clientID holds the principal of the modern request, if any.
 	var clientID string
 	// ti holds the verified bearer identity of the request, if any.
-	if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
+	ti := auth.TokenInfoFromContext(r.Context())
+	if ti != nil {
 		clientID = ti.UserID
 	}
 	// trackedCtx ends with DisconnectClient or the request.
@@ -812,10 +835,10 @@ func (g *Gateway) trackModern(r *http.Request) (context.Context, func()) {
 	// pending holds the in-flight cancels of the client.
 	pending, ok := g.modern[clientID]
 	if !ok {
-		pending = map[uint64]context.CancelFunc{}
+		pending = map[uint64]modernRequest{}
 		g.modern[clientID] = pending
 	}
-	pending[id] = cancel
+	pending[id] = modernRequest{cancel: cancel, overridden: exposureOverride(ti) != ""}
 	g.modernMu.Unlock()
 	// untrack forgets the request without cancelling it.
 	untrack := func() {
@@ -904,8 +927,8 @@ func (g *Gateway) sessionCount(clientID string) int {
 		// ss holds one session for the ownership check.
 		for ss := range srv.Sessions() {
 			// owner holds the client ID recorded for the session.
-			owner, ok := g.sessionClient.Load(ss.ID())
-			if ok && owner == clientID {
+			owner, ok := g.legacyOwner(ss.ID())
+			if ok && owner.clientID == clientID {
 				n++
 			}
 		}

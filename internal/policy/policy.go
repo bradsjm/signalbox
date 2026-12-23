@@ -478,8 +478,8 @@ func (c *Cache) ClientRoute(clientID string) (profileID, exposure string, pins [
 	return route.profileID, route.exposure, route.pins, true
 }
 
-// UsesPins reports whether any non-direct client of profileID has exactly
-// the given pinned tool set. The gateway uses it to evict pinned views.
+// UsesPins reports whether a client of this profile has the given pin set.
+// Even Direct clients can request Deferred through the MCP URL.
 func (c *Cache) UsesPins(profileID string, pins []string) bool {
 	// want holds the canonical form of the candidate pinned set.
 	want := store.CanonicalPinnedTools(pins)
@@ -487,7 +487,7 @@ func (c *Cache) UsesPins(profileID string, pins []string) bool {
 	defer c.mu.RUnlock()
 	// route holds one client route of the cache.
 	for _, route := range c.byClient {
-		if route.profileID == profileID && route.exposure != "direct" && slices.Equal(route.pins, want) {
+		if route.profileID == profileID && slices.Equal(route.pins, want) {
 			return true
 		}
 	}

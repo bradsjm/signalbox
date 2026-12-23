@@ -8,11 +8,38 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"signalbox/internal/policy"
 )
+
+// sessionOwner binds a legacy session to its client and initial URL choice.
+type sessionOwner struct {
+	// clientID is the authenticated downstream principal.
+	clientID string
+	// override is empty for clients using their saved exposure.
+	override string
+}
+
+// modernRequest tracks cancellation independently of other URLs for this client.
+type modernRequest struct {
+	// cancel ends the in-flight HTTP request.
+	cancel context.CancelFunc
+	// overridden exempts this request from Automatic mode changes only.
+	overridden bool
+}
+
+// exposureOverride reads the validated URL choice from the gateway's transport metadata.
+func exposureOverride(ti *auth.TokenInfo) string {
+	if ti == nil {
+		return ""
+	}
+	// mode is empty when the URL uses the saved setting.
+	mode, _ := ti.Extra["exposure"].(string)
+	return mode
+}
 
 // serverKey selects a presentation of one authorized profile, never a session-specific tool set.
 type serverKey struct {
@@ -159,10 +186,12 @@ func (g *Gateway) Exposure(profileID string) *ExposurePreview {
 }
 
 // route resolves the configured mode against the current view. The caller holds g.mu.
-func (g *Gateway) route(clientID string) (serverKey, bool) {
+func (g *Gateway) route(clientID, override string) (serverKey, bool) {
 	// id, mode and pins come from one authenticated cache snapshot.
 	id, mode, pins, ok := g.cache.ClientRoute(clientID)
-	if mode == "auto" {
+	if override != "" {
+		mode = override
+	} else if mode == "auto" {
 		mode = g.exposure[id].automaticWithPins(pins)
 	}
 	// key shares the direct server regardless of a client's saved pins.

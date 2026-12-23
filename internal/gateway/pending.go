@@ -60,6 +60,8 @@ type pendingCall struct {
 	serverID string
 	// clientID is the downstream client that may resume the call.
 	clientID string
+	// overridden keeps detached calls alive across unrelated Automatic transitions.
+	overridden bool
 	// method is the downstream method: tools/call, prompts/get, or resources/read.
 	method string
 	// name is the exposed tool or prompt name, or the resource URI.
@@ -268,6 +270,9 @@ func (g *Gateway) TrackDirectCall(serverID string) func() {
 	return g.pending.trackDirect(serverID)
 }
 
+// exposureOverrideKey marks calls started with a fixed URL presentation.
+type exposureOverrideKey struct{}
+
 // start registers one attached pending call and runs the upstream call in a
 // goroutine. The call context drops the downstream cancellation, so the
 // call survives the end of a request that returned an elicitation, and
@@ -278,7 +283,8 @@ func (r *pendingRegistry) start(ctx context.Context, fc forwardCall, call func(c
 	// p holds the new call, attached to the starting request.
 	p := &pendingCall{
 		id: ulid.Make().String(), serverID: fc.serverID, clientID: fc.clientID,
-		method: fc.method, name: fc.name, routeKey: fc.routeKey,
+		overridden: ctx.Value(exposureOverrideKey{}) == true,
+		method:     fc.method, name: fc.name, routeKey: fc.routeKey,
 		elicit: make(chan *elicitAsk), done: make(chan callOutcome, 1),
 		ended: make(chan struct{}), cancel: cancel, attached: true,
 	}
