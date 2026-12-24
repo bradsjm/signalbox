@@ -730,6 +730,13 @@ Soft, consistent corners at four steps, chosen by the size of the object.
 
 **Icons:** Lucide line icons in `currentColor`, with a 1.75px stroke at every size. Icons are 16px in rows, buttons, and stamps, 14px in state pills, chips, and small buttons, and 20px in empty states.
 
+**Server icons** (`web/src/features/servers/server-icon.tsx`) are the one place that also uses product logos, because a logo identifies a server faster than a general icon.
+
+- **Legibility:** add an icon only if you can read its shape at 16px on a 1x screen. Do not add wordmarks or finely detailed marks. MySQL uses its dolphin mark for this reason.
+- **Color:** logos use `currentColor`, the same as line icons. Do not use brand colors.
+- **Sources:** Lucide for general icons. Simple Icons for filled logos. Tabler Icons for a logo that Simple Icons lacks or draws as a wordmark, with the 1.75px stroke. Keep the Tabler license notice with its paths.
+- **Names:** do not rename or remove a stored name, or its server shows the default icon. Logo names start with `brand-`.
+
 ## Motion
 
 Each motion has one meaning, and one element never shows two motions. Settled states do not move. A live view stays still until something happens.
@@ -806,6 +813,7 @@ Quiet and native: a white key with a hairline edge, and blue only for the one ac
 - **Error:** a Stop Red Text border and ring, and a 12px Stop Red Text line under the field.
 - **Machine-text fields** (image reference, URL, slug, package name, variable names): the Mono face.
 - **Select:** a trigger that looks like a text field, with a 16px chevron in Ink 3. The list is a menu. A pick list that can have more than 8 options has a search field in its popup (`Combobox`).
+- **Icon picker:** a square secondary button with the current icon. It opens a popup with a search field over a grid of 8 columns, in titled sections: general icons by topic, then logos. Cells are 32px with 6px corners and a 16px icon. The highlighted cell uses Inset Fill, and the selected cell uses Selection Blue Soft with Selection Blue Text. Each cell uses the icon label as its tooltip and accessible name.
 - **Switch:** a 32px by 18px track, Pressed Fill with an Ink 3 border when off (3:1 against Panel), Selection Blue when on, and a white 14px thumb with the resting shadow.
 - **Checkbox:** 16px, 4px corners, a Hairline Strong border, and a Selection Blue fill with a white check when on.
 - **Segmented control:** a Pressed Fill track with 8px corners and 2px padding. The selected option sits on a Panel thumb with 6px corners and the resting shadow, and its text is Ink 1. Other options are Ink 2. The selection is neutral, because a filter or a mode is not the operator's current object. Counts inside options are Caption in Ink 3.

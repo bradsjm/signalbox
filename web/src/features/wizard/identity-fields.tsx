@@ -1,23 +1,29 @@
-import { useId, useState } from "react";
+import { Combobox } from "@base-ui/react/combobox";
+import { useId } from "react";
 import { useGetSettings, useListClients, useListProfiles } from "@/api/gen/signalbox";
 import { StepperField, TextareaField, TextField } from "@/components/form-fields";
 import { LoadError } from "@/components/load-error";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { visibleClients } from "@/features/clients/visible-clients";
-import { SERVER_ICONS, ServerIcon } from "@/features/servers/server-icon";
+import type { ServerIconEntry, ServerIconGroup } from "@/features/servers/brand-icons";
+import { findServerIcon, SERVER_ICON_GROUPS, ServerIcon } from "@/features/servers/server-icon";
 import { cn } from "@/lib/utils";
 import { MACHINE_TEXT } from "./list-editors";
 import { SLUG_TAKEN } from "./server-form";
 import type { FieldGroupProps } from "./use-server-form";
 
-/** Returns the readable name of a stored icon name, for example "file text". */
-function iconName(name: string): string {
-  return name.replaceAll("-", " ");
-}
+/** Number of icons in one row of the picker grid. */
+const ICON_COLUMNS = 8;
+
+/** Text that the icon search matches, by stored name: the label, the name, and the section. */
+const ICON_SEARCH_TEXT = new Map(
+  SERVER_ICON_GROUPS.flatMap(({ title, items }) =>
+    items.map(({ name, label }) => [name, `${label} ${name} ${title}`]),
+  ),
+);
 
 /** Props of `IconPicker`. */
 type IconPickerProps = {
@@ -28,60 +34,87 @@ type IconPickerProps = {
 };
 
 /**
- * Icon field: one button that shows the current icon and opens a grid of the server icons. The
- * grid is a native radio group, so it is one Tab stop and the arrow keys move the choice (A23). A
- * pointer click closes the grid; Escape closes it after a keyboard choice.
+ * Icon field: one button that shows the current icon and opens a searchable grid of the server
+ * icons in titled sections. Focus stays in the search field, the arrow keys move through the grid,
+ * and Enter chooses the highlighted icon.
  */
 function IconPicker({ value, onChange }: IconPickerProps) {
-  /** True while the icon grid is open. */
-  const [open, setOpen] = useState(false);
-  /** Ids of the trigger and of the radio group. */
+  /** Id of the trigger. */
   const id = useId();
+  /** Locale-aware text match of Base UI. */
+  const { contains } = Combobox.useFilter();
+  /** Catalog entry of the stored name; undefined shows the default icon. */
+  const selected = findServerIcon(value);
   return (
     <div className="grid gap-1.5">
       <Label htmlFor={id} className="text-xs">
         Icon
       </Label>
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={
-            <Button
-              id={id}
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label={`Icon: ${iconName(value || "server")}`}
-            />
-          }
+      <Combobox.Root
+        grid
+        autoHighlight
+        items={SERVER_ICON_GROUPS}
+        value={selected ?? null}
+        onValueChange={(entry) => entry && onChange(entry.name)}
+        filter={(entry: ServerIconEntry, query) =>
+          contains(ICON_SEARCH_TEXT.get(entry.name) ?? "", query)
+        }
+      >
+        <Combobox.Trigger
+          id={id}
+          render={<Button type="button" variant="outline" size="icon" />}
+          aria-label={`Icon: ${selected?.label ?? "Server"}`}
         >
           <ServerIcon name={value} />
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-auto p-2">
-          <fieldset className="m-0 grid grid-cols-6 gap-1 border-0 p-0">
-            <legend className="sr-only">Icons</legend>
-            {Object.entries(SERVER_ICONS).map(([name, Icon]) => (
-              // biome-ignore lint/a11y/useKeyWithClickEvents: the radio inside handles the keyboard
-              <label
-                key={name}
-                title={iconName(name)}
-                className="inline-flex size-8 cursor-pointer items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground has-checked:bg-selection-soft has-checked:text-link has-focus-visible:ring-3 has-focus-visible:ring-ring"
-                // A pointer click has a click count; the click of an arrow key has none.
-                onClick={(event) => event.detail > 0 && setOpen(false)}
-              >
-                <input
-                  type="radio"
-                  name={`${id}-icons`}
-                  aria-label={iconName(name)}
-                  className="sr-only"
-                  checked={value === name}
-                  onChange={() => onChange(name)}
-                />
-                <Icon className="size-4" aria-hidden="true" />
-              </label>
-            ))}
-          </fieldset>
-        </PopoverContent>
-      </Popover>
+        </Combobox.Trigger>
+        <Combobox.Portal>
+          <Combobox.Positioner sideOffset={6} align="start" className="z-50">
+            <Combobox.Popup
+              aria-label="Icons"
+              className="sb-pop-motion flex max-h-[min(24rem,var(--available-height))] w-max max-w-[var(--available-width)] min-w-[19rem] flex-col overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-pop outline-none"
+            >
+              <Combobox.Input
+                aria-label="Search icons"
+                placeholder="Search icons"
+                className="min-h-9 w-full shrink-0 border-b border-border bg-transparent px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground"
+              />
+              <Combobox.Empty className="px-3 py-2 text-sm text-muted-foreground empty:hidden">
+                No icons match.
+              </Combobox.Empty>
+              <Combobox.List className="sb-scroll overflow-y-auto p-1 empty:hidden">
+                {(section: ServerIconGroup) => (
+                  <Combobox.Group key={section.title} items={section.items}>
+                    <Combobox.GroupLabel className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
+                      {section.title}
+                    </Combobox.GroupLabel>
+                    {Array.from(
+                      { length: Math.ceil(section.items.length / ICON_COLUMNS) },
+                      (_, row) => section.items.slice(row * ICON_COLUMNS, (row + 1) * ICON_COLUMNS),
+                    ).map((entries) => (
+                      <Combobox.Row
+                        key={entries[0]?.name}
+                        className="grid grid-cols-[repeat(8,2rem)] gap-1"
+                      >
+                        {entries.map((entry) => (
+                          <Combobox.Item
+                            key={entry.name}
+                            value={entry}
+                            aria-label={entry.label}
+                            title={entry.label}
+                            className="inline-flex size-8 cursor-pointer items-center justify-center rounded-xs text-muted-foreground outline-hidden data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-selection-soft data-selected:text-link"
+                          >
+                            <entry.Icon className="size-4" aria-hidden="true" />
+                          </Combobox.Item>
+                        ))}
+                      </Combobox.Row>
+                    ))}
+                  </Combobox.Group>
+                )}
+              </Combobox.List>
+            </Combobox.Popup>
+          </Combobox.Positioner>
+        </Combobox.Portal>
+      </Combobox.Root>
     </div>
   );
 }
