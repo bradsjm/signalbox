@@ -166,7 +166,7 @@ export type ServerFormValues = {
   displayName: string;
   /** Description. */
   description: string;
-  /** Lucide icon name from the picker. */
+  /** Custom icon name, or an empty string for automatic selection. */
   icon: string;
   /** Call timeout in seconds; empty means the default. */
   callTimeoutSec: string;
@@ -182,7 +182,7 @@ export function defaultFormValues(kind: ServerKind = "container-stdio"): ServerF
     slug: "",
     displayName: "",
     description: "",
-    icon: "server",
+    icon: "",
     callTimeoutSec: "",
     profileIds: [],
     spec: {
@@ -392,7 +392,7 @@ export function formFromServer(
   values.slug = server.slug;
   values.displayName = server.displayName;
   values.description = server.description;
-  values.icon = server.icon || "server";
+  values.icon = server.icon === "server" ? "" : server.icon;
   values.callTimeoutSec = server.callTimeoutMs > 0 ? String(server.callTimeoutMs / 1000) : "";
   values.spec.env = rowsFromApi(spec.env);
   if (spec.container) {

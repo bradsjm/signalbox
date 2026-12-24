@@ -83,6 +83,8 @@ export type ServerNodeData = {
   name: string;
   /** Stored icon name. */
   icon: string;
+  /** Image advertised by the MCP server. */
+  iconSrc?: string;
   /** Source kind of the server, for example `remote`. */
   kind: string;
   /** Supervisor state name. */
@@ -284,6 +286,7 @@ export function buildTopology(input: TopologyInput): Topology {
       serverId: server.id,
       name: server.displayName,
       icon: server.icon,
+      iconSrc: server.capabilities.iconSrc,
       kind: server.spec.kind,
       state: input.live.servers[server.id]?.state ?? server.status.state,
       healthy: input.live.servers[server.id]?.healthy ?? server.status.healthy,

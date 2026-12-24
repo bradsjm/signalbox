@@ -557,6 +557,7 @@ export function ProfileEditor({ profileId }: ProfileEditorProps) {
       id: server.id,
       displayName: server.displayName,
       icon: server.icon,
+      iconSrc: server.capabilities.iconSrc,
       resources: server.capabilities.resources,
       tools: [...tools, ...presetTools],
     };

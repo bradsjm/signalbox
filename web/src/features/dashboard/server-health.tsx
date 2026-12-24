@@ -125,7 +125,11 @@ export function ServerHealth({ servers, window }: ServerHealthProps) {
                             : "border border-border bg-muted text-ink-2",
                         )}
                       >
-                        <ServerIcon name={server.icon} className="size-4" />
+                        <ServerIcon
+                          name={server.icon}
+                          src={server.capabilities.iconSrc}
+                          className="size-4"
+                        />
                       </span>
                       <Link
                         to="/servers/$serverId"

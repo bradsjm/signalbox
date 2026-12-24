@@ -733,7 +733,8 @@ Soft, consistent corners at four steps, chosen by the size of the object.
 **Server icons** (`web/src/features/servers/server-icon.tsx`) are the one place that also uses product logos, because a logo identifies a server faster than a general icon.
 
 - **Legibility:** add an icon only if you can read its shape at 16px on a 1x screen. Do not add wordmarks or finely detailed marks. MySQL uses its dolphin mark for this reason.
-- **Color:** logos use `currentColor`, the same as line icons. Do not use brand colors.
+- **Automatic:** uses the icon from the MCP server if available, or the default server icon otherwise. A custom icon takes priority; select "Automatic" to clear it.
+- **Color:** catalog logos use `currentColor`, the same as line icons. Do not use brand colors in the catalog.
 - **Sources:** Lucide for general icons. Simple Icons for filled logos. Tabler Icons for a logo that Simple Icons lacks or draws as a wordmark, with the 1.75px stroke. Keep the Tabler license notice with its paths.
 - **Names:** do not rename or remove a stored name, or its server shows the default icon. Logo names start with `brand-`.
 

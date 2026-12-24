@@ -426,6 +426,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "iconSrc": {
+            "type": "string"
+          },
           "prompts": {
             "format": "int64",
             "type": "integer"

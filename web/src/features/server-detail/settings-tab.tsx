@@ -138,7 +138,12 @@ export function SettingsTab({ server }: ServerTabProps) {
           Identity
         </h2>
         <div className="sb-surface p-4">
-          <IdentityFields form={form} errors={errors} existing />
+          <IdentityFields
+            form={form}
+            errors={errors}
+            existing
+            iconSrc={server.capabilities.iconSrc}
+          />
         </div>
       </section>
       <section

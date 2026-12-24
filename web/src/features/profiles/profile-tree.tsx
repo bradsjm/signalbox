@@ -63,6 +63,8 @@ export type TreeNode = {
   displayName: string;
   /** Stored icon name of the server. */
   icon: string;
+  /** Image advertised by the MCP server. */
+  iconSrc?: string;
   /** Number of resources, for a server without tools. */
   resources: number;
   /** Tools of the server with their annotations, then its presets. */
@@ -349,7 +351,7 @@ function ServerRow({
             ) : null}
           </span>
           <span className="grid size-7 shrink-0 place-items-center rounded-sm bg-muted text-foreground">
-            <ServerIcon name={node.icon} />
+            <ServerIcon name={node.icon} src={node.iconSrc} />
           </span>
           <span className="grid min-w-0">
             <span className="truncate font-medium">{node.displayName}</span>

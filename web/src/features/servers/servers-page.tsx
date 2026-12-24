@@ -288,7 +288,11 @@ export function ServersPage() {
               aria-hidden="true"
               className="inline-flex size-6 shrink-0 items-center justify-center rounded-xs border bg-muted text-ink-2"
             >
-              <ServerIcon name={row.original.icon} className="size-4" />
+              <ServerIcon
+                name={row.original.icon}
+                src={row.original.capabilities.iconSrc}
+                className="size-4"
+              />
             </span>
             <div className="min-w-0">
               <Link

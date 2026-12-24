@@ -227,7 +227,7 @@ export function ServerInspector({ server, actions, onClose, className }: ServerI
           aria-hidden="true"
           className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm border bg-muted text-ink-2"
         >
-          <ServerIcon name={server.icon} className="size-4" />
+          <ServerIcon name={server.icon} src={server.capabilities.iconSrc} className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

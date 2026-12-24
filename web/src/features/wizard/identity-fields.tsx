@@ -1,4 +1,5 @@
 import { Combobox } from "@base-ui/react/combobox";
+import { RotateCcw } from "lucide-react";
 import { useId } from "react";
 import { useGetSettings, useListClients, useListProfiles } from "@/api/gen/signalbox";
 import { StepperField, TextareaField, TextField } from "@/components/form-fields";
@@ -18,17 +19,29 @@ import type { FieldGroupProps } from "./use-server-form";
 /** Number of icons in one row of the picker grid. */
 const ICON_COLUMNS = 8;
 
+/** The empty name clears the override instead of saving an image as configuration. */
+const AUTOMATIC_ICON: ServerIconEntry = {
+  name: "",
+  label: "Automatic",
+  Icon: RotateCcw,
+};
+
+/** Keep the automatic option in the same keyboard navigation as the catalog. */
+const PICKER_GROUPS = [{ title: "", items: [AUTOMATIC_ICON] }, ...SERVER_ICON_GROUPS];
+
 /** Text that the icon search matches, by stored name: the label, the name, and the section. */
 const ICON_SEARCH_TEXT = new Map(
-  SERVER_ICON_GROUPS.flatMap(({ title, items }) =>
+  PICKER_GROUPS.flatMap(({ title, items }) =>
     items.map(({ name, label }) => [name, `${label} ${name} ${title}`]),
   ),
 );
 
 /** Props of `IconPicker`. */
 type IconPickerProps = {
-  /** Stored icon name; an empty name shows the default icon. */
+  /** Stored icon name; an empty name selects automatic mode. */
   value: string;
+  /** Image advertised by the MCP server. */
+  iconSrc?: string;
   /** Receives the chosen icon name. */
   onChange: (name: string) => void;
 };
@@ -38,13 +51,13 @@ type IconPickerProps = {
  * icons in titled sections. Focus stays in the search field, the arrow keys move through the grid,
  * and Enter chooses the highlighted icon.
  */
-function IconPicker({ value, onChange }: IconPickerProps) {
+function IconPicker({ value, iconSrc, onChange }: IconPickerProps) {
   /** Id of the trigger. */
   const id = useId();
   /** Locale-aware text match of Base UI. */
   const { contains } = Combobox.useFilter();
-  /** Catalog entry of the stored name; undefined shows the default icon. */
-  const selected = findServerIcon(value);
+  /** The automatic option covers servers without a catalog selection. */
+  const selected = findServerIcon(value) ?? AUTOMATIC_ICON;
   return (
     <div className="grid gap-1.5">
       <Label htmlFor={id} className="text-xs">
@@ -53,8 +66,8 @@ function IconPicker({ value, onChange }: IconPickerProps) {
       <Combobox.Root
         grid
         autoHighlight
-        items={SERVER_ICON_GROUPS}
-        value={selected ?? null}
+        items={PICKER_GROUPS}
+        value={selected}
         onValueChange={(entry) => entry && onChange(entry.name)}
         filter={(entry: ServerIconEntry, query) =>
           contains(ICON_SEARCH_TEXT.get(entry.name) ?? "", query)
@@ -63,9 +76,9 @@ function IconPicker({ value, onChange }: IconPickerProps) {
         <Combobox.Trigger
           id={id}
           render={<Button type="button" variant="outline" size="icon" />}
-          aria-label={`Icon: ${selected?.label ?? "Server"}`}
+          aria-label={`Icon: ${selected.label}`}
         >
-          <ServerIcon name={value} />
+          <ServerIcon name={value} src={iconSrc} />
         </Combobox.Trigger>
         <Combobox.Portal>
           <Combobox.Positioner sideOffset={6} align="start" className="z-50">
@@ -84,9 +97,11 @@ function IconPicker({ value, onChange }: IconPickerProps) {
               <Combobox.List className="sb-scroll overflow-y-auto p-1 empty:hidden">
                 {(section: ServerIconGroup) => (
                   <Combobox.Group key={section.title} items={section.items}>
-                    <Combobox.GroupLabel className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
-                      {section.title}
-                    </Combobox.GroupLabel>
+                    {section.title && (
+                      <Combobox.GroupLabel className="px-2 pt-2 pb-1 text-xs text-muted-foreground">
+                        {section.title}
+                      </Combobox.GroupLabel>
+                    )}
                     {Array.from(
                       { length: Math.ceil(section.items.length / ICON_COLUMNS) },
                       (_, row) => section.items.slice(row * ICON_COLUMNS, (row + 1) * ICON_COLUMNS),
@@ -101,9 +116,14 @@ function IconPicker({ value, onChange }: IconPickerProps) {
                             value={entry}
                             aria-label={entry.label}
                             title={entry.label}
-                            className="inline-flex size-8 cursor-pointer items-center justify-center rounded-xs text-muted-foreground outline-hidden data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-selection-soft data-selected:text-link"
+                            className={cn(
+                              "inline-flex size-8 cursor-pointer items-center justify-center rounded-xs text-muted-foreground outline-hidden data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-selection-soft data-selected:text-link",
+                              entry === AUTOMATIC_ICON &&
+                                "col-span-full w-full justify-start gap-2 px-2 text-sm",
+                            )}
                           >
                             <entry.Icon className="size-4" aria-hidden="true" />
+                            {entry === AUTOMATIC_ICON && entry.label}
                           </Combobox.Item>
                         ))}
                       </Combobox.Row>
@@ -123,6 +143,8 @@ function IconPicker({ value, onChange }: IconPickerProps) {
 type IdentityFieldsProps = FieldGroupProps & {
   /** True in the Settings tab: the slug is read-only and the profile list is hidden. */
   existing?: boolean;
+  /** Image from the last MCP connection. */
+  iconSrc?: string;
   /** Slugs of the other servers; a taken slug shows its error while the user types. */
   takenSlugs?: readonly string[];
   /** Called when the user edits the slug, so the wizard stops generating it from the source. */
@@ -164,6 +186,7 @@ export function IdentityFields({
   form,
   errors,
   existing,
+  iconSrc,
   takenSlugs = [],
   onSlugEdit,
 }: IdentityFieldsProps) {
@@ -219,7 +242,9 @@ export function IdentityFields({
       </form.Field>
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3">
         <form.Field name="icon">
-          {(field) => <IconPicker value={field.state.value} onChange={field.handleChange} />}
+          {(field) => (
+            <IconPicker iconSrc={iconSrc} value={field.state.value} onChange={field.handleChange} />
+          )}
         </form.Field>
         <form.Field name="displayName">
           {(field) => <TextField field={field} label="Display name" error={errors[field.name]} />}

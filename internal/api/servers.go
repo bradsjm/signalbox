@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -128,10 +129,38 @@ type ServerInfoSummary struct {
 	Title string `json:"title,omitempty"`
 }
 
+// serverIconSource accepts inline images and HTTPS icons from the remote MCP origin.
+func serverIconSource(src string, spec upstream.ServerSpec) string {
+	if len(src) > 256*1024 {
+		return ""
+	}
+	if strings.HasPrefix(src, "data:") {
+		// header identifies the image format without decoding the payload.
+		header, _, _ := strings.Cut(src, ",")
+		switch strings.ToLower(header) {
+		case "data:image/png;base64", "data:image/jpeg;base64", "data:image/webp;base64", "data:image/svg+xml;base64", "data:image/gif;base64":
+			return src
+		}
+	} else if spec.Remote != nil {
+		// endpoint supplies the trusted origin, never its credentials.
+		endpoint, err := url.Parse(spec.Remote.URL)
+		if err == nil && endpoint.Scheme == "https" {
+			// icon must use the same host and port as the MCP endpoint.
+			icon, err := url.Parse(src)
+			if err == nil && icon.Scheme == "https" && icon.User == nil && icon.Host != "" && strings.EqualFold(icon.Host, endpoint.Host) {
+				return icon.String()
+			}
+		}
+	}
+	return ""
+}
+
 // CapabilitySummary counts the cached definitions of one server.
 type CapabilitySummary struct {
 	// ServerInfo is the stored server info; empty before the first connect.
 	ServerInfo ServerInfoSummary `json:"serverInfo"`
+	// IconSrc is the first supported icon from the cached MCP server info.
+	IconSrc string `json:"iconSrc,omitempty"`
 	// Tools is the number of cached tools.
 	Tools int `json:"tools"`
 	// EnabledTools is the number of cached tools that the admin has not disabled for all profiles.
@@ -446,7 +475,24 @@ func (s *service) serverOf(row db.Server, caps *db.ServerCapability, disabled ma
 			}
 		}
 		// An undecodable server info counts as empty.
-		_ = json.Unmarshal([]byte(caps.ServerInfo), &out.Capabilities.ServerInfo)
+		// info decodes the icon candidates alongside the public server metadata.
+		var info struct {
+			*ServerInfoSummary
+			// Icons are in the order advertised by the server.
+			Icons []struct {
+				// Src is the MCP icon URI.
+				Src string `json:"src"`
+			} `json:"icons"`
+		}
+		info.ServerInfoSummary = &out.Capabilities.ServerInfo
+		_ = json.Unmarshal([]byte(caps.ServerInfo), &info)
+		// candidate supplies a fallback when no custom icon is selected.
+		for _, candidate := range info.Icons {
+			if src := serverIconSource(candidate.Src, spec); src != "" {
+				out.Capabilities.IconSrc = src
+				break
+			}
+		}
 		if caps.FetchedAt > 0 {
 			// fetched holds the last fetch time.
 			fetched := unixTime(caps.FetchedAt)

@@ -88,10 +88,12 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { BRAND_ICON_GROUPS, type ServerIconEntry, type ServerIconGroup } from "./brand-icons";
 
 /** Readable labels of the stored names that do not read well as plain words. */
 const ICON_LABELS: Record<string, string> = {
+  "lucide-server": "Server",
   "book-open": "Open book",
   "chart-bar": "Bar chart",
   "chart-line": "Line chart",
@@ -146,7 +148,8 @@ export const SERVER_ICON_GROUPS: ServerIconGroup[] = [
     wrench: Wrench,
   }),
   group("Cloud and operations", {
-    server: Server,
+    // The old wizard stored "server" even without an explicit selection.
+    "lucide-server": Server,
     cloud: Cloud,
     cpu: Cpu,
     container: Container,
@@ -258,15 +261,59 @@ export function findServerIcon(name: string): ServerIconEntry | undefined {
 
 /** Props of `ServerIcon`. */
 type ServerIconProps = {
-  /** Stored icon name; an unknown or empty name shows the default icon. */
+  /** Stored icon override, if any. */
   name: string;
+  /** Image advertised by the MCP server. */
+  src?: string;
   /** Tailwind classes for the icon size; defaults to `size-4`. */
   className?: string;
 };
 
-/** Decorative icon of a server; an unknown or empty name shows the default server icon. */
-export function ServerIcon({ name, className }: ServerIconProps) {
-  /** Component for the stored name, or the default. */
-  const Icon = findServerIcon(name)?.Icon ?? Server;
-  return <Icon className={className ?? "size-4"} aria-hidden="true" />;
+/** Shows a custom icon first, then the MCP image, then the generic server glyph. */
+export function ServerIcon({ name, src, className = "size-4" }: ServerIconProps) {
+  /** Only an explicit catalog selection suppresses the server image. */
+  const Icon = findServerIcon(name)?.Icon;
+  if (Icon) return <Icon className={className} aria-hidden="true" />;
+  if (src) return <McpIcon key={src} src={src} className={className} />;
+  return <Server className={className} aria-hidden="true" />;
+}
+
+/** Loads an MCP image without credentials or redirects and keeps the glyph on failure. */
+function McpIcon({ src, className }: { src: string; className: string }) {
+  /** Inline images are ready immediately. Remote images use a local object URL. */
+  const [image, setImage] = useState(src.startsWith("data:") ? src : "");
+  useEffect(() => {
+    if (src.startsWith("data:")) return;
+    /** Cancel the request when the icon changes or leaves the screen. */
+    const controller = new AbortController();
+    /** Release the local URL alongside its image. */
+    let url = "";
+    void fetch(src, {
+      credentials: "omit",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) return;
+        /** Only display a small image response. */
+        const blob = await response.blob();
+        if (controller.signal.aborted || !blob.type.startsWith("image/") || blob.size > 256 * 1024)
+          return;
+        url = URL.createObjectURL(blob);
+        setImage(url);
+      })
+      .catch(() => {
+        // Network errors leave the default glyph in place.
+      });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [src]);
+  return image ? (
+    <img src={image} alt="" className={className} onError={() => setImage("")} />
+  ) : (
+    <Server className={className} aria-hidden="true" />
+  );
 }

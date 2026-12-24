@@ -133,7 +133,7 @@ function ServerPage() {
       <DetailHeader
         backTo="/servers"
         backLabel="Servers"
-        icon={<ServerIcon name={data.icon} className="size-4" />}
+        icon={<ServerIcon name={data.icon} src={data.capabilities.iconSrc} className="size-4" />}
         title={data.displayName}
         subtitle={data.slug}
         status={<StatePill state={data.status.state} healthy={data.status.healthy} />}

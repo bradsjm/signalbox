@@ -1428,6 +1428,7 @@ export const ListServersResponseItem = zod.object({
   "capabilities": zod.object({
   "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
+  "iconSrc": zod.string().optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
   "serverInfo": zod.object({
@@ -1600,6 +1601,7 @@ export const CreateServerResponse = zod.object({
   "capabilities": zod.object({
   "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
+  "iconSrc": zod.string().optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
   "serverInfo": zod.object({
@@ -1790,6 +1792,7 @@ export const GetServerResponse = zod.object({
   "capabilities": zod.object({
   "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
+  "iconSrc": zod.string().optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
   "serverInfo": zod.object({
@@ -1962,6 +1965,7 @@ export const UpdateServerResponse = zod.object({
   "capabilities": zod.object({
   "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
+  "iconSrc": zod.string().optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
   "serverInfo": zod.object({
@@ -2304,6 +2308,7 @@ export const RestartServerResponse = zod.object({
   "capabilities": zod.object({
   "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
+  "iconSrc": zod.string().optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
   "serverInfo": zod.object({
@@ -2407,6 +2412,7 @@ export const StartServerResponse = zod.object({
   "capabilities": zod.object({
   "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
+  "iconSrc": zod.string().optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
   "serverInfo": zod.object({
@@ -2510,6 +2516,7 @@ export const StopServerResponse = zod.object({
   "capabilities": zod.object({
   "enabledTools": zod.int(),
   "fetchedAt": zod.iso.datetime({"offset":true}).optional(),
+  "iconSrc": zod.string().optional(),
   "prompts": zod.int(),
   "resources": zod.int(),
   "serverInfo": zod.object({

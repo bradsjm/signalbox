@@ -401,7 +401,7 @@ function ServerNode({ id, data }: NodeProps<TopologyNode>) {
         ) : (
           <>
             <span className="flex items-center gap-2">
-              <ServerIcon name={server.icon} />
+              <ServerIcon name={server.icon} src={server.iconSrc} />
               <span className="truncate font-medium">{server.name}</span>
               <KindIcon
                 className="ml-auto size-3.5 shrink-0 text-muted-foreground"

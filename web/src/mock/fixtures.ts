@@ -1,3 +1,4 @@
+import { siGithub } from "simple-icons";
 import type {
   ActivityEvent,
   Client,
@@ -199,6 +200,8 @@ export function typicalInstall(now: number): MockSeed {
     fields: Pick<Server, "id" | "slug" | "displayName" | "description" | "icon" | "spec"> & {
       enabled?: boolean;
       status: Partial<ServerStatus> & Pick<ServerStatus, "state">;
+      /** Optional image returned by the simulated MCP server. */
+      iconSrc?: string;
       info: [name: string, version: string, title?: string];
       createdDaysAgo: number;
     },
@@ -223,6 +226,7 @@ export function typicalInstall(now: number): MockSeed {
     },
     capabilities: {
       fetchedAt: ago(3 * HOUR),
+      iconSrc: fields.iconSrc,
       serverInfo: { name: fields.info[0], version: fields.info[1], title: fields.info[2] },
       tools: 0,
       enabledTools: 0,
@@ -242,7 +246,8 @@ export function typicalInstall(now: number): MockSeed {
         slug: "github",
         displayName: "GitHub",
         description: "Issues, pull requests, and code search for the team repositories.",
-        icon: "git-branch",
+        icon: "",
+        iconSrc: `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${siGithub.path}"/></svg>`)}`,
         spec: {
           kind: "remote",
           env: [],
