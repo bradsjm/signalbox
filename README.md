@@ -109,6 +109,11 @@ To expose Signalbox on another hostname or over HTTPS, set `SIGNALBOX_PUBLIC_URL
 your external URL (for example, `https://mcp.example.com`).
 The built-in `Host` header check uses this value to accept requests.
 
+The Compose files default to `ghcr.io/bradsjm/signalbox:latest`, which tracks `main`
+and rebuilds weekly. To pin a release, set `SIGNALBOX_IMAGE` to a full version such as
+`ghcr.io/bradsjm/signalbox:0.5.0`. Use `0.5` instead of `0.5.0` to follow patch releases
+in that series.
+
 <details>
 <summary><b>Environment variables</b></summary>
 
