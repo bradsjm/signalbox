@@ -155,10 +155,12 @@ Web (`web/`):
 - Docker modes (TDS 4.2): `socket` (mounted unix socket), `tcp` (`DOCKER_HOST=tcp://...` without TLS), `dind` (TCP with TLS to a sidecar daemon), and `none` (no socket and no `DOCKER_HOST`; remote servers only).
 - Compose files: `deploy/compose.socket.yaml` (host socket mounted into the gateway; needs `DOCKER_GID`, the group ID of the socket) and `deploy/compose.dind.yaml` (private Docker daemon over TLS). Both read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL`.
 - Base images are pinned by digest. Keep them pinned when you change a version.
-- CI (`.github/workflows/ci.yml`) runs `scripts/check.sh` and builds the image for `linux/amd64` and `linux/arm64` on pushes to `main` and on pull requests. `scripts/check.sh` is the required gate.
-- Both workflows build the image with the reusable `docker/github-builder` workflow, which builds each platform on a native GitHub runner and merges the results.
-- Release (`.github/workflows/release.yml`) runs on a `vX.Y.Z` tag. It builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/<repo>` with the tags `X.Y.Z`, `X.Y`, and `latest`.
-- Workflow actions are pinned to full release versions. Use the latest stable release when you change one.
+- CI (`.github/workflows/ci.yml`) runs `scripts/check.sh`, `go test -race ./...`, and native image builds for `linux/amd64` and `linux/arm64` on pushes to `main` and on pull requests. The required `gate` job passes only if the checks and both builds succeed.
+- CI and Release build the image with the reusable `docker/github-builder` workflow, which builds each platform on a native GitHub runner and merges the results.
+- Release (`.github/workflows/release.yml`) builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/<repo>`. Pushes to `main` and the weekly Sunday rebuild publish `latest`; `vX.Y.Z` tags publish `X.Y.Z` and `X.Y` (`X.Y` tracks patch releases in that series).
+- Release Please (`.github/workflows/release-please.yml`) uses the release GitHub App on `main`. It opens or updates a PR with the changelog and version and enables squash auto-merge so GitHub merges it after required checks pass. On merge, it creates the `vX.Y.Z` tag and GitHub release.
+- Renovate (`renovate.json`) groups minor and patch updates at least 7 days old into weekly `fix(deps):` PRs on Mondays (UTC). Security fixes open separate PRs immediately. Minor and patch updates merge automatically after checks pass. Major updates require a manual merge and, except for security fixes, approval on the Dependency Dashboard.
+- Workflow actions use annotated commit SHA pins for the GitHub App token action and Release Please, and full release versions for all other actions. Preserve the SHA pins, and use the latest stable release when you update an action.
 
 ## Security notes
 
@@ -169,7 +171,8 @@ Web (`web/`):
 
 ## Commits
 
-- Use one subject line that starts with the area and a colon, then states the behavior change, for example `Gateway: ...`, `Upstream: ...`, `Docker: ...`, `Web: ...`, `API: ...`, `Store: ...`.
+- Use Conventional Commits for commits on `main` and for PR titles, because squash merges use the PR title as the commit subject. Optional scopes may name the area, for example `feat(gateway): ...` or `fix(web): ...`.
+- Release Please reads merged commit subjects to version releases: `fix:` (including `fix(deps):`) creates a patch release, `feat:` creates a minor release, and `!` (for example `feat!:`) or a `BREAKING CHANGE:` footer creates a major release. `docs:` and `chore:` do not trigger a release.
 - Commit regenerated files (`internal/store/db`, `web/openapi.json`, `web/src/api/gen`, `web/src/routeTree.gen.ts`) together with their source change.
 - Run `scripts/check.sh` before each commit.
 

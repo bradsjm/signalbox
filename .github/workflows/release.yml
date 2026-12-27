@@ -4,7 +4,13 @@ name: Release
 
 on:
   push:
-    tags: ["v*.*.*"]
+    branches: [main]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  schedule:
+    - cron: "17 5 * * 0"
+
+# Serialize main builds so an older build cannot finish after its successor.
+concurrency: publish-${{ github.ref }}
 
 permissions:
   contents: read
@@ -24,16 +30,19 @@ jobs:
       file: deploy/Dockerfile
       platforms: linux/amd64,linux/arm64
       meta-images: ghcr.io/${{ github.repository }}
-      # Tags: full version, major.minor, and latest (metadata-action adds latest for semver tags).
+      # Only main and its Sunday rebuild publish latest.
+      meta-flavor: latest=false
       meta-tags: |
+        type=raw,value=latest,enable={{is_default_branch}}
         type=semver,pattern={{version}}
         type=semver,pattern={{major}}.{{minor}}
       set-meta-labels: true
       set-meta-annotations: true
-      # VERSION is the tag version without the "v" prefix.
-      build-args: VERSION={{meta.version}}
+      # Identify rolling builds by commit and releases by the full version.
+      build-args: VERSION=${{ github.ref_type == 'tag' && '{{meta.version}}' || github.sha }}
       sbom: true
-      cache: true
+      # Rebuild on fresh hosted runners without importing the shared cache on Sundays.
+      cache: ${{ github.event_name != 'schedule' }}
       cache-mode: max
     secrets:
       registry-auths: |

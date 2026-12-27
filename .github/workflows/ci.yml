@@ -28,14 +28,11 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: scripts/check.sh
+      - run: go test -race ./...
 
   # Docker builds the image for each release platform on a native runner, without a push.
   docker:
     uses: docker/github-builder/.github/workflows/build.yml@v1.21.0
-    permissions:
-      contents: read
-      # OIDC signs the build cache entries; the build skips signing when the token is not available.
-      id-token: write
     with:
       output: image
       push: false
@@ -45,3 +42,11 @@ jobs:
       build-args: VERSION=${{ github.sha }}
       cache: true
       cache-mode: max
+
+  # Keep one required check name even when the builder changes its matrix.
+  gate:
+    if: always()
+    needs: [check, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test '${{ needs.check.result }}' = success && test '${{ needs.docker.result }}' = success

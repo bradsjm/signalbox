@@ -1601,7 +1601,7 @@ volumes:
 
 The `:ro` flag on the socket mount does not make the API read-only. Compose stops with an error when `DOCKER_GID` is not set, because a wrong group makes every Docker call fail with a permission error.
 
-Both Compose files read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL` from the Compose environment (shell or `--env-file`). The default image is `ghcr.io/bradsjm/signalbox:latest`, which the release workflow (`.github/workflows/release.yml`) updates for each `vX.Y.Z` tag. Set `SIGNALBOX_IMAGE` to a version tag to pin a release. `stop_grace_period: 50s` covers the worst-case shutdown: HTTP drain, container stop, and telemetry flush, up to 15 s each. `restart: unless-stopped` can start the gateway before Docker after a host restart; the gateway then retries the connection and removes orphans when it connects.
+Both Compose files read `SIGNALBOX_IMAGE`, `SIGNALBOX_HOST_PORT`, and `SIGNALBOX_PUBLIC_URL` from the Compose environment (shell or `--env-file`). The default image is `ghcr.io/bradsjm/signalbox:latest`, which the release workflow (`.github/workflows/release.yml`) updates from `main` and on a weekly Sunday rebuild. `vX.Y.Z` tags publish `X.Y.Z` and `X.Y` only; `X.Y` tracks patch releases in that series. Set `SIGNALBOX_IMAGE` to a full `X.Y.Z` version to pin a release. `stop_grace_period: 50s` covers the worst-case shutdown: HTTP drain, container stop, and telemetry flush, up to 15 s each. `restart: unless-stopped` can start the gateway before Docker after a host restart; the gateway then retries the connection and removes orphans when it connects.
 
 ### 9.3 Compose: `dind` mode
 
