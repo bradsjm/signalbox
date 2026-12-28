@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.3](https://github.com/bradsjm/signalbox/compare/v0.5.2...v0.5.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** update go-sqlite3-wasm/v6 to v6.9.35500 ([#13](https://github.com/bradsjm/signalbox/issues/13)) ([3f9e1af](https://github.com/bradsjm/signalbox/commit/3f9e1afd1bb4e23e8cc499bf3ad220b7f673fc64))
+
 ## [0.5.2](https://github.com/bradsjm/signalbox/compare/v0.5.1...v0.5.2) (2026-12-28)
 
 
