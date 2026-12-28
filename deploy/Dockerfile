@@ -12,7 +12,7 @@ COPY web/ ./
 RUN bun run build
 
 # Stage gateway: builds the static Go binary with the UI embedded.
-FROM golang:1.27.5@sha256:ccd523e6cd65ed286bca5101102192dae1e801ee758c6a9cc4fe2555664e460c AS gateway
+FROM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS gateway
 # VERSION is the gateway version reported in downstream server info.
 ARG VERSION=dev
 WORKDIR /src
