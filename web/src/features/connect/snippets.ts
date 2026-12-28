@@ -3,12 +3,7 @@ export const TOKEN_PLACEHOLDER = "<YOUR_TOKEN>";
 
 /** IDs of the setup snippets, one per Connect tab. */
 export type SnippetId =
-  | "claude-code-cli"
-  | "claude-code-json"
-  | "cursor"
-  | "vscode"
-  | "generic"
-  | "claude-desktop";
+  "claude-code-cli" | "claude-code-json" | "cursor" | "vscode" | "generic" | "claude-desktop";
 
 /** Input of `buildSnippets`. */
 export type SnippetInput = {

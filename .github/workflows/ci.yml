@@ -26,13 +26,13 @@ jobs:
       # Bun version matches the web stage in deploy/Dockerfile.
       - uses: oven-sh/setup-bun@v2.2.0
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
       - run: scripts/check.sh
       - run: go test -race ./...
 
   # Docker builds the image for each release platform on a native runner, without a push.
   docker:
-    uses: docker/github-builder/.github/workflows/build.yml@v1.21.0
+    uses: docker/github-builder/.github/workflows/build.yml@v1.22.0
     with:
       output: image
       push: false

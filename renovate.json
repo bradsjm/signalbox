@@ -9,6 +9,7 @@
   "timezone": "UTC",
   "schedule": ["* * * * 1"],
   "minimumReleaseAge": "7 days",
+  "prCreation": "not-pending",
   "platformAutomerge": true,
   "automergeStrategy": "squash",
   "postUpdateOptions": ["gomodTidy"],
@@ -31,7 +32,7 @@
       "enabled": true
     },
     {
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
       "groupName": "weekly dependencies",
       "automerge": true
     },

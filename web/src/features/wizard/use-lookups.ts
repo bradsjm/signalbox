@@ -21,9 +21,7 @@ const LOOKUP_QUERY = {
 
 /** Lookup that the image field needs for its text, or null for no lookup. */
 export type ImageLookup =
-  | { kind: "images"; query: string }
-  | { kind: "tags"; image: string; prefix: string }
-  | null;
+  { kind: "images"; query: string } | { kind: "tags"; image: string; prefix: string } | null;
 
 /**
  * Returns the lookup of an image reference: tags when a ":" follows the last "/", a Docker Hub
