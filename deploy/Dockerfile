@@ -3,7 +3,7 @@
 #   docker build -f deploy/Dockerfile -t signalbox:dev .
 
 # Stage web: builds the React UI into /src/web/dist/app.
-FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS web
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS web
 WORKDIR /src/web
 COPY web/package.json web/bun.lock ./
 RUN --mount=type=cache,target=/root/.bun/install/cache \
@@ -12,7 +12,7 @@ COPY web/ ./
 RUN bun run build
 
 # Stage gateway: builds the static Go binary with the UI embedded.
-FROM golang:1.27.5@sha256:ccd523e6cd65ed286bca5101102192dae1e801ee758c6a9cc4fe2555664e460c AS gateway
+FROM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS gateway
 # VERSION is the gateway version reported in downstream server info.
 ARG VERSION=dev
 WORKDIR /src

@@ -159,7 +159,7 @@ Web (`web/`):
 - CI and Release build the image with the reusable `docker/github-builder` workflow, which builds each platform on a native GitHub runner and merges the results.
 - Release (`.github/workflows/release.yml`) builds the image for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/<owner>/<repo>`. Pushes to `main` and the weekly Sunday rebuild publish `latest`; `vX.Y.Z` tags publish `X.Y.Z` and `X.Y` (`X.Y` tracks patch releases in that series).
 - Release Please (`.github/workflows/release-please.yml`) uses the release GitHub App on `main`. It opens or updates a PR with the changelog and version and enables squash auto-merge so GitHub merges it after required checks pass. On merge, it creates the `vX.Y.Z` tag and GitHub release.
-- Renovate (`renovate.json`) groups minor and patch updates at least 7 days old into weekly `fix(deps):` PRs on Mondays (UTC). Security fixes open separate PRs immediately. Minor and patch updates merge automatically after checks pass. Major updates require a manual merge and, except for security fixes, approval on the Dependency Dashboard.
+- Renovate (`renovate.json`) groups minor, patch, and digest updates at least 7 days old into weekly `fix(deps):` PRs on Mondays (UTC). Security fixes open separate PRs immediately. Minor and patch updates merge automatically after checks pass. Major updates require a manual merge and, except for security fixes, approval on the Dependency Dashboard.
 - Workflow actions use annotated commit SHA pins for the GitHub App token action and Release Please, and full release versions for all other actions. Preserve the SHA pins, and use the latest stable release when you update an action.
 
 ## Security notes
